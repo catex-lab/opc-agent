@@ -40,13 +40,19 @@ const AGENTS = [
 
 /* sessions 用服务端的 snake_case，前端映射层会转成 camelCase。
    c1 是 workbuddy 的单聊（给 Agent 行置顶用），g1/g2 是两个群。 */
+/* 故意把 g2 排在 g1 **前面**：这样「不排序」时 g2 本来就在前，
+   置顶 g1 后必须靠排序才能换到第一 —— 两条断言各自都能当反向探针，
+   不会出现「去掉排序后前提红、置顶断言却假绿」的半吊子闸门。 */
 const SESSIONS = [
   { id: 'c1', title: 'WorkBuddy', agent_id: 'workbuddy', model: null, kind: 'direct', agent_ids: null, orchestration: null, pinned: 0, created_at: new Date(Date.now() - 36e5).toISOString() },
-  { id: 'g1', title: '三剑客', agent_id: null, model: null, kind: 'group', agent_ids: JSON.stringify(['workbuddy', 'claude']), orchestration: 'dispatch', pinned: 0, created_at: new Date(Date.now() - 18e5).toISOString() },
   { id: 'g2', title: '另一群', agent_id: null, model: null, kind: 'group', agent_ids: JSON.stringify(['workbuddy']), orchestration: 'dispatch', pinned: 0, created_at: new Date().toISOString() },
+  { id: 'g1', title: '三剑客', agent_id: null, model: null, kind: 'group', agent_ids: JSON.stringify(['workbuddy', 'claude']), orchestration: 'dispatch', pinned: 0, created_at: new Date(Date.now() - 18e5).toISOString() },
 ];
 const MESSAGES = [
   { id: 'm1', session_id: 'c1', role: 'user', content: 'hi', created_at: new Date().toISOString() },
+  // g2 的消息比 g1 更新：未置顶时 g2 应排在 g1 前面。这样「置顶后 g1 变第一」
+  // 才不是空断言 —— 没有这条，g1 本来就在前，旧实现也会假绿。
+  { id: 'm2', session_id: 'g2', role: 'user', content: 'newest', created_at: new Date(Date.now() + 60e3).toISOString() },
 ];
 
 const failures = [];
@@ -152,6 +158,11 @@ try {
   await page.waitForTimeout(500);
   const gRow = page.locator('[data-group-row="g1"]');
   ok((await gRow.count()) === 1, '群聊 Tab 列出 g1');
+  const orderBefore = await page.locator('[data-group-row]').evaluateAll(
+    els => els.map(e => e.getAttribute('data-group-row'))
+  );
+  ok(orderBefore[0] === 'g2',
+    '前提：未置顶时 g2 排在最前（否则下面「置顶后 g1 第一」是空断言）', orderBefore.join(' → '));
   await gRow.click({ button: 'right' });
   await page.waitForTimeout(300);
   ok((await page.getByRole('menuitem', { name: '修改群名' }).count()) === 1, '★ 右键菜单有「修改群名」');
@@ -181,6 +192,14 @@ try {
   await page.getByRole('menuitem', { name: '置顶群聊' }).click();
   await page.waitForTimeout(400);
   ok(patchCalls.some(c => c.id === 'g1' && c.pinned === true), '★ 群聊置顶打到 g1');
+  // 置顶必须真的改变**通讯录群聊目录**的顺序，不能只在会话栏生效。
+  // 夹具里 g2 比 g1 更新（created_at 更晚），未置顶时 g2 在前；
+  // g1 置顶后必须排到 g2 前面 —— 这条在旧实现（只过滤不排序）会红。
+  const groupOrder = await page.locator('[data-group-row]').evaluateAll(
+    els => els.map(e => e.getAttribute('data-group-row'))
+  );
+  ok(groupOrder[0] === 'g1',
+    '★ 置顶后 g1 在通讯录群聊目录排到最前', groupOrder.join(' → '));
 
   // ── [5] 删除群聊 → 确认框 → 行消失 ──
   console.log('\n[5] 删除群聊');

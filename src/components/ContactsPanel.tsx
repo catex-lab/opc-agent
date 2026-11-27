@@ -335,14 +335,29 @@ export function ContactsPanel({
   /** 折叠状态：默认全部展开 —— 要展开才能看见谁在线，那就不是名单了 */
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
-  /** 群聊 Tab 的列表（按标题过滤） */
-  const visibleGroups = useMemo(
-    () =>
-      keyword
-        ? groups.filter(g => (g.title || '').toLowerCase().includes(keyword.toLowerCase()))
-        : groups,
-    [groups, keyword]
-  );
+  /**
+   * 群聊 Tab 的列表：先按标题过滤，再按「置顶优先 + 最近活跃倒序」排。
+   *
+   * 以前这里只过滤不排序，于是右键「置顶群聊」明明写了 sessions.pinned，
+   * 会话栏的群行也真的排到最前，通讯录群聊目录却纹丝不动 —— 用户看到
+   * 「置顶只在会话页生效」。两处列表的排序口径必须同源（与 ConversationList
+   * 的 sort 一致），否则置顶就是个半截功能。
+   */
+  const visibleGroups = useMemo(() => {
+    const filtered = keyword
+      ? groups.filter(g => (g.title || '').toLowerCase().includes(keyword.toLowerCase()))
+      : groups;
+    return [...filtered].sort((a, b) => {
+      const pinA = a.pinned ? 1 : 0;
+      const pinB = b.pinned ? 1 : 0;
+      if (pinA !== pinB) return pinB - pinA;
+      const last = (s: typeof a): number => {
+        const ts = s.messages[s.messages.length - 1]?.timestamp;
+        return ts ? new Date(ts).getTime() : new Date(s.createdAt).getTime();
+      };
+      return last(b) - last(a);
+    });
+  }, [groups, keyword]);
 
   /** 给一行 Agent 取置顶状态；没有单聊会话时返回 null（菜单不显示该项）。 */
   const agentPinOf = (agentId: string) => getAgentPin?.(agentId) ?? null;
