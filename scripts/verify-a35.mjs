@@ -521,7 +521,7 @@ console.log('\n[7] 滑杆：默认刻度 + 拖动数值 + 统一恢复默认');
     inlineBright: document.documentElement.style.getPropertyValue('--tc-glow-brightness').trim(),
     stored: localStorage.getItem('opc.glow'),
   }));
-  ok(after.tr === '28', '「恢复默认」把界面透明度一起还原（28）', String(after.tr));
+  ok(after.tr === '0', '「恢复默认」把界面透明度一起还原（0 = 全不透明）', String(after.tr));
   ok(after.size === '440' && after.bright === '100', '两个光斑参数也回到设计值', `${after.size} / ${after.bright}`);
   ok(after.inlineSize === '' && after.inlineBright === '', '光斑内联值被移除（跟随主题）', `${after.inlineSize}|${after.inlineBright}`);
   ok(!/size":\s*\d/.test(after.stored || ''), '落盘里 size 已清成 null', String(after.stored));

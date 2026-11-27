@@ -446,3 +446,8 @@ if (failed > 0) {
   console.error(`\n✗ ${failed} 项失败`);
   process.exit(1);
 }
+// 2026-11-27：成功路径也必须显式退出。watchdog 已在上面 clearTimeout，
+// 而 Electron 子进程管道 / CDP 连接可能留下未释放的句柄 —— 整链里累积多个
+// 实例后曾让本脚本打印 35/35 却挂住 36 分钟（r3 整链卡死）。显式 exit 让
+// 进程按结果收口，不被残留句柄拖住。
+process.exit(0);

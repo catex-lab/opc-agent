@@ -1686,7 +1686,9 @@ h4 {
 :root {
   /* 浅色：白玻璃。底色取纯白而不是 --tc-surface-content 的半透明版 ——
      内容面是 #ffffff，浮层它一档即可，透出来的灰度由 blur 决定。 */
-  --tc-glass-bg: rgba(255, 255, 255, 0.82);
+  /* 非玻璃态的浮层底色取「不透明兜底」令牌：默认值 0 时弹窗是实色，
+     半透明只在用户主动拖动透明度滑块后由玻璃态的 alpha 变量产生。 */
+  --tc-glass-bg: var(--tc-overlay-surface-strong);
   /* 浮层表面色的非玻璃态兜底：与 --td-bg-color-container 同值，
      保证「不开窗口玻璃」时弹层看起来和以前一模一样 */
   --tc-overlay-surface: #fafafa;
@@ -1748,15 +1750,11 @@ h4 {
 }
 
 :root.dark {
-  /* 深色：黑玻璃。2026-11-06 按参考图重定 —— 弹窗面板必须落在
-     `--tc-surface-raised` #2C2C2E，而不是比它更暗的 #212122。
-     `rgba(50,50,52,.85)` 叠在「#151517 + 52% 黑遮罩」（约 #0A0A0B）上：
-       0.85×50 + 0.15×10 = 44 → #2C2C2E，与不透明面板同值。
-     对没有自带实底内层的弹窗（确认框、新建群聊等）也是同一个落点；
-     alpha 从 0.78 收到 0.85 是为了减小「面板压在不同底色上时」的漂移。
-     ⚠️ 不要再往回落：0.78 + #262626 的合成值是 #212122（L* 12.6），
-     只有参考图面板（L* 18.1）的七成，用户会读成「弹窗没浮起来」。 */
-  --tc-glass-bg: rgba(50, 50, 52, 0.85);
+  /* 深色：面板底色落在 #2C2C2E（参考图）。2026-11-27 用户拍板默认档
+     浮层实色，直接取 `--tc-overlay-surface-strong` 同值，不再靠
+     半透明叠遮罩逼近；玻璃态（用户主动调透明度）在下方
+     `html[data-opc-glass='1'].dark` 里另用 alpha 变量覆盖。 */
+  --tc-glass-bg: var(--tc-overlay-surface-strong);
   --tc-overlay-surface: #1c1c1c;
   /* 非玻璃态兜底：必须和玻璃合成值同落点，否则关掉窗口玻璃后弹层又暗一档 */
   --tc-overlay-surface-strong: #2c2c2e;
@@ -2125,9 +2123,11 @@ html[data-opc-glass='1'].dark {
   --tc-surface-aside: rgb(28 29 31 / var(--opc-content-alpha, 0.84));
   /* A92：导航条同档透明，只换基色（与框架面同值，见表面层级注释） */
   --tc-surface-rail: rgb(27 27 28 / var(--opc-chrome-alpha, 0.72));
-  --tc-glass-bg: rgb(38 38 38 / var(--opc-overlay-alpha, 0.9));
+  /* 2026-11-27：基色 38→44 与非玻璃态 #2c2c2e 对齐，避免 alpha=1（新默认）
+     时玻璃态弹窗比实色档暗一档。只有用户主动调透明度后 alpha 才会 <1。 */
+  --tc-glass-bg: rgb(44 44 46 / var(--opc-overlay-alpha, 0.9));
   --tc-overlay-surface: rgb(28 28 28 / var(--opc-overlay-alpha, 0.9));
-  --tc-overlay-surface-strong: rgb(38 38 38 / var(--opc-overlay-alpha, 0.9));
+  --tc-overlay-surface-strong: rgb(44 44 46 / var(--opc-overlay-alpha, 0.9));
 
   /* ── A26 深色：底数整体比浅色高，方向整体反过来 ──
    *
@@ -6026,7 +6026,8 @@ html[data-opc-glass='1'] t-chat-sender {
   padding: 14px 16px 16px;
   border: 1px solid var(--tc-edge-strong);
   border-radius: 12px;
-  background-color: var(--tc-surface-raised);
+  /* 2026-11-27：同其它弹窗走 overlay 令牌，默认档实色。 */
+  background-color: var(--tc-overlay-surface-strong);
   box-shadow: var(--shadow-popup);
   overflow: hidden;
 }
