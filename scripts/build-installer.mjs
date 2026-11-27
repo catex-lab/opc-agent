@@ -36,6 +36,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { hardDeleteAndReport } from './lib/hard-delete.mjs';
+import { cleanOldPackages } from './clean-old-packages.mjs';
 
 const rawArgs = process.argv.slice(2);
 
@@ -186,6 +187,19 @@ if (fs.existsSync(LOCKED_ASAR)) {
       );
     }
   }
+}
+
+/* 打新包前固定清理历史旧包，释放磁盘（E 盘删除不进回收站就不能靠系统回收）。
+   --prepackaged / --dir 两种模式下已有包目录是**输入**，删了会把源干掉，
+   所以这两种模式跳过清理。keep 传本次输出目录名：重打同一个包时不删自己的目标。 */
+if (!extraArgs.includes('--prepackaged') && !extraArgs.includes('--dir')) {
+  const outArg = extraArgs.find(a => /^(?:--?c|--config)\.directories\.output=/.test(a));
+  const effectiveOut = outArg ? outArg.slice(outArg.indexOf('=') + 1) : outDir;
+  const keepName = path.resolve(effectiveOut).startsWith(path.resolve('release-builds') + path.sep)
+    ? path.basename(effectiveOut)
+    : null;
+  console.log('[build-installer] 打新包前清理历史旧包');
+  cleanOldPackages({ keep: keepName ? [keepName] : [] });
 }
 
 const cli = path.join('node_modules', 'electron-builder', 'out', 'cli', 'cli.js');
