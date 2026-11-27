@@ -1607,6 +1607,39 @@ function AppContent() {
   );
 
   /**
+   * 通讯录群聊目录改群名：按 sessionId 改，与 handleRenameGroup（按当前会话）
+   * 同一套「本地先改、再 PATCH；本地空壳跳过 PATCH」规则。
+   */
+  const handleRenameGroupById = useCallback(
+    (sessionId: string, title: string) => {
+      updateSession(sessionId, { title });
+      const isLocal = sessions.find(s => s.id === sessionId)?.isLocal;
+      if (isLocal) return;
+      void api.patch(`/api/sessions/${sessionId}`, {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title }),
+      }).catch(err => console.error('保存群名失败:', err));
+    },
+    [updateSession, sessions]
+  );
+
+  /**
+   * 通讯录 Agent 行置顶：先找该 Agent 已有的单聊会话。
+   * 没有会话就不返回 toggle —— 通讯录不会画一个点不动的假菜单项。
+   */
+  const getAgentPinForContacts = useCallback(
+    (agentId: string): { pinned: boolean; toggle: () => void } | null => {
+      const chat = sessions.find(s => s.agentId === agentId && s.kind !== 'group');
+      if (!chat) return null;
+      return {
+        pinned: !!chat.pinned,
+        toggle: () => void setSessionPinned(chat.id, !chat.pinned),
+      };
+    },
+    [sessions, setSessionPinned]
+  );
+
+  /**
    * 从通讯录建群。
    *
    * 建的是**本地空壳会话**（isLocal）：后端要等首条消息发出才落库，
@@ -1915,6 +1948,10 @@ function AppContent() {
                 getAgent={registry.getAgent}
                 groups={sessions.filter(s => s.kind === 'group')}
                 onSelectGroup={handleSelectSession}
+                getAgentPin={getAgentPinForContacts}
+                onTogglePinGroup={setSessionPinned}
+                onRenameGroup={handleRenameGroupById}
+                onDeleteGroup={handleDeleteSession}
                 compact={compact}
                 onOpenCredential={handleOpenCredential}
                 onAddProvider={handleAddProvider}
