@@ -37,6 +37,8 @@ interface CatalogSummary {
   fetchedAt: number;
   /** agentId → 枚举到几条 */
   counts: Record<string, number>;
+  /** agentId → 本轮枚举失败原因（脱敏后的展示文本；成功重试后为空） */
+  issues?: Record<string, { reason: string; at: number }>;
   /** WorkBuddy 的 SDK 清单条数（0 表示还没取过，不是「没有模型」） */
   workbuddyCount?: number;
   /** 仅刷新接口返回：WorkBuddy 重取的结果 */
@@ -151,10 +153,19 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
       if (json.workbuddy && !json.workbuddy.error) {
         parts.push(`WorkBuddy ${json.workbuddy.count}`);
       }
+      // 失败项必须进 toast：只把「没取到」显示成 0 个，用户会以为刷新成功。
+      const failed = Object.entries(json.issues ?? {}).map(
+        ([id, issue]) => `${labelOf(id)}：${issue.reason}`
+      );
       MessagePlugin.success(
-        parts.length
-          ? t('settings.models.refreshedWith', { parts: parts.join(' · ') })
-          : t('settings.models.refreshed')
+        failed.length
+          ? t('settings.models.refreshedWithIssues', {
+              parts: parts.join(' · '),
+              issues: failed.join(' · '),
+            })
+          : parts.length
+            ? t('settings.models.refreshedWith', { parts: parts.join(' · ') })
+            : t('settings.models.refreshed')
       );
       onRefreshed?.();
     } catch (err) {
@@ -177,7 +188,11 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
     : data?.workbuddyCount;
 
   const rows = [
-    ...CATALOG_AGENTS.map(a => ({ ...a, count: data?.counts?.[a.id] })),
+    ...CATALOG_AGENTS.map(a => ({
+      ...a,
+      count: data?.counts?.[a.id],
+      issue: data?.issues?.[a.id],
+    })),
     // WorkBuddy 不走 CLI 枚举，走 SDK（官方接口）；0 = 还没取过，不是「没有模型」
     {
       id: 'workbuddy',
@@ -185,6 +200,8 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
       source: 'SDK getAvailableModelsRaw()',
       sourceKey: 'settings.models.sourceSdk' as MessageKey,
       count: workbuddyCount,
+      // WorkBuddy 走 SDK，不参与 CLI 枚举；它的失败另走 workbuddy.error。
+      issue: undefined,
     },
   ];
 
@@ -314,6 +331,18 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                       ? t('settings.models.count', { n: row.count })
                       : t('settings.models.never')}
                   </span>
+                  {/* 枚举失败就地可见：失败原因脱敏后来自服务端，不猜、不吞。
+                      「0 个 / 尚未枚举」不等于「没有模型」，旁边必须说清失败。 */}
+                  {row.issue && (
+                    <span
+                      className="min-w-0 truncate text-caption"
+                      style={{ color: 'var(--td-error-color)', maxWidth: 260 }}
+                      title={row.issue.reason}
+                      data-catalog-issue={row.id}
+                    >
+                      {row.issue.reason}
+                    </span>
+                  )}
                   <ChevronDown
                     size={14}
                     aria-hidden
@@ -341,6 +370,15 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                       <span aria-hidden>·</span>
                       <span className="truncate">{t(row.sourceKey)}</span>
                     </div>
+                    {row.issue && (
+                      <p
+                        className="tc-hint mb-2"
+                        style={{ color: 'var(--td-error-color)' }}
+                        data-catalog-issue-detail={row.id}
+                      >
+                        {t('settings.models.enumFailed', { reason: row.issue.reason })}
+                      </p>
+                    )}
                     {typeof row.count !== 'number' || row.count === 0 ? (
                       <p className="tc-hint">{t('settings.models.never')}</p>
                     ) : (() => {

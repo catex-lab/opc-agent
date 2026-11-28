@@ -90,7 +90,7 @@ const browser = await chromium.launch({ executablePath: CHROME, headless: true }
  * 新建一个上下文，并把「界面透明度」预设好。
  *
  * 必须在**页面脚本之前**写 localStorage：`main.tsx` 在 createRoot 之前就
- * 调用 `applyUiPrefs()`，晚一步就只能看到默认值 28。
+ * 调用 `applyUiPrefs()`，晚一步就只能看到默认值 0（2026-11-27 起）。
  */
 async function newContext(transparency) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
@@ -428,14 +428,15 @@ console.log('\n[3] 透明度：全局表面 + 拉到底彻底透明，文字仍�
       };
     });
 
-  // 3a：默认档 —— 抬升面比内容面实，比框架面更实
+  // 3a：28% 档 —— 抬升面比内容面实，比框架面更实。
+  // 注意：这是夹具显式设的值，不是产品默认值（2026-11-27 起默认 0）。
   const ctxA = await newContext(28);
   const pageA = await ctxA.newPage();
   watch(pageA);
   await pageA.goto(base + '/chat/s1?glass=1', { waitUntil: 'networkidle' });
   await pageA.waitForTimeout(1400);
   const a = await readSurfaces(pageA);
-  ok(Math.abs(Number(a.raised) - 0.878) < 0.01, '默认 28%：--opc-raised-alpha ≈ 0.878', a.raised);
+  ok(Math.abs(Number(a.raised) - 0.878) < 0.01, '28% 档：--opc-raised-alpha ≈ 0.878', a.raised);
   ok(Number(a.raised) > Number(a.content) && Number(a.content) > Number(a.chrome), '四档顺序 chrome < content < raised 不变', `${a.chrome} < ${a.content} < ${a.raised}`);
   ok(Math.abs(a.surfaceRaisedAlpha - 0.878) < 0.01, '--tc-surface-raised 解析出 0.878 的 alpha', `${a.surfaceRaised} → ${a.surfaceRaisedAlpha}`);
   ok(Math.abs(a.tdContainerAlpha - 0.878) < 0.01, 'TDesign 容器色同步（弹窗/下拉一起变）', `${a.tdContainer} → ${a.tdContainerAlpha}`);
@@ -456,7 +457,7 @@ console.log('\n[3] 透明度：全局表面 + 拉到底彻底透明，文字仍�
   ok(b.tdContainerAlpha === 0, '100%：TDesign 容器（弹窗）也归零', `${b.tdContainer} → ${b.tdContainerAlpha}`);
   // 用户气泡是唯一有下限的表面：品牌色实心 + 白字，归零就没法读了
   ok(b.userBubbleAlpha === 0.65, '100%：用户气泡停在下限 0.65（白字必须读得清）', String(b.userBubbleAlpha));
-  ok(a.userBubbleAlpha !== null && a.userBubbleAlpha > 0.8, '默认 28%：用户气泡仍是较实的 0.878', String(a.userBubbleAlpha));
+  ok(a.userBubbleAlpha !== null && a.userBubbleAlpha > 0.8, '28% 档：用户气泡仍是较实的 0.878', String(a.userBubbleAlpha));
   await shot(pageB, 'a25-glass-100');
 
   // 3c：不透明态（t=0）必须完全回到实色，不能留一点玻璃

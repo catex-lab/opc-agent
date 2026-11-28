@@ -142,7 +142,11 @@ const errors = [];
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', e => errors.push(String(e)));
 
-/** 玻璃断言：半透明 + 真的模糊。alpha 太低会让文字读不出（见 index.css 注释） */
+/**
+ * 浮层断言：真的模糊 + 底色够实。
+ * 2026-11-27 用户拍板：默认档浮层实色（alpha=1），半透明是用户主动调出来的；
+ * 调透后仍有 0.9 下限保护。两个状态都合法，但 alpha 不能落到 0.7 以下。
+ */
 async function glassOf(selector, label) {
   const style = await page.evaluate(sel => {
     const el = document.querySelector(sel);
@@ -165,8 +169,8 @@ async function glassOf(selector, label) {
     return parts.length > 3 ? parts[3] : 1;
   })();
   ok(blurOk, `${label}：backdrop-filter 生效（blur + saturate）`, style.backdrop);
-  ok(alpha > 0.7 && alpha < 0.99, `${label}：半透明但没到读不出字`, `alpha=${alpha}`);
-  ok(style.shadow !== 'none' && style.shadow.length > 0, `${label}：有投影/光晕兜住半透明底`, style.shadow.slice(0, 60));
+  ok(alpha === 1 || (alpha > 0.7 && alpha < 0.99), `${label}：默认实色或调透后仍有下限`, `alpha=${alpha}`);
+  ok(style.shadow !== 'none' && style.shadow.length > 0, `${label}：有投影/光晕兜住浮层`, style.shadow.slice(0, 60));
 }
 
 async function go(path) {

@@ -16,6 +16,8 @@ import {
   Radar,
   X,
   MessagesSquare,
+  Pin,
+  PinOff,
 } from 'lucide-react';
 import { AgentAvatar } from './AgentAvatar';
 import { AgentHoverCard } from './AgentHoverCard';
@@ -75,6 +77,16 @@ interface ContactsPanelProps {
   groups?: Session[];
   /** 打开某个群聊会话 */
   onSelectGroup?: (sessionId: string) => void;
+  /**
+   * 置顶：会话级属性。通讯录 Agent 行只有在已有单聊会话时才有可置顶对象，
+   * 所以由 App 按 agentId 查好，返回 null 表示「还没会话，别画假控件」。
+   * 群聊行本身就有 sessionId，直接调 onTogglePinGroup。
+   */
+  getAgentPin?: (agentId: string) => { pinned: boolean; toggle: () => void } | null;
+  onTogglePinGroup?: (sessionId: string, pinned: boolean) => void;
+  /** 改群名（title，落库、全局可见）与删群聊（进回收站，30 天可恢复） */
+  onRenameGroup?: (sessionId: string, title: string) => void;
+  onDeleteGroup?: (sessionId: string) => void;
   /** 窄屏单栏模式：铺满整宽、不要右边线 */
   compact?: boolean;
   /**
@@ -163,6 +175,10 @@ export function ContactsPanel({
   getAgent,
   groups = [],
   onSelectGroup,
+  getAgentPin,
+  onTogglePinGroup,
+  onRenameGroup,
+  onDeleteGroup,
   compact = false,
   onOpenCredential,
   onAddProvider,
@@ -319,14 +335,32 @@ export function ContactsPanel({
   /** 折叠状态：默认全部展开 —— 要展开才能看见谁在线，那就不是名单了 */
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
-  /** 群聊 Tab 的列表（按标题过滤） */
-  const visibleGroups = useMemo(
-    () =>
-      keyword
-        ? groups.filter(g => (g.title || '').toLowerCase().includes(keyword.toLowerCase()))
-        : groups,
-    [groups, keyword]
-  );
+  /**
+   * 群聊 Tab 的列表：先按标题过滤，再按「置顶优先 + 最近活跃倒序」排。
+   *
+   * 以前这里只过滤不排序，于是右键「置顶群聊」明明写了 sessions.pinned，
+   * 会话栏的群行也真的排到最前，通讯录群聊目录却纹丝不动 —— 用户看到
+   * 「置顶只在会话页生效」。两处列表的排序口径必须同源（与 ConversationList
+   * 的 sort 一致），否则置顶就是个半截功能。
+   */
+  const visibleGroups = useMemo(() => {
+    const filtered = keyword
+      ? groups.filter(g => (g.title || '').toLowerCase().includes(keyword.toLowerCase()))
+      : groups;
+    return [...filtered].sort((a, b) => {
+      const pinA = a.pinned ? 1 : 0;
+      const pinB = b.pinned ? 1 : 0;
+      if (pinA !== pinB) return pinB - pinA;
+      const last = (s: typeof a): number => {
+        const ts = s.messages[s.messages.length - 1]?.timestamp;
+        return ts ? new Date(ts).getTime() : new Date(s.createdAt).getTime();
+      };
+      return last(b) - last(a);
+    });
+  }, [groups, keyword]);
+
+  /** 给一行 Agent 取置顶状态；没有单聊会话时返回 null（菜单不显示该项）。 */
+  const agentPinOf = (agentId: string) => getAgentPin?.(agentId) ?? null;
 
   const switchTab = (next: Tab) => setTab(next);
 
@@ -675,6 +709,10 @@ export function ContactsPanel({
                     agent={s.agent}
                     onViewDetail={() => onViewDetail(s.agent.id)}
                     onOpenLogin={() => setLoginTerminalAgent(s.agent)}
+                    {...(() => {
+                      const p = agentPinOf(s.agent.id);
+                      return p ? { pinned: p.pinned, onTogglePin: p.toggle } : {};
+                    })()}
                     {...(s.agent.custom
                       ? {
                           onEdit: () => {
@@ -712,6 +750,10 @@ export function ContactsPanel({
                           agent={agent}
                           onViewDetail={() => onViewDetail(agent.id)}
                           onOpenLogin={() => setLoginTerminalAgent(agent)}
+                          {...(() => {
+                            const p = agentPinOf(agent.id);
+                            return p ? { pinned: p.pinned, onTogglePin: p.toggle } : {};
+                          })()}
                           {...(agent.custom
                             ? {
                                 onEdit: () => {
@@ -754,6 +796,10 @@ export function ContactsPanel({
                     session={session}
                     getAgent={getAgent}
                     onOpen={() => onSelectGroup?.(session.id)}
+                    pinned={session.pinned}
+                    onTogglePin={onTogglePinGroup ? () => onTogglePinGroup(session.id, !session.pinned) : undefined}
+                    onRename={onRenameGroup ? title => onRenameGroup(session.id, title) : undefined}
+                    onDelete={onDeleteGroup ? () => onDeleteGroup(session.id) : undefined}
                   />
                 ))}
               </div>
@@ -865,6 +911,13 @@ interface ContactRowProps {
   onHide?: () => void;
   /** P2：open_login 直开登录终端（仅 agent.login 存在时被调用） */
   onOpenLogin?: () => void;
+  /**
+   * 置顶：会话级属性（session.pinned），不是 Agent 级。
+   * 通讯录里一个 Agent 只有在已有单聊会话时才有「可置顶的东西」——
+   * pinned 与 onTogglePin 同时存在才显示菜单项，没有会话就不画假控件。
+   */
+  pinned?: boolean;
+  onTogglePin?: () => void;
 }
 
 /**
@@ -886,7 +939,7 @@ interface ContactRowProps {
  * 悬停有底色反馈，箭头在 300px 的窄栏里只是把名称的可读宽度又切掉一截，
  * 属于「解释一个已经说清楚的事」。可点性靠 hover 态和 `title` 承担。
  */
-function ContactRow({ agent, onViewDetail, onEdit, onRemove, onHide, onOpenLogin }: ContactRowProps) {
+function ContactRow({ agent, onViewDetail, onEdit, onRemove, onHide, onOpenLogin, pinned, onTogglePin }: ContactRowProps) {
   const { t } = useTranslation();
   const remarks = useAgentRemarks();
   const remark = remarks[agent.id] ?? '';
@@ -999,6 +1052,18 @@ function ContactRow({ agent, onViewDetail, onEdit, onRemove, onHide, onOpenLogin
               icon: <PencilLine size={14} />,
               onSelect: () => setEditing(true),
             },
+            // 置顶作用于「这个 Agent 的单聊会话」，只在已有会话时出现。
+            // 没有会话就不画这一项 —— 与「没有清单就不给假控件」同一条纪律。
+            ...(onTogglePin
+              ? [
+                  {
+                    key: 'pin',
+                    label: pinned ? t('contacts.unpinChat') : t('contacts.pinChat'),
+                    icon: pinned ? <PinOff size={14} /> : <Pin size={14} />,
+                    onSelect: onTogglePin,
+                  },
+                ]
+              : []),
             {
               key: 'detail',
               label: t('contacts.viewDetail'),
@@ -1059,6 +1124,10 @@ interface GroupRowProps {
   /** 按 id 反查注册表（群标题的兜底：成员名拼接） */
   getAgent?: (id: string | undefined) => RegisteredAgent | undefined;
   onOpen: () => void;
+  pinned?: boolean;
+  onTogglePin?: () => void;
+  onRename?: (title: string) => void;
+  onDelete?: () => void;
 }
 
 /**
@@ -1067,8 +1136,11 @@ interface GroupRowProps {
  * 标题优先用会话标题；没起过名（本地新建的群默认空标题）时退化为
  * 成员名拼接，与消息栏的兜底逻辑一致。右侧显示人数。
  */
-function GroupRow({ session, getAgent, onOpen }: GroupRowProps) {
+function GroupRow({ session, getAgent, onOpen, pinned = false, onTogglePin, onRename, onDelete }: GroupRowProps) {
   const { t } = useTranslation();
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const memberNames = (session.agentIds ?? [])
     .map(id => getAgent?.(id)?.name)
     .filter(Boolean) as string[];
@@ -1091,33 +1163,111 @@ function GroupRow({ session, getAgent, onOpen }: GroupRowProps) {
   );
 
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      title={t('contacts.openGroup', { title })}
-      className="tc-list-item flex w-full items-center gap-2.5 px-2.5 py-2.5 text-left"
-    >
-      {/* A115：群头像。与会话列表、群聊头部共用同一个 GroupAvatar ——
-          用户在群设置里换的头像，三个地方必须同时变，否则「换了没换」
-          要看运气。 */}
-      <GroupAvatar
-        avatar={groupAvatar}
-        image={groupAvatarImage}
-        members={members}
-        size={42}
-      />
-      <span
-        className="min-w-0 flex-1 truncate text-body-lg font-medium"
-        style={{ color: 'var(--td-text-color-primary)' }}
+    <>
+      <button
+        type="button"
+        onClick={onOpen}
+        // 右键：改群名 / 置顶 / 删除。与会话列表那一行同一套入口语义，
+        // 通讯录群聊目录以前完全没有右键菜单 —— 用户右键就什么都不发生。
+        onContextMenu={e => {
+          e.preventDefault();
+          setMenu({ x: e.clientX, y: e.clientY });
+        }}
+        title={t('contacts.openGroup', { title })}
+        data-group-row={session.id}
+        className="tc-list-item flex w-full items-center gap-2.5 px-2.5 py-2.5 text-left"
       >
-        {title}
-      </span>
-      <span className="tc-hint shrink-0">
-        {t(
-          (session.agentIds?.length ?? 0) === 1 ? 'contacts.memberOne' : 'contacts.memberMany',
-          { n: session.agentIds?.length ?? 0 }
-        )}
-      </span>
-    </button>
+        {/* A115：群头像。与会话列表、群聊头部共用同一个 GroupAvatar ——
+            用户在群设置里换的头像，三个地方必须同时变，否则「换了没换」
+            要看运气。 */}
+        <GroupAvatar
+          avatar={groupAvatar}
+          image={groupAvatarImage}
+          members={members}
+          size={42}
+        />
+        <span
+          className="min-w-0 flex-1 truncate text-body-lg font-medium"
+          style={{ color: 'var(--td-text-color-primary)' }}
+        >
+          {title}
+        </span>
+        <span className="tc-hint shrink-0">
+          {t(
+            (session.agentIds?.length ?? 0) === 1 ? 'contacts.memberOne' : 'contacts.memberMany',
+            { n: session.agentIds?.length ?? 0 }
+          )}
+        </span>
+      </button>
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={() => setMenu(null)}
+          items={[
+            ...(onRename
+              ? [{
+                  key: 'rename',
+                  label: t('contacts.renameGroup'),
+                  icon: <PencilLine size={14} />,
+                  onSelect: () => setRenaming(true),
+                }]
+              : []),
+            ...(onTogglePin
+              ? [{
+                  key: 'pin',
+                  label: pinned ? t('contacts.unpinGroup') : t('contacts.pinGroup'),
+                  icon: pinned ? <PinOff size={14} /> : <Pin size={14} />,
+                  onSelect: onTogglePin,
+                }]
+              : []),
+            ...(onDelete
+              ? [{
+                  key: 'delete',
+                  label: t('contacts.deleteGroup'),
+                  icon: <Trash2 size={14} />,
+                  danger: true,
+                  divider: true,
+                  onSelect: () => setConfirmDelete(true),
+                }]
+              : []),
+          ]}
+        />
+      )}
+
+      {/* 改群名走 title（落库、全局可见），不是 remark（只在本机）。
+          RemarkDialog 的「备注只在本机生效」文案对群名是假的，故传自定义 hint。 */}
+      <RemarkDialog
+        open={renaming}
+        name={title}
+        value={session.title ?? ''}
+        title={t('contacts.renameGroupTitle')}
+        hint={t('contacts.renameGroupHint')}
+        inputLabel={t('contacts.renameGroup')}
+        onCancel={() => setRenaming(false)}
+        onSave={next => {
+          onRename?.(next);
+          setRenaming(false);
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmDelete}
+        title={t('contacts.deleteGroupTitle')}
+        confirmText={t('contacts.deleteGroup')}
+        danger
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={() => {
+          setConfirmDelete(false);
+          onDelete?.();
+        }}
+      >
+        <p>{t('contacts.deleteGroupConfirm', { title })}</p>
+        <p className="mt-1.5" style={{ color: 'var(--td-text-color-placeholder)' }}>
+          {t('contacts.deleteGroupHint')}
+        </p>
+      </ConfirmDialog>
+    </>
   );
 }

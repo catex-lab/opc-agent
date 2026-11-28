@@ -28,7 +28,9 @@
   max-height: calc(100vh - 48px);
   border-radius: var(--tc-radius-panel);
   border: 1px solid color-mix(in srgb, var(--tc-ink) 10%, transparent);
-  background: var(--tc-surface-raised);
+  /* 2026-11-27：弹窗/浮层走 overlay 令牌（默认档实色），不再用内容卡档的
+     --tc-surface-raised —— 那会在玻璃态下比真正的弹窗多透一档。 */
+  background: var(--tc-overlay-surface-strong);
   box-shadow: var(--td-shadow-3);
   overflow: hidden;
   color: var(--td-text-color-primary);

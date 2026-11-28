@@ -7,6 +7,15 @@ interface RemarkDialogProps {
   name: string;
   /** 当前备注（空 = 还没写过） */
   value: string;
+  /**
+   * 以下四项可选：默认就是「改备注」那一套文案/长度，原调用方不用改。
+   * 通讯录群聊目录复用这个对话框改**群名**（落库、全局可见）时传自定义值 ——
+   * 不能沿用「备注只在本机生效」那句，那是假的。
+   */
+  title?: string;
+  hint?: string;
+  inputLabel?: string;
+  maxLength?: number;
   onSave: (next: string) => void;
   onCancel: () => void;
 }
@@ -25,7 +34,17 @@ interface RemarkDialogProps {
  *   3. **清空即删除**。留空保存等于「不要备注了」，回到原名 ——
  *      不给「空备注」这种半状态，否则显示逻辑要多一条分支。
  */
-export function RemarkDialog({ open, name, value, onSave, onCancel }: RemarkDialogProps) {
+export function RemarkDialog({
+  open,
+  name,
+  value,
+  title = '修改备注',
+  hint = `原名：${name}。备注只在本机生效，留空保存即恢复原名。`,
+  inputLabel = '备注',
+  maxLength = 24,
+  onSave,
+  onCancel,
+}: RemarkDialogProps) {
   const [draft, setDraft] = useState(value);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -82,10 +101,10 @@ export function RemarkDialog({ open, name, value, onSave, onCancel }: RemarkDial
           className="text-title-lg font-semibold"
           style={{ color: 'var(--td-text-color-primary)' }}
         >
-          修改备注
+          {title}
         </h2>
         <p className="mt-1 text-secondary" style={{ color: 'var(--td-text-color-secondary)' }}>
-          原名：{name}。备注只在本机生效，留空保存即恢复原名。
+          {hint}
         </p>
 
         <input
@@ -100,9 +119,9 @@ export function RemarkDialog({ open, name, value, onSave, onCancel }: RemarkDial
             }
           }}
           placeholder={name}
-          aria-label="备注"
+          aria-label={inputLabel}
           data-remark-input
-          maxLength={24}
+          maxLength={maxLength}
           /* A115 续：.tc-input —— 聚焦态由 --tc-focus-shadow 抬起来，
              不再是一圈 10% 墨的静态描边。底色从 --td-bg-color-component
              换成 container：备注框压在弹窗里，两者只差一档，用 component

@@ -29,6 +29,9 @@ export const zh = {
   'nav.knowledge': '知识库',
   'nav.knowledgeDisabled': '先打开一条会话，再检索知识库',
   'nav.settings': '设置',
+  'nav.update': '有新版本',
+  'nav.updateDownloading': '正在下载更新',
+  'nav.updateReady': '更新已就绪',
   'nav.collapseSidebar': '收起二级栏',
   'nav.expandSidebar': '展开二级栏',
   'nav.collapseUnavailable': '先选中一项，再收起二级栏',
@@ -194,7 +197,18 @@ export const zh = {
   'contacts.lastFailure': '上次失败：{message}',
   'contacts.viewProfile': '查看 {name} 的资料',
   'contacts.editRemark': '修改备注',
+  'contacts.pinChat': '置顶会话',
+  'contacts.unpinChat': '取消置顶',
   'contacts.viewDetail': '查看资料',
+  'contacts.renameGroup': '修改群名',
+  'contacts.renameGroupTitle': '修改群名',
+  'contacts.renameGroupHint': '群名会同步到所有成员，留空则恢复为成员名。',
+  'contacts.pinGroup': '置顶群聊',
+  'contacts.unpinGroup': '取消置顶',
+  'contacts.deleteGroup': '删除群聊',
+  'contacts.deleteGroupTitle': '删除群聊',
+  'contacts.deleteGroupConfirm': '确定删除「{title}」吗？',
+  'contacts.deleteGroupHint': '该群聊的全部消息会一并从列表移除，保留 30 天可恢复。',
   'contacts.groupFallback': '群聊',
   'contacts.openGroup': '打开群聊：{title}',
   'contacts.memberOne': '{n} 人',
@@ -1115,6 +1129,7 @@ export const zh = {
   'settings.models.dayAgo': '{n} 天前',
   // T6-1：展开 CLI 行时的指向说明（CLI 目录不暴露明细名，完整清单在聊天输入框）
   'settings.models.detailInChat': '完整清单以聊天输入框的模型菜单为准。',
+  'settings.models.enumFailed': '枚举失败：{reason}',
   'settings.models.hint': '清单由各 Agent 实时枚举并缓存 24 小时；选模型在聊天输入框。',
   'settings.models.hintLabel': '模型清单说明',
   'settings.models.hourAgo': '{n} 小时前',
@@ -1128,6 +1143,7 @@ export const zh = {
   'settings.models.refresh': '刷新模型清单',
   'settings.models.refreshed': '模型清单已刷新',
   'settings.models.refreshedWith': '模型清单已刷新：{parts}',
+  'settings.models.refreshedWithIssues': '模型清单已刷新：{parts}；失败：{issues}',
   'settings.models.refreshFailed': '刷新失败',
   // T6-2（UI 优化 2026-11-18）：来源列改人话，命令原文收进行悬停 title
   'settings.models.sourceCli': '命令行枚举',
@@ -1266,6 +1282,12 @@ export const zh = {
   // T8-3（UI 优化 2026-11-18）：删「当前是浏览器开发态」——开发态已在版本号处如实显示「开发版」
   'settings.update.unsupported': '应用内更新只在安装后的桌面版可用。',
   'settings.update.viewNotes': '查看更新内容',
+
+  // 全局更新提醒（弹窗 + 左下角图标）
+  'updateReminder.title': '发现新版本',
+  'updateReminder.subtitle': 'v{version} 可以更新了',
+  'updateReminder.close': '关闭更新提醒',
+  'updateReminder.later': '本次不弹',
 } as const;
 
 export type MessageKey = keyof typeof zh;

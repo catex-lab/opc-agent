@@ -32,6 +32,10 @@ import {
   mergeModelOptions,
   providerLabel,
   QODER_REASONING_LEVELS,
+  cliFailureReason,
+  sanitizeCliFailureDetail,
+  getCatalogSummary,
+  __setCatalogStateForTest,
   type RawProviderModel,
 } from '../server/agents/modelCatalog.js';
 import { parseCredits, mapSdkModels } from '../server/agents/sdk-models.js';
@@ -767,8 +771,8 @@ function honestEmptySummary(catalogSrc: string): boolean {
     '刷新：概况只读 state，绝不触发 CLI 枚举');
   const badSummaries: Array<[string, string]> = [
     ['早返回偷偷枚举', catalogSrc.replace(
-      'if (!state) return { fetchedAt: 0, counts: {}, provenance: null };',
-      'if (!state) { loadCatalog(false); return { fetchedAt: Date.now(), counts: {}, provenance: null }; }'
+      'if (!state) return { fetchedAt: 0, counts: {}, provenance: null, issues: {} };',
+      'if (!state) { loadCatalog(false); return { fetchedAt: Date.now(), counts: {}, provenance: null, issues: {} }; }'
     )],
     ['早返回谎报时间', catalogSrc.replace('if (!state) return { fetchedAt: 0,', 'if (!state) return { fetchedAt: Date.now(),')],
     ['函数声明被摘掉', catalogSrc.replace('export function getCatalogSummary', 'function getCatalogSummary')],
@@ -1334,6 +1338,84 @@ function honestEmptySummary(catalogSrc: string): boolean {
     'A151：ChatInput 要把 manual 透给浮层');
   ok(/if \(manualModel\) return;/.test(appSrc3),
     'A151：手动模式不许被「列表为空就清空选中」抹掉');
+}
+
+// ── 11. 枚举失败可见性（2026-11-28）──────────────────────────────
+//
+// 用户报的形态：CLI 枚举超时/失败只打 warn，界面静默换成兜底清单，
+// 用户看不出是「没装」「不可执行」「超时」还是「退出码非 0」。
+// 这里钉四件：分类不丢、原因脱敏截断、概况如实带 issues、每轮重算不残留。
+{
+  const missing = cliFailureReason({ kind: 'missing', bin: 'qodercli' });
+  ok(missing.includes('qodercli') && missing.includes('未找到'), '失败分类：未找到命令要说清是哪个命令');
+  ok(
+    cliFailureReason({ kind: 'unexecutable', bin: 'pi', detail: 'Access denied' }).includes('不可执行'),
+    '失败分类：不可执行要单独说，不能并成「0 个模型」'
+  );
+  ok(
+    cliFailureReason({ kind: 'spawn-error', bin: 'codex', detail: 'spawn UNKNOWN' }).includes('无法启动'),
+    '失败分类：spawn 同步抛错也要可见'
+  );
+  const timeout = cliFailureReason({ kind: 'timeout', bin: 'cursor', detail: '', timeoutMs: 30000 });
+  ok(timeout.includes('超时') && timeout.includes('30 秒'), '失败分类：超时要说清预算，用户才知道该等还是该重试');
+  ok(
+    cliFailureReason({ kind: 'nonzero', bin: 'opencode', detail: 'not logged in', code: 2 }).includes('退出码 2'),
+    '失败分类：非 0 退出码要带原码'
+  );
+
+  const withPath = sanitizeCliFailureDetail('spawn C:\\Users\\me\\AppData\\Local\\Tool\\cli.exe ENOENT');
+  ok(!withPath.includes('C:\\Users') && withPath.includes('<path>'), '脱敏：本机绝对路径不许进缓存和界面');
+  const withToken = sanitizeCliFailureDetail('Authorization: Bearer sk-abcdefghijkl failed');
+  ok(
+    !withToken.includes('sk-abcdefghijkl') && withToken.includes('<redacted'),
+    '脱敏：厂商前缀令牌走日志脱敏，不留可还原前缀'
+  );
+  ok(!/\s{2,}/.test(withPath), '脱敏：换行/多空格压成单空格（不撑坏设置页一行）');
+  const longDetail = sanitizeCliFailureDetail('x'.repeat(1000));
+  ok(longDetail.length <= 200 && longDetail.endsWith('…'), '截断：stderr 摘要最长 200 字，超出用省略号');
+
+  // 概况下发：注入带 issues 的状态，GET 形状必须原样包含；成功态必须是空表。
+  const injected = {
+    version: 5,
+    fetchedAt: 123,
+    agents: { opencode: [] },
+    providers: {},
+    issues: { qoder: { reason: '未找到命令：qodercli', at: 124 } },
+  };
+  try {
+    __setCatalogStateForTest(injected);
+    ok(getCatalogSummary().issues.qoder?.reason === '未找到命令：qodercli', '概况：issues 必须原样下发（不是只写日志）');
+    __setCatalogStateForTest({ ...injected, issues: {} });
+    ok(Object.keys(getCatalogSummary().issues).length === 0, '概况：重试成功后 issues 为空表（不留旧告警）');
+  } finally {
+    __setCatalogStateForTest(null);
+  }
+  ok(Object.keys(getCatalogSummary().issues).length === 0, '概况：目录未加载时 issues 也是空表（不是 undefined）');
+
+  const catalogSrc2 = read('server/agents/modelCatalog.ts');
+  const refreshBody = topLevelFunctionBody(stripComments(catalogSrc2), /async function refreshCatalog\(/);
+  ok(refreshBody.includes('const issues: Record<string, CatalogIssue> = {};'), '生命周期：每轮从空表开始（成功重试不可能残留旧失败）');
+  ok(refreshBody.includes('issues[agentId] = { reason: result.failure, at: Date.now() };'), '落盘：失败原因写进本轮状态');
+  ok(refreshBody.includes('issues,') && !/state\??\.issues/.test(refreshBody), '生命周期：新状态只装本轮 issues，不继承旧 state');
+  ok(refreshBody.includes('result.failure') && refreshBody.includes('result.stdout ??'), '枚举：成败走结构化结果，不再用 null 丢掉原因');
+  const versionMatch = /const CACHE_VERSION = (\d+);/.exec(catalogSrc2);
+  ok(!!versionMatch && Number(versionMatch[1]) >= 5, '缓存：结构版本 ≥5（旧缓存没有 issues，必须作废一轮）');
+
+  const routeSrc = read('server/routes/model-catalog.ts');
+  const getRoute = routeBody(routeSrc, 'app.get("/api/model-catalog"');
+  const postRoute = routeBody(routeSrc, 'app.post("/api/model-catalog/refresh"');
+  ok(getRoute.includes('...getCatalogSummary()'), '路由：GET 必须透传 issues（设置页打开即能看见失败）');
+  ok(postRoute.includes('const summary = getCatalogSummary();') && postRoute.includes('...summary,'),
+    '路由：POST refresh 也要透传 issues（toast 才知道哪几项失败）');
+
+  const panelSrc2 = read('src/components/ModelCatalogSettings.tsx');
+  ok(panelSrc2.includes('data-catalog-issue={row.id}'), 'UI：失败原因必须落在行上（稳定测试钩子）');
+  ok(panelSrc2.includes('data-catalog-issue-detail={row.id}'), 'UI：展开区也要同显失败原因');
+  ok(panelSrc2.includes('json.issues') && panelSrc2.includes('refreshedWithIssues'), 'UI：刷新 toast 必须包含失败项，不能只报成功');
+  for (const key of ['enumFailed', 'refreshedWithIssues']) {
+    ok(read('src/i18n/zh.ts').includes(`'settings.models.${key}':`), `i18n：中文缺 settings.models.${key}`);
+    ok(read('src/i18n/en.ts').includes(`'settings.models.${key}':`), `i18n：英文缺 settings.models.${key}`);
+  }
 }
 
 // ── 汇总 ─────────────────────────────────────────────────────────

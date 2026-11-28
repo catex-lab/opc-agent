@@ -53,10 +53,16 @@ export const TRANSPARENCY_MIN = 0;
 export const TRANSPARENCY_MAX = 100;
 
 /**
- * 默认值 28：此时框架面 alpha = 1 − 0.28 = 0.72，内容面 0.821，
- * 正是此前手工调出来的那组数值。滑动条上的「默认」刻度就钉在这里。
+ * 默认值 0（2026-11-27 用户拍板）：开箱即全不透明，弹窗/浮层也是实色。
+ *
+ * 此前默认是 28（框架 .72 / 内容 .821 / 浮层 .9），用户反馈「默认值应该
+ * 中规中矩，弹窗不要半透明；想要透明自己调」。所以把基线退回 0 ——
+ * 五档 alpha 全是 1，滑动条上的「默认」刻度钉在最左端（不透明档）。
+ *
+ * 半透明仍是完整能力：用户拖动滑块后，表面按 chrome → content → raised
+ * 依次变透，浮层跟到 0.9 下限为止（见 OVERLAY_ALPHA_FLOOR）。
  */
-export const TRANSPARENCY_DEFAULT = 28;
+export const TRANSPARENCY_DEFAULT = 0;
 
 /**
  * 内容面比框架面实一档（×1.14 = 默认档 0.72 → 0.821）。

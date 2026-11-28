@@ -35,6 +35,7 @@ import fs from 'fs';
 import path from 'path';
 import { dataDirPath } from '../paths.js';
 import { agentChildEnv } from '../child-env.js';
+import { redactSecret } from '../log-redact.js';
 import { modelTagKind } from '../../shared/model-tag.js';
 import { makeProvenance, type Provenance } from '../../shared/provenance.js';
 import { expandPath, findExecutable, resolveAnyLaunchTarget, runCapture } from './probe.js';
@@ -441,6 +442,17 @@ const PROVIDER_ORDER = [
   'github-copilot',
 ];
 
+/**
+ * 一次 CLI 枚举失败的可见事实。
+ *
+ * `reason` 是**已经脱敏并截断**的展示文本，可以直接落盘、下发、显示；
+ * 原始 stderr / 本机路径绝不进这里（A236：失败可见，但不能拿隐私换可见）。
+ */
+export interface CatalogIssue {
+  reason: string;
+  at: number;
+}
+
 /** 缓存结构（也是磁盘文件的形状） */
 interface CatalogState {
   /** 结构版本：加字段就 +1，让旧缓存自然失效（否则菜单会缺显示名） */
@@ -459,6 +471,11 @@ interface CatalogState {
   details?: Record<string, Record<string, ModelDetail>>;
   /** agentId → 该 Agent 的 CLI 自己声明的默认模型（如 codex 的 config.toml） */
   defaults?: Record<string, string>;
+  /**
+   * agentId → 本轮枚举失败原因。**只记失败**；下一轮成功的 Agent 不再写进来，
+   * 旧的失败不会残留（否则重试成功后界面还挂着一条假告警）。
+   */
+  issues?: Record<string, CatalogIssue>;
 }
 
 /**
@@ -469,11 +486,13 @@ interface CatalogState {
  * - 3 → 4：新增 `cursor` 来源（A151）。不升版本的话，旧缓存里没有
  *          `agents.cursor`，cursor 会在接下来 24 小时里继续显示
  *          「模型由 Agent 决定」—— 改完看不到效果，最容易被误判成「没接上」
+ * - 4 → 5：新增 `issues`（枚举失败原因）。旧缓存没有这个字段，
+ *          失败会继续静默一轮；升版本让用户下一轮就能看到真实原因。
  *
  * 不升版本的后果是旧缓存读回来所有模型都没有 `reasoning`，
  * 前端控件会「莫名消失」——而原因在磁盘里，排查时根本看不出异常。
  */
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
 
 let state: CatalogState | null = null;
 let memFetchedAt = 0;
@@ -946,30 +965,115 @@ function childEnv(): NodeJS.ProcessEnv {
   });
 }
 
-/** 跑一次 CLI 枚举，返回 stdout；失败（未安装 / 非 0 退出）返回 null */
+/** 展示给用户的失败原因最长多少字（太长会把设置页整行撑坏） */
+const FAILURE_REASON_MAX = 200;
+
+/**
+ * stderr 摘要脱敏：只用于「为什么没枚举到」这句话。
+ *
+ * 原始输出里常有本机绝对路径、OAuth state、令牌与厂商前缀的假 key。
+ * 路径换占位符，令牌走 `redactSecret()`（长度 + 短指纹，不留前缀），
+ * 最后按字数截断 —— 宁可少说，也不能把本机信息写进 `model-catalog.json`
+ * 或下发到设置页。
+ */
+export function sanitizeCliFailureDetail(raw: string): string {
+  let text = String(raw ?? '')
+    .replace(ANSI_RE, '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return '';
+  // 长输出只留末段：stderr 的真因通常在最后一行，前面多是堆栈与横幅。
+  if (text.length > FAILURE_REASON_MAX * 2) text = text.slice(-FAILURE_REASON_MAX * 2);
+  text = text
+    .replace(
+      /(?:[A-Za-z]:[\\/][^\s"'<>]+|\/(?:Users|home|tmp|var|usr|private)[^\s"'<>]*)/g,
+      '<path>'
+    )
+    .replace(/\b(?:sk|ghp|gho|ghu|ghs|github_pat|xox[baprs])-[A-Za-z0-9_-]{8,}\b/g, m =>
+      redactSecret(m)
+    )
+    .replace(/\b(Bearer|Authorization|token|api[_-]?key)\s*[:=]?\s*[^\s,;]+/gi, (_, label) => `${label}=<redacted>`);
+  return text.length > FAILURE_REASON_MAX
+    ? `${text.slice(0, FAILURE_REASON_MAX - 1)}…`
+    : text;
+}
+
+export type CliFailureKind = 'missing' | 'unexecutable' | 'spawn-error' | 'timeout' | 'nonzero';
+
+/** 五类失败的唯一文案出口：落盘、下发、日志与闸门都读这一份 */
+export function cliFailureReason(input: {
+  kind: CliFailureKind;
+  bin: string;
+  detail?: string;
+  code?: number | null;
+  timeoutMs?: number;
+}): string {
+  const detail = sanitizeCliFailureDetail(input.detail ?? '');
+  const suffix = detail ? `：${detail}` : '';
+  switch (input.kind) {
+    case 'missing':
+      return `未找到命令：${input.bin}`;
+    case 'unexecutable':
+      return `命令不可执行${suffix}`;
+    case 'spawn-error':
+      return `无法启动${suffix}`;
+    case 'timeout':
+      return `枚举超时（${Math.round((input.timeoutMs ?? CLI_TIMEOUT_MS) / 1000)} 秒）${suffix}`;
+    case 'nonzero':
+      return `退出码 ${input.code ?? '未知'}${suffix}`;
+  }
+}
+
+/**
+ * 跑一次 CLI 枚举。成功给 stdout，失败给**可展示的**原因（不再只打 warn 后静默）。
+ *
+ * 失败不能靠 `null` 传递 —— 那会丢掉「没装 / 不可执行 / 超时 / 退出码非 0」的
+ * 区别，界面只能显示「尚未枚举」，用户无从判断该装 CLI 还是该重试。
+ */
 async function runCliEnumeration(spec: {
   bin: string;
   args: string[];
   extraDirs?: string[];
-}): Promise<string | null> {
+}): Promise<{ stdout: string | null; failure?: string }> {
   const binPath = findExecutable(spec.bin, (spec.extraDirs ?? []).map(expandPath));
-  if (!binPath) return null;
+  if (!binPath) {
+    return { stdout: null, failure: cliFailureReason({ kind: 'missing', bin: spec.bin }) };
+  }
   const target = resolveAnyLaunchTarget(binPath);
   if (target.problem) {
-    console.warn(`[ModelCatalog] ${spec.bin} 不可执行：${target.problem}`);
-    return null;
+    return {
+      stdout: null,
+      failure: cliFailureReason({ kind: 'unexecutable', bin: spec.bin, detail: target.problem }),
+    };
   }
-  const res = await runCapture(target, spec.args, {
-    timeoutMs: CLI_TIMEOUT_MS,
-    env: childEnv(),
-  });
+  let res;
+  try {
+    res = await runCapture(target, spec.args, {
+      timeoutMs: CLI_TIMEOUT_MS,
+      env: childEnv(),
+    });
+  } catch (e) {
+    return {
+      stdout: null,
+      failure: cliFailureReason({ kind: 'spawn-error', bin: spec.bin, detail: String(e) }),
+    };
+  }
+  if (res.timedOut) {
+    return {
+      stdout: null,
+      failure: cliFailureReason({
+        kind: 'timeout', bin: spec.bin, detail: res.stderr, timeoutMs: CLI_TIMEOUT_MS,
+      }),
+    };
+  }
   if (res.code !== 0) {
-    console.warn(
-      `[ModelCatalog] \`${spec.bin} ${spec.args.join(' ')}\` 退出码 ${res.code}，改用兜底清单`
-    );
-    return null;
+    return {
+      stdout: null,
+      failure: cliFailureReason({ kind: 'nonzero', bin: spec.bin, detail: res.stderr, code: res.code }),
+    };
   }
-  return res.stdout;
+  return { stdout: res.stdout };
 }
 
 /**
@@ -1051,12 +1155,19 @@ async function refreshCatalog(): Promise<CatalogState> {
   const refsByAgent: Record<string, string[]> = {};
   const details: Record<string, Record<string, ModelDetail>> = {};
   const defaults: Record<string, string> = {};
+  // 只装本轮失败项：每轮都从空表开始，重试成功的 Agent 不会留下旧告警。
+  const issues: Record<string, CatalogIssue> = {};
 
   const enumerated = await Promise.all(
     Object.entries(CATALOG_SOURCES).map(async ([agentId, src]) => {
       if (!src.cli) return null;
-      const stdout = await runCliEnumeration(src.cli);
-      return stdout === null ? null : { agentId, src, stdout };
+      const result = await runCliEnumeration(src.cli);
+      if (result.failure) {
+        console.warn(`[ModelCatalog] ${agentId} 枚举失败：${result.failure}`);
+        issues[agentId] = { reason: result.failure, at: Date.now() };
+        return null;
+      }
+      return { agentId, src, stdout: result.stdout ?? '' };
     })
   );
 
@@ -1163,6 +1274,7 @@ async function refreshCatalog(): Promise<CatalogState> {
     providers,
     details,
     defaults,
+    issues,
   };
   state = next;
   memFetchedAt = next.fetchedAt;
@@ -1318,8 +1430,10 @@ export function getCatalogSummary(): {
   fetchedAt: number;
   counts: Record<string, number>;
   provenance: Provenance | null;
+  /** agentId → 本轮枚举失败原因（成功重试后为空） */
+  issues: Record<string, CatalogIssue>;
 } {
-  if (!state) return { fetchedAt: 0, counts: {}, provenance: null };
+  if (!state) return { fetchedAt: 0, counts: {}, provenance: null, issues: {} };
   const counts: Record<string, number> = {};
   for (const [agentId, refs] of Object.entries(state.agents)) {
     counts[agentId] = refs.length;
@@ -1330,6 +1444,7 @@ export function getCatalogSummary(): {
   return {
     fetchedAt: state.fetchedAt,
     counts,
+    issues: state.issues ?? {},
     provenance: makeProvenance(
       '各 Agent CLI 自报模型（opencode/qoder/codex/cursor）+ models.dev 元数据',
       {

@@ -128,10 +128,12 @@ async function newContext(transparency, dark) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
   await ctx.addInitScript(
     ({ t, d }) => {
-      localStorage.setItem('opc.transparency', String(t));
+      // t=null = 全新 profile，刻意不写透明度 —— 走 readTransparency()
+      // 的默认分支（2026-11-27 起默认 0 = 全不透明）。
+      if (t !== null) localStorage.setItem('opc.transparency', String(t));
       localStorage.setItem('theme', d ? 'dark' : 'light');
     },
-    { t: transparency, d: dark }
+    { t: transparency ?? null, d: dark }
   );
   await ctx.route('**/api/**', async route => {
     const url = route.request().url();
@@ -425,6 +427,94 @@ for (const dark of [false, true]) {
   }
 
   await ctx.close();
+}
+
+// ── 9. 2026-11-27：默认档（全新 profile，不注入透明度）浮层必须实色 ──
+// 用户拍板：默认值中规中矩，弹窗不要半透明；想要透明自己调滑块。
+// 上面 1~8 测的是 100% 档的下限 0.88，这一段量的是默认档的上限 1.0，
+// 两者互为反向对照：若默认值被改回 28（或浮层走错令牌），下面的
+// 「effAlpha === 1」「五档 alpha === 1」会精确变红。
+for (const dark of [false, true]) {
+  const tag = dark ? '深色' : '浅色';
+  const ctx = await newContext(null, dark);
+  const page = await ctx.newPage();
+  watch(page);
+  await open(page, '/chat/s1?glass=1');
+
+  // 9a：默认令牌 —— 五档 alpha 全 1，浮层底色解析为实色
+  const tok = await page.evaluate(() => {
+    const cs = getComputedStyle(document.documentElement);
+    const probe = document.createElement('div');
+    document.body.appendChild(probe);
+    const resolve = v => {
+      probe.style.backgroundColor = `var(${v})`;
+      return getComputedStyle(probe).backgroundColor;
+    };
+    const out = {
+      stored: localStorage.getItem('opc.transparency'),
+      chrome: cs.getPropertyValue('--opc-chrome-alpha').trim(),
+      content: cs.getPropertyValue('--opc-content-alpha').trim(),
+      raised: cs.getPropertyValue('--opc-raised-alpha').trim(),
+      bubble: cs.getPropertyValue('--opc-bubble-alpha').trim(),
+      overlay: cs.getPropertyValue('--opc-overlay-alpha').trim(),
+      glassBg: resolve('--tc-glass-bg'),
+      overlaySurface: resolve('--tc-overlay-surface'),
+    };
+    probe.remove();
+    return out;
+  });
+  const alphaOfCss = c => {
+    const m = c.match(/rgba?\(([^)]*)\)/);
+    if (!m) return 0;
+    const p = m[1].split(/[,/]/).map(s => s.trim()).filter(Boolean);
+    return p.length >= 4 ? Number(p[3]) : 1;
+  };
+  ok(tok.stored === null, `${tag} · 全新 profile 没写过透明度（走默认值）`, String(tok.stored));
+  for (const k of ['chrome', 'content', 'raised', 'bubble', 'overlay']) {
+    ok(Number(tok[k]) === 1, `${tag} · 默认档 --opc-${k}-alpha === 1`, tok[k]);
+  }
+  ok(alphaOfCss(tok.glassBg) === 1, `${tag} · 默认档 --tc-glass-bg 实色`, tok.glassBg);
+  ok(alphaOfCss(tok.overlaySurface) === 1, `${tag} · 默认档 --tc-overlay-surface 实色`, tok.overlaySurface);
+
+  // 9b：真实弹窗 —— Agent 资料弹窗
+  const more = page.locator('[data-chat-more] summary').first();
+  if (await more.count()) {
+    await more.click();
+    await page.waitForTimeout(400);
+    const item = page.locator('[data-chat-more] .tc-glass button').first();
+    if (await item.count()) {
+      await item.click();
+      await page.waitForTimeout(650);
+      const m = await page.evaluate(MEASURE, '[data-agent-detail-overlay] [role="dialog"]');
+      ok(m.found && m.effAlpha === 1, `${tag} · 默认档 Agent 资料弹窗实色（不透视）`, `实测 ${m.effAlpha}（${m.chain.join(' × ')}）`);
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(350);
+    } else {
+      ok(false, `${tag} · 默认档资料弹窗：菜单里没有入口`);
+    }
+  } else {
+    ok(false, `${tag} · 默认档资料弹窗：找不到头部入口`);
+  }
+
+  // 9c：知识库面板 —— 此前走 --tc-surface-raised，正是用户报的那个例子
+  await page.locator('[data-nav-knowledge]').click();
+  await page.waitForTimeout(700);
+  const kb = await page.evaluate(MEASURE, '[data-kb-panel]');
+  ok(kb.found && kb.effAlpha === 1, `${tag} · 默认档知识库面板实色（不透视）`, `实测 ${kb.effAlpha}（${kb.chain.join(' × ')}）`);
+  await ctx.close();
+
+  // 9d：反向对照 —— 显式设 28% 时同一个面板必须变透。
+  // 这条证明 9c 不是恒真断言：若有人把默认值/令牌改回老写法，9c 红、
+  // 这里绿，才能确认闸门测的是「默认档不透明」而不是「面板永远实色」。
+  const ctx28 = await newContext(28, dark);
+  const page28 = await ctx28.newPage();
+  watch(page28);
+  await open(page28, '/chat/s1?glass=1');
+  await page28.locator('[data-nav-knowledge]').click();
+  await page28.waitForTimeout(700);
+  const kb28 = await page28.evaluate(MEASURE, '[data-kb-panel]');
+  ok(kb28.found && kb28.effAlpha < 1, `${tag} · 对照：28% 档知识库面板确实变透`, `实测 ${kb28.effAlpha}（${kb28.chain.join(' × ')}）`);
+  await ctx28.close();
 }
 
 console.log('\n================ 汇总 ================');

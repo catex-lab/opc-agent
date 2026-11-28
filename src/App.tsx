@@ -19,9 +19,12 @@ import { useSessions } from './hooks/useSessions';
 import { useModels } from './hooks/useModels';
 import { emitCredentialsChanged, subscribeCredentialChanges } from './lib/credentialEvents';
 import { useChat } from './hooks/useChat';
+import { useBackgroundTasks } from './hooks/useBackgroundTasks';
+import { useUpdateState } from './hooks/useUpdateState';
 import { useAgentRegistry } from './hooks/useAgentRegistry';
 import { useExtensions, useExtensionDetail } from './hooks/useExtensions';
 import { isAutoSessionTitle } from '../shared/session-title';
+import { isUpdateReminderPhase } from '../shared/update';
 import { asProvenance } from '../shared/provenance';
 import { getScenario } from './scenarios';
 import { exportSessionToMarkdown } from './utils/exportSession';
@@ -32,6 +35,7 @@ import { KnowledgeBasePanel, readSavedKbScope } from './components/kb/KnowledgeB
 import type { KbScope } from './components/kb/types';
 import { TitleBar } from './components/TitleBar';
 import { CursorGlow } from './components/CursorGlow';
+import { UpdateReminder } from './components/UpdateReminder';
 import { ConversationList, markSessionRead } from './components/ConversationList';
 import { ContactsPanel } from './components/ContactsPanel';
 import { ProjectPanel } from './components/ProjectPanel';
@@ -424,6 +428,27 @@ function AppContent() {
     setSessions,
     onModelResolved: handleModelResolved,
   });
+
+  /**
+   * 全局更新提醒（2026-11-28 用户确认）。
+   *
+   * 空闲门控看的是**全局**：本客户端所有在跑会话（runningIds）、服务端仍活跃
+   * 的 run（后台任务）、以及当前开着的其它浮层。只看 `isLoading` 会在「当前
+   * 会话没跑、别的会话在跑」时硬弹，打断用户实际正在进行的工作。
+   *
+   * `useBackgroundTasks` 排除当前会话，正好与 `runningIds` 拼成全集；它也
+   * 覆盖服务端重启后恢复出来、本客户端没记着的 run。
+   */
+  const backgroundTasks = useBackgroundTasks(currentSessionId);
+  const { state: updateState } = useUpdateState();
+  const [updateReminderOpen, setUpdateReminderOpen] = useState(false);
+  const updateVisible = updateState.supported && isUpdateReminderPhase(updateState.phase);
+  const updateBlocked =
+    runningIds.length > 0 ||
+    backgroundTasks.length > 0 ||
+    isSettingsPage ||
+    kbOpen ||
+    !!resumePrompt;
 
   // 当前会话绑定的 Agent
   const currentAgent = registry.getAgent(currentSession?.agentId);
@@ -1607,6 +1632,39 @@ function AppContent() {
   );
 
   /**
+   * 通讯录群聊目录改群名：按 sessionId 改，与 handleRenameGroup（按当前会话）
+   * 同一套「本地先改、再 PATCH；本地空壳跳过 PATCH」规则。
+   */
+  const handleRenameGroupById = useCallback(
+    (sessionId: string, title: string) => {
+      updateSession(sessionId, { title });
+      const isLocal = sessions.find(s => s.id === sessionId)?.isLocal;
+      if (isLocal) return;
+      void api.patch(`/api/sessions/${sessionId}`, {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title }),
+      }).catch(err => console.error('保存群名失败:', err));
+    },
+    [updateSession, sessions]
+  );
+
+  /**
+   * 通讯录 Agent 行置顶：先找该 Agent 已有的单聊会话。
+   * 没有会话就不返回 toggle —— 通讯录不会画一个点不动的假菜单项。
+   */
+  const getAgentPinForContacts = useCallback(
+    (agentId: string): { pinned: boolean; toggle: () => void } | null => {
+      const chat = sessions.find(s => s.agentId === agentId && s.kind !== 'group');
+      if (!chat) return null;
+      return {
+        pinned: !!chat.pinned,
+        toggle: () => void setSessionPinned(chat.id, !chat.pinned),
+      };
+    },
+    [sessions, setSessionPinned]
+  );
+
+  /**
    * 从通讯录建群。
    *
    * 建的是**本地空壳会话**（isLocal）：后端要等首条消息发出才落库，
@@ -1835,6 +1893,8 @@ function AppContent() {
           onOpenKnowledge={openKnowledgeBase}
           knowledgeDisabled={!kbAnchorSession}
           compact={compact}
+          updatePhase={updateVisible ? updateState.phase : undefined}
+          onOpenUpdateReminder={() => setUpdateReminderOpen(true)}
         />
 
         {/* C1：全局知识库面板。与会话头里的入口共用一套组件与状态语义，
@@ -1915,6 +1975,10 @@ function AppContent() {
                 getAgent={registry.getAgent}
                 groups={sessions.filter(s => s.kind === 'group')}
                 onSelectGroup={handleSelectSession}
+                getAgentPin={getAgentPinForContacts}
+                onTogglePinGroup={setSessionPinned}
+                onRenameGroup={handleRenameGroupById}
+                onDeleteGroup={handleDeleteSession}
                 compact={compact}
                 onOpenCredential={handleOpenCredential}
                 onAddProvider={handleAddProvider}
@@ -2269,6 +2333,14 @@ function AppContent() {
             </div>
           </div>
         )}
+
+        {/* 全局更新提醒：portal 到 body，关闭弹窗只改这一个 open，
+            左下角图标由 updateVisible 独立派生，不跟着弹窗一起消失。 */}
+        <UpdateReminder
+          open={updateReminderOpen}
+          onOpenChange={setUpdateReminderOpen}
+          blocked={updateBlocked}
+        />
 
         {/* 审批卡已内嵌进消息流（2026-11-18，ui-review P-1）：不再在 App 层挂
             浮层。数据源仍是全局 permissionStore，挂载点见 ChatMessages 里的

@@ -1686,7 +1686,9 @@ h4 {
 :root {
   /* 浅色：白玻璃。底色取纯白而不是 --tc-surface-content 的半透明版 ——
      内容面是 #ffffff，浮层它一档即可，透出来的灰度由 blur 决定。 */
-  --tc-glass-bg: rgba(255, 255, 255, 0.82);
+  /* 非玻璃态的浮层底色取「不透明兜底」令牌：默认值 0 时弹窗是实色，
+     半透明只在用户主动拖动透明度滑块后由玻璃态的 alpha 变量产生。 */
+  --tc-glass-bg: var(--tc-overlay-surface-strong);
   /* 浮层表面色的非玻璃态兜底：与 --td-bg-color-container 同值，
      保证「不开窗口玻璃」时弹层看起来和以前一模一样 */
   --tc-overlay-surface: #fafafa;
@@ -1748,15 +1750,11 @@ h4 {
 }
 
 :root.dark {
-  /* 深色：黑玻璃。2026-11-06 按参考图重定 —— 弹窗面板必须落在
-     `--tc-surface-raised` #2C2C2E，而不是比它更暗的 #212122。
-     `rgba(50,50,52,.85)` 叠在「#151517 + 52% 黑遮罩」（约 #0A0A0B）上：
-       0.85×50 + 0.15×10 = 44 → #2C2C2E，与不透明面板同值。
-     对没有自带实底内层的弹窗（确认框、新建群聊等）也是同一个落点；
-     alpha 从 0.78 收到 0.85 是为了减小「面板压在不同底色上时」的漂移。
-     ⚠️ 不要再往回落：0.78 + #262626 的合成值是 #212122（L* 12.6），
-     只有参考图面板（L* 18.1）的七成，用户会读成「弹窗没浮起来」。 */
-  --tc-glass-bg: rgba(50, 50, 52, 0.85);
+  /* 深色：面板底色落在 #2C2C2E（参考图）。2026-11-27 用户拍板默认档
+     浮层实色，直接取 `--tc-overlay-surface-strong` 同值，不再靠
+     半透明叠遮罩逼近；玻璃态（用户主动调透明度）在下方
+     `html[data-opc-glass='1'].dark` 里另用 alpha 变量覆盖。 */
+  --tc-glass-bg: var(--tc-overlay-surface-strong);
   --tc-overlay-surface: #1c1c1c;
   /* 非玻璃态兜底：必须和玻璃合成值同落点，否则关掉窗口玻璃后弹层又暗一档 */
   --tc-overlay-surface-strong: #2c2c2e;
@@ -2125,9 +2123,11 @@ html[data-opc-glass='1'].dark {
   --tc-surface-aside: rgb(28 29 31 / var(--opc-content-alpha, 0.84));
   /* A92：导航条同档透明，只换基色（与框架面同值，见表面层级注释） */
   --tc-surface-rail: rgb(27 27 28 / var(--opc-chrome-alpha, 0.72));
-  --tc-glass-bg: rgb(38 38 38 / var(--opc-overlay-alpha, 0.9));
+  /* 2026-11-27：基色 38→44 与非玻璃态 #2c2c2e 对齐，避免 alpha=1（新默认）
+     时玻璃态弹窗比实色档暗一档。只有用户主动调透明度后 alpha 才会 <1。 */
+  --tc-glass-bg: rgb(44 44 46 / var(--opc-overlay-alpha, 0.9));
   --tc-overlay-surface: rgb(28 28 28 / var(--opc-overlay-alpha, 0.9));
-  --tc-overlay-surface-strong: rgb(38 38 38 / var(--opc-overlay-alpha, 0.9));
+  --tc-overlay-surface-strong: rgb(44 44 46 / var(--opc-overlay-alpha, 0.9));
 
   /* ── A26 深色：底数整体比浅色高，方向整体反过来 ──
    *
@@ -6026,7 +6026,8 @@ html[data-opc-glass='1'] t-chat-sender {
   padding: 14px 16px 16px;
   border: 1px solid var(--tc-edge-strong);
   border-radius: 12px;
-  background-color: var(--tc-surface-raised);
+  /* 2026-11-27：同其它弹窗走 overlay 令牌，默认档实色。 */
+  background-color: var(--tc-overlay-surface-strong);
   box-shadow: var(--shadow-popup);
   overflow: hidden;
 }
@@ -6069,6 +6070,110 @@ html[data-opc-glass='1'] t-chat-sender {
   min-height: 0;
   max-height: none;
   margin: 0;
+}
+
+/* ── 全局更新提醒 ─────────────────────────────────────────────────
+   与设置页里那张 UpdateCard 的区别：这里只是「有一版没装完」的通知，
+   高度夹住、正文滚动，不把风险说明整段搬过来（那些在设置页常驻）。
+   z-index 比更新内容弹层高一档，避免两处同时打开时互相压住。 */
+.tc-update-reminder-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background-color: var(--tc-mask-soft);
+}
+
+.tc-update-reminder {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(520px, 100%);
+  max-height: min(620px, calc(100vh - 32px));
+  padding: 18px;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.tc-update-reminder-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+}
+
+.tc-update-reminder-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background-color: var(--tc-fill-selected);
+  color: var(--td-brand-color);
+}
+
+.tc-update-reminder-title {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.tc-update-reminder-sub {
+  margin: 2px 0 0;
+  font-size: var(--text-secondary);
+  color: var(--td-text-color-secondary);
+}
+
+.tc-update-reminder-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: 12px;
+  padding-right: 4px;
+  overflow-y: auto;
+}
+
+.tc-update-reminder-size {
+  margin: 0 0 8px;
+  font-size: var(--text-secondary);
+  color: var(--td-text-color-secondary);
+}
+
+.tc-update-reminder-notes {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--tc-divider);
+}
+
+.tc-update-reminder-notes .tc-update-notes {
+  max-height: none;
+}
+
+.tc-update-reminder-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 14px;
+}
+
+/* 左下角更新图标的小圆点：只表达「有更新没装」，不挂数字角标
+   （数字会被误读成「N 条未读」，而这里只有 0/1 两种状态）。 */
+.tc-nav-update-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--td-brand-color);
+  box-shadow: 0 0 0 2px var(--tc-surface-rail);
 }
 
 .tc-update-note {

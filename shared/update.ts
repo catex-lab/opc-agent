@@ -79,6 +79,25 @@ export type UpdatePhase =
   | 'ready'
   | 'error';
 
+/**
+ * 需要「提醒用户」的阶段。
+ *
+ * 只有这三态说明**有一版还没装上的更新**：`available` 等用户下载、
+ * `downloading` 正在下、`ready` 等用户重启。`error` 不在此列 —— 检查失败
+ * 不是「有更新」，把它做成常驻图标等于永久假告警；错误仍在设置页如实展示。
+ *
+ * 弹窗与左下角图标共用这一份判定，避免一处三态、另一处两态地分叉。
+ */
+export const UPDATE_REMINDER_PHASES: readonly UpdatePhase[] = [
+  'available',
+  'downloading',
+  'ready',
+];
+
+export function isUpdateReminderPhase(phase: UpdatePhase): boolean {
+  return UPDATE_REMINDER_PHASES.includes(phase);
+}
+
 /** 检查更新得到的新版本信息（给界面用，不含签名） */
 export interface UpdateReleaseInfo {
   version: string;

@@ -167,13 +167,44 @@ export function ModelSelectPopup({
     configuredModels.length > 0 &&
     configuredModels.every(m => m.source.startsWith('用户自定义路由'));
 
+  /**
+   * 键盘游标的统一序列：主清单在前，configured 组在后。
+   *
+   * 原来游标只遍历 `models`，configured 行只能用鼠标点 —— 键盘用户根本选不到
+   * 自定义模型。两组必须合成一条序列，索引同时供 Arrow / Enter / 滚屏 / 悬停
+   * 使用，否则「能用方向键走到某行」和「回车能选中那行」会各走各的分支。
+   *
+   * readonly 时 configured 组不渲染（见下方渲染条件），所以不计入；
+   * manual 模式整块列表换成输入框，方向键要交还给输入框本身，序列为空。
+   */
+  const navEntries = useMemo(() => {
+    type Entry =
+      | { id: string; configured: false; model: Model }
+      | { id: string; configured: true; model: CliConfiguredModel };
+    if (manual) return [] as Entry[];
+    const main: Entry[] = models.map(m => ({ id: m.modelId, configured: false, model: m }));
+    if (readonly) return main;
+    return [...main, ...configuredModels.map((m): Entry => ({ id: m.id, configured: true, model: m }))];
+  }, [manual, readonly, models, configuredModels]);
+
   // 键盘游标：进浮层时落在当前选中项上（没有选中就落第一项）。
   // 原来 TDesign Select 自带方向键 + 回车，换成自绘后这部分能力不能丢，
   // 否则「只能用鼠标」是一次静默的可用性回退。
   const [cursor, setCursor] = useState(() => {
-    const i = models.findIndex(m => m.modelId === value);
+    /* 只读清单没有「选中」这个动作，`value` 是空的（触发器不写模型名）；
+       它的起点是「当前用的是哪条」。原来滚屏靠 `[data-model-row="1"]`，
+       只读时那个标记恰好落在 currentId 行上；换成统一 nav-index 后必须
+       在这里显式对齐，否则会滚到第一行。 */
+    const target = readonly && currentId ? currentId : value;
+    const i = navEntries.findIndex(e => e.id === target);
     return i >= 0 ? i : 0;
   });
+
+  // configured 组可能在浮层打开期间消失（刷新清单 / 切 Agent）。游标若停在
+  // 已不存在的索引上，回车会选中错误的一行；这里把它收回合法范围。
+  useEffect(() => {
+    setCursor(c => Math.min(c, Math.max(0, navEntries.length - 1)));
+  }, [navEntries.length]);
 
   /** 正在标定的那一条（A151）。同一条在标定期间不接受第二次点击 */
   const [verifying, setVerifying] = useState<string | null>(null);
@@ -230,10 +261,14 @@ export function ModelSelectPopup({
     onChange(m.modelId);
   };
 
-  // 打开时把选中项滚进可见区（列表可能很长，opencode 一家就 90+ 条）
+  // 打开时把选中项滚进可见区（列表可能很长，opencode 一家就 90+ 条）。
+  // 查 panel 而不是 listRef：当前选中的可能是 configured 组里的模型，那一组
+  // 有自己的滚动容器、挂在 list 之外。data-nav-index 是两组共用的游标索引。
   useEffect(() => {
-    const el = listRef.current?.querySelector<HTMLElement>('[data-model-row="1"]');
+    const el = panelRef.current?.querySelector<HTMLElement>(`[data-nav-index="${cursor}"]`);
     el?.scrollIntoView({ block: 'nearest' });
+    // 只在打开时滚一次：后续游标移动由键盘 / 悬停自己负责可见性
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // 点外面关掉。挂在 document 上而不是 panel 的 onBlur —— panel 里没有可聚焦
@@ -259,11 +294,15 @@ export function ModelSelectPopup({
         onClose();
         return;
       }
+      /* 手动模式的输入框自己处理方向键（移动文本光标）和回车（confirmManual）。
+         全局 handler 在 capture 阶段先跑，在这里 preventDefault 会吃掉输入框的
+         正常输入行为 —— 直接放行。 */
+      if (manual) return;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         setCursor(c => {
           const next = e.key === 'ArrowDown' ? c + 1 : c - 1;
-          return Math.max(0, Math.min(models.length - 1, next));
+          return Math.max(0, Math.min(navEntries.length - 1, next));
         });
         return;
       }
@@ -272,15 +311,23 @@ export function ModelSelectPopup({
         // 只读清单没有「确认」这个动作 —— 回车什么也不做，
         // 否则用户会以为选中了（实际什么都没发生）。
         if (readonly) return;
-        const m = models[cursor];
-        if (m) void pick(m);
+        const entry = navEntries[cursor];
+        if (!entry) return;
+        /* configured 行与鼠标点击走同一条路：直接把 id 透传。
+           主清单走 pick()（未验证条目要先标定），两条路不能合并 —— 给
+           configured 也套标定会改变现有鼠标行为，给用户一个意外的新门槛。 */
+        if (entry.configured) {
+          onChange(entry.id);
+          return;
+        }
+        void pick(entry.model);
       }
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
     // pick 依赖 verifying / onSelectUnverified，一并列进来
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cursor, models, onChange, onClose, readonly, verifying, onSelectUnverified]);
+  }, [cursor, navEntries, onChange, onClose, readonly, manual, verifying, onSelectUnverified]);
 
   // 左边缘对齐触发器，但不越过右边界
   const left = useMemo(() => {
@@ -332,7 +379,9 @@ export function ModelSelectPopup({
                 <>
                   这里只列当前 Agent 已经报上来的模型。
                   <br />
-                  清单由各厂商官方接口提供，装好 CLI 后点下方「添加模型」去设置里刷新。
+                  来源有 CLI 枚举、本机配置和官方文案表；标「未验证」的选中前会先确认。
+                  <br />
+                  装好 CLI 后点下方「添加模型」去设置里刷新。
                 </>
               )}
             </span>
@@ -342,9 +391,13 @@ export function ModelSelectPopup({
           <Info size={13} style={{ color: 'var(--td-text-color-placeholder)' }} data-model-popup-info />
         </Tooltip>
         {/* M-4（审查报告）：模型总数 ≤5 时不显示计数 —— 两个模型配一个「2」
-            是分组开销大于信息量；>5 时计数才值得占一个角。 */}
-        <span className="ml-auto text-caption tabular-nums" style={{ color: 'var(--td-text-color-placeholder)' }}>
-          {manual ? '手动' : models.length > 5 ? models.length : null}
+            是分组开销大于信息量；>5 时计数才值得占一个角。
+            口径必须跟浮层里实际能点到的行一致：configured 组也是一行一个模型，
+            用户看到 7 行却显示「6」会以为少了一个。navEntries 已经是「主清单 +
+            configured（readonly 时不渲染那组）」的统一序列，直接取它的长度，
+            不再另算一份 —— 两处口径分叉正是上一轮键盘游标踩过的坑。 */}
+        <span data-model-count className="ml-auto text-caption tabular-nums" style={{ color: 'var(--td-text-color-placeholder)' }}>
+          {manual ? '手动' : navEntries.length > 5 ? navEntries.length : null}
         </span>
       </div>
 
@@ -440,6 +493,7 @@ export function ModelSelectPopup({
               data-model-id={m.modelId}
               data-model-readonly={readonly ? '1' : '0'}
               data-model-current={isCurrent ? '1' : '0'}
+              data-nav-index={i}
               onClick={readonly ? undefined : () => void pick(m)}
               onMouseEnter={() => setCursor(i)}
               /* A75：三件事一次对齐。
@@ -567,16 +621,22 @@ export function ModelSelectPopup({
             </div>
           )}
           <div className={configuredModels.length > 5 ? 'max-h-[160px] overflow-y-auto pb-1' : 'max-h-[160px] overflow-y-auto py-1'}>
-            {configuredModels.map((m) => (
+            {configuredModels.map((m, ci) => (
               <button
                 key={m.id}
                 type="button"
                 data-configured-model
                 data-model-id={m.id}
                 data-configured-selectable="1"
+                data-nav-index={models.length + ci}
+                onMouseEnter={() => setCursor(models.length + ci)}
                 onClick={() => onChange(m.id)}
-                className="mx-1 flex w-[calc(100%_-_8px)] items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--tc-fill-hover)]"
-                style={{ color: 'var(--td-text-color-primary)', cursor: 'pointer' }}
+                className="mx-1 flex w-[calc(100%_-_8px)] items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors"
+                style={{
+                  backgroundColor: models.length + ci === cursor ? 'var(--tc-fill-hover)' : 'transparent',
+                  color: 'var(--td-text-color-primary)',
+                  cursor: 'pointer',
+                }}
               >
                 <span className="min-w-0 flex-1">
                   <span className="flex min-w-0 items-center gap-1.5">

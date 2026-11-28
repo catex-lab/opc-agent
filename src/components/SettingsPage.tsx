@@ -1896,7 +1896,7 @@ function TransparencySlider({ resetToken = 0 }: { resetToken?: number }) {
           className="absolute left-0 top-[7px] h-1 rounded-full"
           style={{ width: posOf(value), backgroundColor: 'var(--td-brand-color)' }}
         />
-        {/* 默认节点：钉在 28% 处的一小段竖线。
+        {/* 默认节点：钉在 TRANSPARENCY_DEFAULT 处的一小段竖线（当前 0）。
             放在**轨道下方**而不是轨道上 —— 默认值正好是滑块所在的位置，
             刻度画在轨道上会被滑块整个盖住，等于没有（第一版就是这么错的）。
             放在下面，任何取值下都看得见「原来在哪儿」。 */}
@@ -1940,17 +1940,17 @@ function TransparencySlider({ resetToken = 0 }: { resetToken?: number }) {
         )}
       </div>
       {/* 三个标签：两端钉在轨道两端，「默认」钉在**刻度**上。
-          不能用 justify-between 摆三个 —— 它会把中间项放到整行正中（50%），
-          而默认刻度在 28%，两者必然对不上（用户报的「28% 的文案位置在中间，
-          不匹配」）。所以第三个标签用绝对定位 + 负半宽居中，left 复用
-          轨道那套 posOf()，刻度挪了文案就跟着挪，不会各写一份公式。
-          T4-3：刻度文案带出百分比（「默认 · 28%」）—— 只写「默认」时
-          用户得拖过去对齐才知道默认是多大。 */}
+          不能用 justify-between 摆三个 —— 它会把中间项放到整行正中，
+          与刻度位置对不上（用户报过「文案在中间，不匹配」）。所以第三个
+          标签用绝对定位，left 复用轨道那套 posOf()，刻度挪文案就跟着挪。
+          2026-11-27 默认值改 0：刻度落在最左端，左端「不透明」标签会与
+          「默认 · 0%」重叠 —— 此时留一个空 span 占位（保持右端靠右），
+          默认标签改用左对齐，两个标签不再叠在一起。 */}
       <div className="relative mt-1 flex justify-between text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
-        <span>{t('settings.transparency.opaque')}</span>
+        <span>{Number(TRANSPARENCY_DEFAULT) === TRANSPARENCY_MIN ? '' : t('settings.transparency.opaque')}</span>
         <span>{t('settings.transparency.frosted')}</span>
         <span
-          className="absolute top-0 -translate-x-1/2 whitespace-nowrap"
+          className={`absolute top-0 whitespace-nowrap${Number(TRANSPARENCY_DEFAULT) === TRANSPARENCY_MIN ? '' : ' -translate-x-1/2'}`}
           style={{ left: posOf(TRANSPARENCY_DEFAULT) }}
           data-transparency-default-label
         >

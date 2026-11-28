@@ -32,6 +32,9 @@ export const en: Record<MessageKey, string> = {
   'nav.knowledge': 'Knowledge',
   'nav.knowledgeDisabled': 'Open a chat before searching knowledge',
   'nav.settings': 'Settings',
+  'nav.update': 'Update available',
+  'nav.updateDownloading': 'Downloading update',
+  'nav.updateReady': 'Update ready',
   'nav.collapseSidebar': 'Collapse sidebar',
   'nav.expandSidebar': 'Expand sidebar',
   'nav.collapseUnavailable': 'Select an item before collapsing the sidebar',
@@ -195,7 +198,18 @@ export const en: Record<MessageKey, string> = {
   'contacts.lastFailure': 'Last failure: {message}',
   'contacts.viewProfile': 'View profile: {name}',
   'contacts.editRemark': 'Edit note',
+  'contacts.pinChat': 'Pin chat',
+  'contacts.unpinChat': 'Unpin chat',
   'contacts.viewDetail': 'View details',
+  'contacts.renameGroup': 'Rename group',
+  'contacts.renameGroupTitle': 'Rename group',
+  'contacts.renameGroupHint': 'The name is visible to all members; empty restores the list.',
+  'contacts.pinGroup': 'Pin group',
+  'contacts.unpinGroup': 'Unpin group',
+  'contacts.deleteGroup': 'Delete group',
+  'contacts.deleteGroupTitle': 'Delete group',
+  'contacts.deleteGroupConfirm': 'Delete "{title}"?',
+  'contacts.deleteGroupHint': 'Messages are removed but kept for 30 days.',
   'contacts.groupFallback': 'Group',
   'contacts.openGroup': 'Open group: {title}',
   'contacts.memberOne': '{n} member',
@@ -1117,6 +1131,7 @@ export const en: Record<MessageKey, string> = {
   'settings.models.dayAgo': '{n} days ago',
   // T6-1: hint shown when expanding a CLI row (their catalogs do not expose names here)
   'settings.models.detailInChat': 'The full list lives in the chat input model menu.',
+  'settings.models.enumFailed': 'Enumeration failed: {reason}',
   'settings.models.hint': 'Lists are enumerated live and cached 24h; pick models in the chat input.',
   'settings.models.hintLabel': 'Model catalog help',
   'settings.models.hourAgo': '{n} hours ago',
@@ -1130,6 +1145,7 @@ export const en: Record<MessageKey, string> = {
   'settings.models.refresh': 'Refresh model list',
   'settings.models.refreshed': 'Model list refreshed',
   'settings.models.refreshedWith': 'Model list refreshed: {parts}',
+  'settings.models.refreshedWithIssues': 'Model list refreshed: {parts}; failed: {issues}',
   'settings.models.refreshFailed': 'Refresh failed',
   // T6-2 (UI polish 2026-11-18): source column in plain words; raw commands move to hover title
   'settings.models.sourceCli': 'Command-line enumeration',
@@ -1271,4 +1287,10 @@ export const en: Record<MessageKey, string> = {
   // already shown honestly as “Dev build” next to the version
   'settings.update.unsupported': 'In-app updates are available only in the installed desktop build.',
   'settings.update.viewNotes': 'View update notes',
+
+  // Global update reminder (dialog + rail icon)
+  'updateReminder.title': 'New version available',
+  'updateReminder.subtitle': 'v{version} is ready to update',
+  'updateReminder.close': 'Close update reminder',
+  'updateReminder.later': 'Do not pop up this run',
 };

@@ -242,7 +242,7 @@ try {
     child = s.child;
     ok(s.ready, '换一个端口重新起进程', `${base}`);
     const after = await json(await fetch(`${base}/api/preferences`));
-    ok(after.transparency === 64, '★ 重启后透明度还是 64（不是默认 28）', `got ${after.transparency}`);
+    ok(after.transparency === 64, '★ 重启后透明度还是 64（不是默认值 0）', `got ${after.transparency}`);
     ok(after.theme === 'dark' && after.sidebarWidth === 380, '★ 主题与栏宽也还在');
     ok(after.glow?.enabled === true && after.glow?.size === 520, '★ 光斑设置还在');
   }

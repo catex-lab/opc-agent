@@ -1154,6 +1154,26 @@ try {
   const page4 = await ctx.newPage();
   const page4Errors = [];
   page4.on('pageerror', e => page4Errors.push(e.message));
+  /* 注入一条 configured 模型：这份夹具下真服务端不给 workbuddy configured，
+     没有它就没有「键盘能否走到自定义组」的可观测目标。route 只补数据，
+     渲染、键盘、选中回显仍然是真的。 */
+  const cfgId = 'fixture-wb-custom-model';
+  const cfgLabel = 'Fixture WB Custom';
+  await page4.route('**/api/agents/workbuddy/models', route =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...wbModels,
+        configured: [{
+          id: cfgId,
+          label: cfgLabel,
+          source: 'WorkBuddy 桌面端自定义模型 · fixture',
+          agentIds: ['workbuddy'],
+        }],
+      }),
+    })
+  );
   await page4.goto(`${base}/chat/${wbSid}`, { waitUntil: 'domcontentloaded' });
   await page4.waitForTimeout(2500);
 
@@ -1178,6 +1198,21 @@ try {
   const wbRowCount = await wbRows.count();
   ok(wbRowCount >= 1, '[7] 平台清单渲染出来了', `${wbRowCount} 行`);
 
+  /* 标题栏计数角标：口径必须是「浮层里实际能点到的行数」，不是只有主清单。
+     旧实现钉 models.length（本机 28），configured 那一行就凭空消失 —— 和键盘
+     游标是同一个病根：两处各自算清单，加一组就漏一处。这里同时钉肯定式
+     （等于主清单 + configured）和反向式（不等于主清单条数），后者让旧实现
+     必然变红；前提断言保证总数 >5 角标才显示，否则后两条是空断言。 */
+  const wbCfgCount = await page4.locator('[data-configured-model]').count();
+  const wbVisibleTotal = wbRowCount + wbCfgCount;
+  const wbCountText = (await page4.locator('[data-model-count]').innerText()).trim();
+  ok(wbVisibleTotal > 5, '[7] 前提：可见模型总数 >5（计数角标才会显示）',
+    `${wbRowCount}+${wbCfgCount}=${wbVisibleTotal}`);
+  ok(Number(wbCountText) === wbVisibleTotal,
+    '★ [7] 计数角标 = 主清单 + configured 总数', `${wbCountText} vs ${wbVisibleTotal}`);
+  ok(Number(wbCountText) !== wbRowCount,
+    '★ [7] 计数角标不是只算主清单（旧实现会红）', `${wbCountText} vs ${wbRowCount}`);
+
   const wbReadonlyRows = await page4.locator('[data-model-row][data-model-readonly="1"]').count();
   ok(wbReadonlyRows === 0, '★ [7] 没有一行是只读的（只读＝点了没反应的假控件）',
     `${wbReadonlyRows}/${wbRowCount}`);
@@ -1193,6 +1228,48 @@ try {
   if (wbBox) await page4.mouse.click(wbBox.x + wbBox.width / 2, wbBox.y + wbBox.height / 2);
   await page4.waitForTimeout(400);
   ok((await wbPopup.count()) === 0, '★ [7] 点一行后浮层关闭（说明真的选中了）');
+
+  /* ── 键盘导航纳入 configured（本轮修复）──
+     判据必须落在「键盘能不能选到」，不是「序列里有没有这一项」：真按
+     ArrowDown 走到 configured 行，回车后触发器必须显示那条自定义模型。
+     旧实现的游标上限是 models.length-1，同样次数会停在最后一条主清单
+     模型上 —— 这条会红，反向探针天然成立。 */
+  await wbTrigger.click();
+  await page4.waitForTimeout(400);
+  ok((await wbPopup.count()) === 1, '[7] 重开浮层（键盘测试）');
+
+  /* Tooltip 文案：否定断言配肯定断言，钉住「不再假称官方接口」，
+     同时确认新文案真的说清了来源。读的是可见 tooltip 的真实 DOM 文本，
+     不是源码字面量。 */
+  await page4.locator('[data-model-popup-info]').hover();
+  await page4.waitForTimeout(300);
+  const tipText = await page4.evaluate(() => [...document.querySelectorAll('.t-popup.t-tooltip')]
+    .filter(el => {
+      const cs = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.01 && r.width > 0;
+    }).map(el => el.textContent || '').join('\n'));
+  ok(!tipText.includes('官方接口'),
+    '★ [7] Tooltip 不再声称「各厂商官方接口」', tipText.slice(0, 140));
+  ok(tipText.includes('CLI 枚举') && tipText.includes('未验证'),
+    '★ [7] Tooltip 如实说明混合来源', tipText.slice(0, 140));
+
+  const cfgRow = page4.locator(`[data-configured-model][data-model-id="${cfgId}"]`);
+  ok((await cfgRow.count()) === 1, '[7] configured 组渲染出来了（键盘导航的前提）');
+
+  // 先把游标夹到 0（多按几次 ArrowUp，有 clamp），再按主清单行数走到 configured 首行。
+  for (let i = 0; i < wbRowCount + 2; i++) await page4.keyboard.press('ArrowUp');
+  for (let i = 0; i < wbRowCount; i++) await page4.keyboard.press('ArrowDown');
+  const cfgHighlighted = await cfgRow.evaluate(el => getComputedStyle(el).backgroundColor);
+  ok(cfgHighlighted !== 'rgba(0, 0, 0, 0)' && cfgHighlighted !== 'transparent',
+    '★ [7] 方向键能走到 configured 行（该行有游标高亮）', cfgHighlighted);
+  await page4.keyboard.press('Enter');
+  await page4.waitForTimeout(400);
+  ok((await wbPopup.count()) === 0, '★ [7] 回车 configured 行后浮层关闭');
+  const wbTriggerText = await wbTrigger.innerText();
+  ok(wbTriggerText.includes(cfgLabel),
+    '★ [7] 触发器显示 configured 模型名（键盘真的选中了它）', wbTriggerText);
+
   ok(page4Errors.length === 0, '[7] 没有未捕获异常', page4Errors.slice(0, 2).join(' | '));
 } finally {
   if (browser) await browser.close().catch(() => {});
