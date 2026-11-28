@@ -20,10 +20,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, Check, Download, RefreshCw, RotateCcw, X } from 'lucide-react';
-import type { UpdateState } from '../../shared/update';
 import { UPDATE_RELEASES_PAGE } from '../../shared/update';
 import { InfoHint } from './InfoHint';
 import { parseUpdateNotes, type NotesInline } from '../utils/updateNotes';
+import { useUpdateState } from '../hooks/useUpdateState';
 import { useTranslation } from '../i18n';
 
 /** 行内片段：加粗 / 行内代码 / 纯文本 —— 只生成元素，不拼 HTML */
@@ -39,7 +39,7 @@ function renderInlines(inlines: NotesInline[]): ReactNode[] {
  * Release 说明渲染：Markdown 按标题 / 列表 / 段落分块，行内处理加粗与代码。
  * 之前直接 `pre-wrap` 输出原文，用户看到的是 `## 修复`、`\*\*加粗\*\*`。
  */
-function UpdateNotes({ markdown }: { markdown: string }) {
+export function UpdateNotes({ markdown }: { markdown: string }) {
   const blocks = useMemo(() => parseUpdateNotes(markdown), [markdown]);
   return (
     <div className="tc-update-notes" data-update-notes>
@@ -148,27 +148,6 @@ function UpdateNotesDialog({
   );
 }
 
-interface UpdateBridge {
-  update?: {
-    getState: () => Promise<UpdateState>;
-    check: () => Promise<UpdateState>;
-    download: () => Promise<UpdateState>;
-    quitAndInstall: () => Promise<{ ok: boolean; error?: string }>;
-    dismiss: () => Promise<UpdateState>;
-    onStateChange: (cb: (state: UpdateState) => void) => () => void;
-  };
-}
-
-function bridge(): UpdateBridge | undefined {
-  return (window as unknown as { opc?: UpdateBridge }).opc;
-}
-
-const INITIAL: UpdateState = {
-  phase: 'idle',
-  currentVersion: '—',
-  supported: false,
-};
-
 /** 体积按 MB 显示；小于 0.1MB 时保留一位小数，避免显示成 0 MB */
 function formatSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '—';
@@ -187,31 +166,12 @@ function formatTime(iso?: string): string {
 
 export function UpdateCard() {
   const { t } = useTranslation();
-  const api = useMemo(() => bridge()?.update, []);
-  const [state, setState] = useState<UpdateState>(INITIAL);
+  const { api, state } = useUpdateState();
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   /** 「查看更新内容」弹层：默认关闭，说明正文因此不占版面 */
   const [notesOpen, setNotesOpen] = useState(false);
   const closeNotes = useCallback(() => setNotesOpen(false), []);
-
-  useEffect(() => {
-    if (!api) return;
-    let alive = true;
-    void api
-      .getState()
-      .then(s => {
-        if (alive && s) setState(s);
-      })
-      .catch(() => undefined);
-    const off = api.onStateChange(s => {
-      if (alive && s) setState(s);
-    });
-    return () => {
-      alive = false;
-      off();
-    };
-  }, [api]);
 
   const run = async (fn: () => Promise<unknown>) => {
     setActionError(null);

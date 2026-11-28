@@ -32,6 +32,9 @@ export const en: Record<MessageKey, string> = {
   'nav.knowledge': 'Knowledge',
   'nav.knowledgeDisabled': 'Open a chat before searching knowledge',
   'nav.settings': 'Settings',
+  'nav.update': 'Update available',
+  'nav.updateDownloading': 'Downloading update',
+  'nav.updateReady': 'Update ready',
   'nav.collapseSidebar': 'Collapse sidebar',
   'nav.expandSidebar': 'Expand sidebar',
   'nav.collapseUnavailable': 'Select an item before collapsing the sidebar',
@@ -1284,4 +1287,10 @@ export const en: Record<MessageKey, string> = {
   // already shown honestly as “Dev build” next to the version
   'settings.update.unsupported': 'In-app updates are available only in the installed desktop build.',
   'settings.update.viewNotes': 'View update notes',
+
+  // Global update reminder (dialog + rail icon)
+  'updateReminder.title': 'New version available',
+  'updateReminder.subtitle': 'v{version} is ready to update',
+  'updateReminder.close': 'Close update reminder',
+  'updateReminder.later': 'Do not pop up this run',
 };

@@ -5,7 +5,9 @@ import {
   FolderKanban,
   Boxes,
   Database,
+  RefreshCw,
 } from 'lucide-react';
+import { isUpdateReminderPhase, type UpdatePhase } from '../../shared/update';
 import { useTranslation } from '../i18n';
 
 export type NavKey = 'chats' | 'projects' | 'contacts' | 'extensions';
@@ -20,6 +22,14 @@ interface NavRailProps {
   knowledgeDisabled?: boolean;
   /** 窄屏（单栏模式）下收窄，把像素让给内容 */
   compact?: boolean;
+  /**
+   * 有未装完的更新时才出现的**通知图标**（不是第二个常驻功能入口）。
+   * `available` / `downloading` / `ready` 三态由 shared/update.ts 统一裁定，
+   * 这里不再自己列一遍，免得弹窗说有更新、图标却没出现。
+   */
+  updatePhase?: UpdatePhase | null;
+  /** 点图标重新打开全局更新提醒；「本次不弹」只关自动弹窗，不摘这个图标 */
+  onOpenUpdateReminder?: () => void;
 }
 
 /**
@@ -60,6 +70,8 @@ export function NavRail({
   onOpenKnowledge,
   knowledgeDisabled = false,
   compact = false,
+  updatePhase,
+  onOpenUpdateReminder,
 }: NavRailProps) {
   const { t } = useTranslation();
   /**
@@ -96,6 +108,12 @@ export function NavRail({
   ];
 
   const isActive = (key: string) => active === key;
+  const showUpdate = !!updatePhase && isUpdateReminderPhase(updatePhase);
+  const updateLabel = updatePhase === 'ready'
+    ? t('nav.updateReady')
+    : updatePhase === 'downloading'
+      ? t('nav.updateDownloading')
+      : t('nav.update');
 
   return (
     <nav
@@ -202,10 +220,39 @@ export function NavRail({
 
       <div className="flex-1" />
 
-      {/* 底部工具按钮：这里只剩「设置」—— 主题切换已移入设置页。
-          二级栏折叠钮不在这里，它已挪到标题栏左侧的 logo 格（方案 A）；
-          ⚠️ 不要再往这里加第二个入口，两套开关会让人不知道该点哪个。 */}
+      {/* 底部工具按钮：常驻的只有「设置」—— 主题切换已移入设置页，
+          二级栏折叠钮在标题栏左侧的 logo 格。
+          ⚠️ 这里原则上不要再放第二个常驻入口；下面那颗更新图标是例外：
+          它只在 available/downloading/ready 三态出现，是「有事找你」的通知，
+          不是与设置并列的功能开关。用户关掉弹窗、甚至点「本次不弹」，
+          图标仍要留着，直到装完新版本后自动消失。 */}
       <div className="flex flex-col items-center gap-1 pb-1">
+        {showUpdate && (
+          <button
+            type="button"
+            onClick={onOpenUpdateReminder}
+            title={updateLabel}
+            aria-label={updateLabel}
+            data-nav-update
+            data-nav-update-phase={updatePhase ?? undefined}
+            className={`
+              relative flex items-center justify-center rounded-lg
+              text-[var(--td-text-color-primary)]
+              transition-all duration-200 ease-out
+              hover:bg-[var(--tc-hover-chrome)]
+              focus-visible:outline-none focus-visible:ring-2
+              focus-visible:ring-[var(--td-brand-color)] focus-visible:ring-offset-1
+              ${compact ? 'h-11 w-11' : 'h-[40px] w-[44px]'}
+            `}
+          >
+            <RefreshCw
+              size={20}
+              strokeWidth={2}
+              className={updatePhase === 'downloading' ? 'tc-update-spin' : undefined}
+            />
+            <span className="tc-nav-update-dot" aria-hidden="true" />
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenSettings}

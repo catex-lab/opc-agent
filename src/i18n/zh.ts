@@ -29,6 +29,9 @@ export const zh = {
   'nav.knowledge': '知识库',
   'nav.knowledgeDisabled': '先打开一条会话，再检索知识库',
   'nav.settings': '设置',
+  'nav.update': '有新版本',
+  'nav.updateDownloading': '正在下载更新',
+  'nav.updateReady': '更新已就绪',
   'nav.collapseSidebar': '收起二级栏',
   'nav.expandSidebar': '展开二级栏',
   'nav.collapseUnavailable': '先选中一项，再收起二级栏',
@@ -1279,6 +1282,12 @@ export const zh = {
   // T8-3（UI 优化 2026-11-18）：删「当前是浏览器开发态」——开发态已在版本号处如实显示「开发版」
   'settings.update.unsupported': '应用内更新只在安装后的桌面版可用。',
   'settings.update.viewNotes': '查看更新内容',
+
+  // 全局更新提醒（弹窗 + 左下角图标）
+  'updateReminder.title': '发现新版本',
+  'updateReminder.subtitle': 'v{version} 可以更新了',
+  'updateReminder.close': '关闭更新提醒',
+  'updateReminder.later': '本次不弹',
 } as const;
 
 export type MessageKey = keyof typeof zh;
