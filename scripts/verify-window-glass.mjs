@@ -207,6 +207,18 @@ try {
   ok(/\?glass=1/.test(page.url()), '加载地址带 ?glass=1（首帧之前就位，不会先闪实色）', page.url());
 
   // ── [2] 渲染进程：标记 + 表面色真的半透明 ──
+  // 2026-11-28：默认透明度已从 28% 改成 0（实色）。本闸门测的是「28% 时
+  // 各表面如何变透」，不能再拿默认值当 28 —— 先显式推到 28 并关掉设置页。
+  const TRANSPARENCY_RANGE = 'input[aria-label="界面透明度"]';
+  await page.locator('button[title="设置"]').first().click();
+  await page.locator('[data-settings-section="appearance"]').first().click();
+  await page.waitForSelector(TRANSPARENCY_RANGE, { timeout: 15000 });
+  await page.locator(TRANSPARENCY_RANGE).fill('28');
+  await SLEEP(300);
+  await page.locator('[data-settings-close]').first().click();
+  await page.waitForSelector('[data-settings-modal]', { state: 'detached', timeout: 8000 });
+  await SLEEP(500);
+
   // 读**实际用到的**颜色（元素的 backgroundColor），不读自定义属性：
   // `--tc-surface-chrome` 现在是一串 `rgb(... / var(--opc-chrome-alpha))`，
   // getPropertyValue 拿到的是未替换的原文，解析出来的数字只能靠巧合对上。
@@ -321,7 +333,6 @@ try {
   // 主题卡片：优先 A37 的锚点，退回旧包的按钮文案（见下方注释）
 const DARK_CARD = '[data-theme-option="dark"], button:has-text("固定深色")';
 
-const TRANSPARENCY_RANGE = 'input[aria-label="界面透明度"]';
   await page.locator('button[title="设置"]').first().click();
   // A28 之后设置默认落在「我的资料」；透明度与光斑控件在「外观」分区。
   await page.locator('[data-settings-section="appearance"]').first().click();

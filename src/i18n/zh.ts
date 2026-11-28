@@ -1126,6 +1126,7 @@ export const zh = {
   'settings.models.dayAgo': '{n} 天前',
   // T6-1：展开 CLI 行时的指向说明（CLI 目录不暴露明细名，完整清单在聊天输入框）
   'settings.models.detailInChat': '完整清单以聊天输入框的模型菜单为准。',
+  'settings.models.enumFailed': '枚举失败：{reason}',
   'settings.models.hint': '清单由各 Agent 实时枚举并缓存 24 小时；选模型在聊天输入框。',
   'settings.models.hintLabel': '模型清单说明',
   'settings.models.hourAgo': '{n} 小时前',
@@ -1139,6 +1140,7 @@ export const zh = {
   'settings.models.refresh': '刷新模型清单',
   'settings.models.refreshed': '模型清单已刷新',
   'settings.models.refreshedWith': '模型清单已刷新：{parts}',
+  'settings.models.refreshedWithIssues': '模型清单已刷新：{parts}；失败：{issues}',
   'settings.models.refreshFailed': '刷新失败',
   // T6-2（UI 优化 2026-11-18）：来源列改人话，命令原文收进行悬停 title
   'settings.models.sourceCli': '命令行枚举',
