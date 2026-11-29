@@ -736,11 +736,16 @@ await page.waitForTimeout(1200);
   await page.waitForTimeout(700);
   ok((await page.locator('[data-local-siblings]').count()) === 1, '资料页出现「其他版本」区块');
   ok((await page.locator('[data-local-sibling="qoder-cn"]').count()) === 1, '列出的是 Qoder CN');
+  // 证据收纳（2026-11-29）：默认两行（谁 + 未接入原因），路径/证据/下一步收进「展开说明」
+  const collapsed = await page.locator('[data-local-sibling="qoder-cn"]').innerText();
+  ok(/国内版/.test(collapsed), '默认视图：版本用厂商官方口径（国内版）', collapsed.replace(/\n/g, ' ').slice(0, 40));
+  ok(/未接入/.test(collapsed), '默认视图：明确写「未接入」，不含糊成「可用」');
+  ok(!/\.qoder-cn/.test(collapsed), '默认视图：探测路径不常驻占行（收进展开说明）');
+  await page.locator('[data-local-sibling="qoder-cn"] [data-sibling-details-toggle]').first().click();
+  await page.waitForTimeout(300);
   const qoderBlock = await page.locator('[data-local-sibling="qoder-cn"]').innerText();
-  ok(/国内版/.test(qoderBlock), '版本用厂商官方口径（国内版）', qoderBlock.replace(/\n/g, ' ').slice(0, 40));
-  ok(/\.qoder-cn/.test(qoderBlock), '给出探测到的真实路径（用户能自己去看）');
-  ok(/未接入/.test(qoderBlock), '明确写「未接入」，不含糊成「可用」');
-  ok(/没有 headless/.test(qoderBlock), '说清具体原因，不是一句「不支持」', qoderBlock.replace(/\n/g, ' ').slice(0, 80));
+  ok(/\.qoder-cn/.test(qoderBlock), '展开后给出探测到的真实路径（用户能自己去看）');
+  ok(/没有 headless/.test(qoderBlock), '展开后说清具体原因，不是一句「不支持」', qoderBlock.replace(/\n/g, ' ').slice(0, 80));
   ok((await page.locator('[data-local-sibling="qoder-cn"] [data-sibling-next-step]').count()) === 0, '卡死时不给下一步（不画空头支票）');
   await shot('verify-contacts-hints-qoder');
 
@@ -749,6 +754,9 @@ await page.waitForTimeout(1200);
   await page.waitForTimeout(500);
   await page.getByText('WorkBuddy', { exact: true }).first().click();
   await page.waitForTimeout(700);
+  // 证据收纳：判定依据/下一步收进了「展开说明」，先展开再断言
+  await page.locator('[data-local-sibling="workbuddy-intl"] [data-sibling-details-toggle]').first().click();
+  await page.waitForTimeout(300);
   const wbBlock = await page.locator('[data-local-sibling="workbuddy-intl"]').innerText();
   ok(/国际版/.test(wbBlock), 'WorkBuddy 那条写「国际版」', wbBlock.replace(/\n/g, ' ').slice(0, 50));
   ok(/networkEnvironment=external/.test(wbBlock), '把判定依据（external）摆出来，不是空口说国际版');
@@ -760,8 +768,9 @@ await page.waitForTimeout(1200);
   ok(/CODEBUDDY_CONFIG_DIR/.test(wbBlock), '下一步是具体命令/环境变量，不是「请自行配置」');
   // 断言要**限定在这个区块内**：通讯录栏头的「+ 添加」是合法按钮，
   // 全页数按钮会把正常控件也算进来（第一版就是这么误报的）。
+  // 豁免 [data-sibling-details-toggle]：那是「展开说明」的信息开关，不是接入动作。
   ok(
-    (await page.locator('[data-local-siblings] button').count()) === 0,
+    (await page.locator('[data-local-siblings] button:not([data-sibling-details-toggle])').count()) === 0,
     '**提示块里不放接入按钮**（真接入要先有第二份凭据，按钮是假控件）'
   );
 

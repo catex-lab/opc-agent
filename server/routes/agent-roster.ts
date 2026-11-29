@@ -15,6 +15,14 @@ import { isValidAgentId, registry } from '../agents/registry.js';
 import { COMING_SOON_AGENTS } from '../agents/comingSoon.js';
 import { runCanary, scheduleAutoCanaries } from '../agents/canary.js';
 import { getLoginState, startLogin, stopLogin, writeLogin } from '../agents/loginRunner.js';
+// 升级代管（2026-11-29 用户拍板）：与登录代管同构的可见终端管线
+import {
+  getUpgradeState,
+  previewUpgrade,
+  setUpgradeExitHook,
+  startUpgrade,
+  stopUpgrade,
+} from '../agents/upgradeRunner.js';
 import { hideBuiltinAgent, loadHiddenAgentIds, showBuiltinAgent } from '../agents/hiddenAgents.js';
 import type { CapabilityProfile } from '../../shared/capabilities.js';
 
@@ -118,6 +126,57 @@ export function registerAgentRosterRoutes(app: Express): void {
 
   app.post("/api/agents/login-terminal/stop", (_req, res) => {
     stopLogin();
+    res.json({ ok: true });
+  });
+
+  // ════════ 升级代管（2026-11-29 用户拍板「一键代跑升级」）════════
+  // 与 login-terminal 同构：全局单会话、可见终端、可中止、退出后自动复检
+  // （退出码 0 → 重新探测 + 强制重查版本结论；结论以探测为准，不解析 npm
+  // 输出猜成败）。路由同样必须注册在 /api/agents/:agentId 之前。
+  setUpgradeExitHook((agentId, code) => {
+    if (code !== 0) return;
+    void (async () => {
+      await registry.probeSingle(agentId, { timeoutMs: 60_000 });
+      await registry.refreshVersionCheck(agentId);
+    })().catch(() => {});
+  });
+
+  app.post("/api/agents/upgrade-terminal/start", (req, res) => {
+    try {
+      const agentId = String((req.body ?? {}).agentId ?? '');
+      if (!isValidAgentId(agentId)) return res.status(400).json({ error: 'agentId 非法' });
+      if (!registry.hasAgent(agentId)) return res.status(404).json({ error: 'Agent 不存在' });
+      const installedVersion = registry.get(agentId)?.status?.version;
+      const result = startUpgrade(agentId, installedVersion);
+      if ('error' in result) return res.status(400).json({ error: result.error });
+      res.json({ ok: true, pty: result.pty, command: result.command });
+    } catch (error: any) {
+      console.error('[UpgradeRunner] Start error:', error);
+      res.status(500).json({ error: error?.message || '启动升级失败' });
+    }
+  });
+
+  app.get("/api/agents/upgrade-terminal/state", (_req, res) => {
+    res.json(getUpgradeState());
+  });
+
+  app.get("/api/agents/upgrade-terminal/preview", (req, res) => {
+    try {
+      const agentId = String((req.query ?? {}).agentId ?? '');
+      if (!isValidAgentId(agentId)) return res.status(400).json({ error: 'agentId 非法' });
+      if (!registry.hasAgent(agentId)) return res.status(404).json({ error: 'Agent 不存在' });
+      const installedVersion = registry.get(agentId)?.status?.version;
+      const preview = previewUpgrade(agentId, installedVersion);
+      if ('error' in preview) return res.status(400).json({ error: preview.error });
+      res.json({ command: preview.command });
+    } catch (error: any) {
+      console.error('[UpgradeRunner] Preview error:', error);
+      res.status(500).json({ error: error?.message || '取升级命令失败' });
+    }
+  });
+
+  app.post("/api/agents/upgrade-terminal/stop", (_req, res) => {
+    stopUpgrade();
     res.json({ ok: true });
   });
 

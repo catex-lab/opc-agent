@@ -500,7 +500,7 @@ export class SdkAdapter implements AgentProvider {
         const kb =
           this.descriptor.id === 'workbuddy' ? workbuddyKeyblobInfo() : null;
         const kbNote = kb
-          ? `keyblob 文件时间 ${kb.exists ? formatLocalMinute(kb.mtime) : '未找到'}（仅供参考）`
+          ? `凭据文件 ${kb.exists ? formatLocalMinute(kb.mtime) : '未找到'}`
           : '';
         const summary = envOk
           ? '已通过环境变量配置凭据'

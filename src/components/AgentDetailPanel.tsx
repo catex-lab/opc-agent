@@ -7,6 +7,7 @@ import { AgentDetailSections } from './AgentDetailSections';
 import { AvatarCropDialog } from './AvatarCropDialog';
 import { removeAgentLogo, uploadAgentLogo } from '../avatarApi';
 import { LoginTerminalDialog } from './LoginTerminalDialog';
+import { AgentUpgradeDialog } from './AgentUpgradeDialog';
 import { agentStatusViewOf, availabilityLabelOf, type RegisteredAgent } from '../types';
 import type { AgentProbeFeedback } from '../agentProbe';
 import { describeProbeFeedback } from '../agentProbe';
@@ -104,6 +105,9 @@ export function AgentDetailPanel({
   const [canaryArmedAt, setCanaryArmedAt] = useState<string | null>(null);
   // P2：登录终端对话框
   const [loginOpen, setLoginOpen] = useState(false);
+  // 升级代管对话框（2026-11-29 用户拍板「一键代跑升级」）。会话结束（无论
+  // 成败）后由 onFinished 重拉名册——徽标结论来自服务端复检，不本地猜。
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
   const canaryArmed = canaryArmedAt !== null && agent.canary?.at === canaryArmedAt;
   useEffect(() => {
     if (canaryArmedAt && agent.canary?.at !== canaryArmedAt) setCanaryArmedAt(null);
@@ -345,6 +349,7 @@ export function AgentDetailPanel({
             probeFeedback={probeFeedback}
             onCheckUpdate={onCheckUpdate}
             checkingUpdate={checkingUpdate}
+            onUpgrade={() => setUpgradeOpen(true)}
             onOpenCredential={onOpenCredential}
           />
 
@@ -452,6 +457,15 @@ export function AgentDetailPanel({
       {/* P2：登录代管终端（portal 到 body，DOM 位置无关；退出后自动 canary 复检） */}
       {loginOpen && agent.login && (
         <LoginTerminalDialog agent={agent} onClose={() => setLoginOpen(false)} />
+      )}
+
+      {/* 升级代管终端（2026-11-29 用户拍板）：会话结束后重拉名册刷新徽标 */}
+      {upgradeOpen && (
+        <AgentUpgradeDialog
+          agent={agent}
+          onClose={() => setUpgradeOpen(false)}
+          onFinished={onRequestRefresh}
+        />
       )}
     </div>
   );

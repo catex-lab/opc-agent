@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, Check, Loader2, Minus, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Check, Info, Loader2, Minus, RefreshCw } from 'lucide-react';
 import { InstallCard } from './InstallCard';
 import { VendorComponentRow } from './VendorComponentCard';
 import { AgentCredentialEditor } from './AgentCredentialEditor';
@@ -61,6 +61,7 @@ export function AgentDetailSections({
   probeFeedback,
   onCheckUpdate,
   checkingUpdate,
+  onUpgrade,
   onOpenCredential,
 }: {
   agent: RegisteredAgent;
@@ -77,6 +78,11 @@ export function AgentDetailSections({
   onCheckUpdate?: (agentId: string) => void;
   /** 当前 Agent 是否正在重查版本更新（按钮 loading + 禁用重复点击） */
   checkingUpdate?: boolean;
+  /**
+   * 「一键代跑升级」（2026-11-29 用户拍板）。不传则「有更新」徽标保持纯展示
+   * （弹窗版只读）；服务端对脚本安装/vendor 型有同源守卫，双保险。
+   */
+  onUpgrade?: (agentId: string) => void;
   /** 跳设置页对应凭据行（`method:'key'` 的条目用） */
   onOpenCredential?: (agentId: string) => void;
   /**
@@ -140,6 +146,8 @@ export function AgentDetailSections({
   // data-supported / data-observed / data-observed-capabilities 全都在 ——
   // 折叠只许用 hidden 类，不许以不渲染的方式实现，否则闸门看到的是残缺清单。
   const [showUnsupportedCaps, setShowUnsupportedCaps] = useState(false);
+  /** 其他版本卡的「展开说明」（2026-11-29 证据收纳）：默认只给两行 */
+  const [showSiblingDetails, setShowSiblingDetails] = useState(false);
   const [showSkillDetail, setShowSkillDetail] = useState(false);
   // 同族跳转会换 agent prop 而不重挂组件：上一个 Agent 的展开选择不该带过去
   useEffect(() => {
@@ -367,7 +375,12 @@ export function AgentDetailSections({
           <DetailRow
             label="版本"
             value={
-              <VersionValue agent={agent} onCheckUpdate={onCheckUpdate} checking={checkingUpdate} />
+              <VersionValue
+                agent={agent}
+                onCheckUpdate={onCheckUpdate}
+                checking={checkingUpdate}
+                onUpgrade={onUpgrade}
+              />
             }
           />
           <DetailRow label="接入方式" value={kindLabel(agent.kind)} />
@@ -489,42 +502,60 @@ export function AgentDetailSections({
                       className={`${CARD_INNER} px-3 py-2`}
                       style={{ backgroundColor: 'var(--td-bg-color-secondarycontainer)' }}
                     >
+                      {/* 证据收纳（2026-11-29）：默认两行（谁 + 为什么没接入），
+                          探测路径 / 详细证据 / 下一步收进「展开说明」——信息不删，
+                          不再四行铺开。 */}
                       <div className="text-body" style={{ color: 'var(--td-text-color-primary)' }}>
                         {s.name} · {s.regionName}
                       </div>
                       <div
-                        className="mt-0.5 break-all font-mono text-secondary"
-                        style={{ color: 'var(--td-text-color-placeholder)' }}
+                        className="mt-0.5 text-secondary leading-relaxed"
+                        style={{ color: 'var(--td-warning-color)' }}
+                        data-sibling-blocked
                       >
-                        {s.detectedPath}
+                        未接入：{s.blockedBy ?? s.evidence ?? '还没有可核实的接入条件'}
                       </div>
-                      <div
-                        className="mt-1 text-secondary leading-relaxed"
-                        style={{ color: 'var(--td-text-color-secondary)' }}
-                      >
-                        {s.evidence}
-                      </div>
-                      {s.blockedBy && (
-                        <div
-                          className="mt-1 text-secondary leading-relaxed"
-                          style={{ color: 'var(--td-warning-color)' }}
-                          data-sibling-blocked
+                      {(s.detectedPath || s.evidence || s.nextStep) && (
+                        <button
+                          type="button"
+                          data-sibling-details-toggle
+                          onClick={() => setShowSiblingDetails(v => !v)}
+                          className="mt-1 text-secondary underline decoration-dotted underline-offset-2"
+                          style={{ color: 'var(--td-text-color-placeholder)' }}
                         >
-                          未接入：{s.blockedBy}
-                        </div>
+                          {showSiblingDetails ? '收起' : '展开说明'}
+                        </button>
                       )}
-                      {/* blockedBy 与 nextStep 是**互补**的两层信息：前者说缺什么，
-                          后者说条件满足后怎么走。所以两个都渲染 —— 早期写成
-                          `!s.blockedBy && s.nextStep` 会把「要另备凭据 + 备好后怎么做」
-                          这后半句吞掉，用户只能看到问题看不到出路。 */}
-                      {s.nextStep && (
-                        <div
-                          className="mt-1 text-secondary leading-relaxed"
-                          style={{ color: 'var(--td-brand-color)' }}
-                          data-sibling-next-step
-                        >
-                          {s.blockedBy ? '条件满足后' : '要接入'}：{s.nextStep}
-                        </div>
+                      {showSiblingDetails && (
+                        <>
+                          <div
+                            className="mt-1 break-all font-mono text-secondary"
+                            style={{ color: 'var(--td-text-color-placeholder)' }}
+                          >
+                            {s.detectedPath}
+                          </div>
+                          {s.evidence && (
+                            <div
+                              className="mt-1 text-secondary leading-relaxed"
+                              style={{ color: 'var(--td-text-color-secondary)' }}
+                            >
+                              {s.evidence}
+                            </div>
+                          )}
+                          {/* blockedBy 与 nextStep 是**互补**的两层信息：前者说缺什么，
+                              后者说条件满足后怎么走。所以两个都渲染 —— 早期写成
+                              `!s.blockedBy && s.nextStep` 会把「要另备凭据 + 备好后怎么做」
+                              这后半句吞掉，用户只能看到问题看不到出路。 */}
+                          {s.nextStep && (
+                            <div
+                              className="mt-1 text-secondary leading-relaxed"
+                              style={{ color: 'var(--td-brand-color)' }}
+                              data-sibling-next-step
+                            >
+                              {s.blockedBy ? '条件满足后' : '要接入'}：{s.nextStep}
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   ))}
@@ -839,13 +870,25 @@ export function AgentDetailSections({
                           {showUnsupportedCaps ? '收起' : `+${unsupportedCaps.length} 项不支持`}
                         </button>
                       )}
+                      {observedProfile && (
+                        <span
+                          className="inline-flex cursor-help items-center"
+                          title={`最近一次运行（${observedProfile.key.model ?? '默认模型'} · ${observedProfile.key.gateway}）：${
+                            observedCaps.length > 0
+                              ? `实际给出 ${observedCaps.map(k => EVENT_CAPABILITY_META[k].label).join('、')}`
+                              : '只返回了最终回答，过程能力一项都没出现'
+                          }`}
+                          data-observed-hint
+                        >
+                          <Info size={13} style={{ color: 'var(--td-text-color-placeholder)' }} />
+                        </span>
+                      )}
                     </div>
                     {observedProfile && (
-                      <p
-                        className="mt-2 text-secondary"
-                        data-observed-capabilities
-                        style={{ color: 'var(--td-text-color-placeholder)' }}
-                      >
+                      /* 证据收纳（2026-11-29）：观测行不再常驻占行——sr-only 保留
+                          语义与闸门锚点（a126 读 textContent），可见渠道是 chips 行尾
+                          ⓘ 的原生 title 悬浮，信息一条不删。 */
+                      <span className="sr-only text-secondary" data-observed-capabilities>
                         {observedCaps.length > 0
                           ? `最近一次运行（${observedProfile.key.model ?? '默认模型'} · ${observedProfile.key.gateway}）实际给出：${observedCaps
                               .map(k => EVENT_CAPABILITY_META[k].label)
@@ -853,7 +896,7 @@ export function AgentDetailSections({
                           : '最近一次运行只返回了最终回答 —— 上面这些过程能力一项都没出现。'}
                         {undeclaredCaps.length > 0 &&
                           `；其中「${undeclaredCaps.map(k => EVENT_CAPABILITY_META[k].label).join('、')}」清单里没有声明`}
-                      </p>
+                      </span>
                     )}
                   </div>
                 </div>
@@ -997,55 +1040,112 @@ function VersionValue({
   agent,
   onCheckUpdate,
   checking,
+  onUpgrade,
 }: {
   agent: RegisteredAgent;
   onCheckUpdate?: (agentId: string) => void;
   checking?: boolean;
+  onUpgrade?: (agentId: string) => void;
 }): ReactNode {
   const { t } = useTranslation();
   const base = agent.status.version ? `v${agent.status.version}` : '未上报';
   const update = agent.update;
   if (!update) return base;
 
-  const caption: string[] = [];
+  /**
+   * 「可代跑升级」的口径（与 upgradeRunner 的服务端守卫同源，双保险）：
+   * npm 通道 + 定义表声明本机就是 npm 安装。脚本安装（qoder）/ vendor 型
+   * （codex）的徽标保持纯展示——npm 升级对它们的已装副本不生效，点了只会
+   * 制造「升级成功但版本没变」的假象，宁可不给按钮。
+   */
+  const upgradeable =
+    update.verdict === 'update-available' &&
+    update.mode === 'npm' &&
+    agent.install?.method === 'npm' &&
+    onUpgrade != null;
+
+  /**
+   * 证据收纳（2026-11-29 反馈「次级文案太多」）：行上只留「上次检查 N 前」
+   * （信任锚）与「检查失败：原因」（行动价值），其余证据——来源包名、
+   * vendor 说明、上次成功缓存、无来源原因、版本线说明——全部进原生 title
+   * 悬浮。信息一条不删（诚实纪律不动），只是不再常驻占行。
+   */
+  const tooltipParts: string[] = [];
+  const inlineParts: string[] = [];
   const when = update.checkedAt ? formatAgo(update.checkedAt) : undefined;
-  if (when && update.source) {
-    caption.push(t('agentDetail.ver.lastChecked', { time: when, source: update.source }));
+  if (update.source) tooltipParts.push(`来源 ${update.source}`);
+  if (when && (update.verdict === 'update-available' || update.verdict === 'up-to-date')) {
+    inlineParts.push(t('agentDetail.ver.lastCheckedShort', { time: when }));
   }
+  if (update.mode === 'vendor' && (update.verdict === 'update-available' || update.verdict === 'up-to-date')) {
+    tooltipParts.push(t('agentDetail.ver.vendorFollow'));
+  }
+  if (update.verdict === 'line-mismatch') tooltipParts.push(t('agentDetail.ver.lineMismatchDetail'));
+  if (update.verdict === 'no-source') {
+    tooltipParts.push(
+      agent.custom
+        ? t('agentDetail.ver.noSourceCustom')
+        : agent.kind === 'sdk'
+          ? t('agentDetail.ver.noSourceSdk')
+          : agent.kind === 'acp'
+            ? t('agentDetail.ver.noSourceAcp')
+            : t('agentDetail.ver.noSourceCli')
+    );
+  }
+  if (update.verdict === 'check-failed') {
+    if (update.error) inlineParts.push(t('agentDetail.ver.failReason', { reason: update.error }));
+    if (update.lastGood?.checkedAt && update.lastGood?.latestVersion) {
+      tooltipParts.push(
+        t('agentDetail.ver.lastSuccess', {
+          time: formatAgo(update.lastGood.checkedAt),
+          version: update.lastGood.latestVersion,
+        })
+      );
+    }
+  }
+  const tooltip = tooltipParts.join(' · ');
+  const inline = inlineParts.join(' · ');
 
   let badge: ReactNode = null;
   switch (update.verdict) {
     case 'update-available':
-      badge = (
-        <span className="tc-ver-badge tc-ver-badge--update" data-version-badge="update-available">
+      badge = upgradeable ? (
+        <button
+          type="button"
+          className="tc-ver-badge tc-ver-badge--update tc-ver-badge--action"
+          onClick={() => onUpgrade?.(agent.id)}
+          title={t('agentDetail.ver.upgradeTitle')}
+          data-version-upgrade
+        >
+          <ArrowUpRight size={12} />
+          {t('agentDetail.ver.updateAvailable', { version: update.latestVersion ?? '' })}
+        </button>
+      ) : (
+        <span className="tc-ver-badge tc-ver-badge--update" title={tooltip || undefined} data-version-badge="update-available">
           <ArrowUpRight size={12} />
           {t('agentDetail.ver.updateAvailable', { version: update.latestVersion ?? '' })}
         </span>
       );
-      if (update.mode === 'vendor') caption.push(t('agentDetail.ver.vendorFollow'));
       break;
     case 'up-to-date':
       badge = (
-        <span className="tc-ver-badge tc-ver-badge--latest" data-version-badge="up-to-date">
+        <span className="tc-ver-badge tc-ver-badge--latest" title={tooltip || undefined} data-version-badge="up-to-date">
           <Check size={12} />
           {t('agentDetail.ver.upToDate')}
         </span>
       );
-      if (update.mode === 'vendor') caption.push(t('agentDetail.ver.vendorFollow'));
       break;
     case 'line-mismatch':
       badge = (
-        <span className="tc-ver-badge tc-ver-badge--muted" data-version-badge="line-mismatch">
+        <span className="tc-ver-badge tc-ver-badge--muted" title={tooltip || undefined} data-version-badge="line-mismatch">
           <AlertTriangle size={12} />
           {t('agentDetail.ver.lineMismatch')}
         </span>
       );
-      caption.length = 0;
-      caption.push(t('agentDetail.ver.lineMismatchDetail'));
       break;
     case 'check-failed': {
       badge = (
-        <span className="tc-ver-badge tc-ver-badge--failed" data-version-badge="check-failed">
+        <span className="tc-ver-badge tc-ver-badge--failed" title={tooltip || undefined} data-version-badge="check-failed">
           {checking ? (
             <>
               <Loader2 size={12} className="animate-spin" />
@@ -1059,34 +1159,14 @@ function VersionValue({
           )}
         </span>
       );
-      caption.length = 0;
-      if (update.error) caption.push(t('agentDetail.ver.failReason', { reason: update.error }));
-      caption.push(
-        update.lastGood?.checkedAt && update.lastGood?.latestVersion
-          ? t('agentDetail.ver.lastSuccess', {
-              time: formatAgo(update.lastGood.checkedAt),
-              version: update.lastGood.latestVersion,
-            })
-          : t('agentDetail.ver.checkFailedHint')
-      );
       break;
     }
     case 'no-source':
       badge = (
-        <span className="tc-ver-badge tc-ver-badge--muted" data-version-badge="no-source">
+        <span className="tc-ver-badge tc-ver-badge--muted" title={tooltip || undefined} data-version-badge="no-source">
           <Minus size={12} />
           {t('agentDetail.ver.noSource')}
         </span>
-      );
-      caption.length = 0;
-      caption.push(
-        agent.custom
-          ? t('agentDetail.ver.noSourceCustom')
-          : agent.kind === 'sdk'
-            ? t('agentDetail.ver.noSourceSdk')
-            : agent.kind === 'acp'
-              ? t('agentDetail.ver.noSourceAcp')
-              : t('agentDetail.ver.noSourceCli')
       );
       break;
   }
@@ -1109,9 +1189,9 @@ function VersionValue({
           {checking ? t('agentDetail.ver.checking') : t('agentDetail.ver.recheck')}
         </button>
       )}
-      {caption.length > 0 && (
-        <span className="tc-ver-src" data-version-update-source>
-          {caption.join(' · ')}
+      {inline && (
+        <span className="tc-ver-src" title={tooltip || undefined} data-version-update-source>
+          {inline}
         </span>
       )}
     </span>

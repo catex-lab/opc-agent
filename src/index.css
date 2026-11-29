@@ -2668,6 +2668,15 @@ html[data-opc-glass='1'].dark .tc-btn-brand:active:not(:disabled) {
   background-color: color-mix(in srgb, var(--td-warning-color) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--td-warning-color) 35%, transparent);
 }
+/* 「有更新」徽标的可点形态（2026-11-29 一键代跑升级）：形状不变，只加
+   可点性反馈——hover 浮现底色加深，按钮语义由 <button> 本身承载。 */
+button.tc-ver-badge--action {
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+button.tc-ver-badge--action:hover {
+  background-color: color-mix(in srgb, var(--td-warning-color) 22%, transparent);
+}
 .tc-ver-badge--latest {
   color: var(--td-success-color);
   background-color: color-mix(in srgb, var(--td-success-color) 12%, transparent);

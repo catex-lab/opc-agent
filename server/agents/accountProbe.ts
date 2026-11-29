@@ -464,9 +464,9 @@ function probeCodex(home: string): AgentAccountProbe | null {
     checkedAt,
     stale: checkedAt ? Date.now() - (lastRefreshMs as number) > 30 * STALE_MS : undefined,
     provenance: localProvenance('~/.codex/auth.json', checkedAt, 30 * STALE_MS),
-    note: '账号信息读自 codex 自己的登录凭据；套餐额度以 OpenAI 后台为准，本应用只展示。',
+    note: '账号读自 codex 本机凭据；额度以 OpenAI 后台为准，本应用只展示。',
     modelSelectable: agentAcceptsModel('codex'),
-    modelNote: '本应用可以把选中的模型传给 codex（--model），模型在输入框的模型菜单里选。',
+    modelNote: '选中模型经 --model 传给 codex（在输入框的模型菜单里选）。',
   };
 }
 

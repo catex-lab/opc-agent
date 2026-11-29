@@ -160,15 +160,17 @@ async function openDetail(agentId) {
 const textOf = async (page, sel) =>
   (await page.locator(sel).first().textContent().catch(() => '')) || '';
 
-console.log('\n[1] 有更新（pi）：橙徽标 + 官方版本 + 来源小字，无重查按钮');
+console.log('\n[1] 有更新（pi）：橙徽标 + 官方版本 + 行内检查时间 + 悬浮证据，无重查按钮');
 {
   const { ctx, page, errors } = await openDetail('pi');
   ok((await textOf(page, '[data-version-check="update-available"]')).includes('v1.6.1'), '本机版本仍在');
   const badge = await textOf(page, '[data-version-badge="update-available"]');
   ok(badge.includes('有更新') && badge.includes('v1.7.0'), '徽标点名官方最新版本', badge.trim());
   const src = (await textOf(page, '[data-version-update-source]')) || '';
-  ok(src.includes('npm @earendil-works/pi-coding-agent'), '来源小字带包名', src.trim());
-  ok(src.includes('上次检查'), '来源小字带检查时间', src.trim());
+  ok(src.includes('上次检查'), '行内保留检查时间（信任锚）', src.trim());
+  ok(!src.includes('npm @earendil-works'), '来源包名不再常驻占行（收纳进悬浮）', src.trim());
+  const srcTitle = (await page.locator('[data-version-update-source]').first().getAttribute('title')) || '';
+  ok(srcTitle.includes('来源 npm @earendil-works/pi-coding-agent'), '来源包名在悬浮证据里', srcTitle.trim());
   ok((await page.locator('[data-version-recheck]').count()) === 0, '健康结论不给重查按钮（TTL 内没有可重查的失败）');
   ok(errors.length === 0, '页面无运行时异常', errors.slice(0, 2).join(' / '));
   await ctx.close();
@@ -183,13 +185,14 @@ console.log('\n[2] 已是最新（qoder）：绿徽标——真实查过才许�
   await ctx.close();
 }
 
-console.log('\n[3] 无来源（kimicli）：灰徽标说明原因，绝不写「已是最新」');
+console.log('\n[3] 无来源（kimicli）：灰徽标说明原因（悬浮），绝不写「已是最新」');
 {
   const { ctx, page } = await openDetail('kimicli');
   const badge = await textOf(page, '[data-version-badge="no-source"]');
   ok(badge.includes('无自动检查来源'), '灰徽标如实说明', badge.trim());
-  const src = (await textOf(page, '[data-version-update-source]')) || '';
-  ok(src.includes('官方未提供版本查询渠道'), '来源小字按接入方式解释', src.trim());
+  const badgeTitle = (await page.locator('[data-version-badge="no-source"]').first().getAttribute('title')) || '';
+  ok(badgeTitle.includes('官方未提供版本查询渠道'), '原因在悬浮证据里（按接入方式解释）', badgeTitle.trim());
+  ok((await page.locator('[data-version-update-source]').count()) === 0, '无来源不再有常驻小字行');
   ok(!(await textOf(page, '[data-agent-detail-page]')).includes('已是最新'), '整页不出现「已是最新」（无源不假装）');
   await ctx.close();
 }
@@ -200,8 +203,9 @@ console.log('\n[4] 检查失败（opencode）：红徽标 + 原因 + 上次成�
   const badge = await textOf(page, '[data-version-badge="check-failed"]');
   ok(badge.includes('检查失败'), '红徽标', badge.trim());
   const src = (await textOf(page, '[data-version-update-source]')) || '';
-  ok(src.includes('HTTP 502'), '失败原因脱敏下发（服务端原样）', src.trim());
-  ok(src.includes('上次成功') && src.includes('1.19.6'), 'lastGood 缓存年龄如实展示', src.trim());
+  ok(src.includes('HTTP 502'), '失败原因行内直说（行动价值）', src.trim());
+  const srcTitle = (await page.locator('[data-version-update-source]').first().getAttribute('title')) || '';
+  ok(srcTitle.includes('上次成功') && srcTitle.includes('1.19.6'), 'lastGood 缓存年龄在悬浮证据里', srcTitle.trim());
   ok((await page.locator('[data-version-recheck]').count()) === 1, '失败态有重查按钮');
 
   const before = recheckCalls;
@@ -223,8 +227,8 @@ console.log('\n[5] vendor 跟随型（codex）：徽标 + 「随 OPC 发版升�
   const { ctx, page } = await openDetail('codex');
   const badge = await textOf(page, '[data-version-badge="update-available"]');
   ok(badge.includes('v0.172.0'), 'vendor 徽标对照官方最新', badge.trim());
-  const src = (await textOf(page, '[data-version-update-source]')) || '';
-  ok(src.includes('随 OPC Agent 发版升级'), '升级动作方说清是发版不是用户', src.trim());
+  const srcTitle = (await page.locator('[data-version-update-source]').first().getAttribute('title')) || '';
+  ok(srcTitle.includes('随 OPC Agent 发版升级'), '升级动作方说清是发版不是用户（悬浮）', srcTitle.trim());
   await ctx.close();
 }
 

@@ -53,7 +53,7 @@ type FetchLike = (url: string, init?: { signal?: AbortSignal }) => Promise<Respo
 // ============= 纯函数（闸门直接断言） =============
 
 /** 解析 semver 核心三段 + 预发布标签；解析不了返回 null（宁可「无法判定」不硬比） */
-function parseVersion(
+export function parseVersion(
   raw: string
 ): { major: number; minor: number; patch: number; pre?: string } | null {
   const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z][0-9A-Za-z.-]*))?(?:\+[0-9A-Za-z.-]+)?$/.exec(

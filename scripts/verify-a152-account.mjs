@@ -294,7 +294,7 @@ try {
   const fullEmail = String(codex?.identity?.email ?? '');
   ok(!fullEmail || !cText.includes(fullEmail), '[3] 完整邮箱不出现在页面上', fullEmail);
   ok(/\S\*\*\*@/.test(cText), '[3] 邮箱做了掩码（保留首字母与域名）');
-  ok(cText.includes('本应用可以把选中的模型传给 codex'), '[3] codex 明确说可以切换模型');
+  ok(cText.includes('--model'), '[3] codex 明确说可以把选中模型传给 CLI（--model；钉不变量不钉字面量）');
   await c.page.locator('[data-agent-account]').screenshot({ path: path.join(SHOTS, 'codex-account-light.png') });
   await c.page.screenshot({ path: path.join(SHOTS, 'codex-detail-light.png') });
   ok(c.errors.length === 0, '[3] codex 资料页没有未捕获异常', c.errors.slice(0, 2).join(' | '));
