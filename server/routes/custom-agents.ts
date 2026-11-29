@@ -407,6 +407,26 @@ app.post("/api/agents/:agentId/probe", async (req, res) => {
   }
 });
 
+// 版本更新「重查」（2026-11-29）：强制绕过 TTL 真查一次 npm registry。
+// 无源的 Agent 也如实返回 no-source——前端不画假徽标，这里不画假进度。
+app.post("/api/agents/:agentId/version-check", async (req, res) => {
+  try {
+    const agentId = String(req.params.agentId ?? "");
+    if (!isValidAgentId(agentId)) {
+      return res.status(400).json({ error: "agentId 非法" });
+    }
+    if (!registry.hasAgent(agentId)) {
+      return res.status(404).json({ error: "Agent 不存在" });
+    }
+    const update = await registry.refreshVersionCheck(agentId);
+    if (!update) return res.status(404).json({ error: "Agent 不存在" });
+    res.json({ agentId, update });
+  } catch (error: any) {
+    console.error("[Agent] Version check error:", error);
+    res.status(500).json({ error: error?.message || "版本检查失败" });
+  }
+});
+
 // 单个 Agent 详情
 app.get("/api/agents/:agentId", async (req, res) => {
   try {

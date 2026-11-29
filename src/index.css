@@ -2642,6 +2642,56 @@ html[data-opc-glass='1'].dark .tc-btn-brand:active:not(:disabled) {
   );
 }
 
+/* =====================================================================
+   版本更新徽标（2026-11-29）—— 详情页「版本」行的检查结论。
+
+   颜色纪律：只认既有三色令牌（警告橙 / 成功绿 / 错误红）+ color-mix
+   透明化，不造新色、不写死 rgba（与全站暗色纪律一致）。字号走
+   --text-caption（11px）—— 徽标是「行内补充证据」，不能比 13px 正文响。
+   五态：--update（橙，落后于官方）/ --latest（绿，真实查过才许出现）/
+   --failed（红，检查动作本身失败）/ --muted（灰，无来源或版本线存疑）。
+   ===================================================================== */
+.tc-ver-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 10px;
+  margin-left: 10px;
+  border-radius: 999px;
+  font-size: var(--text-caption);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.tc-ver-badge--update {
+  color: var(--td-warning-color);
+  background-color: color-mix(in srgb, var(--td-warning-color) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--td-warning-color) 35%, transparent);
+}
+.tc-ver-badge--latest {
+  color: var(--td-success-color);
+  background-color: color-mix(in srgb, var(--td-success-color) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--td-success-color) 32%, transparent);
+}
+.tc-ver-badge--failed {
+  color: var(--td-error-color);
+  background-color: color-mix(in srgb, var(--td-error-color) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--td-error-color) 35%, transparent);
+}
+.tc-ver-badge--muted {
+  color: var(--td-text-color-placeholder);
+  background-color: color-mix(in srgb, var(--td-text-color-placeholder) 10%, transparent);
+  border: 1px solid var(--tc-edge);
+}
+/* 检查来源小字：徽标下面那行「上次检查 N 前 · 来源 npm xxx」。
+   11px 与徽标同档；颜色占位档 —— 它是证据说明，不是正文。 */
+.tc-ver-src {
+  display: block;
+  margin-top: 5px;
+  font-size: var(--text-caption);
+  color: var(--td-text-color-placeholder);
+}
+
 /* 次要按钮：微色阶底 + 极淡描边，hover 时底色浮现（A83）
  * 描边从 10% 降到 7%（--tc-edge-strong）：按钮需要「看得出是控件」，
  * 所以没有降到卡片那档 4.5%；但也不再是一条实线。 */

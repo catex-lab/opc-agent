@@ -593,6 +593,8 @@ import type { ProbeAvailability, Diagnostic, CanaryState } from '../../shared/di
 import { availabilityToDiagnostic } from '../../shared/diagnostics.js';
 export type { ProbeAvailability };
 export type { PermissionMode, PermissionSupport, ToolWhitelistSupport } from '../../shared/types.js';
+// 版本更新检查契约（2026-11-29）：shared 一份，前后端同源，防手抄镜像漂移
+import type { AgentUpdateCheck } from '../../shared/agent-update.js';
 
 /** 描述 + 状态，即 /api/agents 返回的条目。 */
 export interface AgentInfo extends AgentDescriptor {
@@ -660,6 +662,16 @@ export interface AgentInfo extends AgentDescriptor {
    * 结论本身已并入上面的 diagnostic（按 at 取最新），这里不再重复。
    */
   canary?: { state: CanaryState['state']; at: string };
+  /**
+   * 版本更新检查结果（2026-11-29，shared/agent-update）。
+   *
+   * 由注册表在 toInfo() 时挂上：有缓存读缓存，没声明来源给 no-source，
+   * 声明了来源但首轮检查还没回来就缺字段（UI 只显示本机版本，不装作已查）。
+   * 为什么不写进 AgentStatus：这是**外呼比对的结论**，不是探测产出的状态——
+   * 探测 TTL 5 分钟、检查 TTL 6 小时，生命周期完全不同，混在一起会把
+   * 「5 分钟前的探测」和「6 小时前的检查」搅成同一份新鲜度。
+   */
+  update?: AgentUpdateCheck;
 }
 
 // ============= 调用上下文 =============

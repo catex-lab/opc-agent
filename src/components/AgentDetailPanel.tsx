@@ -25,6 +25,10 @@ interface AgentDetailPanelProps {
   probing?: boolean;
   /** 当前 Agent 最近一次单探测的结果反馈 */
   probeFeedback?: AgentProbeFeedback;
+  /** 版本更新「重查」（2026-11-29）。不传则不画重查按钮（弹窗版只读） */
+  onCheckUpdate?: (agentId: string) => void;
+  /** 当前 Agent 是否正在重查版本更新（按钮 loading + 禁用重复点击） */
+  checkingUpdate?: boolean;
   /** 跳设置页对应凭据行（A71，`method:'key'` 用） */
   onOpenCredential?: (agentId: string) => void;
   /** 删除自建 Agent（A114）。只有 `agent.custom` 为真时才出现 */
@@ -65,6 +69,8 @@ export function AgentDetailPanel({
   onReprobe,
   probing,
   probeFeedback,
+  onCheckUpdate,
+  checkingUpdate,
   onOpenCredential,
   onDeleteCustom,
   onHideBuiltin,
@@ -337,6 +343,8 @@ export function AgentDetailPanel({
             onReprobe={onReprobe}
             probing={probing}
             probeFeedback={probeFeedback}
+            onCheckUpdate={onCheckUpdate}
+            checkingUpdate={checkingUpdate}
             onOpenCredential={onOpenCredential}
           />
 

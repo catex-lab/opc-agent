@@ -32,6 +32,12 @@ export function useAgentRegistry() {
   const [error, setError] = useState<string | null>(null);
   /** 正在探测中的 agentId 集合：按钮据此进入 loading 并禁用 */
   const [probingIds, setProbingIds] = useState<Set<string>>(new Set());
+  /**
+   * 正在「重查」版本更新的 agentId 集合（2026-11-29）。
+   * 与 probingIds 分开：探测是起子进程的慢动作，重查只是 npm 外呼，
+   * 两者互斥会让「探测中」误禁用重查按钮（反之亦然）。
+   */
+  const [checkingIds, setCheckingIds] = useState<Set<string>>(new Set());
   /** 每个 Agent 最近一次单探测的反馈（时间戳 / 耗时 / 失败原因） */
   const [probeFeedback, setProbeFeedback] = useState<Record<string, AgentProbeFeedback>>({});
   /**
@@ -107,6 +113,39 @@ export function useAgentRegistry() {
     (agentId: string) => singleProbeRunner(agentId),
     [singleProbeRunner]
   );
+
+  /**
+   * 版本更新「重查」（2026-11-29）：POST /api/agents/:id/version-check，
+   * 服务端强制绕过 TTL 真查 npm registry。成功后只改**这一条**的 update
+   * 字段（单探测同款隔离纪律），其它 Agent 的状态与检查时间原样保留。
+   */
+  const checkUpdate = useCallback(async (agentId: string): Promise<boolean> => {
+    setCheckingIds(prev => {
+      const next = new Set(prev);
+      next.add(agentId);
+      return next;
+    });
+    try {
+      const res = await api.post(`/api/agents/${encodeURIComponent(agentId)}/version-check`);
+      if (!res.ok) return false;
+      const data = (await res.json()) as { update?: RegisteredAgent['update'] };
+      if (data?.update) {
+        setAgents(prev =>
+          prev.map(agent => (agent.id === agentId ? { ...agent, update: data.update } : agent))
+        );
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setCheckingIds(prev => {
+        if (!prev.has(agentId)) return prev;
+        const next = new Set(prev);
+        next.delete(agentId);
+        return next;
+      });
+    }
+  }, []);
 
   /** 强制重新探测（会真的去跑 ACP 握手 / 鉴权，耗时约 20 秒） */
   const probe = useCallback(async () => {
@@ -272,6 +311,8 @@ export function useAgentRegistry() {
     probe,
     canaryAll,
     probeOne,
+    checkUpdate,
+    checkingIds,
     hideAgent,
     showAgent,
     probingIds,

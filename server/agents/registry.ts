@@ -17,6 +17,8 @@ import { installEnv } from './installEnv.js';
 import { recoveryHintFor, appendFailureAdvice } from './recovery.js';
 import { getModelsForAgent, mergeModelOptions, type ModelOption } from './modelCatalog.js';
 import { permissionSupportFor } from './permissions.js';
+// 版本更新检查（2026-11-29）：探测落地后异步触发；toInfo 只读缓存
+import { checkAgentUpdate, updateForAgent } from './versionCheck.js';
 import { toAgentInfo, unknownStatus } from './types.js';
 // A160：Agent 自定义 Logo（用户上传）。映射在 data/agent-appearance.json，
 // 不改定义表 —— 恢复默认 = 删映射。
@@ -42,6 +44,7 @@ import type {
   AgentEvent,
   SendContext,
 } from './types.js';
+import type { AgentUpdateCheck } from '../../shared/agent-update.js';
 
 /** 探测结果缓存有效期 */
 const PROBE_TTL_MS = 5 * 60 * 1000;
@@ -268,11 +271,15 @@ class AgentRegistry {
     const login = findDef(id)?.login;
     // A160：自定义 Logo 只挂**有值**的；缺字段 = 用内置 icon，与老响应兼容。
     const logoUrl = getAgentLogoUrl(id);
+    // 版本更新检查（2026-11-29）：有源读缓存（首轮检查没回来就缺字段，UI 只显示
+    // 本机版本，不装作已查）；无源给 no-source，UI 如实说明而不是「已是最新」。
+    const update = updateForAgent(id, findDef(id));
     return {
       ...toAgentInfo(descriptor, status),
       ...(sdkProvider && descriptor.kind === 'sdk' ? { sdkProvider } : {}),
       ...(login ? { login } : {}),
       ...(logoUrl ? { logoUrl } : {}),
+      ...(update ? { update } : {}),
       ...(hosts && hosts.length > 0 ? { endpointHosts: hosts } : {}),
       ...(peers.length > 0 ? { familyPeers: peers } : {}),
       ...(hints?.localSiblings && hints.localSiblings.length > 0
@@ -473,12 +480,14 @@ class AgentRegistry {
         void live.then(real => {
           this.statuses.set(id, withProbeOutcome(real));
           this.probedAt.set(id, Date.now());
+          this.scheduleUpdateCheck(id, real);
         }).catch(() => {});
         return status;
       }
 
       this.statuses.set(id, withProbeOutcome(status));
       this.probedAt.set(id, Date.now());
+      this.scheduleUpdateCheck(id, status);
       return status;
     })().finally(() => {
       // 只清自己这一条；不同 agentId 的 inflight 互不影响
@@ -504,6 +513,39 @@ class AgentRegistry {
   /** 复用进行中的探测（同一 Agent 并发点击只起一次进程） */
   private probeTask(id: string, provider: AgentProvider): Promise<AgentStatus> {
     return this.inflight.get(id) ?? this.startProbe(id, provider);
+  }
+
+  /**
+   * 版本更新检查（2026-11-29）：探测落地后异步触发，**绝不占探测预算**——
+   * npm 抓取 8s×2 镜像的最坏路径绝不允许拖慢「能不能用」的判断。
+   * TTL / inflight 防重入 / 磁盘缓存都在 versionCheck 内部，这里只管触发。
+   */
+  private scheduleUpdateCheck(id: string, status: AgentStatus): void {
+    const def = findDef(id);
+    if (!def?.updateSource) return;
+    void checkAgentUpdate({ id, source: def.updateSource, statusVersion: status.version }).catch(
+      () => {}
+    );
+  }
+
+  /**
+   * 「重查」按钮：强制绕过 TTL 真查一次。
+   *
+   * 与 probeSingle 同样的隔离纪律：只碰目标 Agent，绝不顺手探别人。
+   * 最坏耗时 = 两个镜像各 8s 超时（≈16s），路由层不再加预算——
+   * 检查是纯外呼，没有子进程，挂死的代价只是一次 HTTP 请求。
+   */
+  async refreshVersionCheck(id: string): Promise<AgentUpdateCheck | undefined> {
+    const provider = this.providers.get(id);
+    if (!provider) return undefined;
+    const def = findDef(id);
+    const status = this.statuses.get(id);
+    return checkAgentUpdate({
+      id,
+      source: def?.updateSource,
+      statusVersion: status?.version,
+      force: true,
+    });
   }
 
   /** 探测单个 Agent（同一 Agent 的并发探测会复用同一个 Promise） */

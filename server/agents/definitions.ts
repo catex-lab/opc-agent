@@ -289,6 +289,51 @@ export interface SdkSpec {
  * 代价写清楚：plan（只读）档对 Qoder 不再可用，事件粒度退到纯文本。
  */
 
+/**
+ * 版本更新检查的权威来源声明（2026-11-29）。
+ *
+ * 设计铁律：**编排层读字段、不读 agentId**（T3 Code 审查 §4.3 的接入层纪律）。
+ * 没写 `updateSource` 的条目 = 无权威渠道 → 详情页如实显示「无自动检查来源」，
+ * 绝不显示「已是最新」——没查过就说最新是装饰品假检查。
+ *
+ * 来源必须是**官方发布面**：npm `dist-tags.latest` 只认官方发布者的包
+ * （qoder 配 `@qoder-ai/qodercli` 是实核过 maintainers `dev@qoder.com` 的）；
+ * npm 上的同名占位包（如 qoder-cn 的 0.0.1）一律不配 —— 同名 ≠ 权威。
+ */
+export type AgentUpdateSource =
+  | {
+      kind: 'npm';
+      /** 官方 npm 包名；`/<pkg>/latest` 的 version 即官方最新 */
+      pkg: string;
+      /**
+       * 已装主版本 ≥ minMajor 时改查这个包。
+       *
+       * 为什么存在：opencode 官方 1.x / 2.x 双包并行（`opencode-ai` 与
+       * `@opencode/cli`，同一作者），查错线会把 2.x 已装判成「落后于 1.x 最新」。
+       * 双线防护的另一层在 versionCheck 的 verdictFor：主版本倒挂一律
+       * line-mismatch 不判定。
+       */
+      alt?: { minMajor: number; pkg: string };
+      /**
+       * 已装版本的读取方式。缺省 `'status'` = 探测写入的 `status.version`
+       * （CLI `--version` 实测）；`'claude-sdk'` = 用户自装的 SDK 本体
+       * （`@anthropic-ai/claude-agent-sdk` 不随应用分发，经 claudeSdkLocator
+       * 定位后读其 package.json —— 它才是实际引擎代际，CLI 伴生件不是）。
+       */
+      installedFrom?: 'status' | 'claude-sdk';
+    }
+  | {
+      /**
+       * vendor 跟随型（codex）：实际引擎是应用按需下载的内置平台包
+       * （`@openai/codex-win32-x64`，版本钉在 vendorComponents spec），
+       * 升级动作方是 OPC 发版而不是用户。检查只回答「内置组件是否落后于官方」，
+       * UI 文案必须说清「随 OPC 发版升级」，不诱导用户自行升级 CLI 伴生件。
+       */
+      kind: 'vendor';
+      /** 对照用的官方 npm 包名（查 dist-tags.latest） */
+      npmPkg: string;
+    };
+
 /** 一个 Agent 的完整定义 */
 export interface AgentDefinition {
   descriptor: AgentDescriptor;
@@ -300,6 +345,11 @@ export interface AgentDefinition {
   sdk?: SdkSpec;
   /** 已知的不可用原因（用于 GUI-only 之类） */
   unsupportedReason?: string;
+  /**
+   * 版本更新检查来源（2026-11-29）。缺省 = 无权威渠道，详情页如实显示
+   * 「无自动检查来源」。语义见 {@link AgentUpdateSource}。
+   */
+  updateSource?: AgentUpdateSource;
   /**
    * 探测预算（毫秒）——`--version` 版本探测的超时预算（P5）。
    *
@@ -1146,6 +1196,10 @@ const RAW_DEFS: AgentDefinition[] = [
      * 写，删掉会让模型菜单与 `verify:a127` 一起失去依据。
      */
     sdk: { provider: 'codex' },
+    // 版本更新检查（2026-11-29）：vendor 跟随型。实际引擎是按需下载的
+    // codex.exe 平台包（0.166.0-win32-x64 钉在 vendorComponents），升级随 OPC
+    // 发版走；对照 npm @openai/codex 的官方 latest，只回答「内置组件是否落后」。
+    updateSource: { kind: 'vendor', npmPkg: '@openai/codex' },
     cli: {
       bin: 'codex',
       // 模型清单：`codex debug models`（help 原文 "Render the raw model catalog as JSON"）。
@@ -1363,6 +1417,13 @@ const RAW_DEFS: AgentDefinition[] = [
       command: 'opencode',
       installHint: 'npm i -g opencode-ai，并配置至少一个 provider 的 API Key',
     },
+    // 版本更新检查（2026-11-29）：官方 1.x / 2.x 双包并行（同一作者），按已装
+    // 主版本选线；主版本倒挂另有 line-mismatch 兜底（versionCheck.verdictFor）。
+    updateSource: {
+      kind: 'npm',
+      pkg: 'opencode-ai',
+      alt: { minMajor: 2, pkg: '@opencode/cli' },
+    },
     // A158：**不接** `@opencode-ai/sdk`（1.19.5 与已装 opencode 2.0.25 不兼容：
     // 启动横幅不同导致 createOpencodeServer 永远超时；API 挂在 /api/* 且要
     // Basic Auth；/session/{id}/message 404、prompt 的 body 结构不匹配；
@@ -1536,6 +1597,14 @@ cli: {
      * 都直接读 `def.cli`，它是这两条通道的对照基线，不是死代码。
      */
     sdk: { provider: 'claude' },
+    // 版本更新检查（2026-11-29）：SDK 本体用户自装（合规改造，不随应用分发），
+    // 实际引擎代际 = claudeSdkLocator 定位到的 @anthropic-ai/claude-agent-sdk，
+    // 对照 npm 官方 latest。CLI 伴生件（claude-code）版本与本 SDK 不同线，不作依据。
+    updateSource: {
+      kind: 'npm',
+      pkg: '@anthropic-ai/claude-agent-sdk',
+      installedFrom: 'claude-sdk',
+    },
     cli: {
       bin: 'claude',
       buildArgs: (prompt, ctx) => {
@@ -1792,6 +1861,9 @@ cli: {
       command: 'qodercli',
       installHint: '安装 Qoder CLI（安装器会落到 %USERPROFILE%\\.qoder\\bin\\qodercli），然后 qodercli login',
     },
+    // 版本更新检查（2026-11-29）：国际版 CLI 的官方 npm 包（maintainers 实核
+    // dev@qoder.com；安装器分发与 npm 发版同步，1.1.97↔1.1.101 本机实证）。
+    updateSource: { kind: 'npm', pkg: '@qoder-ai/qodercli' },
     cli: {
       // 二进制名不是 `qoder`。`qoder` 是 **IDE 启动器**（bin\\qoder.cmd →
       // ~/.qoder/entry/qoder.cmd → qoder-dispatcher.ps1，只负责拉起 GUI），
@@ -2178,6 +2250,9 @@ cli: {
     // 2026-11-21 实活复测：探测全链 7487ms（.cmd shim → node 冷启动），
     // 开机期十余个 agent 并行探测抢磁盘时 10s 仍会破——放宽到 15s。
     probeBudgetMs: 15000,
+    // 版本更新检查（2026-11-29）：官方 npm 包（Earendil Works），dist-tags.latest
+    // 即权威最新；本机 1.6.1 → 官方 1.7.0 为上线首日实证。
+    updateSource: { kind: 'npm', pkg: '@earendil-works/pi-coding-agent' },
     cli: {
       bin: 'pi',
       buildArgs: (prompt, ctx) => {

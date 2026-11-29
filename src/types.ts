@@ -9,6 +9,7 @@ import type { EventCapability, CapabilityProfile } from '../shared/capabilities'
 import type { PermissionOption, PermissionReasonCode } from '../shared/permissions';
 import type { Provenance } from '../shared/provenance';
 import type { Diagnostic, ProbeAvailability } from '../shared/diagnostics';
+import type { AgentUpdateCheck } from '../shared/agent-update';
 export type { ProbeAvailability };
 export type { PermissionMode, PermissionSupport };
 export type { PermissionOption, PermissionReasonCode };
@@ -657,6 +658,14 @@ export interface RegisteredAgent {
   recoveryHint?: string;
   /** P4-5：权限强制能力 */
   permissionSupport?: PermissionSupport;
+  /**
+   * 版本更新检查结果（2026-11-29，shared/agent-update）。
+   *
+   * 服务端探测落地后异步检查（TTL 6h），缺字段 = 有源但首轮还没回来
+   * ——UI 只显示本机版本，**不装作已查过**；no-source 是显式状态，
+   * 绝不渲染成「已是最新」。
+   */
+  update?: AgentUpdateCheck;
 
   /* ── 产品族元数据（A68）：与 server/agents/types.ts 的 AgentDescriptor 同源，
    * 由 /api/agents 原样下发。全部可选 —— 老后端 / 老夹具没有这些字段时，

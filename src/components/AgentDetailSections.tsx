@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { Loader2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Check, Loader2, Minus, RefreshCw } from 'lucide-react';
 import { InstallCard } from './InstallCard';
 import { VendorComponentRow } from './VendorComponentCard';
 import { AgentCredentialEditor } from './AgentCredentialEditor';
@@ -59,6 +59,8 @@ export function AgentDetailSections({
   onReprobe,
   probing,
   probeFeedback,
+  onCheckUpdate,
+  checkingUpdate,
   onOpenCredential,
 }: {
   agent: RegisteredAgent;
@@ -71,6 +73,10 @@ export function AgentDetailSections({
   probing?: boolean;
   /** 当前 Agent 最近一次单探测的反馈（时间戳 / 耗时 / 失败原因） */
   probeFeedback?: AgentProbeFeedback;
+  /** 版本更新「重查」（2026-11-29）。不传则失败态不画重查按钮（弹窗版只读） */
+  onCheckUpdate?: (agentId: string) => void;
+  /** 当前 Agent 是否正在重查版本更新（按钮 loading + 禁用重复点击） */
+  checkingUpdate?: boolean;
   /** 跳设置页对应凭据行（`method:'key'` 的条目用） */
   onOpenCredential?: (agentId: string) => void;
   /**
@@ -360,7 +366,9 @@ export function AgentDetailSections({
           )}
           <DetailRow
             label="版本"
-            value={agent.status.version ? `v${agent.status.version}` : '未上报'}
+            value={
+              <VersionValue agent={agent} onCheckUpdate={onCheckUpdate} checking={checkingUpdate} />
+            }
           />
           <DetailRow label="接入方式" value={kindLabel(agent.kind)} />
           {/* A71：没装（或装了起不来）时仍由「获取」卡片承担具体安装说明；
@@ -968,6 +976,148 @@ export function AgentDetailSections({
 }
 
 /** 「标签 + 值」一行。资料页与弹窗共用，宽度与内边距只在这里定义一次。 */
+/**
+ * 「版本」行的值渲染（2026-11-29）：本机版本 + 更新检查徽标 + 检查来源小字。
+ *
+ * 五态与 shared/agent-update 的契约一一对应，徽标颜色只认既有三色令牌
+ * （警告橙/成功绿/错误红，见 index.css 的 tc-ver-badge）：
+ *
+ * - **缺 `update` 字段** = 有源但首轮检查还没回来 —— 只显示本机版本，
+ *   不装作已查过；
+ * - **no-source** 是显式状态：灰徽标 + 按接入方式说明原因，**绝不显示
+ *   「已是最新」**——没查过就说最新是装饰品假检查（设计定稿 §4.4）；
+ * - **check-failed** 红徽标 + 脱敏原因 + 上次成功缓存的年龄；重查按钮只在
+ *   调用方给了回调时出现（弹窗版只读，不画看起来能点其实没反应的假控件）；
+ * - **line-mismatch** = 已装主版本比官方 latest 还新（查错分发线的信号），
+ *   宁可「不判定」也不误报「落后」；
+ * - **vendor 模式**（codex）徽标旁的说明固定「随 OPC 发版升级」——
+ *   升级动作方是发版不是用户，不诱导自行升级 CLI 伴生件。
+ */
+function VersionValue({
+  agent,
+  onCheckUpdate,
+  checking,
+}: {
+  agent: RegisteredAgent;
+  onCheckUpdate?: (agentId: string) => void;
+  checking?: boolean;
+}): ReactNode {
+  const { t } = useTranslation();
+  const base = agent.status.version ? `v${agent.status.version}` : '未上报';
+  const update = agent.update;
+  if (!update) return base;
+
+  const caption: string[] = [];
+  const when = update.checkedAt ? formatAgo(update.checkedAt) : undefined;
+  if (when && update.source) {
+    caption.push(t('agentDetail.ver.lastChecked', { time: when, source: update.source }));
+  }
+
+  let badge: ReactNode = null;
+  switch (update.verdict) {
+    case 'update-available':
+      badge = (
+        <span className="tc-ver-badge tc-ver-badge--update" data-version-badge="update-available">
+          <ArrowUpRight size={12} />
+          {t('agentDetail.ver.updateAvailable', { version: update.latestVersion ?? '' })}
+        </span>
+      );
+      if (update.mode === 'vendor') caption.push(t('agentDetail.ver.vendorFollow'));
+      break;
+    case 'up-to-date':
+      badge = (
+        <span className="tc-ver-badge tc-ver-badge--latest" data-version-badge="up-to-date">
+          <Check size={12} />
+          {t('agentDetail.ver.upToDate')}
+        </span>
+      );
+      if (update.mode === 'vendor') caption.push(t('agentDetail.ver.vendorFollow'));
+      break;
+    case 'line-mismatch':
+      badge = (
+        <span className="tc-ver-badge tc-ver-badge--muted" data-version-badge="line-mismatch">
+          <AlertTriangle size={12} />
+          {t('agentDetail.ver.lineMismatch')}
+        </span>
+      );
+      caption.length = 0;
+      caption.push(t('agentDetail.ver.lineMismatchDetail'));
+      break;
+    case 'check-failed': {
+      badge = (
+        <span className="tc-ver-badge tc-ver-badge--failed" data-version-badge="check-failed">
+          {checking ? (
+            <>
+              <Loader2 size={12} className="animate-spin" />
+              {t('agentDetail.ver.checking')}
+            </>
+          ) : (
+            <>
+              <AlertTriangle size={12} />
+              {t('agentDetail.ver.checkFailed')}
+            </>
+          )}
+        </span>
+      );
+      caption.length = 0;
+      if (update.error) caption.push(t('agentDetail.ver.failReason', { reason: update.error }));
+      caption.push(
+        update.lastGood?.checkedAt && update.lastGood?.latestVersion
+          ? t('agentDetail.ver.lastSuccess', {
+              time: formatAgo(update.lastGood.checkedAt),
+              version: update.lastGood.latestVersion,
+            })
+          : t('agentDetail.ver.checkFailedHint')
+      );
+      break;
+    }
+    case 'no-source':
+      badge = (
+        <span className="tc-ver-badge tc-ver-badge--muted" data-version-badge="no-source">
+          <Minus size={12} />
+          {t('agentDetail.ver.noSource')}
+        </span>
+      );
+      caption.length = 0;
+      caption.push(
+        agent.custom
+          ? t('agentDetail.ver.noSourceCustom')
+          : agent.kind === 'sdk'
+            ? t('agentDetail.ver.noSourceSdk')
+            : agent.kind === 'acp'
+              ? t('agentDetail.ver.noSourceAcp')
+              : t('agentDetail.ver.noSourceCli')
+      );
+      break;
+  }
+
+  return (
+    <span data-version-check={update.verdict}>
+      {base}
+      {badge}
+      {onCheckUpdate && update.verdict === 'check-failed' && (
+        <button
+          type="button"
+          className="tc-btn-secondary shrink-0"
+          style={{ marginLeft: 10 }}
+          onClick={() => onCheckUpdate(agent.id)}
+          disabled={checking}
+          aria-busy={checking}
+          data-version-recheck
+        >
+          {checking ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+          {checking ? t('agentDetail.ver.checking') : t('agentDetail.ver.recheck')}
+        </button>
+      )}
+      {caption.length > 0 && (
+        <span className="tc-ver-src" data-version-update-source>
+          {caption.join(' · ')}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function DetailRow({
   label,
   value,

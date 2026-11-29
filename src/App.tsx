@@ -305,6 +305,7 @@ function AppContent() {
   const { models, modelProvenance, selectedModel, setSelectedModel, fetchModels } = useModels();
   const registry = useAgentRegistry();
   const probeAgentOne = registry.probeOne;
+  const checkUpdateOne = registry.checkUpdate;
   /**
    * A177：单 Agent 探测 + 扩展矩阵重算。
    *
@@ -317,6 +318,17 @@ function AppContent() {
       if (result) void reloadExtList();
     },
     [probeAgentOne, reloadExtList]
+  );
+  /**
+   * 版本更新「重查」（2026-11-29）：只发一次 npm 外呼、只改这一条的
+   * update 字段。不触发探测、不重拉扩展矩阵——探测与版本检查生命周期
+   * 不同（TTL 5 分钟 vs 6 小时），不把慢动作借给快动作。
+   */
+  const handleCheckUpdate = useCallback(
+    (agentId: string) => {
+      void checkUpdateOne(agentId);
+    },
+    [checkUpdateOne]
   );
   const {
     sessions,
@@ -2077,6 +2089,8 @@ function AppContent() {
                     onReprobe={handleProbeAgent}
                     probing={registry.probingIds.has(detailAgent.id)}
                     probeFeedback={registry.probeFeedback[detailAgent.id]}
+                    onCheckUpdate={handleCheckUpdate}
+                    checkingUpdate={registry.checkingIds.has(detailAgent.id)}
                     onOpenCredential={handleOpenCredential}
                     onDeleteCustom={handleDeleteCustomAgent}
                     onHideBuiltin={handleHideBuiltinAgent}
