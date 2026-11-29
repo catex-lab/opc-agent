@@ -60,13 +60,16 @@ const CODEX_SPEC: VendorComponentSpec = {
   label: 'Codex',
   agentIds: ['codex'],
   packageName: '@openai/codex-win32-x64',
-  version: '0.166.0-win32-x64',
+  // 2026-11-29 随 npm 最新版升级（0.166.0 → 0.172.0）：平台子包是主包的
+  // 别名版本（@openai/codex-win32-x64 = npm:@openai/codex@0.172.0-win32-x64），
+  // tarball/版本/integrity 均取自主包该版本（a232 闸门与 lockfile 对账）。
+  version: '0.172.0-win32-x64',
   tarballUrls: [
-    'https://registry.npmmirror.com/@openai/codex/-/codex-0.166.0-win32-x64.tgz',
-    'https://registry.npmjs.org/@openai/codex/-/codex-0.166.0-win32-x64.tgz',
+    'https://registry.npmmirror.com/@openai/codex/-/codex-0.172.0-win32-x64.tgz',
+    'https://registry.npmjs.org/@openai/codex/-/codex-0.172.0-win32-x64.tgz',
   ],
   integrity:
-    'sha512-NS8Ps5oG5r19pCrMCUXwUqOui6odnUIoBlQkrjCJ+h1k6KiwCzC/+mI9d3nSZCqFoVONPBTmqyq8NYq3YaFGyA==',
+    'sha512-48pULjlTwpBZ/TfbOnpnmloHaTQAYELbaiKHEX7qmrtLFIcnPigaNN3omyetPdAuvrRXrmNFRlKfvQme19ZmRA==',
   approxBytes: 479_500_000,
   // 平台三元组写死 x64-windows：本安装包只面向 Windows x64（与 electron-builder.yml 一致）
   entryPath: 'vendor/x86_64-pc-windows-msvc/bin/codex.exe',
@@ -77,13 +80,14 @@ const CLAUDE_SPEC: VendorComponentSpec = {
   label: 'Claude Code',
   agentIds: ['claude'],
   packageName: '@anthropic-ai/claude-agent-sdk-win32-x64',
-  version: '0.3.316',
+  // 2026-11-29 随 npm 最新版升级（0.3.316 → 0.3.332）。
+  version: '0.3.332',
   tarballUrls: [
-    'https://registry.npmmirror.com/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.316.tgz',
-    'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.316.tgz',
+    'https://registry.npmmirror.com/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.332.tgz',
+    'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.332.tgz',
   ],
   integrity:
-    'sha512-FzQA1zHbYJTtLR9nn1McwkGYeiEmroTmYjIg7xZqo5eweJ8U/DESZKR/QdfF04MXe2DF23oLL8WHjEa+WxbGQw==',
+    'sha512-UgAe9yBXZJU3km8SY2/jRetE16HpPtWhEcfmQscS4PQFwqGvKHbpUjIZ6J917gAKA8jpJ2PRtDNpDHvCcgrOqg==',
   approxBytes: 319_900_000,
   entryPath: 'claude.exe',
 };

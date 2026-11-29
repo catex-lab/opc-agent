@@ -222,13 +222,20 @@ export function startUpgrade(
     }
   }
 
-  // 管道兜底（或测试注入的 spawner）
+  // 管道兜底（或测试注入的 spawner）。
+  // ⚠️ Windows 上不能直接 spawn('npm.cmd', …, { shell:false })：Node 22 出于
+  // CVE-2024-27980 对 .cmd/.bat 一律抛 EINVAL（2026-11-29 打包版实测踩中）。
+  // 与 PTY 分支同源：套 cmd.exe /c。注入式 spawner 保持收 npmBin（闸门断言
+  // 「file 含 npm」不受影响）。
   try {
+    const isWin = process.platform === 'win32';
+    const spawnFile = isWin ? (process.env.ComSpec ?? 'cmd.exe') : npmBin;
+    const spawnArgs = isWin ? ['/d', '/s', '/c', 'npm', ...args] : args;
     const child: ChildProcess =
       injectedSpawner?.(npmBin, args) ??
-      spawn(npmBin, args, {
+      spawn(spawnFile, spawnArgs, {
         cwd: os.tmpdir(),
-        shell: false,
+        shell: false, // cmd.exe 自己就是 shell 外壳；Node 层仍不开 shell，参数数组传递
         windowsHide: true, // npm i -g 无交互，不弹独立控制台
         stdio: ['pipe', 'pipe', 'pipe'],
       });
