@@ -22,7 +22,14 @@ import {
   setUpgradeExitHook,
   startUpgrade,
   stopUpgrade,
+  stopAllUpgrades,
 } from '../agents/upgradeRunner.js';
+import {
+  clearUpgradeNotices,
+  loadUpgradeNotices,
+  markUpgradeNoticeRead,
+  pushUpgradeNotice,
+} from '../upgrade-notices.js';
 import { hideBuiltinAgent, loadHiddenAgentIds, showBuiltinAgent } from '../agents/hiddenAgents.js';
 import type { CapabilityProfile } from '../../shared/capabilities.js';
 
@@ -129,12 +136,21 @@ export function registerAgentRosterRoutes(app: Express): void {
     res.json({ ok: true });
   });
 
-  // ════════ 升级代管（2026-11-29 用户拍板「一键代跑升级」）════════
-  // 与 login-terminal 同构：全局单会话、可见终端、可中止、退出后自动复检
-  // （退出码 0 → 重新探测 + 强制重查版本结论；结论以探测为准，不解析 npm
-  // 输出猜成败）。路由同样必须注册在 /api/agents/:agentId 之前。
+  // ════════ 升级代管（2026-11-29 用户拍板；夜改静默并发 + 失败站内信）════════
+  // 按 agentId 并发多会话：不同 Agent 可同时升级，同 Agent 重复点复用会话。
+  // 退出码 0 → 重新探测 + 强制重查版本结论（结论以探测为准，不解析输出猜）；
+  // 非 0 → 写一条站内信（左下角提醒），用户可能已离开详情页。
+  // 路由同样必须注册在 /api/agents/:agentId 之前。
   setUpgradeExitHook((agentId, code) => {
-    if (code !== 0) return;
+    if (code !== 0) {
+      const name = registry.get(agentId)?.name ?? agentId;
+      pushUpgradeNotice({
+        agentId,
+        title: `${name} 升级失败`,
+        body: `升级进程退出码 ${code ?? '未知'}。可回到详情页重新发起升级，或按官方渠道手动升级。`,
+      });
+      return;
+    }
     void (async () => {
       await registry.probeSingle(agentId, { timeoutMs: 60_000 });
       await registry.refreshVersionCheck(agentId);
@@ -156,8 +172,10 @@ export function registerAgentRosterRoutes(app: Express): void {
     }
   });
 
-  app.get("/api/agents/upgrade-terminal/state", (_req, res) => {
-    res.json(getUpgradeState());
+  app.get("/api/agents/upgrade-terminal/state", (req, res) => {
+    const raw = String((req.query ?? {}).agentId ?? '');
+    const agentId = isValidAgentId(raw) ? raw : undefined;
+    res.json(getUpgradeState(agentId));
   });
 
   app.get("/api/agents/upgrade-terminal/preview", (req, res) => {
@@ -175,8 +193,28 @@ export function registerAgentRosterRoutes(app: Express): void {
     }
   });
 
-  app.post("/api/agents/upgrade-terminal/stop", (_req, res) => {
-    stopUpgrade();
+  app.post("/api/agents/upgrade-terminal/stop", (req, res) => {
+    const raw = String((req.body ?? {}).agentId ?? '');
+    // 不传 agentId = 停全部（应用退出收口）；传了就只停那一个（并发隔离）
+    const agentId = isValidAgentId(raw) ? raw : undefined;
+    if (agentId) stopUpgrade(agentId);
+    else stopAllUpgrades();
+    res.json({ ok: true });
+  });
+
+  // ════════ 升级失败站内信（左下角通知入口）════════
+  app.get("/api/agents/upgrade-notices", (_req, res) => {
+    res.json({ notices: loadUpgradeNotices() });
+  });
+
+  app.post("/api/agents/upgrade-notices/read", (req, res) => {
+    const raw = (req.body ?? {}).id;
+    const id = typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+    res.json({ ok: markUpgradeNoticeRead(id) });
+  });
+
+  app.post("/api/agents/upgrade-notices/clear", (_req, res) => {
+    clearUpgradeNotices();
     res.json({ ok: true });
   });
 

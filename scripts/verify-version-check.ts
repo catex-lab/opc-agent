@@ -33,6 +33,7 @@ import {
   verdictFor,
 } from '../server/agents/versionCheck.js';
 import type { AgentUpdateSource } from '../server/agents/definitions.js';
+import { vendorComponentForAgent } from '../server/agents/vendorComponents.js';
 
 const failures: string[] = [];
 let total = 0;
@@ -173,11 +174,18 @@ console.log('\n[2] 注入式检查：五态 / TTL / 防重入 / lastGood / 落�
   const mis = await checkAgentUpdate({ id: 'opencode', source: dual, statusVersion: '3.0.0' });
   eq(mis.verdict, 'line-mismatch', '倒挂 → line-mismatch（宁可不判定）');
 
-  // vendor 跟随型：本机版本来自 vendorComponents spec（codex = 0.166.0）
+  // vendor 跟随型：本机版本来自 vendorComponents spec（剥平台后缀）。
+  // 不再硬编码版本号——随 6a8ca64 升 SDK 后此断言曾因 0.166 陈旧假红。
   resetState();
-  npmLatest['@openai/codex'] = '0.172.0';
+  const codexSpec = vendorComponentForAgent('codex');
+  const codexSpecVer = codexSpec?.version.replace(/-win32-x64$/, '') ?? '';
+  ok(!!codexSpecVer, 'codex vendor spec 可读（断言不硬编码版本）');
+  // latest 必须高于 spec 才是 update-available（原断言写死 0.166 vs 0.172 才成立；
+  // spec 升到 0.172 后两者相等 → up-to-date，属正确行为，夹具要跟着造「更新」）
+  const [maj, min, pat] = codexSpecVer.split('.').map(Number);
+  npmLatest['@openai/codex'] = `${maj}.${min}.${(pat ?? 0) + 1}`;
   const v = await checkAgentUpdate({ id: 'codex', source: vendor });
-  ok(v.verdict === 'update-available' && v.installedVersion === '0.166.0', 'vendor 型本机版本 = 内置组件 spec 版本', JSON.stringify(v));
+  ok(v.verdict === 'update-available' && v.installedVersion === codexSpecVer, 'vendor 型本机版本 = 内置组件 spec 版本', JSON.stringify(v));
   eq(v.mode, 'vendor', 'vendor 通道 mode=vendor');
 
   // 失败三态：500 / 超时 / 坏 JSON，原因都脱敏可读

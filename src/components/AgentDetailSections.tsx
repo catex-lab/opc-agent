@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, Check, Info, Loader2, Minus, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Check, Info, Loader2, Minus, RefreshCw } from 'lucide-react';
 import { InstallCard } from './InstallCard';
 import { VendorComponentRow } from './VendorComponentCard';
 import { AgentCredentialEditor } from './AgentCredentialEditor';
@@ -62,6 +62,7 @@ export function AgentDetailSections({
   onCheckUpdate,
   checkingUpdate,
   onUpgrade,
+  upgrading,
   onOpenCredential,
 }: {
   agent: RegisteredAgent;
@@ -83,6 +84,8 @@ export function AgentDetailSections({
    * （弹窗版只读）；服务端对脚本安装/vendor 型有同源守卫，双保险。
    */
   onUpgrade?: (agentId: string) => void;
+  /** 本 Agent 是否正在后台静默升级（版本行显示闪烁箭头） */
+  upgrading?: boolean;
   /** 跳设置页对应凭据行（`method:'key'` 的条目用） */
   onOpenCredential?: (agentId: string) => void;
   /**
@@ -380,6 +383,7 @@ export function AgentDetailSections({
                 onCheckUpdate={onCheckUpdate}
                 checking={checkingUpdate}
                 onUpgrade={onUpgrade}
+                upgrading={upgrading}
               />
             }
           />
@@ -1041,15 +1045,35 @@ function VersionValue({
   onCheckUpdate,
   checking,
   onUpgrade,
+  upgrading,
 }: {
   agent: RegisteredAgent;
   onCheckUpdate?: (agentId: string) => void;
   checking?: boolean;
   onUpgrade?: (agentId: string) => void;
+  upgrading?: boolean;
 }): ReactNode {
   const { t } = useTranslation();
   const base = agent.status.version ? `v${agent.status.version}` : '未上报';
   const update = agent.update;
+
+  /**
+   * 静默升级中（2026-11-29 夜）：升级态优先于检查结论显示——服务端还在跑，
+   * 此刻的「有更新/已是最新」都是旧快照，不该冒充当前事实。箭头用旋转的
+   * RefreshCw 闪烁，附「升级中」，任务完成后由 exitHook 重探 + 重拉名册翻结论。
+   */
+  if (upgrading) {
+    return (
+      <span data-version-check="upgrading">
+        {base}
+        <span className="tc-ver-badge tc-ver-badge--upgrading" title={t('agentDetail.ver.upgradingHint')} data-version-badge="upgrading">
+          <RefreshCw size={12} className="tc-ver-spin" />
+          {t('agentDetail.ver.upgrading')}
+        </span>
+      </span>
+    );
+  }
+
   if (!update) return base;
 
   /**
@@ -1117,12 +1141,10 @@ function VersionValue({
           title={t('agentDetail.ver.upgradeTitle')}
           data-version-upgrade
         >
-          <ArrowUpRight size={12} />
           {t('agentDetail.ver.updateAvailable', { version: update.latestVersion ?? '' })}
         </button>
       ) : (
         <span className="tc-ver-badge tc-ver-badge--update" title={tooltip || undefined} data-version-badge="update-available">
-          <ArrowUpRight size={12} />
           {t('agentDetail.ver.updateAvailable', { version: update.latestVersion ?? '' })}
         </span>
       );

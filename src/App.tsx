@@ -22,6 +22,7 @@ import { useChat } from './hooks/useChat';
 import { useBackgroundTasks } from './hooks/useBackgroundTasks';
 import { useUpdateState } from './hooks/useUpdateState';
 import { useAgentRegistry } from './hooks/useAgentRegistry';
+import { useUpgradeStatus } from './hooks/useUpgradeStatus';
 import { useExtensions, useExtensionDetail } from './hooks/useExtensions';
 import { isAutoSessionTitle } from '../shared/session-title';
 import { isUpdateReminderPhase } from '../shared/update';
@@ -36,6 +37,7 @@ import type { KbScope } from './components/kb/types';
 import { TitleBar } from './components/TitleBar';
 import { CursorGlow } from './components/CursorGlow';
 import { UpdateReminder } from './components/UpdateReminder';
+import { UpgradeNoticePanel } from './components/UpgradeNoticePanel';
 import { ConversationList, markSessionRead } from './components/ConversationList';
 import { ContactsPanel } from './components/ContactsPanel';
 import { ProjectPanel } from './components/ProjectPanel';
@@ -304,6 +306,14 @@ function AppContent() {
   const { agents: customAgents, addAgent, updateAgent, deleteAgent } = useAgents();
   const { models, modelProvenance, selectedModel, setSelectedModel, fetchModels } = useModels();
   const registry = useAgentRegistry();
+  /**
+   * 静默升级状态（2026-11-29 夜）：升级不绑对话框，状态提到 App 层。
+   * 升级结束重拉名册——版本徽标与探测结果由服务端 exitHook 落地，这里只是取回。
+   */
+  const upgradeStatus = useUpgradeStatus();
+  useEffect(() => {
+    upgradeStatus.setOnSettled(() => void registry.load());
+  }, [upgradeStatus.setOnSettled, registry.load]);
   const probeAgentOne = registry.probeOne;
   const checkUpdateOne = registry.checkUpdate;
   /**
@@ -1907,6 +1917,8 @@ function AppContent() {
           compact={compact}
           updatePhase={updateVisible ? updateState.phase : undefined}
           onOpenUpdateReminder={() => setUpdateReminderOpen(true)}
+          noticeUnread={upgradeStatus.unreadCount}
+          onOpenNotices={() => upgradeStatus.setNoticePanelOpen(true)}
         />
 
         {/* C1：全局知识库面板。与会话头里的入口共用一套组件与状态语义，
@@ -2096,6 +2108,8 @@ function AppContent() {
                     onHideBuiltin={handleHideBuiltinAgent}
                     onAvatarChanged={registry.load}
                     onRequestRefresh={registry.load}
+                    upgrading={upgradeStatus.isUpgrading(detailAgent.id)}
+                    onUpgradeStarted={upgradeStatus.refresh}
                   />
                 ) : currentSession ? (
                   /* A103：gap 让「聊天列 / 工作区」之间留缝；两块各自圆角，
@@ -2354,6 +2368,15 @@ function AppContent() {
           open={updateReminderOpen}
           onOpenChange={setUpdateReminderOpen}
           blocked={updateBlocked}
+        />
+
+        {/* 升级失败站内信（左下角铃铛）：有未读才出现，打开即全部已读 */}
+        <UpgradeNoticePanel
+          open={upgradeStatus.noticePanelOpen}
+          notices={upgradeStatus.notices}
+          onClose={() => upgradeStatus.setNoticePanelOpen(false)}
+          onMarkRead={id => void upgradeStatus.markRead(id)}
+          onClearAll={() => void upgradeStatus.clearAll()}
         />
 
         {/* 审批卡已内嵌进消息流（2026-11-18，ui-review P-1）：不再在 App 层挂

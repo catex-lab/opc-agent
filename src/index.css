@@ -2677,6 +2677,26 @@ button.tc-ver-badge--action {
 button.tc-ver-badge--action:hover {
   background-color: color-mix(in srgb, var(--td-warning-color) 22%, transparent);
 }
+/* 静默升级中（2026-11-29 夜）：旋转箭头 + 闪烁，颜色用 info 蓝令牌，
+   与「有更新」橙、「已是最新」绿区分开——这是在跑的动作，不是结论。 */
+.tc-ver-badge--upgrading {
+  color: var(--td-text-color-secondary);
+  background-color: color-mix(in srgb, var(--td-text-color-secondary) 10%, transparent);
+  border: 1px solid var(--tc-edge);
+}
+.tc-ver-spin {
+  animation: tc-spin 1.2s linear infinite;
+}
+@keyframes tc-ver-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.tc-ver-badge--upgrading {
+  animation: tc-ver-pulse 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tc-ver-spin, .tc-ver-badge--upgrading { animation: none; }
+}
 .tc-ver-badge--latest {
   color: var(--td-success-color);
   background-color: color-mix(in srgb, var(--td-success-color) 12%, transparent);
@@ -6232,6 +6252,23 @@ html[data-opc-glass='1'] t-chat-sender {
   height: 7px;
   border-radius: 50%;
   background-color: var(--td-brand-color);
+  box-shadow: 0 0 0 2px var(--tc-surface-rail);
+}
+
+/* 升级失败站内信角标：带未读数字的胶囊，警告橙底、主文字色数字。 */
+.tc-nav-notice-dot {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: var(--text-caption);
+  line-height: 16px;
+  text-align: center;
+  color: var(--td-text-color-primary);
+  background-color: var(--td-warning-color);
   box-shadow: 0 0 0 2px var(--tc-surface-rail);
 }
 

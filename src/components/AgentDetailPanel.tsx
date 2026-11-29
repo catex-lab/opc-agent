@@ -40,6 +40,10 @@ interface AgentDetailPanelProps {
   onAvatarChanged?: () => void;
   /** P1：canary 触发后刷新名册（把 checking/结论带回来） */
   onRequestRefresh?: () => void;
+  /** 本 Agent 是否正在后台静默升级（版本行闪烁箭头） */
+  upgrading?: boolean;
+  /** 静默升级启动后触发状态轮询 */
+  onUpgradeStarted?: () => void;
 }
 
 /**
@@ -77,6 +81,8 @@ export function AgentDetailPanel({
   onHideBuiltin,
   /** P1：canary 触发后刷新名册（把 checking/结论带回来） */
   onRequestRefresh,
+  upgrading,
+  onUpgradeStarted,
   onAvatarChanged,
 }: AgentDetailPanelProps) {
   const { t } = useTranslation();
@@ -350,6 +356,7 @@ export function AgentDetailPanel({
             onCheckUpdate={onCheckUpdate}
             checkingUpdate={checkingUpdate}
             onUpgrade={() => setUpgradeOpen(true)}
+            upgrading={upgrading}
             onOpenCredential={onOpenCredential}
           />
 
@@ -459,12 +466,12 @@ export function AgentDetailPanel({
         <LoginTerminalDialog agent={agent} onClose={() => setLoginOpen(false)} />
       )}
 
-      {/* 升级代管终端（2026-11-29 用户拍板）：会话结束后重拉名册刷新徽标 */}
+      {/* 静默升级确认框（2026-11-29 夜）：确认即关窗，后台升级，版本行闪烁 */}
       {upgradeOpen && (
         <AgentUpgradeDialog
           agent={agent}
           onClose={() => setUpgradeOpen(false)}
-          onFinished={onRequestRefresh}
+          onStarted={onUpgradeStarted}
         />
       )}
     </div>

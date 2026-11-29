@@ -1269,6 +1269,17 @@ app.on('before-quit', () => {
         }
       })
       .catch(err => console.error('[Main] 清理子进程失败:', (err as Error).message));
+    // 静默升级：退出时必须 kill 全部升级子进程（npm 会拉孙进程，Windows
+    // 走 taskkill /T）；与 registry.disposeAll 同源，动态 import 不碰 SQLite。
+    void import('../server/agents/upgradeRunner.js')
+      .then(m => {
+        try {
+          m.stopAllUpgrades();
+        } catch (err) {
+          console.error('[Main] 清理升级进程失败:', (err as Error).message);
+        }
+      })
+      .catch(err => console.error('[Main] 清理升级进程失败:', (err as Error).message));
   }
   // P4：同理，终端里的 shell 也不能变成孤儿进程。用户可能正跑着
   // `npm run build`，直接走人会留下一个占着目录的 cmd.exe。

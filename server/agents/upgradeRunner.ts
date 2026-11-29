@@ -1,12 +1,12 @@
 /**
- * Agent 升级代跑（2026-11-29，用户拍板「一键代跑升级」）。
+ * Agent 升级代跑（2026-11-29，用户拍板「一键代跑升级」；11-29 夜改静默并发）。
  *
  * ## 它做什么 / 不做什么
  *
  * 做：把**定义表里声明过官方 npm 包名**的 Agent 的升级命令
- * （`npm i -g <pkg>@latest`）拉起在一个用户可见的会话里（PTY 优先，管道
- * 兜底），输出全程可见、随时可中止；进程退出后**自动重新探测 + 强制重查
- * 版本结论**——徽标自己刷新，成功与否以探测结果为准，不解析输出猜。
+ * （`npm i -g <pkg>@latest`）拉起在后台（PTY 优先，管道兜底）；进程退出后
+ * **自动重新探测 + 强制重查版本结论**——徽标自己刷新，成功与否以探测
+ * 结果为准，不解析输出猜。失败时由路由层写一条站内信。
  *
  * 不做：不碰安装脚本（`irm xxx | iex` 类永远不会代跑——那是「只复制不代跑」
  * 纪律的真正标的）；不升级脚本安装的副本（qoder 是 `install.method:'script'`，
@@ -16,14 +16,20 @@
  * ## 对「只复制不代跑」纪律的例外边界（用户拍板 2026-11-29）
  *
  * 例外**只**覆盖：`updateSource.kind === 'npm'` 且 `install.method === 'npm'`
- * 的条目；命令由服务端从定义表拼出（pkg 名不来自前端）；命令原文在对话框
- * 里先展示再执行；输出全程可见、可中止；完成后以真实探测结果刷新结论。
+ * 的条目；命令由服务端从定义表拼出（pkg 名不来自前端）；命令原文在确认
+ * 对话框里先展示再执行；完成后以真实探测结果刷新结论。
  * 安装（首次安装/修复）仍然只复制不代跑。
  *
- * ## 全局单会话
+ * ## 并发模型（2026-11-29 夜，用户拍板「升级期间点另一个 Agent 也能更新」）
  *
- * 与登录代管同一取舍：同一时刻只跑一个升级会话；再点先杀旧的。
- * 关掉对话框 = 停止升级（明确动作），不做「后台继续升级」的隐式行为。
+ * 按 agentId 分会话，各会话有独立 state / 输出尾巴 / 子进程句柄：
+ *   • 同一 Agent 重复点 → 复用在跑的会话（不重起）；
+ *   • 不同 Agent 可同时升级，互不抢占；
+ *   • `stopUpgrade(agentId)` 只停指定；`stopAllUpgrades()` 停全部（应用退出）。
+ *
+ * 静默升级不再有「关对话框 = 停止」的语义：对话框确认后即关闭，升级在
+ * 后台继续，直到退出或用户显式中止。应用退出时由 `stopAllUpgrades` 收口，
+ * Windows 上补 taskkill /T 杀整棵树（npm 会再拉孙进程）。
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -36,7 +42,7 @@ const OUTPUT_TAIL_BYTES = 64 * 1024;
 
 export interface UpgradeRunnerState {
   agentId: string | null;
-  /** 升级命令原文（对话框确认区展示的就是它） */
+  /** 升级命令原文（确认框展示的就是它） */
   command: string | null;
   running: boolean;
   /** true = node-pty（真终端）；false = 管道版（界面如实标注） */
@@ -47,36 +53,62 @@ export interface UpgradeRunnerState {
   output: string;
 }
 
-let current: {
+interface Session {
   agentId: string;
-  kind: 'pty' | 'pipe';
-  write(data: string): void;
-  kill(): void;
-} | null = null;
-
-/** 退出钩子：路由层注入（退出码 0 → 重新探测 + 强制重查版本结论） */
-let exitHook: ((agentId: string, exitCode: number | null) => void) | null = null;
-
-const listeners = new Set<(chunk: string) => void>();
-let outputTail = '';
-let state: UpgradeRunnerState = {
-  agentId: null,
-  command: null,
-  running: false,
-  pty: false,
-  startedAt: null,
-  exitCode: null,
-  output: '',
-};
-
-function setState(patch: Partial<UpgradeRunnerState>): void {
-  state = { ...state, ...patch };
+  state: UpgradeRunnerState;
+  outputTail: string;
+  listeners: Set<(chunk: string) => void>;
+  current: {
+    kind: 'pty' | 'pipe';
+    pid?: number;
+    write(data: string): void;
+    kill(): void;
+  } | null;
 }
 
-function pushOutput(chunk: string): void {
-  outputTail = (outputTail + chunk).slice(-OUTPUT_TAIL_BYTES);
-  state = { ...state, output: outputTail };
-  for (const cb of listeners) {
+function idleState(): UpgradeRunnerState {
+  return {
+    agentId: null,
+    command: null,
+    running: false,
+    pty: false,
+    startedAt: null,
+    exitCode: null,
+    output: '',
+  };
+}
+
+/** 按 agentId 隔离的会话表；Agent 数量有限（十几条），不设上限清理 */
+const sessions = new Map<string, Session>();
+/** 无参 getUpgradeState 取「最近启动的会话」，保持既有单会话 API 形状 */
+let lastStartedId: string | null = null;
+
+/** 退出钩子：路由层注入（0 → 重探 + 强制重查；非 0 → 站内信） */
+let exitHook: ((agentId: string, exitCode: number | null) => void) | null = null;
+
+function sessionOf(agentId: string): Session {
+  let session = sessions.get(agentId);
+  if (!session) {
+    session = {
+      agentId,
+      state: { ...idleState(), agentId },
+      outputTail: '',
+      listeners: new Set(),
+      current: null,
+    };
+    sessions.set(agentId, session);
+  }
+  return session;
+}
+
+function setState(session: Session, patch: Partial<UpgradeRunnerState>): void {
+  session.state = { ...session.state, ...patch };
+}
+
+function pushOutput(session: Session, chunk: string): void {
+  session.outputTail = (session.outputTail + chunk).slice(-OUTPUT_TAIL_BYTES);
+  session.state = { ...session.state, output: session.outputTail };
+  for (const cb of session.listeners) {
     try {
       cb(chunk);
     } catch {
@@ -85,23 +117,72 @@ function pushOutput(chunk: string): void {
   }
 }
 
-export function getUpgradeState(): UpgradeRunnerState {
-  return state;
+/**
+ * 按 agentId 取会话状态；不传 = 最近启动的会话（兼容旧调用）。
+ * 返回对象附 `sessions`：当前所有会话的快照，供前端一次拿全「谁在升级」。
+ */
+export function getUpgradeState(agentId?: string): UpgradeRunnerState & {
+  sessions: UpgradeRunnerState[];
+} {
+  const list = [...sessions.values()].map(s => ({ ...s.state }));
+  const picked = agentId
+    ? sessions.get(agentId)?.state
+    : lastStartedId
+      ? sessions.get(lastStartedId)?.state
+      : undefined;
+  return { ...(picked ? { ...picked } : idleState()), sessions: list };
 }
 
-export function subscribeUpgradeOutput(cb: (chunk: string) => void): () => void {
+/** 所有仍被记录的会话（含已结束，供 UI 恢复「升级中」态） */
+export function getAllUpgradeStates(): UpgradeRunnerState[] {
+  return [...sessions.values()].map(s => ({ ...s.state }));
+}
+
+export function subscribeUpgradeOutput(agentId: string, cb: (chunk: string) => void): () => void {
+  const listeners = sessionOf(agentId).listeners;
   listeners.add(cb);
   return () => listeners.delete(cb);
 }
 
-export function stopUpgrade(): void {
-  current?.kill();
-  current = null;
-  if (state.running) setState({ running: false });
+/** 停指定 Agent；不传 = 停全部（退出收口） */
+export function stopUpgrade(agentId?: string): void {
+  const targets = agentId ? [sessionOf(agentId)] : [...sessions.values()];
+  for (const session of targets) {
+    session.current?.kill();
+    session.current = null;
+    if (session.state.running) setState(session, { running: false });
+  }
 }
 
-export function writeUpgrade(data: string): void {
-  current?.write(data);
+/** 应用退出：停全部 + Windows 按 pid 杀整棵树（npm 孙进程） */
+export function stopAllUpgrades(): void {
+  for (const session of sessions.values()) {
+    const cur = session.current;
+    if (!cur) continue;
+    cur.kill();
+    if (process.platform === 'win32' && cur.pid) {
+      try {
+        spawn('taskkill', ['/pid', String(cur.pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      } catch {
+        /* 尽力而为：pid 已退场时 taskkill 会自己失败 */
+      }
+    }
+    session.current = null;
+    if (session.state.running) setState(session, { running: false });
+  }
+}
+
+// 进程级兜底：即使忘记显式调用，正常退出也会对子进程发出 kill。
+// exit 回调只能同步操作，这里只做 child.kill（taskkill 由 stopAllUpgrades 负责）。
+process.once('exit', () => {
+  for (const session of sessions.values()) session.current?.kill();
+});
+
+export function writeUpgrade(agentId: string, data: string): void {
+  sessionOf(agentId).current?.write(data);
 }
 
 /**
@@ -154,13 +235,15 @@ export function startUpgrade(
   if ('error' in resolved) return resolved;
   const { command } = resolved;
 
-  if (current && state.agentId === agentId && state.running) {
-    return { started: false, pty: state.pty, command };
+  const session = sessionOf(agentId);
+  // 同一 Agent 正在跑 → 复用（静默态下用户可能重复点徽标）
+  if (session.current && session.state.running) {
+    return { started: false, pty: session.state.pty, command };
   }
-  if (current) stopUpgrade();
 
-  outputTail = '';
-  setState({
+  lastStartedId = agentId;
+  session.outputTail = '';
+  setState(session, {
     agentId,
     command,
     running: true,
@@ -170,14 +253,14 @@ export function startUpgrade(
   });
 
   const onExit = (code: number | null) => {
-    setState({ running: false, exitCode: code });
-    pushOutput(`\r\n[进程已退出（退出码 ${code ?? '未知'}）]\r\n`);
-    current = null;
+    setState(session, { running: false, exitCode: code });
+    pushOutput(session, `\r\n[进程已退出（退出码 ${code ?? '未知'}）]\r\n`);
+    session.current = null;
     if (exitHook) {
       try {
         exitHook(agentId, code);
       } catch (err) {
-        pushOutput(`[复检触发失败：${(err as Error).message}]\r\n`);
+        pushOutput(session, `[复检触发失败：${(err as Error).message}]\r\n`);
       }
     }
   };
@@ -191,6 +274,7 @@ export function startUpgrade(
       const require2 = createRequire(import.meta.url);
       const pty = require2('node-pty') as {
         spawn(file: string, args: string[], opts: Record<string, unknown>): {
+          pid?: number;
           onData(cb: (chunk: string) => void): void;
           onExit(cb: (e: { exitCode: number }) => void): void;
           write(data: string): void;
@@ -207,15 +291,15 @@ export function startUpgrade(
         cwd: os.tmpdir(),
         env: process.env as Record<string, string>,
       });
-      proc.onData(chunk => pushOutput(typeof chunk === 'string' ? chunk : String(chunk)));
+      proc.onData(chunk => pushOutput(session, typeof chunk === 'string' ? chunk : String(chunk)));
       proc.onExit(e => onExit(e.exitCode));
-      current = {
-        agentId,
+      session.current = {
         kind: 'pty',
+        pid: proc.pid,
         write: d => proc.write(d),
         kill: () => proc.kill(),
       };
-      setState({ pty: true });
+      setState(session, { pty: true });
       return { started: true, pty: true, command };
     } catch {
       /* 落到管道版 */
@@ -223,10 +307,8 @@ export function startUpgrade(
   }
 
   // 管道兜底（或测试注入的 spawner）。
-  // ⚠️ Windows 上不能直接 spawn('npm.cmd', …, { shell:false })：Node 22 出于
-  // CVE-2024-27980 对 .cmd/.bat 一律抛 EINVAL（2026-11-29 打包版实测踩中）。
-  // 与 PTY 分支同源：套 cmd.exe /c。注入式 spawner 保持收 npmBin（闸门断言
-  // 「file 含 npm」不受影响）。
+  // Windows 上不能直接 spawn('npm.cmd', …, { shell:false })：Node 22 出于
+  // CVE-2024-27980 对 .cmd/.bat 一律抛 EINVAL；与 PTY 分支同源套 cmd.exe /c。
   try {
     const isWin = process.platform === 'win32';
     const spawnFile = isWin ? (process.env.ComSpec ?? 'cmd.exe') : npmBin;
@@ -235,29 +317,29 @@ export function startUpgrade(
       injectedSpawner?.(npmBin, args) ??
       spawn(spawnFile, spawnArgs, {
         cwd: os.tmpdir(),
-        shell: false, // cmd.exe 自己就是 shell 外壳；Node 层仍不开 shell，参数数组传递
-        windowsHide: true, // npm i -g 无交互，不弹独立控制台
+        shell: false,
+        windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
-    child.stdout?.on('data', (d: Buffer) => pushOutput(d.toString('utf8')));
-    child.stderr?.on('data', (d: Buffer) => pushOutput(d.toString('utf8')));
+    child.stdout?.on('data', (d: Buffer) => pushOutput(session, d.toString('utf8')));
+    child.stderr?.on('data', (d: Buffer) => pushOutput(session, d.toString('utf8')));
     child.on('error', (err: Error) => {
-      pushOutput(`\r\n[拉起失败：${err.message}]\r\n`);
+      pushOutput(session, `\r\n[拉起失败：${err.message}]\r\n`);
       onExit(-1);
     });
     child.on('close', code => onExit(code ?? -1));
-    current = {
-      agentId,
+    session.current = {
       kind: 'pipe',
+      pid: child.pid ?? undefined,
       write: d => child.stdin?.write(d),
       kill: () => child.kill(),
     };
-    setState({ pty: false });
+    setState(session, { pty: false });
     return { started: true, pty: false, command };
   } catch (err) {
-    setState({ running: false, exitCode: -1 });
-    pushOutput(`[拉起失败：${(err as Error).message}]\r\n`);
-    current = null;
+    setState(session, { running: false, exitCode: -1 });
+    pushOutput(session, `[拉起失败：${(err as Error).message}]\r\n`);
+    session.current = null;
     return { started: false, pty: false, command };
   }
 }
@@ -278,17 +360,8 @@ export function __setUpgradeSpawnerForTest(fn: SpawnerLike | null): void {
 
 /** @internal 闸门清空会话态 */
 export function __resetUpgradeRunnerForTest(): void {
-  current = null;
-  outputTail = '';
-  state = {
-    agentId: null,
-    command: null,
-    running: false,
-    pty: false,
-    startedAt: null,
-    exitCode: null,
-    output: '',
-  };
+  sessions.clear();
+  lastStartedId = null;
   injectedSpawner = null;
   exitHook = null;
 }

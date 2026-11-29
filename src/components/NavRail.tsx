@@ -6,6 +6,7 @@ import {
   Boxes,
   Database,
   RefreshCw,
+  Bell,
 } from 'lucide-react';
 import { isUpdateReminderPhase, type UpdatePhase } from '../../shared/update';
 import { useTranslation } from '../i18n';
@@ -30,6 +31,12 @@ interface NavRailProps {
   updatePhase?: UpdatePhase | null;
   /** 点图标重新打开全局更新提醒；「本次不弹」只关自动弹窗，不摘这个图标 */
   onOpenUpdateReminder?: () => void;
+  /**
+   * 升级失败站内信未读数。>0 才渲染铃铛（a141 钉死导航条默认六入口，
+   * 通知图标与更新图标同理：有事才出现，不是常驻功能开关）。
+   */
+  noticeUnread?: number;
+  onOpenNotices?: () => void;
 }
 
 /**
@@ -72,6 +79,8 @@ export function NavRail({
   compact = false,
   updatePhase,
   onOpenUpdateReminder,
+  noticeUnread = 0,
+  onOpenNotices,
 }: NavRailProps) {
   const { t } = useTranslation();
   /**
@@ -227,6 +236,29 @@ export function NavRail({
           不是与设置并列的功能开关。用户关掉弹窗、甚至点「本次不弹」，
           图标仍要留着，直到装完新版本后自动消失。 */}
       <div className="flex flex-col items-center gap-1 pb-1">
+        {noticeUnread > 0 && onOpenNotices && (
+          <button
+            type="button"
+            onClick={onOpenNotices}
+            title={t('upgrade.notice.navLabel')}
+            aria-label={t('upgrade.notice.navLabel')}
+            data-nav-notice
+            className={`
+              relative flex items-center justify-center rounded-lg
+              text-[var(--td-text-color-primary)]
+              transition-all duration-200 ease-out
+              hover:bg-[var(--tc-hover-chrome)]
+              focus-visible:outline-none focus-visible:ring-2
+              focus-visible:ring-[var(--td-brand-color)] focus-visible:ring-offset-1
+              ${compact ? 'h-11 w-11' : 'h-[40px] w-[44px]'}
+            `}
+          >
+            <Bell size={20} strokeWidth={2} />
+            <span className="tc-nav-notice-dot" aria-hidden="true">
+              {noticeUnread > 9 ? '9+' : noticeUnread}
+            </span>
+          </button>
+        )}
         {showUpdate && (
           <button
             type="button"
