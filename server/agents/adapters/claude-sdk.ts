@@ -26,6 +26,8 @@
  */
 
 import fs from 'node:fs';
+import { normalizeSessionCapabilities, type CapabilityDecl, type CapabilityInput } from '../../../shared/agent-capabilities.js';
+import { injectionDeclFor } from '../../extensions/targets.js';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -277,6 +279,35 @@ function claudePermissionMode(ctx: SendContext): {
 }
 
 export class ClaudeSdkAdapter implements AgentProvider {
+  /** C1：只认 SDK 里真有实证的两项（MCP、子代理父子事件），其余不猜。 */
+  getCapabilities() {
+    const unknown: CapabilityDecl = {
+      state: 'unknown',
+      reason: 'Claude Agent SDK 未暴露该会话控制面，未核验',
+      source: 'unverified',
+    };
+    const input: CapabilityInput = {
+      steer: unknown,
+      rollback: unknown,
+      fork: unknown,
+      subagent: {
+        state: 'supported',
+        reason: '工具事件已带 parentToolId 并投影父子层级',
+        source: 'runtime',
+      },
+      plan: unknown,
+      contextUsage: unknown,
+      mode: unknown,
+      mcp: {
+        state: 'supported',
+        reason: 'SDK 选项已带 mcpServers（kb MCP 管线）',
+        source: 'runtime',
+      },
+      injection: injectionDeclFor(this.descriptor.id),
+    };
+    return normalizeSessionCapabilities(input);
+  }
+
   readonly descriptor: AgentDescriptor;
   private status: AgentStatus | null = null;
   private active = new Map<string, { abort: () => void }>();

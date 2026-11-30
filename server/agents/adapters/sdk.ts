@@ -7,6 +7,8 @@
  */
 
 import { randomUUID } from 'crypto';
+import { normalizeSessionCapabilities, type CapabilityDecl, type CapabilityInput } from '../../../shared/agent-capabilities.js';
+import { injectionDeclFor } from '../../extensions/targets.js';
 import {
   query,
   unstable_v2_authenticate,
@@ -290,6 +292,31 @@ export function getLastAuthUrl(): string | null {
 }
 
 export class SdkAdapter implements AgentProvider {
+  /** C1：平台 SDK 的会话控制面未在本仓核验，一律 unknown，不画假控件。 */
+  getCapabilities() {
+    const unknown: CapabilityDecl = {
+      state: 'unknown',
+      reason: '平台 SDK 未暴露该会话控制面，未核验',
+      source: 'unverified',
+    };
+    const input: CapabilityInput = {
+      steer: unknown,
+      rollback: unknown,
+      fork: unknown,
+      subagent: unknown,
+      plan: unknown,
+      contextUsage: unknown,
+      mode: unknown,
+      mcp: {
+        state: 'unknown',
+        reason: '平台 SDK 的 MCP 挂载面未在本仓核验，不宣称支持',
+        source: 'unverified',
+      },
+      injection: injectionDeclFor(this.descriptor.id),
+    };
+    return normalizeSessionCapabilities(input);
+  }
+
   readonly descriptor: AgentDescriptor;
   /**
    * A155：产品运行参数（environment / endpoint / env）。

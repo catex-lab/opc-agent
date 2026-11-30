@@ -15,6 +15,7 @@
 import type { RiskLevel } from './permission-gate.js';
 import type { EventSource } from '../../shared/blocks.js';
 import type { EventCapability, CapabilityProfile } from '../../shared/capabilities.js';
+import type { SessionCapabilities } from '../../shared/agent-capabilities.js';
 import type { PermissionDecision, PermissionOption } from '../../shared/permissions.js';
 import type { Provenance } from '../../shared/provenance.js';
 
@@ -633,6 +634,12 @@ export interface AgentInfo extends AgentDescriptor {
    */
   observedCapabilities?: CapabilityProfile;
   /**
+   * C1：会话控制能力（与上面的过程能力分开）。
+   * 由注册表在 toInfo() 时调 provider.getCapabilities() 并补全三态；
+   * 缺字段 = 老服务端，界面按「未知」处理，不画假控件。
+   */
+  sessionCapabilities?: SessionCapabilities;
+  /**
    * 本机是否具备安装前置条件（A71）。只在 `install.requires` 需要时才挂上，
    * 免得 14 条都拖着一个空对象。界面据此把「跑这条命令会失败」提前说清，
    * 而不是让用户复制完才发现没装 Node。
@@ -764,6 +771,15 @@ export interface AgentProvider {
   /** 中止某个会话正在进行的调用 */
   abort(sessionId: string): void;
   /**
+   * C1：会话控制能力声明（steer / rollback / fork / subagent / plan /
+   * contextUsage / mode / mcp / injection）。
+   *
+   * 与 `eventCapabilities`（这一轮吐出了什么事件）是两件事。实现方必须按
+   * 自己手里的运行时事实声明；拿不到就交给注册层的归一函数标 unknown，
+   * **不许返回裸布尔、不许按名字猜**。缺省 = 该适配器还没接入本契约。
+   */
+  getCapabilities?(): SessionCapabilities;
+  /**
    * 回应一次 permission_request。
    * 只有可能产生该事件的适配器需要实现（目前是 SdkAdapter）。
    * @returns 是否命中了待处理的请求
@@ -797,6 +813,12 @@ export interface AgentProvider {
  * 精确选中，`reasonCode` 用来区分「用户拒绝」与「超时 / 收尾 / 门禁」。
  */
 export type { PermissionDecision, PermissionOption, PermissionReasonCode } from '../../shared/permissions.js';
+export type {
+  SessionCapability,
+  CapabilityState,
+  CapabilityDecl,
+  SessionCapabilities,
+} from '../../shared/agent-capabilities.js';
 
 // ============= 工具函数 =============
 

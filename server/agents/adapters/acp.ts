@@ -17,6 +17,8 @@
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
+import { normalizeSessionCapabilities, type CapabilityDecl, type CapabilityInput } from '../../../shared/agent-capabilities.js';
+import { injectionDeclFor } from '../../extensions/targets.js';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -471,6 +473,40 @@ class JsonRpcStdio {
 }
 
 export class AcpAdapter implements AgentProvider {
+  /**
+   * C1：ACP 侧只把「已有实证」的项标 supported。
+   * plan / usage / mode / subagent 在协议里有事件，但当前只进 raw 折叠，
+   * 未结构化投影（C2），所以仍是 unknown —— 有事件 ≠ 宿主能控制。
+   */
+  getCapabilities() {
+    const pending: CapabilityDecl = {
+      state: 'unknown',
+      reason: 'ACP 协议有该事件，但当前只进 raw 折叠，未结构化投影（C2）',
+      source: 'protocol',
+    };
+    const unknown: CapabilityDecl = {
+      state: 'unknown',
+      reason: 'ACP 协议未暴露会话级控制面，没有可验证证据',
+      source: 'protocol',
+    };
+    const input: CapabilityInput = {
+      steer: unknown,
+      rollback: unknown,
+      fork: unknown,
+      subagent: pending,
+      plan: pending,
+      contextUsage: pending,
+      mode: pending,
+      mcp: {
+        state: 'supported',
+        reason: 'session/new 已带 mcpServers（kb MCP 管线）',
+        source: 'runtime',
+      },
+      injection: injectionDeclFor(this.descriptor.id),
+    };
+    return normalizeSessionCapabilities(input);
+  }
+
   readonly descriptor: AgentDescriptor;
 
   private readonly def: AgentDefinition;

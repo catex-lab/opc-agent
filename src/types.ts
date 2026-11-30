@@ -6,6 +6,7 @@
 import type { PermissionMode, PermissionSupport } from '../shared/types';
 import type { Block, ThinkingBlock, ToolBlock, TextBlock, NoteBlock, ArtifactBlock, RawBlock, RawEntry } from '../shared/blocks';
 import type { EventCapability, CapabilityProfile } from '../shared/capabilities';
+import type { SessionCapabilities } from '../shared/agent-capabilities';
 import type { PermissionOption, PermissionReasonCode } from '../shared/permissions';
 import type { Provenance } from '../shared/provenance';
 import type { Diagnostic, ProbeAvailability } from '../shared/diagnostics';
@@ -615,6 +616,11 @@ export interface RegisteredAgent {
    * 不把「不知道」画成「不支持」。
    */
   observedCapabilities?: CapabilityProfile;
+  /**
+   * C1：会话控制能力（steer / rollback / mcp …）。与上面的过程能力是两回事。
+   * 缺字段 = 老服务端，界面按「未知」处理，不画假控件。
+   */
+  sessionCapabilities?: SessionCapabilities;
   /** Agent 可承接的任务类别；旧服务端可能不返回 */
   skills?: AgentSkill[];
   description?: string;

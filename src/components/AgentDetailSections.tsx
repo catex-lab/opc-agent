@@ -7,6 +7,12 @@ import { AgentCredentialEditor } from './AgentCredentialEditor';
 import { InfoHint } from './InfoHint';
 import { describeProbeFeedback, type AgentProbeFeedback } from '../agentProbe';
 import { describeProvenance, asProvenance } from '../../shared/provenance';
+import {
+  SESSION_CAPABILITIES,
+  SESSION_CAPABILITY_META,
+  canUse,
+  capabilityReason,
+} from '../../shared/agent-capabilities';
 import { subscribeCredentialChanges } from '../lib/credentialEvents';
 import { useAgentLogin } from '../agentLogin';
 import { agentStatusCopy } from '../agentStatusCopy';
@@ -95,7 +101,7 @@ export function AgentDetailSections({
    */
   onSelectAgent?: (agentId: string) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const capabilities = agent.capabilities
     .map(cap => ({ key: cap, meta: CAPABILITY_META[cap] }))
     .filter((c): c is { key: typeof c.key; meta: NonNullable<typeof c.meta> } => !!c.meta);
@@ -804,7 +810,7 @@ export function AgentDetailSections({
           `undefined`（后端没声明 eventCapabilities 且没有观测记录）时过程能力
           行不渲染 —— 那是「不知道」，不该被画成「不支持」；只有空数组才是
           明确的「一条都没有」。 */}
-      {(capRowVisible || skills.length > 0) && (
+      {(capRowVisible || skills.length > 0 || agent.sessionCapabilities) && (
         <section className="mt-6" data-agent-capability-overview>
           <div className="mb-2 flex items-center gap-1.5">
             <h3 className="tc-section-title">{t('agentDetail.section.capabilityOverview')}</h3>
@@ -902,6 +908,63 @@ export function AgentDetailSections({
                           `；其中「${undeclaredCaps.map(k => EVENT_CAPABILITY_META[k].label).join('、')}」清单里没有声明`}
                       </span>
                     )}
+                  </div>
+                </div>
+              </div>
+            )}
+            {/* C1：会话控制能力 —— 与上面的过程能力同构，但三态不同：
+                supported 才实色；unsupported 与 unknown 都置灰且写明是哪一种。
+                unknown 的原因保留在 DOM（sr-only）与 title 上，不许界面脑补一个按钮。 */}
+            {agent.sessionCapabilities && (
+              <div className={`${ROW_X} ${ROW_Y}`} data-agent-session-capabilities>
+                <div className="flex gap-3">
+                  <span className={`${LABEL_W} shrink-0 text-body`} style={{ color: 'var(--td-text-color-placeholder)' }}>
+                    {locale === 'en' ? 'Session control' : '会话能力'}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {SESSION_CAPABILITIES.map(key => {
+                        const decl = agent.sessionCapabilities?.[key];
+                        const supported = canUse(agent.sessionCapabilities, key);
+                        const label = SESSION_CAPABILITY_META[key][locale === 'en' ? 'en' : 'zh'];
+                        const stateLabel = decl?.state === 'unsupported'
+                          ? (locale === 'en' ? 'unsupported' : '不支持')
+                          : (locale === 'en' ? 'unknown' : '未知');
+                        return (
+                          <span
+                            key={key}
+                            data-session-capability={key}
+                            data-state={decl?.state ?? 'unknown'}
+                            title={capabilityReason(agent.sessionCapabilities, key)}
+                            className={`${CHIP} box-border border border-transparent`}
+                            style={
+                              supported
+                                ? {
+                                    backgroundColor: 'color-mix(in srgb, var(--td-brand-color) 12%, transparent)',
+                                    color: 'var(--td-brand-color)',
+                                  }
+                                : {
+                                    border: '1px dashed var(--td-component-stroke)',
+                                    color: 'var(--td-text-color-placeholder)',
+                                  }
+                            }
+                          >
+                            {label}
+                            {!supported && `（${stateLabel}）`}
+                          </span>
+                        );
+                      })}
+                    </div>
+                    <span className="sr-only text-secondary" data-session-capability-reasons>
+                      {SESSION_CAPABILITIES.filter(
+                        key => agent.sessionCapabilities?.[key]?.state !== 'supported',
+                      )
+                        .map(
+                          key =>
+                            `${SESSION_CAPABILITY_META[key][locale === 'en' ? 'en' : 'zh']}：${capabilityReason(agent.sessionCapabilities, key)}`,
+                        )
+                        .join('；')}
+                    </span>
                   </div>
                 </div>
               </div>

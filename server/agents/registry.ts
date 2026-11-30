@@ -20,6 +20,7 @@ import { permissionSupportFor } from './permissions.js';
 // 版本更新检查（2026-11-29）：探测落地后异步触发；toInfo 只读缓存
 import { checkAgentUpdate, updateForAgent } from './versionCheck.js';
 import { toAgentInfo, unknownStatus } from './types.js';
+import { normalizeSessionCapabilities } from '../../shared/agent-capabilities.js';
 // A160：Agent 自定义 Logo（用户上传）。映射在 data/agent-appearance.json，
 // 不改定义表 —— 恢复默认 = 删映射。
 import { getAgentLogoUrl } from '../avatar-store.js';
@@ -274,8 +275,16 @@ class AgentRegistry {
     // 版本更新检查（2026-11-29）：有源读缓存（首轮检查没回来就缺字段，UI 只显示
     // 本机版本，不装作已查）；无源给 no-source，UI 如实说明而不是「已是最新」。
     const update = updateForAgent(id, findDef(id));
+    // C1：能力声明失败也不能拖垮整份名册 —— 降级为全 unknown 并说明来源。
+    let sessionCapabilities;
+    try {
+      sessionCapabilities = normalizeSessionCapabilities(this.providers.get(id)?.getCapabilities?.());
+    } catch {
+      sessionCapabilities = normalizeSessionCapabilities();
+    }
     return {
       ...toAgentInfo(descriptor, status),
+      sessionCapabilities,
       ...(sdkProvider && descriptor.kind === 'sdk' ? { sdkProvider } : {}),
       ...(login ? { login } : {}),
       ...(logoUrl ? { logoUrl } : {}),

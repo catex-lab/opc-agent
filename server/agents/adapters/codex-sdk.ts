@@ -34,6 +34,8 @@
  */
 
 import fs from 'node:fs';
+import { normalizeSessionCapabilities, type CapabilityDecl, type CapabilityInput } from '../../../shared/agent-capabilities.js';
+import { injectionDeclFor } from '../../extensions/targets.js';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -178,6 +180,31 @@ export function resolveCodexCredential(
 }
 
 export class CodexSdkAdapter implements AgentProvider {
+  /** C1：MCP 明确无接口；不因为「别的 SDK 有」就宣称 Codex 也有。 */
+  getCapabilities() {
+    const unknown: CapabilityDecl = {
+      state: 'unknown',
+      reason: 'Codex SDK 未暴露该会话控制面，未核验',
+      source: 'unverified',
+    };
+    const input: CapabilityInput = {
+      steer: unknown,
+      rollback: unknown,
+      fork: unknown,
+      subagent: unknown,
+      plan: unknown,
+      contextUsage: unknown,
+      mode: unknown,
+      mcp: {
+        state: 'unsupported',
+        reason: '@openai/codex-sdk 的 ThreadOptions 没有 mcpServers 字段，不能宣称可用',
+        source: 'runtime',
+      },
+      injection: injectionDeclFor(this.descriptor.id),
+    };
+    return normalizeSessionCapabilities(input);
+  }
+
   readonly descriptor: AgentDescriptor;
   private status: AgentStatus | null = null;
   private active = new Map<string, { abort: () => void }>();

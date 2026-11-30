@@ -10,6 +10,8 @@
  */
 
 import { spawn, type ChildProcess, type ChildProcessByStdio } from 'child_process';
+import { normalizeSessionCapabilities, type CapabilityDecl, type CapabilityInput } from '../../../shared/agent-capabilities.js';
+import { injectionDeclFor } from '../../extensions/targets.js';
 import type { Readable, Writable } from 'stream';
 import { randomUUID } from 'crypto';
 import os from 'os';
@@ -413,6 +415,35 @@ export function resolveKimiCodeCredential(verdict: CredentialVerdict): {
 }
 
 export class CliAdapter implements AgentProvider {
+  /**
+   * C1：命令行通道只声明拿得出证据的能力。
+   * 扩展表里的 prompt / flag 注入是实测挂载方式；协议未暴露的控制面一律
+   * unknown，等 C2 结构化投影后再升级，不靠 agent 名字猜。
+   */
+  getCapabilities() {
+    const unknown: CapabilityDecl = {
+      state: 'unknown',
+      reason: '命令行文本协议未暴露该控制面，当前没有可验证证据',
+      source: 'unverified',
+    };
+    const input: CapabilityInput = {
+      steer: unknown,
+      rollback: unknown,
+      fork: unknown,
+      subagent: unknown,
+      plan: unknown,
+      contextUsage: unknown,
+      mode: unknown,
+      mcp: {
+        state: 'unknown',
+        reason: 'MCP 由各 CLI 自身配置决定（qoder 系列走 --mcp-config），未逐一核验',
+        source: 'unverified',
+      },
+      injection: injectionDeclFor(this.descriptor.id),
+    };
+    return normalizeSessionCapabilities(input);
+  }
+
   readonly descriptor: AgentDescriptor;
 
   private readonly def: AgentDefinition;

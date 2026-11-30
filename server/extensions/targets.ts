@@ -27,6 +27,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { CapabilityDecl } from '../../shared/agent-capabilities.js';
 
 export type MountMode = 'native' | 'flag' | 'prompt' | 'unsupported';
 
@@ -99,6 +100,24 @@ export const TARGETS: readonly TargetSpec[] = [
 
 export function targetOf(agentId: string): TargetSpec | undefined {
   return TARGETS.find(t => t.agentId === agentId);
+}
+
+/**
+ * C1：把实测扩展表翻译成「指令注入」能力声明。
+ *
+ * 这里读 id 只是在查**已经实测过的挂载方式表**（mode + note），
+ * 不是「Codex 听起来应该能注入」那种按名字猜。零写入红线：写 home 目录
+ * 的官方 skills link 一律算 unsupported（gemini 那一条）。
+ */
+export function injectionDeclFor(agentId: string): CapabilityDecl {
+  const target = targetOf(agentId);
+  if (!target) {
+    return { state: 'unsupported', reason: '扩展表没有这一条，未查到挂载接口', source: 'extension' };
+  }
+  if (target.mode === 'prompt' || target.mode === 'flag') {
+    return { state: 'supported', reason: target.note, source: 'extension' };
+  }
+  return { state: 'unsupported', reason: target.note, source: 'extension' };
 }
 
 /**
