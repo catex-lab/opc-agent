@@ -42,6 +42,23 @@ function ok(cond: boolean, label: string, detail?: unknown) {
 const stripComments = (s: string) =>
   s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
+// ============= [0] 夹具隔离：不跨进程直读共享 SQLite =============
+console.log('\n[0] 夹具隔离：闸门只读会话 API');
+{
+  const raw = fs.readFileSync(path.join(ROOT, 'scripts/verify-checkpoint.ts'), 'utf8');
+  // 必须先按注释标题切片再剥注释：先剥再 indexOf 会命中本段自己的字符串字面量
+  // （实测 0-2 曾因此假绿）。锚点取唯一标题，不取可能复用的显示文案。
+  // 用 lastIndexOf：本段字符串字面量里也写了这两个标题，indexOf 会先命中自己。
+  const a = raw.lastIndexOf('// ============= [2] 真服务端');
+  const b = raw.lastIndexOf('// ============= [3] UI');
+  const section = a >= 0 && b > a ? stripComments(raw.slice(a, b)) : '';
+  ok(a >= 0 && b > a, '0-1 定位到 [2] 段（防止空串假绿）');
+  ok(!/dbMod\.get(MessagesBySession|Session)\(/.test(section),
+    '0-2 [2] 段不再跨进程直读 SQLite（共享库与服务端并发会 SQLITE_BUSY）');
+  ok(/fetch\(`\$\{base\}\/api\/sessions\/\$\{sid\}`\)/.test(section),
+    '0-3 [2] 段改走 GET /api/sessions/:id（服务端解析 blocks，不是 checkpoints POST）');
+}
+
 /** 真建一个带初始提交的 git 仓库（闸门不假造路径，§夹具纪律） */
 async function makeGitRepo(): Promise<{ dir: string; file: string }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-ckpt-repo-'));
@@ -185,21 +202,44 @@ function killTree(child: ReturnType<typeof spawn> | undefined) {
     ok(Boolean(sid) && createdBody.session?.cwd === dir, '2-3 会话绑定的 cwd 就是仓库', createdBody.session?.cwd);
     if (!sid) ok(false, '2-0 会话 id 缺失（后续段全部跳过）', createdBody.session);
 
-    // 造一条 assistant 消息（checkpoint 块要有挂载点）：共享 db 直写，服务端同文件读
+    /**
+     * C4 加固：闸门不再跨进程读共享 SQLite。
+     * 会话 API 已在服务端解析 blocks 列，读它既拿到同一份数据，
+     * 又不跟服务端的写入抢锁（共享 db 直读曾埋 SQLITE_BUSY 风险）。
+     */
+    const getSidView = async (sid: string): Promise<{ session?: any; messages?: any[] } | null> => {
+      const r = await fetch(`${base}/api/sessions/${sid}`);
+      if (!r.ok) return null;
+      return (await r.json()) as { session?: any; messages?: any[] };
+    };
+
+    // 夹具写入仅此一处，且带 BUSY 重试：服务端此后只读它，不再并发抢锁。
     const dbMod = await import('../server/db.js');
     if (sid) {
-      dbMod.createMessage({
-        id: `m-a1-${Date.now()}`,
-        session_id: sid,
-        role: 'assistant',
-        content: '第一步完成',
-        model: '',
-        author_agent_id: null,
-        created_at: new Date().toISOString(),
-        tool_calls: null,
-      } as never);
+      let written = false;
+      for (let attempt = 0; attempt < 5 && !written; attempt++) {
+        try {
+          dbMod.createMessage({
+            id: `m-a1-${Date.now()}`,
+            session_id: sid,
+            role: 'assistant',
+            content: '第一步完成',
+            model: '',
+            author_agent_id: null,
+            created_at: new Date().toISOString(),
+            tool_calls: null,
+          } as never);
+          written = true;
+        } catch (e) {
+          const busy = /SQLITE_BUSY|database is locked/i.test(String(e));
+          if (!busy || attempt === 4) throw e;
+          await new Promise(r => setTimeout(r, 100 * (attempt + 1)));
+        }
+      }
     }
-    const hasAssistant = sid ? (dbMod.getMessagesBySession(sid) ?? []).some(m => m.role === 'assistant') : false;
+    const beforeView = sid ? await getSidView(sid) : null;
+    const beforeMsgs = beforeView?.messages ?? [];
+    const hasAssistant = beforeMsgs.some(m => m.role === 'assistant');
     ok(hasAssistant || !sid, '2-4 会话里有 assistant 消息可挂检查点');
 
     const cp = await post(`/api/sessions/${sid}/checkpoints`, { label: '改动前' });
@@ -208,11 +248,13 @@ function killTree(child: ReturnType<typeof spawn> | undefined) {
     ok(Boolean(cpBody.ref), '2-6 返回隐藏 ref', cpBody.ref ?? cpBody.error);
 
     // checkpoint 块真的落库（CheckpointStrip 的数据源）
-    const msgs = dbMod.getMessagesBySession(sid) ?? [];
+    const msgs = (await getSidView(sid))?.messages ?? [];
     const lastAssistant = [...msgs].reverse().find(m => m.role === 'assistant');
     let blockOk = false;
     try {
-      const blocks = JSON.parse(lastAssistant?.blocks ?? '[]') as Array<{ type: string; kind?: string; data?: { supported?: boolean; ref?: string } }>;
+      // 会话 API 已把 blocks 解析成数组；老直读拿到的是 JSON 字符串。两种都要吃。
+      const rawBlocks = lastAssistant?.blocks;
+      const blocks = (Array.isArray(rawBlocks) ? rawBlocks : JSON.parse(rawBlocks ?? '[]')) as Array<{ type: string; kind?: string; data?: { supported?: boolean; ref?: string } }>;
       blockOk = blocks.some(b => b.type === 'capability' && b.kind === 'checkpoint' && b.data?.supported === true && Boolean(b.data?.ref));
     } catch { blockOk = false; }
     ok(blockOk, '2-7 checkpoint 块落在 assistant 消息 blocks 里（supported:true + ref）');
@@ -225,10 +267,10 @@ function killTree(child: ReturnType<typeof spawn> | undefined) {
     ok(Boolean(rbBody.forkedSessionId), '2-9 返回分支会话 id', rbBody.forkedSessionId ?? rbBody.error);
     ok(fs.readFileSync(file, 'utf8') === '快照时刻的内容\n', '2-10 磁盘文件内容真的恢复');
 
-    const forked = dbMod.getSession(rbBody.forkedSessionId ?? '');
+    const forked = (await getSidView(rbBody.forkedSessionId ?? ''))?.session;
     ok(Boolean(forked) && forked!.sdk_session_id === null, '2-11 分支会话 sdk_session_id=null（旧上下文不续接 = 真回滚）');
     ok((forked?.title ?? '').includes('回滚分支'), '2-12 分支会话标题可辨认');
-    const origMsgs = dbMod.getMessagesBySession(sid) ?? [];
+    const origMsgs = (await getSidView(sid))?.messages ?? [];
     ok(origMsgs.length === msgs.length, '2-13 原会话消息一字不动', `${origMsgs.length}/${msgs.length}`);
 
     // 守卫：无 ref / 非 git cwd 明确拒绝
@@ -260,6 +302,9 @@ console.log('\n[3] CheckpointStrip 诚实接线');
   ok(src.length > 0 && /onRollback|rollback/i.test(src), '3-2 有回滚动作接线');
   ok(src.length > 0 && !/回滚能力未接入/.test(src) || /未接入|未接入/.test(src) === false,
     '3-3 C3 的「未接入」占位已被真能力替换');
+  ok(/danger/.test(src), '3-4 回滚确认按破坏性操作呈现（danger 确认）');
+  ok(/覆盖/.test(src) && /分支出新会话/.test(src) && !/可撤销|撤销/.test(src),
+    '3-5 确认文案说清「覆盖文件 + 分支新会话」，不承诺可撤销');
 }
 
 function eqFail(label: string) {
