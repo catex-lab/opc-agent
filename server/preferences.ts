@@ -117,6 +117,11 @@ export interface Prefs {
    * > 本偏好。判定单一出口在 `electron/cdp.ts` 的 `cdpShouldEnable()`。
    */
   cdpEnabled?: boolean;
+  /**
+   * C6：外部 agent 的 localhost MCP 出口开关。缺键 = 关。
+   * 只在用户显式打开后，/mcp 才接受工具调用；token 仍是必填。
+   */
+  mcpExitEnabled?: boolean;
   /** 单聊右侧过程面板的停靠形态与位置（2026-11-22） */
   processPanel?: ProcessPanelPrefs;
 }
@@ -200,6 +205,8 @@ export function normalizePrefs(input: unknown): Prefs {
   if (isLinkOpenMode(o.linkOpenMode)) out.linkOpenMode = o.linkOpenMode;
   if (isAnswerLanguage(o.answerLanguage)) out.answerLanguage = o.answerLanguage;
   if (isInterfaceLanguage(o.interfaceLanguage)) out.interfaceLanguage = o.interfaceLanguage;
+  // C6：出口开关必须从磁盘读回来；漏这一行会让「设置页打开了、重启后失效」。
+  if (typeof o.mcpExitEnabled === 'boolean') out.mcpExitEnabled = o.mcpExitEnabled;
   // 过程面板曾经在这里漏判：写入成功、重启后注入值却没有它，偏好看起来「存不上」。
   if (isProcessPanelPrefs(o.processPanel)) out.processPanel = o.processPanel;
   const g = o.glow as Record<string, unknown> | undefined;
@@ -273,6 +280,11 @@ export function validatePrefsPatch(input: unknown): PrefsValidation {
         if (v === null) patch.cdpEnabled = null;
         else if (typeof v === 'boolean') patch.cdpEnabled = v;
         else return { ok: false, error: `cdpEnabled 只能是布尔值，收到 ${JSON.stringify(v)}` };
+        break;
+      case 'mcpExitEnabled':
+        if (v === null) patch.mcpExitEnabled = null;
+        else if (typeof v === 'boolean') patch.mcpExitEnabled = v;
+        else return { ok: false, error: `mcpExitEnabled 只能是布尔值，收到 ${JSON.stringify(v)}` };
         break;
       case 'theme':
         if (v === null) patch.theme = null;

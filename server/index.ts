@@ -182,6 +182,7 @@ import { registerAgentCredentialRoutes } from "./routes/agent-credentials.js";
 import { registerUserProfileRoutes } from "./routes/user-profile.js";
 import { registerAvatarRoutes } from "./routes/avatars.js";
 import { registerPreferencesRoutes } from "./routes/preferences.js";
+import { registerMcpExitRoutes } from "./routes/mcp-exit.js";
 import { registerAgentRosterRoutes, withObservedCapabilities } from "./routes/agent-roster.js";
 import { registerImageRoutes } from "./routes/image.js";
 import { registerVerifyRoutes } from "./routes/verify.js";
@@ -782,6 +783,8 @@ registerVendorComponentRoutes(app);
 registerUserProfileRoutes(app);
 registerAvatarRoutes(app);
 registerPreferencesRoutes(app);
+// C6：外部 agent 的 localhost MCP 出口（默认关，x-opc-token 鉴权，只走回环）
+registerMcpExitRoutes(app);
 
 // ============= 用户自建 Agent（A114）=============
 // F0-02②：25 条自建/登录/账户/能力路由已原样迁 server/routes/custom-agents.ts

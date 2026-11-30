@@ -60,6 +60,8 @@ export interface Prefs {
    * 重启才生效：Chromium 的调试开关只能在 app ready 之前追加。
    */
   cdpEnabled?: boolean;
+  /** C6：外部 agent 的 localhost MCP 出口开关。缺键 = 关 */
+  mcpExitEnabled?: boolean;
   /** 单聊过程面板的停靠形态与位置（与服务端 preferences.ts 一一对应） */
   processPanel?: {
     mode: 'right' | 'top' | 'floating' | 'minimized';

@@ -25,6 +25,7 @@ import { WorkbuddyProfileSettings } from './WorkbuddyProfileSettings';
 import { type CloseBehavior, readCloseBehavior, saveCloseBehavior } from '../closeBehavior';
 import { type LinkOpenMode, readLinkOpenMode, saveLinkOpenMode } from '../answer/linkRouter';
 import { readCdpEnabled, saveCdpEnabled } from '../cdpPref';
+import { readMcpExitEnabled, saveMcpExitEnabled } from '../mcpExitPref';
 import { type AnswerLanguage, readAnswerLanguage, saveAnswerLanguage } from '../answerLanguage';
 import {
   useTranslation,
@@ -870,6 +871,7 @@ export function SettingsPage({
           <GroupDivider />
           <h2 className="tc-section-title">{t('settings.appearance.groupAdvanced')}</h2>
           <CdpSetting />
+          <McpExitSetting />
         </div>
         )}
 
@@ -1629,6 +1631,36 @@ function CdpSetting() {
       <p className="tc-hint mt-2" data-cdp-restart-note>
         {t('settings.cdp.restartNote')}
       </p>
+    </div>
+  );
+}
+
+/**
+ * C6 外部委派出口：默认关。打开后本机其它程序可用 harness token 通过
+ * 127.0.0.1 上的 MCP 把任务委派给 OPC；这不是让应用监听公网。
+ */
+function McpExitSetting() {
+  const { t } = useTranslation();
+  const [enabled, setEnabled] = useState<boolean>(readMcpExitEnabled);
+  return (
+    <div className="opc-enum-setting" data-mcp-exit-setting>
+      <div className="opc-enum-setting__row">
+        <div className="opc-enum-setting__text">
+          <div className="opc-enum-setting__title">
+            <label className="opc-enum-setting__label" id="opc-mcp-exit-label">
+              {t('settings.mcpExit.label')}
+            </label>
+          </div>
+          <p className="tc-hint mt-1">{t('settings.mcpExit.hint')}</p>
+        </div>
+        <span data-mcp-exit-switch>
+          <Switch
+            value={enabled}
+            onChange={v => setEnabled(saveMcpExitEnabled(!!v))}
+            aria-label={t('settings.mcpExit.switch')}
+          />
+        </span>
+      </div>
     </div>
   );
 }
