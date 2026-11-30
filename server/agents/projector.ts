@@ -74,6 +74,7 @@ import type {
   RawEntry,
   ErrorBlock,
   NoteBlock,
+  CapabilityBlock,
 } from '../../shared/blocks.js';
 import { withCliShellQuoteHint } from '../../shared/blocks.js';
 import type {
@@ -451,6 +452,21 @@ export class RunProjector {
           ...(ev.uri ? { uri: ev.uri.slice(0, 2048) } : {}),
           ...(data !== undefined ? { data } : {}),
           ...(ev.description ? { description: ev.description.slice(0, 2000) } : {}),
+        };
+        this.blocks.push(block);
+        return [this.make({ type: 'block_open', block: { ...block } })];
+      }
+
+      case 'capability': {
+        // C2：ACP 原生能力事件落一等块。只做 block_open（没有流式 delta），
+        // 客户端 applyRunEvent 走通用的 block_open 分支即可拿到，无需专属补丁。
+        // data 原样透传：适配器已按协议填好，投影器不 reinterpret 语义
+        // —— 尤其 contextUsage 的 used/size 绝不能在这里变成 usage/cost。
+        const block: CapabilityBlock = {
+          id: this.nextId(),
+          type: 'capability',
+          kind: ev.kind,
+          data: ev.data,
         };
         this.blocks.push(block);
         return [this.make({ type: 'block_open', block: { ...block } })];

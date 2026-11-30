@@ -19,6 +19,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { normalizeSessionCapabilities, type CapabilityDecl, type CapabilityInput } from '../../../shared/agent-capabilities.js';
 import { injectionDeclFor } from '../../extensions/targets.js';
+import { flavorFor, VANILLA, type AcpFlavor, type Json } from './acp-flavors.js';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -210,6 +211,8 @@ export interface AcpAdapterOptions {
    * 防止「活动续期」被一个不停产出却永不结束的轮次变成永不超时。
    */
   promptHardCapMs?: number;
+  /** C2：测试可注入自定义 flavor；产品走 flavorFor(id) 自动分派 */
+  flavor?: AcpFlavor;
 }
 
 /**
@@ -251,7 +254,7 @@ export class AcpRequestTimeoutError extends Error {
   }
 }
 
-type Json = Record<string, unknown>;
+/** C2：Json 与 flavor 类型统一从 acp-flavors.ts 出口，避免两处各写一份 */
 
 /** 极简 JSON-RPC 2.0 stdio 客户端（换行分隔，非 LSP 的 Content-Length 分帧） */
 interface PendingRequest {
@@ -479,9 +482,9 @@ export class AcpAdapter implements AgentProvider {
    * 未结构化投影（C2），所以仍是 unknown —— 有事件 ≠ 宿主能控制。
    */
   getCapabilities() {
-    const pending: CapabilityDecl = {
-      state: 'unknown',
-      reason: 'ACP 协议有该事件，但当前只进 raw 折叠，未结构化投影（C2）',
+    const projected: CapabilityDecl = {
+      state: 'supported',
+      reason: 'ACP 原生事件已结构化为 capability 块（C2）',
       source: 'protocol',
     };
     const unknown: CapabilityDecl = {
@@ -493,10 +496,14 @@ export class AcpAdapter implements AgentProvider {
       steer: unknown,
       rollback: unknown,
       fork: unknown,
-      subagent: pending,
-      plan: pending,
-      contextUsage: pending,
-      mode: pending,
+      subagent: projected,
+      plan: projected,
+      contextUsage: {
+        state: 'supported',
+        reason: 'usage_update 已投影为上下文占用（used/size），不是本轮消耗',
+        source: 'protocol',
+      },
+      mode: projected,
       mcp: {
         state: 'supported',
         reason: 'session/new 已带 mcpServers（kb MCP 管线）',
@@ -506,6 +513,9 @@ export class AcpAdapter implements AgentProvider {
     };
     return normalizeSessionCapabilities(input);
   }
+
+  /** C2：每家 ACP 实现的怪癖隔离在 flavor 对象里，协议层不认厂商名 */
+  private readonly flavor: AcpFlavor;
 
   readonly descriptor: AgentDescriptor;
 
@@ -561,6 +571,7 @@ export class AcpAdapter implements AgentProvider {
   constructor(def: AgentDefinition, options: AcpAdapterOptions = {}) {
     this.def = def;
     this.descriptor = def.descriptor;
+    this.flavor = options.flavor ?? flavorFor(def.descriptor.id);
     this.requestTimeoutMs = resolveTimeoutMs(options.requestTimeoutMs, DEFAULT_REQUEST_TIMEOUT);
     this.initTimeoutMs = resolveTimeoutMs(options.initTimeoutMs, INIT_TIMEOUT);
     // 显式注入优先；否则按 requestTimeoutMs 倍数派生（产品默认 90s × 20 = 30 分钟）。
@@ -828,7 +839,7 @@ export class AcpAdapter implements AgentProvider {
     // 的空闲窗口往后推。必须先过上面的归属检查——别的会话的通知不能给我续期。
     this.rpc?.noteActivity('session/prompt');
 
-    const ev = mapUpdate(update);
+    const ev = mapUpdate(update, this.flavor);
     if (Array.isArray(ev)) ev.forEach(item => queue.push(item));
     else if (ev) queue.push(ev);
   }
@@ -1210,8 +1221,9 @@ export class AcpAdapter implements AgentProvider {
  *
  * 导出是为了能直接断言「未知 update 走 raw 而不是被丢掉」（scripts/verify-a111）。
  */
-export function mapUpdate(update: Json): AgentEvent | AgentEvent[] | null {
-  const kind = update.sessionUpdate as string | undefined;
+export function mapUpdate(update: Json, flavor: AcpFlavor = VANILLA): AgentEvent | AgentEvent[] | null {
+  const normalized = flavor.normalizeSessionUpdate?.(update) ?? update;
+  const kind = normalized.sessionUpdate as string | undefined;
 
   switch (kind) {
     case 'agent_message_chunk': {
@@ -1268,19 +1280,43 @@ export function mapUpdate(update: Json): AgentEvent | AgentEvent[] | null {
       }
       return events;
     }
-    // A111：这里以前是 `return null`，注释写着「usage_update / availableCommands /
-    // plan / current_mode_update 等暂不呈现」—— 「暂不呈现」在实现上就是**丢掉**，
-    // 而丢掉的恰恰是 ACP 的原生能力：
-    //   plan                → agent 自己的任务清单
-    //   availableCommands   → 斜杠命令表
-    //   current_mode_update → 权限模式变化
-    //   usage_update        → 上下文用量
-    // 现在全部走 raw 旁路，UI 折叠展示，一条都不丢。
-    //
-    // 为什么**不**顺手把 usage_update 映射成 `usage`：ACP 报的是「上下文占用」，
-    // 本项目的 `usage.tokens` 语义是「本轮消耗」，两者混在一起会让成本统计变成
-    // 假数据 —— types.ts 里记过同一个坑（ACP 曾把 token 数塞进 cost，于是
-    // 12000 个 token 显示成 $12000）。语义没对齐就不硬映射，先原样留着。
+    // ── C2：ACP 原生能力事件 → 统一的 capability 事件 ──────────────
+    // 翻不出来的（flavor 抽不到结构化数据）一律退回 raw，不许静默丢（A111）。
+    case 'plan':
+    case 'plan_update':
+    case 'plan_removed':
+      return {
+        type: 'capability',
+        kind: 'plan',
+        data: { phase: kind, entries: Array.isArray(normalized.entries) ? normalized.entries : [] },
+      };
+    case 'available_commands_update':
+      return {
+        type: 'capability',
+        kind: 'commands',
+        data: { commands: Array.isArray(normalized.commands) ? normalized.commands : [] },
+      };
+    case 'current_mode_update':
+      return {
+        type: 'capability',
+        kind: 'mode',
+        data: { mode: normalized.currentModeId ?? null },
+      };
+    case 'usage_update': {
+      const usage = flavor.extractContextUsage?.(normalized);
+      if (!usage) {
+        // 抽不出 used/size：按原生原文进 raw，绝不猜一个 0 冒充用量。
+        return { type: 'raw', channel: 'acp:usage_update', payload: normalized };
+      }
+      // 语义铁律：这是「上下文占用」，不是本轮消耗，更不是费用。
+      return { type: 'capability', kind: 'contextUsage', data: { used: usage.used, size: usage.size } };
+    }
+    case 'subagent_update': {
+      const sub = flavor.extractSubagentUpdate?.(normalized);
+      if (!sub) return { type: 'raw', channel: 'acp:subagent_update', payload: normalized };
+      return { type: 'capability', kind: 'subagent', data: sub };
+    }
+    // A111：其余未知变体全部走 raw 旁路，UI 折叠展示，一条都不丢。
     default:
       return {
         type: 'raw',

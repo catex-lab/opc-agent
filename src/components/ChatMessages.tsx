@@ -2048,6 +2048,39 @@ export function ChatMessages({
       return null;
     }
 
+    // C2：ACP 原生能力事件先按 note 胶囊可见（落库即可查）。完整的时间轴卡片
+    // 与展开内容是 C3 的事；这里不画假按钮，只如实报出事件类型和关键值。
+    if (block.type === 'capability') {
+      const detail = (() => {
+        const d = block.data;
+        if (block.kind === 'contextUsage') {
+          const used = Number(d.used);
+          const size = Number(d.size);
+          return Number.isFinite(used) && Number.isFinite(size)
+            ? `${used} / ${size}（上下文占用，非本轮消耗）`
+            : '上下文占用';
+        }
+        if (block.kind === 'plan' && Array.isArray(d.entries)) return `${d.entries.length} 项`;
+        if (block.kind === 'commands' && Array.isArray(d.commands)) return `${d.commands.length} 条命令`;
+        if (block.kind === 'mode') return String(d.mode ?? '未知模式');
+        if (block.kind === 'subagent') return String(d.id ?? '子代理');
+        return '';
+      })();
+      return (
+        <div key={block.id} className="flex justify-center py-0.5" data-capability-block={block.kind}>
+          <span
+            className="rounded-full px-3 py-1 text-caption"
+            style={{
+              backgroundColor: 'var(--td-bg-color-secondarycontainer)',
+              color: 'var(--td-text-color-placeholder)',
+            }}
+          >
+            {block.kind}{detail ? ` · ${detail}` : ''}
+          </span>
+        </div>
+      );
+    }
+
     return (
       <div key={block.id} className="flex justify-center py-0.5">
         <span

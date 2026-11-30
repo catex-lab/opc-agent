@@ -190,7 +190,18 @@ export type AgentEvent =
    * 桥接的「已授权范围自动放行」—— 这件事必须留在轨迹里可查，又不能落成
    * 一条假消息。
    */
-  | { type: 'note'; text: string; level?: 'info' | 'warn' };
+  | { type: 'note'; text: string; level?: 'info' | 'warn' }
+  /**
+   * C2：ACP 原生能力事件（plan / commands / mode / contextUsage / subagent）。
+   *
+   * `contextUsage` 是上下文占用（used / size），**不是**本轮消耗 ——
+   * 绝不写进 `usage.tokens` 或 cost（12000 token 显示成 $12000 的旧坑）。
+   */
+  | {
+      type: 'capability';
+      kind: 'plan' | 'commands' | 'mode' | 'contextUsage' | 'subagent';
+      data: Record<string, unknown>;
+    };
 
 // ============= Agent 描述 =============
 

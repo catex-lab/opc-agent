@@ -196,25 +196,35 @@ async function drain(q: AsyncQueue<AgentEvent>): Promise<AgentEvent[]> {
   say('2-3 已知消息不受影响（仍是 text）', got.length === 1 && got[0]?.type === 'text');
 }
 
+// C2：plan / availableCommands / usage_update 已升级为结构化 capability 事件。
+// A111 守的是「一条不丢」，不是「必须走 raw」这个实现细节 —— 后者钉死实现，
+// 一旦能力升级就会假红。改钉不变量：有归属、原文保留、语义不串味。
 {
   const ev = mapUpdate({ sessionUpdate: 'plan', entries: [{ content: '步骤一', status: 'pending' }] });
-  say('2-4 ACP plan 走 raw（不再被丢弃）', !!ev && !Array.isArray(ev) && ev.type === 'raw');
-  const raw = ev as { channel?: string; payload?: unknown } | null;
-  say('2-4 channel 标出 acp:plan', raw?.channel === 'acp:plan', String(raw?.channel));
-  say('2-4 plan 条目原样保留', JSON.stringify(raw?.payload ?? '').includes('步骤一'));
+  const event = (Array.isArray(ev) ? ev[0] : ev) as { type?: string; kind?: string; data?: unknown; channel?: string; payload?: unknown } | null;
+  say('2-4 ACP plan 有归属（结构化或 raw，不再被丢弃）', !!event && (event.type === 'capability' || event.type === 'raw'), String(event?.type));
+  say('2-4 plan 条目原样保留', JSON.stringify(event?.data ?? event?.payload ?? '').includes('步骤一'));
+  say('2-4 plan 结构化后 kind 正确', event?.kind === 'plan', String(event?.kind));
 }
 
 {
-  const ev = mapUpdate({ sessionUpdate: 'availableCommands', availableCommands: [{ name: '/review' }] });
-  say('2-5 ACP availableCommands 走 raw', !!ev && !Array.isArray(ev) && ev.type === 'raw');
+  // 用协议真名（旧夹具的 availableCommands 已不是合法 SessionUpdate）
+  const ev = mapUpdate({ sessionUpdate: 'available_commands_update', commands: [{ name: '/review' }] });
+  const event = (Array.isArray(ev) ? ev[0] : ev) as { type?: string; kind?: string } | null;
+  say('2-5 ACP available_commands_update 有归属', !!event && (event.type === 'capability' || event.type === 'raw'), String(event?.type));
+  say('2-5 结构化后 kind=commands', event?.kind === 'commands', String(event?.kind));
+  // A111 红线仍在：协议外的未知变体必须走 raw，不许被新 case 吞掉
+  const unknown = mapUpdate({ sessionUpdate: 'vendor_specific_update', payload: 1 });
+  say('2-5 未知变体仍走 raw（A111 红线未破）', !!unknown && !Array.isArray(unknown) && unknown.type === 'raw');
 }
 
 {
   const ev = mapUpdate({ sessionUpdate: 'usage_update', used: 1234, size: 200000 });
-  const raw = ev as { channel?: string; payload?: { used?: number } } | null;
-  say('2-6 usage_update 走 raw 而不是硬塞成 usage', raw?.channel === 'acp:usage_update');
-  // 语义没对齐就不映射：ACP 报的是上下文占用，不是本轮消耗
-  say('2-6 未伪造 usage 语义', raw?.payload?.used === 1234);
+  const event = (Array.isArray(ev) ? ev[0] : ev) as { type?: string; kind?: string; data?: { used?: number } } | null;
+  say('2-6 usage_update 有归属（不再被丢弃）', !!event && (event.type === 'capability' || event.type === 'raw'), String(event?.type));
+  // 语义没对齐就不映射：ACP 报的是上下文占用，不是本轮消耗，更不是费用
+  say('2-6 未伪造 usage 语义', event?.data?.used === 1234);
+  say('2-6 不产生 usage 事件', event?.type !== 'usage', String(event?.type));
 }
 
 {

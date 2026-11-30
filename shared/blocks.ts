@@ -267,6 +267,24 @@ export interface ErrorBlock {
   errorKind?: string;
 }
 
+/**
+ * ACP 原生能力事件块（C2）—— plan / 上下文占用 / 模式 / 命令表 / 子代理。
+ *
+ * 为什么合成一种块而不是五种：它们在会话里是同一类东西（宿主给的结构化
+ * 旁流信息），前端也按同一种卡片渲染，只是标题与内容不同。拆五种会让
+ * Block 联合、投影器、客户端 applyRunEvent 同时长五个分支，而信息量没变。
+ *
+ * 为什么不用 raw：raw 是「翻不出来」的旁路，界面折叠且不算一等事件；
+ * 这些是**翻得出来**的原生能力，必须能进时间轴（C3 渲染）。
+ */
+export interface CapabilityBlock {
+  id: string;
+  type: 'capability';
+  kind: 'plan' | 'commands' | 'mode' | 'contextUsage' | 'subagent';
+  /** 各 kind 的结构化载荷，由适配层按协议原文填充（不猜字段语义） */
+  data: Record<string, unknown>;
+}
+
 export type Block =
   | TextBlock
   | ThinkingBlock
@@ -275,7 +293,8 @@ export type Block =
   | NoteBlock
   | ArtifactBlock
   | RawBlock
-  | ErrorBlock;
+  | ErrorBlock
+  | CapabilityBlock;
 
 // ============= 事件（v2） =============
 
