@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Loading, MessagePlugin } from 'tdesign-react';
 import { Brain, Copy, GitBranch, PencilLine, Quote, RefreshCw, Share2, TextSelect, Image as ImageIcon } from 'lucide-react';
 import { Message, Model, RegisteredAgent, Block, ThinkingBlock, ToolBlock } from '../types';
-import { legacyToBlocks, runActivity, textOfBlocks, type KbCitationRef } from '../../shared/blocks';
+import { legacyToBlocks, runActivity, textOfBlocks, type CapabilityBlock, type KbCitationRef } from '../../shared/blocks';
 import { AgentTrace } from './AgentTrace';
 import { ProcessFlow } from './ProcessFlow';
 import { canGroupProcess } from '../trace/rows';
@@ -1728,6 +1728,12 @@ interface ChatMessagesProps {
    * 不传时面板只显示「会话未绑定工作目录」，不会给出一个跑不了的按钮。
    */
   sessionCwd?: string;
+  /**
+   * C4：检查点「回到这一步」。用户在确认框里点「回滚」后到这里：
+   * 文件恢复 + 分支新会话并跳过去。不传时检查点只展示不画按钮
+   * （能力未接线，如实显示「不可回滚」，不给假控件）。
+   */
+  onCheckpointRollback?: (block: CapabilityBlock) => void;
 }
 
 export function ChatMessages({
@@ -1748,6 +1754,7 @@ export function ChatMessages({
   currentSessionId,
   sessionTitle,
   sessionCwd,
+  onCheckpointRollback,
 }: ChatMessagesProps) {
   const { t } = useTranslation();
   /** 消息区根节点：选区工具条用它判断「选区是不是在这片消息里」 */
@@ -2337,7 +2344,7 @@ export function ChatMessages({
     if (capabilityBlocks.length > 0) {
       processNodes.push(
         <SubagentTrace key={`sub-${message.id}`} blocks={capabilityBlocks} />,
-        <CheckpointStrip key={`cp-${message.id}`} blocks={capabilityBlocks} />,
+        <CheckpointStrip key={`cp-${message.id}`} blocks={capabilityBlocks} onRollback={onCheckpointRollback} />,
       );
     }
 

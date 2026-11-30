@@ -1303,6 +1303,38 @@ function AppContent() {
   );
 
   /**
+   * C4 检查点回滚：把工作目录的文件恢复到快照态，并跳到分支出的新会话。
+   *
+   * 与 handleBranch 同一条「后端干重活，前端刷新→选中→跳转」的路径。
+   * 后端承诺三件事：文件逐字节恢复（git 隐藏 ref + --no-overlay）、
+   * 新会话 `sdk_session_id=null`（不冒充续接旧上下文）、原会话原样保留。
+   * 做不到的（非 git 目录 / ref 失效）后端 400 明说原因，前端如实报错。
+   */
+  const handleCheckpointRollback = useCallback(
+    async (block: { data: Record<string, unknown> }) => {
+      if (!currentSessionId) return;
+      const ref = typeof block.data?.ref === 'string' ? block.data.ref : '';
+      if (!ref) return;
+      try {
+        const res = await api.post(`/api/sessions/${currentSessionId}/rollback`, {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ref }),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(j?.error || `HTTP ${res.status}`);
+        await fetchSessions();
+        handleSelectSession(j.forkedSessionId);
+        MessagePlugin.success(`已回到检查点，文件已恢复（${j.messageCount} 条历史随新会话带走）`);
+      } catch (err) {
+        MessagePlugin.error(
+          `回滚失败：${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    },
+    [currentSessionId, fetchSessions, handleSelectSession]
+  );
+
+  /**
    * 会话栏「+」菜单里的「重新探测」。
    *
    * 这个应用里没有「加好友」——联系人就是本机已装、能被探测到的 Agent。
@@ -2232,6 +2264,11 @@ function AppContent() {
                         // 分支该切到哪都说不清（如实隐藏而不是给个含糊的动作）。
                         onRegenerate={!(currentSession?.kind === 'group') ? regenerate : undefined}
                         onBranch={!(currentSession?.kind === 'group') ? handleBranch : undefined}
+                        // C4：检查点「回到这一步」。群聊不让用（回滚动的是
+                        // 会话绑定的工作目录，群聊没有单一 cwd 语义）
+                        onCheckpointRollback={
+                          !(currentSession?.kind === 'group') ? handleCheckpointRollback : undefined
+                        }
                         // A119：空壳会话换 Agent（新建页的 Agent 卡片）
                         onRebindAgent={handleRebindAgent}
                         // A207 补充（方案 C）：悬空回合只有一条流内状态行，

@@ -16,6 +16,7 @@ import {
   AgentModelSource,
   CliConfiguredModel,
 } from '../types';
+import type { CapabilityBlock } from '../../shared/blocks';
 import { NewChatView } from '../components/NewChatView';
 import { SCENARIOS, getScenario, enforcementGap, isModeGap, supportLimitation } from '../scenarios';
 import { DEFAULT_IMAGE_MODEL, DEFAULT_IMAGE_SIZE } from '../imageOptions';
@@ -147,6 +148,11 @@ interface ChatPageProps {
   /** A33：从这条消息处分支出一个新会话（同上，群聊不传） */
   onBranch?: (message: Message) => void;
   /**
+   * C4：检查点「回到这一步」。文件恢复到快照态 + 分支新会话并跳过去。
+   * 群聊不传（回滚动的是会话绑定的工作目录，群聊语义说不清）。
+   */
+  onCheckpointRollback?: (block: CapabilityBlock) => void;
+  /**
    * A119：给「还没发过消息的空壳会话」换 Agent。
    *
    * 为什么需要它：内容区只在 `currentSession` 存在时才渲染 ChatPage，
@@ -226,6 +232,7 @@ export function ChatPage({
   onDelete,
   onRegenerate,
   onBranch,
+  onCheckpointRollback,
   onRebindAgent,
   onBack,
   resumeConfirm,
@@ -1087,6 +1094,8 @@ export function ChatPage({
                 // （语义说不清，见 App.tsx 的同名注释），不传即不渲染按钮。
                 onRegenerate={onRegenerate}
                 onBranch={onBranch}
+                // C4：检查点「回到这一步」。群聊不让用（与分支同一立场）
+                onCheckpointRollback={!(currentSession?.kind === 'group') ? onCheckpointRollback : undefined}
                 // A34：选中文字 → 复制 / 引用到输入框
                 onQuote={handleQuote}
                 // A49：用户消息下方的「编辑」→ 内容填回输入框

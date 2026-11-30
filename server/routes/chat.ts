@@ -230,6 +230,121 @@ app.post("/api/sessions/:sessionId/branch", (req, res) => {
   }
 });
 
+// ════════ C4：会话检查点（创建 / 回滚）════════
+// 创建：git 隐藏 ref 快照 + checkpoint 块追加到最后一条 assistant 消息。
+// 回滚：文件恢复 + 分支新会话（sdk_session_id=null，旧上下文不续接）；
+// 做不到的（非 git 目录 / ref 不存在）一律 400 明说原因，绝不假装成功。
+app.post("/api/sessions/:sessionId/checkpoints", (req, res) => {
+  try {
+    const { sessionId } = req.params;
+    const label = String((req.body ?? {}).label ?? '检查点').slice(0, 80);
+    const session = db.getSession(sessionId);
+    if (!session) return res.status(404).json({ error: '会话不存在' });
+    const cwd = session.cwd;
+    if (!cwd) return res.status(400).json({ error: '该会话没有绑定工作目录，无法创建检查点' });
+
+    import('../checkpoints.js').then(async ({ createCheckpoint, appendCheckpointBlock, newCheckpointBlockId }) => {
+      const snap = await createCheckpoint(sessionId, cwd, label);
+      if (!snap.supported) return res.status(400).json({ error: snap.reason });
+      const blockId = newCheckpointBlockId();
+      const appended = appendCheckpointBlock(sessionId, {
+        id: blockId,
+        type: 'capability',
+        kind: 'checkpoint',
+        data: {
+          id: blockId,
+          ref: snap.ref,
+          commit: snap.commit,
+          label: snap.label ?? label,
+          supported: true,
+          createdAt: new Date().toISOString(),
+        },
+      });
+      if (!appended.ok) return res.status(400).json({ error: appended.reason });
+      res.json({ success: true, ref: snap.ref, commit: snap.commit, messageId: appended.messageId, blockId });
+    }).catch((error: any) => {
+      console.error('[Checkpoint] Error:', error);
+      res.status(500).json({ error: error?.message || '创建检查点失败' });
+    });
+  } catch (error: any) {
+    console.error('[Checkpoint] Error:', error);
+    res.status(500).json({ error: error?.message || '创建检查点失败' });
+  }
+});
+
+app.post("/api/sessions/:sessionId/rollback", (req, res) => {
+  try {
+    const { sessionId } = req.params;
+    const body = (req.body ?? {}) as { ref?: string; messageId?: string };
+    const ref = String(body.ref ?? '').trim();
+    const messageId = body.messageId ? String(body.messageId) : undefined;
+    const session = db.getSession(sessionId);
+    if (!session) return res.status(404).json({ error: '会话不存在' });
+    const cwd = session.cwd;
+    if (!cwd) return res.status(400).json({ error: '该会话没有绑定工作目录，无法回滚' });
+    if (!ref) return res.status(400).json({ error: '缺少 ref：不知道要回到哪个检查点' });
+
+    import('../checkpoints.js').then(async ({ restoreFiles }) => {
+      const restored = await restoreFiles(sessionId, cwd, ref);
+      if (!restored.ok) return res.status(400).json({ error: restored.reason });
+
+      // 文件已恢复；对话侧做「分支到检查点」——旧会话原样保留，
+      // 新会话 sdk_session_id=null（分支端点既有语义），上下文不冒充续接。
+      const all = db.getMessagesBySession(sessionId);
+      const cut = messageId ? all.findIndex(m => m.id === messageId) : all.length - 1;
+      const copied = cut >= 0 ? all.slice(0, cut + 1) : all;
+      const newId = uuidv4();
+      const now = new Date().toISOString();
+      db.createSession({
+        id: newId,
+        title: `${session.title}（回滚分支）`,
+        model: session.model,
+        agent_id: session.agent_id,
+        sdk_session_id: null,
+        kind: session.kind,
+        agent_ids: session.agent_ids,
+        orchestration: session.orchestration,
+        cwd: session.cwd,
+        reasoning_effort: session.reasoning_effort,
+        scenario_id: session.scenario_id,
+        system_prompt: session.system_prompt,
+        pinned: 0,
+        created_at: now,
+        updated_at: now,
+      });
+      if (copied.length > 0) {
+        db.createMessages(copied.map(m => ({
+          id: uuidv4(),
+          session_id: newId,
+          role: m.role,
+          content: m.content,
+          model: m.model,
+          author_agent_id: m.author_agent_id,
+          created_at: m.created_at,
+          tool_calls: m.tool_calls,
+          images: m.images,
+          blocks: m.blocks,
+          duration_ms: m.duration_ms,
+          cost: m.cost,
+          tokens: m.tokens,
+        })));
+      }
+      res.json({
+        success: true,
+        forkedSessionId: newId,
+        messageCount: copied.length,
+        note: '新分支会话不会续接旧 Agent 上下文；原会话原样保留',
+      });
+    }).catch((error: any) => {
+      console.error('[Rollback] Error:', error);
+      res.status(500).json({ error: error?.message || '回滚失败' });
+    });
+  } catch (error: any) {
+    console.error('[Rollback] Error:', error);
+    res.status(500).json({ error: error?.message || '回滚失败' });
+  }
+});
+
 // ════════ A226：跨 Agent 会话转交 ════════
 // 单聊会话换人接力：历史摘要存进 handoff_context，下一轮 /api/chat 前置注入后清空。
 // 为什么不立刻替用户发一条「接手确认」：转交是用户的决定，新 Agent 开口的第一句

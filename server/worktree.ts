@@ -76,12 +76,17 @@ const GIT_TIMEOUT_MS = 30_000;
  */
 const GIT_ENV = { ...process.env, LC_ALL: 'C', LANGUAGE: 'C' };
 
-export function git(args: string[], cwd: string): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+export function git(
+  args: string[],
+  cwd: string,
+  /** C4：额外环境变量（如 GIT_INDEX_FILE 指临时 index）。不覆盖 GIT_ENV 的钉死项 */
+  extraEnv?: Record<string, string>
+): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   return new Promise(resolve => {
     execFile(
       'git',
       args,
-      { cwd, timeout: GIT_TIMEOUT_MS, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: GIT_ENV },
+      { cwd, timeout: GIT_TIMEOUT_MS, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: { ...GIT_ENV, ...extraEnv } },
       (err, stdout, stderr) => {
         resolve({ ok: !err, stdout: stdout?.toString() ?? '', stderr: stderr?.toString() ?? '' });
       }
