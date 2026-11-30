@@ -48,15 +48,44 @@ const VERB_KEY: Record<string, MessageKey> = {
 /** 面板时间轴用的一行 */
 interface AxisRow {
   id: string;
-  kind: 'tool' | 'thinking';
+  kind: 'tool' | 'thinking' | 'plan' | 'commands' | 'mode' | 'contextUsage' | 'subagent' | 'checkpoint';
   verb: string;
   target: string;
   /** shell 命令（判「测试/验证」图标用） */
   cmd: string;
+  /** 详情区原文：能力事件没有 start/end，靠它把结构化值说清（不猜成本） */
+  detail?: string;
   start?: number;
   end?: number;
   running: boolean;
   error: boolean;
+}
+
+/** C3：能力事件的固定轴位（没有时间戳，不能假装落在某个时刻） */
+const CAPABILITY_LABEL: Record<string, string> = {
+  plan: '计划',
+  commands: '可用命令',
+  mode: '模式',
+  contextUsage: '上下文占用',
+  subagent: '子代理',
+  checkpoint: '检查点',
+};
+
+function capabilityDetail(b: Extract<Block, { type: 'capability' }>): string {
+  const d = b.data;
+  if (b.kind === 'contextUsage') {
+    const used = Number(d.used);
+    const size = Number(d.size);
+    if (!Number.isFinite(used) || !Number.isFinite(size)) return '上下文占用 · 数据不完整';
+    // 语义铁律：只说 used/size，绝不写 cost / 金额。
+    return `上下文占用 ${used} / ${size}（非本轮消耗）`;
+  }
+  if (b.kind === 'plan' && Array.isArray(d.entries)) return `${d.entries.length} 项`;
+  if (b.kind === 'commands' && Array.isArray(d.commands)) return `${d.commands.length} 条命令`;
+  if (b.kind === 'mode') return String(d.mode ?? '未知模式');
+  if (b.kind === 'subagent') return `${String(d.id ?? '子代理')}${d.title ? ` · ${String(d.title)}` : ''}`;
+  if (b.kind === 'checkpoint') return String(d.label ?? d.id ?? '检查点');
+  return '';
 }
 
 /** 从块序列取「有时间轴的行」，归一到 [0,1] 时间窗 */
@@ -81,6 +110,19 @@ function axisRows(blocks: readonly Block[]): { rows: AxisRow[]; win: [number, nu
         start: s > 0 ? s : undefined,
         end: typeof e === 'number' && e > 0 ? e : undefined,
         running: b.state === 'streaming',
+        error: false,
+      });
+    } else if (b.type === 'capability') {
+      // C3：能力事件没有时间戳 —— 用固定窄条表示「这是一条原生事件」，
+      // 不进时间窗计算（假装它发生在某毫秒 = 假数据）。
+      rows.push({
+        id: b.id,
+        kind: b.kind,
+        verb: CAPABILITY_LABEL[b.kind] ?? b.kind,
+        target: '',
+        cmd: '',
+        detail: capabilityDetail(b),
+        running: false,
         error: false,
       });
     } else if (b.type === 'tool') {
@@ -521,9 +563,14 @@ export function ProcessPanel({
       {/* 横向时间轴：每步一行，条形按起止时间定位 */}
       <div className="pf-panel-axis" data-panel-axis>
         {rows.map(r => {
-          const left = pct(r.start);
+          const isCapability = r.detail !== undefined;
+          const left = isCapability ? 4 : pct(r.start);
           const endPct = pct(r.end ?? undefined);
-          const width = left != null && endPct != null ? Math.max(endPct - left, 1.5) : left != null ? Math.max(100 - left, 1.5) : 0;
+          const width = isCapability
+            ? 14 // 原生事件固定窄条：不落在时间轴上，也不假装有时长
+            : left != null && endPct != null
+              ? Math.max(endPct - left, 1.5)
+              : left != null ? Math.max(100 - left, 1.5) : 0;
           const RowIcon = flowIcon(r.kind, r.verb, r.cmd);
           return (
             <div
@@ -543,6 +590,7 @@ export function ProcessPanel({
               <span className="pf-panel-track">
                 <i
                   className={`is-${r.kind}${r.error ? ' is-error' : ''}${r.running ? ' is-running' : ''}`}
+                  data-panel-bar
                   style={{ left: `${left ?? 0}%`, width: `${width}%` }}
                 />
                 {/* 播放头：只在当前行（悬停/选中）显示，避免每行一条竖线 */}
@@ -565,6 +613,7 @@ export function ProcessPanel({
           <span>
             {VERB_KEY[detailHit.verb] ? t(VERB_KEY[detailHit.verb]) : detailHit.verb}
             {detailHit.target ? ` ${detailHit.target}` : ''}
+            {detailHit.detail ? ` · ${detailHit.detail}` : ''}
             {detailHit.start != null && detailHit.end != null
               ? ` · ${formatStepDuration(detailHit.end - detailHit.start) ?? ''}`
               : detailHit.running

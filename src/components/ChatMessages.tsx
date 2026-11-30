@@ -29,6 +29,8 @@ import { useAgentLogin } from '../agentLogin';
 import { api } from '../api';
 import { PermissionDock } from './PermissionDock';
 import { ParticleStatusOrb } from './ParticleStatusOrb';
+import { SubagentTrace } from './SubagentTrace';
+import { CheckpointStrip } from './CheckpointStrip';
 
 /* ── 消息呈现（A33）─────────────────────────────────────────────────────
  *
@@ -2326,6 +2328,18 @@ export function ChatMessages({
        照旧占位 —— 那时光标确实在等正文，行盒提前占住才有意义。 */
     const showAnswerPlaceholder =
       !!message.isStreaming && !hasAnswer && !message.error && !imageMode && blocks.length > 0;
+
+    // C3：子代理与 checkpoint 是「旁流轨迹」，不进 stepRows（会污染步数/耗时），
+    // 在过程区单独占位。没有这类块时两个组件都返回 null，不留空壳。
+    const capabilityBlocks = blocks.filter(
+      (b): b is Extract<Block, { type: 'capability' }> => b.type === 'capability',
+    );
+    if (capabilityBlocks.length > 0) {
+      processNodes.push(
+        <SubagentTrace key={`sub-${message.id}`} blocks={capabilityBlocks} />,
+        <CheckpointStrip key={`cp-${message.id}`} blocks={capabilityBlocks} />,
+      );
+    }
 
     // 合并后从答案起点继续；未合并时仍从 0 开始走原来的逐段规则。
     let i = groupProcess ? processEnd : 0;

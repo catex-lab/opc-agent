@@ -20,6 +20,11 @@ import {
   Plug,
   ShieldAlert,
   MessageSquare,
+  ListChecks,
+  TerminalSquare,
+  SlidersHorizontal,
+  Gauge,
+  History,
   type LucideIcon,
 } from 'lucide-react';
 import { VERIFY_CMD_RE } from '../../shared/trace';
@@ -29,7 +34,16 @@ import { VERIFY_CMD_RE } from '../../shared/trace';
  * @param toolName 小写工具名
  * @param cmd      shell 工具的 command（判 test/lint/build 归「验证」）
  */
-export function flowIcon(kind: 'thinking' | 'tool', toolName: string, cmd = ''): LucideIcon {
+export type FlowIconKind = 'thinking' | 'tool' | 'plan' | 'commands' | 'mode' | 'contextUsage' | 'subagent' | 'checkpoint';
+
+export function flowIcon(kind: FlowIconKind, toolName: string, cmd = ''): LucideIcon {
+  // C3：能力事件走各自的语义图标，不借工具图标骗人。
+  if (kind === 'plan') return ListChecks;
+  if (kind === 'commands') return TerminalSquare;
+  if (kind === 'mode') return SlidersHorizontal;
+  if (kind === 'contextUsage') return Gauge;
+  if (kind === 'subagent') return Bot;
+  if (kind === 'checkpoint') return History;
   if (kind === 'thinking') return Brain;
   const n = toolName;
   if (n === 'task') return Bot;

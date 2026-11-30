@@ -280,7 +280,7 @@ export interface ErrorBlock {
 export interface CapabilityBlock {
   id: string;
   type: 'capability';
-  kind: 'plan' | 'commands' | 'mode' | 'contextUsage' | 'subagent';
+  kind: 'plan' | 'commands' | 'mode' | 'contextUsage' | 'subagent' | 'checkpoint';
   /** 各 kind 的结构化载荷，由适配层按协议原文填充（不猜字段语义） */
   data: Record<string, unknown>;
 }

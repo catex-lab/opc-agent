@@ -199,7 +199,7 @@ export type AgentEvent =
    */
   | {
       type: 'capability';
-      kind: 'plan' | 'commands' | 'mode' | 'contextUsage' | 'subagent';
+      kind: 'plan' | 'commands' | 'mode' | 'contextUsage' | 'subagent' | 'checkpoint';
       data: Record<string, unknown>;
     };
 

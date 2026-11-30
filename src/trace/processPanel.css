@@ -393,6 +393,21 @@
   opacity: 0.6;
 }
 
+/* C3：ACP 原生能力事件 —— 固定窄条，颜色区分类型但不伪装成耗时步骤 */
+.pf-panel-track i.is-plan,
+.pf-panel-track i.is-commands,
+.pf-panel-track i.is-mode,
+.pf-panel-track i.is-subagent,
+.pf-panel-track i.is-checkpoint {
+  background-color: var(--td-brand-color);
+  opacity: 0.45;
+}
+
+.pf-panel-track i.is-contextUsage {
+  background-color: var(--td-text-color-placeholder);
+  opacity: 0.45;
+}
+
 .pf-panel-track i.is-running {
   animation: pf-panel-pulse 1.4s ease-in-out infinite;
   opacity: 1;
