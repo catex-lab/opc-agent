@@ -43,6 +43,8 @@ import { chatUrlOf } from '../../../shared/providerUrl.js';
 import { withMemoryContext } from '../../memory.js';
 import { withAnswerLanguage } from '../../answer-language.js';
 import { withExtensionsContext } from '../../extensions/inject.js';
+import { normalizeSessionCapabilities, type CapabilityDecl, type CapabilityInput } from '../../../shared/agent-capabilities.js';
+import { injectionDeclFor } from '../../extensions/targets.js';
 import { checkHostReachable } from '../probe.js';
 import { appendFailureAdvice, recoveryHintFor } from '../recovery.js';
 import type {
@@ -222,6 +224,35 @@ export class HttpAdapter implements AgentProvider {
     this.def = def;
     this.descriptor = def.descriptor;
     this.spec = def.http;
+  }
+
+  /**
+   * C7：模型直连路的系统提示完全由我们装配，`withExtensionsContext` 在这里
+   * 真的会内联技能清单（不是 CLI 那种人家 harness 的提示词）。所以注入能力
+   * 必须如实声明 supported；其余控制面协议没有，保持 unknown，不猜。
+   */
+  getCapabilities() {
+    const unknown: CapabilityDecl = {
+      state: 'unknown',
+      reason: 'HTTP chat completion 协议没有暴露该控制面',
+      source: 'unverified',
+    };
+    const input: CapabilityInput = {
+      steer: unknown,
+      rollback: unknown,
+      fork: unknown,
+      subagent: unknown,
+      plan: unknown,
+      contextUsage: unknown,
+      mode: unknown,
+      mcp: unknown,
+      injection: {
+        state: 'supported',
+        reason: '模型直连：技能清单内联进 system 提示，无本地技能目录',
+        source: 'runtime',
+      },
+    };
+    return normalizeSessionCapabilities(input);
   }
 
   // ============= 探测 =============

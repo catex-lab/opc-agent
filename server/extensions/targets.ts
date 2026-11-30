@@ -78,8 +78,8 @@ function at(...seg: string[]): string {
 export const TARGETS: readonly TargetSpec[] = [
   // ── 有技能目录的 9 个 ──────────────────────────────────────────────
   { agentId: 'claude', label: 'claude', skillsDir: at('.claude', 'skills'), mode: 'prompt', note: '有技能目录；OPC 侧走 claude-sdk 提示词注入' },
-  { agentId: 'qoder', label: 'qoder', skillsDir: at('.qoder', 'skills'), mode: 'flag', note: '技能走 --plugin-dir、MCP 走 --mcp-config（P2/P5 已接通）' },
-  { agentId: 'qoder-cn', label: 'qoder-cn', skillsDir: at('.qoder-cn', 'skills'), mode: 'flag', note: '与 qoder 同构：--plugin-dir + --mcp-config（P2/P5 已接通）' },
+  { agentId: 'qoder', label: 'qoder', skillsDir: at('.qoder', 'skills'), mode: 'flag', note: '技能走插件目录 --plugin-dir、MCP 走 --mcp-config（已接通）' },
+  { agentId: 'qoder-cn', label: 'qoder-cn', skillsDir: at('.qoder-cn', 'skills'), mode: 'flag', note: '与 qoder 同构：插件目录 --plugin-dir + --mcp-config（已接通）' },
   { agentId: 'gemini', label: 'gemini', skillsDir: at('.gemini', 'skills'), mode: 'unsupported', note: '只能读它自己的目录；官方 skills link 会写 ~/.gemini，违反零写入' },
   { agentId: 'codex', label: 'codex', skillsDir: at('.codex', 'skills'), mode: 'unsupported', note: '有目录；codex-sdk 尚未接提示词注入（需先验证它接受 systemPrompt）' },
   { agentId: 'cursor', label: 'cursor', skillsDir: at('.cursor', 'skills'), mode: 'unsupported', note: '有目录，未查到外部挂载接口' },
