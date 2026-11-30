@@ -36,6 +36,26 @@ const numberOrNull = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
+/**
+ * C5：把协议原文里的输入/输出压成一行可读文本。
+ *
+ * 只认明确字段（input / output 等），没有就留 undefined —— 子代理界面上
+ * 「未提供」是事实，编一段空字符串冒充输入则是假证据。
+ */
+const textField = (v: unknown): string | undefined => {
+  if (typeof v === 'string' && v) return v;
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  if (v && typeof v === 'object') {
+    try {
+      const s = JSON.stringify(v);
+      return s && s !== '{}' ? s : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+};
+
 export const VANILLA: AcpFlavor = {
   id: 'vanilla',
   normalizeSessionUpdate: update => update,
@@ -45,11 +65,19 @@ export const VANILLA: AcpFlavor = {
     const size = numberOrNull(update.size);
     return used === null || size === null ? null : { used, size };
   },
-  extractSubagentUpdate: update => ({
-    id: String(update.subagentId ?? update.id ?? ''),
-    status: String(update.status ?? 'unknown'),
-    ...(update.title ? { title: String(update.title) } : {}),
-  }),
+  extractSubagentUpdate: update => {
+    const parent = update.parentToolId ?? update.parent_tool_use_id ?? update.parentId;
+    const input = textField(update.input ?? update.rawInput ?? update.prompt);
+    const output = textField(update.output ?? update.message);
+    return {
+      id: String(update.subagentId ?? update.id ?? ''),
+      status: String(update.status ?? 'unknown'),
+      ...(update.title ? { title: String(update.title) } : {}),
+      ...(typeof parent === 'string' && parent ? { parentToolId: parent } : {}),
+      ...(input ? { input } : {}),
+      ...(output ? { output } : {}),
+    };
+  },
   requiresSignIn: () => false,
   rewriteUserText: text => text,
 };

@@ -438,6 +438,8 @@ export interface PermissionRequest {
    * 此时 UI 显示「无超时」——**不许伪造一个倒计时**。
    */
   expiresAt?: number;
+  /** C5：子代理归属（只展示用；授权键与答复路由仍走父线程） */
+  subagent?: { id: string; title: string };
   /**
    * P4：本次真实可选的答复档位，由适配器决定、原样渲染。
    *

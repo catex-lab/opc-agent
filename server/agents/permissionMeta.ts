@@ -44,6 +44,9 @@ export interface PendingPermissionMeta {
    * 这里只是搬运。
    */
   inputSummary?: string;
+  /** C5：子代理归属（以子代理名义上浮，授权键仍取 agentId + toolName） */
+  subagentId?: string;
+  subagentTitle?: string;
 }
 
 const MAX_ENTRIES = 512;

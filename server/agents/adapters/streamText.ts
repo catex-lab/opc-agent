@@ -42,6 +42,24 @@ export interface StreamTextState {
    * `message_start` 保留；只拦「整条完全相同的消息再次到达」。
    */
   wholeMessages: Set<string>;
+  /**
+   * C5：本轮见过的子代理工具 id 与标题。
+   *
+   * 只记录事件流里真实出现过的内容：Task 工具 id → 原生 description；
+   * 子工具 id → 它所属的父 id。用它把后续 tool_result 翻成同一子代理的
+   * 状态更新，而不是另起一行 —— 这里的生命周期是一轮，不跨轮臆测。
+   */
+  subagents: SubagentTrackState;
+}
+
+/** C5 子代理投影的最小状态：只记 id 与原生标题，不产生任何动作。 */
+export interface SubagentTrackState {
+  known: Set<string>;
+  titles: Map<string, string>;
+}
+
+export function createSubagentTrackState(): SubagentTrackState {
+  return { known: new Set(), titles: new Map() };
 }
 
 export function createStreamTextState(): StreamTextState {
@@ -51,6 +69,7 @@ export function createStreamTextState(): StreamTextState {
     settled: new Map(),
     settledTotal: '',
     wholeMessages: new Set(),
+    subagents: createSubagentTrackState(),
   };
 }
 

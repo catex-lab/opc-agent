@@ -179,6 +179,13 @@ export type AgentEvent =
        * 此时 UI 显示「无超时」——**不许伪造一个倒计时**。
        */
       expiresAt?: number;
+      /**
+       * C5：这次工具调用属于哪个子代理（以子代理名义上浮到父线程）。
+       *
+       * 只带 id/title，**不带 sessionId/agentId** —— 子代理不是另一个会话，
+       * 授权键与答复路由仍归父线程，避免「以子代理名义」变成越权出口。
+       */
+      subagent?: { id: string; title: string };
     }
   /**
    * 服务端叙述（2026-11-12 持久授权审计）。

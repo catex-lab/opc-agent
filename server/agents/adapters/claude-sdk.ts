@@ -90,12 +90,14 @@ import { SDK_PERMISSION_OPTIONS } from '../../../shared/permissions.js';
 import { createCanUseToolBridge } from './sdkApproval.js';
 import {
   createStreamTextState,
+  createSubagentTrackState,
   isDuplicateWholeMessage,
   mapStreamTextEvent,
   takeStreamedText,
   takeStreamedThinking,
   takeStreamedTotalText,
   type StreamTextState,
+  type SubagentTrackState,
 } from './streamText.js';
 import { mapClaudeCodeLine } from '../definitions.js';
 import {
@@ -785,6 +787,81 @@ function dedupeAssistant(message: Record<string, unknown>, stream: StreamTextSta
   return { ...message, message: { ...payload, content: next } };
 }
 
+/** C5：把一行原文压成可读文本；没有就留空，不编造子代理输入/输出。 */
+function subagentLineText(v: unknown): string | undefined {
+  if (typeof v === 'string' && v) return v;
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  if (v && typeof v === 'object') {
+    try {
+      const s = JSON.stringify(v);
+      return s && s !== '{}' ? s : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * C5：Claude SDK 原生子代理事件 → 与 ACP 同款的 capability(subagent) 事件。
+ *
+ * 只做投影：Task/Agent 工具的 id 就是子代理 id；带 parent_tool_use_id 的
+ * 工具是该子代理的子步骤；对应 tool_result 沿同一 id 更新状态与输出。
+ * 这里不启动、不调度、不替 Agent 决定任何事 —— 自研编排是明确红线。
+ */
+export function subagentEventsForClaude(
+  ev: AgentEvent,
+  state: SubagentTrackState,
+  parentToolId?: string
+): AgentEvent[] {
+  const e = ev as unknown as {
+    type?: string; id?: string; name?: string; input?: Record<string, unknown>;
+    toolId?: string; content?: unknown; isError?: boolean;
+  };
+  if (e.type === 'tool') {
+    const id = typeof e.id === 'string' ? e.id : '';
+    // 同一工具只画一行；重复事件（SDK 会重放）靠投影器的稳定 id 覆盖即可。
+    if (!id || state.known.has(id)) return [];
+    state.known.add(id);
+    const input = e.input && typeof e.input === 'object' ? e.input : {};
+    const launcher =
+      e.name === 'Task' || e.name === 'Agent' ||
+      typeof input.subagent_type === 'string' ||
+      (typeof input.description === 'string' && typeof input.prompt === 'string');
+    if (!parentToolId && !launcher) return [];
+    const title = parentToolId
+      ? String(e.name ?? '子工具')
+      : [input.description, input.subagent_type, e.name].find(v => typeof v === 'string' && v) as string;
+    if (!parentToolId) state.titles.set(id, title);
+    const inputText = subagentLineText(input);
+    return [{
+      type: 'capability', kind: 'subagent',
+      data: {
+        id,
+        ...(parentToolId ? { parentToolId } : {}),
+        title,
+        status: 'running',
+        ...(inputText ? { input: inputText } : {}),
+        source: 'claude-sdk',
+      },
+    }];
+  }
+  if (e.type === 'tool_result' && typeof e.toolId === 'string' && state.known.has(e.toolId)) {
+    const output = subagentLineText(e.content);
+    return [{
+      type: 'capability', kind: 'subagent',
+      data: {
+        id: e.toolId,
+        title: state.titles.get(e.toolId) ?? '子代理',
+        status: e.isError ? 'failed' : 'completed',
+        ...(output ? { output } : {}),
+        source: 'claude-sdk',
+      },
+    }];
+  }
+  return [];
+}
+
 export function mapClaudeSdkMessage(
   msg: SDKMessage,
   ctx: SendContext,
@@ -831,6 +908,11 @@ export function mapClaudeSdkMessage(
   }
 
   if (m.type === 'assistant' || m.type === 'user') {
+    // C5：本轮子代理状态跟着流式状态走，跨消息保留（一轮一条流）。
+    const subState = (stream.subagents ??= createSubagentTrackState());
+    const subParent = typeof m.parent_tool_use_id === 'string' && m.parent_tool_use_id
+      ? m.parent_tool_use_id
+      : undefined;
     // 与 WorkBuddy 同一套整条签名去重：跨字符串/数组形状与 block index 变化。
     if (m.type === 'assistant' && !m.parent_tool_use_id) {
       const content = (m.message as { content?: unknown } | undefined)?.content;
@@ -844,20 +926,23 @@ export function mapClaudeSdkMessage(
         // 本消息里的 tool_use 都属于那个父 Task 工具。事件后处理补上
         // parentToolId，投影器落块，前端据此归到子代理分组。
         // 其他适配器不产这个字段，前端对缺省值平铺（老数据同款）。
-        queue.push(
-          ev.type === 'tool' && m.parent_tool_use_id
-            ? { ...ev, parentToolId: m.parent_tool_use_id }
-            : ev.type === 'text' && m.type === 'assistant' && !m.parent_tool_use_id
+        const annotated: AgentEvent =
+          ev.type === 'tool' && subParent
+            ? { ...ev, parentToolId: subParent }
+            : ev.type === 'text' && m.type === 'assistant' && !subParent
               ? { ...ev, fullMessage: true }
-              : ev
-        );
+              : ev;
+        queue.push(annotated);
+        // C5：同一条原生消息同时产出主事件与子代理投影；原事件一条不丢。
+        for (const sub of subagentEventsForClaude(annotated, subState, subParent)) queue.push(sub);
       }
     } else if (events) {
-      queue.push(
-        events.type === 'text' && m.type === 'assistant' && !m.parent_tool_use_id
+      const annotated: AgentEvent =
+        events.type === 'text' && m.type === 'assistant' && !subParent
           ? { ...events, fullMessage: true }
-          : events
-      );
+          : events;
+      queue.push(annotated);
+      for (const sub of subagentEventsForClaude(annotated, subState, subParent)) queue.push(sub);
     }
     return 'continue';
   }

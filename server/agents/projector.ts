@@ -34,6 +34,8 @@ import { recordPendingPermissionMeta } from './permissionMeta.js';
 // A228：输入摘要的敏感扫描。safety 是纯函数模块（正则表 + 无 IO），
 // 不会把脱机闸门拖进网络/磁盘——符合本文件「纯逻辑」的约束。
 import { scanSensitive } from '../extensions/safety.js';
+// C5：审批归属从同一条事件流已落下的块派生，不读前端回传、不改会话路由。
+import { subagentAttributionFor } from '../../shared/trace.js';
 
 /**
  * A228：工具输入的一行摘要（远程审批卡片用）。
@@ -462,13 +464,23 @@ export class RunProjector {
         // 客户端 applyRunEvent 走通用的 block_open 分支即可拿到，无需专属补丁。
         // data 原样透传：适配器已按协议填好，投影器不 reinterpret 语义
         // —— 尤其 contextUsage 的 used/size 绝不能在这里变成 usage/cost。
+        // C5：子代理块用原生 id 作稳定锚点。后续状态/输出到达时投影器会
+        // 再发一条同 id 的 block_open，客户端 applyRunEvent 按 id 覆盖 ——
+        // 否则一个子代理会在界面上堆出「running / completed」多行。
+        const stableId =
+          ev.kind === 'subagent' && typeof ev.data?.id === 'string' && ev.data.id
+            ? String(ev.data.id).slice(0, 128)
+            : this.nextId();
         const block: CapabilityBlock = {
-          id: this.nextId(),
+          id: stableId,
           type: 'capability',
           kind: ev.kind,
           data: ev.data,
         };
-        this.blocks.push(block);
+        // 服务端快照也同样覆盖：刷新后不能重现「同一子代理两行」。
+        const existing = this.blocks.findIndex(b => b.id === stableId);
+        if (existing >= 0) this.blocks[existing] = block;
+        else this.blocks.push(block);
         return [this.make({ type: 'block_open', block: { ...block } })];
       }
 
@@ -545,6 +557,8 @@ export class RunProjector {
 
       case 'permission_request':
         this.observed.add('permission');
+        // C5：子代理归属只能从事件流自己已落下的块派生；没有证据就留空。
+        const subagent = ev.subagent ?? subagentAttributionFor(this.blocks, ev.toolUseId) ?? undefined;
         // 「该 Agent 永久」的落库元数据：requestId → agentId + toolName。
         // agentId 用 meta 里那一份（投影器构造时由调用方按注册表填），
         // 不信任何前端回传 —— 这是授权键，来源必须是事件流本身。
@@ -557,6 +571,7 @@ export class RunProjector {
           sessionId: this.meta.sessionId,
           at: Date.now(),
           inputSummary: summarizePermissionInput(ev.input),
+          ...(subagent ? { subagentId: subagent.id, subagentTitle: subagent.title } : {}),
         });
         return [
           this.make({
@@ -567,6 +582,7 @@ export class RunProjector {
             input: ev.input,
             risk: ev.risk,
             rule: ev.rule,
+            ...(subagent ? { subagent } : {}),
             // 缺省保持缺省：没有选项和「给了 0 个选项」是两种事实
             ...(ev.options ? { options: ev.options } : {}),
             /**

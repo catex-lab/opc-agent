@@ -277,6 +277,10 @@ function createEventStreamSession(opts: {
             timestamp: Date.now(),
             risk: data.risk,
             rule: data.rule,
+            // C5：群聊同样只展示服务端派生的子代理归属，不改答复路由
+            subagent: data.subagent?.id && data.subagent?.title
+              ? { id: String(data.subagent.id), title: String(data.subagent.title) }
+              : undefined,
             // P4：群聊卡片同样按服务端下发的目录渲染
             options: Array.isArray(data.options) ? data.options : undefined,
             expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : undefined,

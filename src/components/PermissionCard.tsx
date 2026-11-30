@@ -130,6 +130,18 @@ export function PermissionCard({ item, sessionLabel, onResolve }: PermissionCard
         </span>
       </div>
 
+      {/* C5：以子代理名义上浮，但请求仍属于父线程会话；这条只说明归属，
+          答复按钮与授权键都不因它改变。没有派生证据时不画，绝不按工具名猜。 */}
+      {request.subagent?.id && (
+        <div
+          className="pt-1 text-secondary"
+          data-permission-subagent={request.subagent.id}
+          style={{ color: 'var(--td-text-color-secondary)' }}
+        >
+          来自子代理：{request.subagent.title}
+        </div>
+      )}
+
       {cmd && (
         <div className="pt-2">
           <div

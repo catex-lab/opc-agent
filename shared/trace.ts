@@ -326,6 +326,51 @@ export function thinkingItem(block: ThinkingBlock): TraceItem {
  * 开头的思考块没有可挂的父级，就自己占一行。这样既保住了顺序，
  * 又不会让「思考」和「编辑」在同一层抢位置。
  */
+/**
+ * C5：审批归属的唯一派生出口。
+ *
+ * 审批请求自己只有 toolUseId；「以哪个子代理名义上浮」必须从**同一条事件流**
+ * 已落下的子代理块 / 带 parentToolId 的工具块反推。会话与 Agent 归属不在这里
+ * 改写 —— 子代理不是另一个会话，答复仍走父线程。
+ */
+export interface SubagentAttribution {
+  id: string;
+  title: string;
+}
+
+export function subagentAttributionFor(
+  blocks: readonly Block[],
+  toolUseId?: string
+): SubagentAttribution | null {
+  if (!toolUseId) return null;
+  const caps = new Map<string, Extract<Block, { type: 'capability' }>>();
+  for (const b of blocks) {
+    if (b.type === 'capability' && b.kind === 'subagent' && typeof b.data.id === 'string' && b.data.id) {
+      caps.set(b.data.id, b);
+    }
+  }
+  const titleOf = (b: Extract<Block, { type: 'capability' }>): string =>
+    typeof b.data.title === 'string' && b.data.title ? b.data.title : '子代理';
+  const direct = caps.get(toolUseId);
+  if (direct) {
+    const parentId = typeof direct.data.parentToolId === 'string' ? direct.data.parentToolId : '';
+    const parent = parentId ? caps.get(parentId) : undefined;
+    return parent
+      ? { id: String(parent.data.id), title: titleOf(parent) }
+      : { id: String(direct.data.id), title: titleOf(direct) };
+  }
+  const tool = blocks.find(
+    b => b.type === 'tool' && b.toolId === toolUseId && typeof b.parentToolId === 'string' && b.parentToolId
+  );
+  if (tool && tool.type === 'tool' && tool.parentToolId) {
+    const parent = caps.get(tool.parentToolId);
+    return parent
+      ? { id: String(parent.data.id), title: titleOf(parent) }
+      : { id: tool.parentToolId, title: '子代理' };
+  }
+  return null;
+}
+
 export function buildTrace(blocks: readonly Block[]): TraceItem[] {
   const items: TraceItem[] = [];
   for (const b of blocks) {

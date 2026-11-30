@@ -918,6 +918,10 @@ export function useChat(options: UseChatOptions) {
                 timestamp: Date.now(),
                 risk: data.risk,
                 rule: data.rule,
+                // C5：子代理归属由服务端从事件流派生，前端只搬运展示
+                subagent: data.subagent?.id && data.subagent?.title
+                  ? { id: String(data.subagent.id), title: String(data.subagent.title) }
+                  : undefined,
                 // 缺省保持缺省：没声明选项 ≠ 给了 0 个选项
                 options: Array.isArray(data.options) ? data.options : undefined,
                 // 没有超时兜底的适配器（ACP）不带这个字段，UI 画「无超时」——

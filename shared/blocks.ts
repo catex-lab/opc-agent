@@ -407,6 +407,8 @@ export type RunEvent = Seq &
         rule?: string;
         /** P4：本次真实可选的答复档位；缺省 = 适配器没声明，前端用两按钮兜底 */
         options?: PermissionOption[];
+        /** C5：子代理归属（只 id/title；会话与 Agent 归属不随它改写） */
+        subagent?: { id: string; title: string };
       }
     /**
      * 断线重连时先发的一条全量快照。
