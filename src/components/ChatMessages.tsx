@@ -2497,6 +2497,17 @@ export function ChatMessages({
       data-msg-list
       onCopy={handleCopy}
     >
+      {/* C8：群聊刻意不传重新生成 / 分支（一条消息多个作者，上下文归属说不清）。
+          旧实现默默隐藏，用户只当按钮坏了；这里给一句解释，不摆假按钮。 */}
+      {groupMode && (
+        <div
+          className="text-caption"
+          data-group-actions-notice
+          style={{ color: 'var(--td-text-color-secondary)' }}
+        >
+          {t('chat.action.groupHiddenHint')}
+        </div>
+      )}
       {messages.map(message => (
         <MessageRow
           key={message.id}

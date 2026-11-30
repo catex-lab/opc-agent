@@ -412,6 +412,7 @@ export const en: Record<MessageKey, string> = {
   'chat.action.shareTitle': 'Share (copy full Markdown)',
   'chat.action.branch': 'Branch',
   'chat.action.branchTitle': 'Branch chat from here',
+  'chat.action.groupHiddenHint': 'No regenerate/branch in groups: context is ambiguous.',
   'chat.action.copyMessage': 'Copy this message',
   'chat.action.edit': 'Edit',
   'chat.action.editTitle': 'Edit (load into the input box)',

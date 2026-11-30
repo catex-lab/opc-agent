@@ -679,7 +679,7 @@ export function ModelSelectPopup({
             {verifyError}
           </p>
         )}
-        {readonly || manual ? (
+        {(readonly || manual) && (
           /* 只读时「添加模型」必须消失：那个按钮指向设置页的刷新枚举，
              而这份清单根本不来自枚举 —— 摆着就是一个点了没用的控件。
              手动模式同理：这类 Agent 永远枚举不出东西，刷新也是空。 */
@@ -693,7 +693,20 @@ export function ModelSelectPopup({
                 ? '这个 Agent 没有列出模型的命令。名字填错时 CLI 可能会静默换成默认模型。'
                 : '这份清单来自该 Agent 自己的配置，本应用只能读取，不能切换。')}
           </p>
-        ) : (
+        )}
+        {readonly && (
+          /* C8：把「添加模型」藏掉只解决了一半 —— 用户还得知道去哪里改。
+             这里给的是去向，不是一个点了没用的按钮：配置归 Agent 自己的 CLI，
+             本应用只读。manual 模式不显示：那一路本来就能填模型名。 */
+          <p
+            className="px-2 pb-1 text-caption leading-4"
+            style={{ color: 'var(--td-text-color-secondary)' }}
+            data-model-popup-cli-hint
+          >
+            要改这份清单，请到该 Agent 的 CLI 配置里调整；本应用只读，不在这里提供无效的编辑入口。
+          </p>
+        )}
+        {!readonly && !manual && (
           <button
             type="button"
             data-model-popup-add

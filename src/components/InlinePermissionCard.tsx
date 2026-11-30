@@ -107,20 +107,48 @@ export const RISK_BADGE: Record<'risky' | 'dangerous', { text: string; bg: strin
   },
 };
 
+export interface PermissionRiskBadge {
+  text: string;
+  bg: string;
+  fg: string;
+  note?: string;
+  /** true = 这次请求没有经过服务端门禁，徽标不表示「安全」也不表示「危险」 */
+  unknown?: boolean;
+}
+
+/**
+ * C8：风险徽标的唯一出口。
+ *
+ * 只认服务端给的 `risk`：dangerous/risky 按门禁结论画，safe 不画，
+ * **缺字段写「未经门禁」**。绝不再按工具名猜「危险操作」——
+ * 那是 UI 编出来的判断，用户会把它当成门禁真的判过。
+ */
+export function permissionRiskBadge(
+  request: Pick<PermissionRequest, 'risk' | 'rule'>
+): PermissionRiskBadge | null {
+  if (request.risk === 'risky' || request.risk === 'dangerous') {
+    return { ...RISK_BADGE[request.risk], note: request.rule };
+  }
+  if (request.risk === undefined) {
+    return {
+      text: '未经门禁',
+      bg: 'var(--td-bg-color-component)',
+      fg: 'var(--td-text-color-secondary)',
+      note: '这个请求没有服务端门禁分级；徽标不表示安全',
+      unknown: true,
+    };
+  }
+  return null;
+}
+
 export function InlinePermissionCard({ request, onResolve }: InlinePermissionCardProps) {
   const toolConfig = getToolConfig(request.toolName);
   const mainInfo = getMainInfo(request.toolName, request.input);
   // 服务端给了几档就画几档，不补齐 —— 摆了做不到的档位就是假功能
   const options = request.options?.length ? request.options : FALLBACK_OPTIONS;
-  // 老口径只按工具名猜；门禁给了结论就以门禁为准
-  const nameLooksDangerous = request.toolName === 'Bash' || request.toolName === 'Delete' || request.toolName === 'DeleteFile';
-  const gateVerdict = request.risk === 'risky' || request.risk === 'dangerous' ? RISK_BADGE[request.risk] : null;
-  const badge = gateVerdict
-    ? { ...gateVerdict, note: request.rule }
-    : request.risk === undefined && nameLooksDangerous
-      ? { text: '⚠️ 危险操作', bg: 'var(--td-error-color-2)', fg: 'var(--td-error-color)', note: '未经服务端门禁判定，按工具名称提示' }
-      : null;
-  const reason = request.rule && gateVerdict ? `命中规则：${request.rule}` : null;
+  // C8：只认服务端结论；缺 risk 是「没判过」，不是「按名字看很危险」。
+  const badge = permissionRiskBadge(request);
+  const reason = request.rule && badge && !badge.unknown ? `命中规则：${request.rule}` : null;
   return (
     <div className="animate-fade-in flex items-center gap-3 flex-wrap py-2">
       {/* 工具图标和标签
@@ -153,6 +181,7 @@ export function InlinePermissionCard({ request, onResolve }: InlinePermissionCar
       {badge && (
         <span
           className="text-xs px-2 py-0.5 rounded"
+          data-permission-risk-unknown={badge.unknown ? '1' : undefined}
           title={badge.note}
           style={{
             backgroundColor: badge.bg,

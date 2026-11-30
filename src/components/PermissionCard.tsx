@@ -7,7 +7,7 @@ import {
   remainingMs,
 } from '../../shared/permissions';
 import { useTranslation } from '../i18n';
-import { getToolConfig, RISK_BADGE, FALLBACK_OPTIONS } from './InlinePermissionCard';
+import { getToolConfig, FALLBACK_OPTIONS, permissionRiskBadge } from './InlinePermissionCard';
 
 interface PermissionCardProps {
   item: PendingPermission;
@@ -58,7 +58,9 @@ export function PermissionCard({ item, sessionLabel, onResolve }: PermissionCard
   // 兜底两档**必须保留**：`verify-a128-permission-ui.mjs` 夹具 [5] 钉的就是
   // 「没下发 options → 只画拒绝/允许两档，不凭空补 always」。allow/deny 是协议下限，
   // 每个适配器都兑现得了；always 才是适配器要自己声明的能力。删掉兜底会弄红那条守卫。
-  const badge = request.risk === 'risky' || request.risk === 'dangerous' ? RISK_BADGE[request.risk] : null;
+  // C8：缺 risk 不再「不画徽标」——那等于把没过门禁说成没事。
+  // 结论仍只认服务端：safe 不画，unknown 写「未经门禁」，不按工具名猜。
+  const badge = permissionRiskBadge(request);
 
   // ---- P-4：命令 ≤4 行就不渲染「展开全部」----
   // .tc-permission-cmd 的 max-height 是 4 行（令牌算出来的）。是否真的装不下，
@@ -117,7 +119,12 @@ export function PermissionCard({ item, sessionLabel, onResolve }: PermissionCard
           </span>
         )}
         {badge && (
-          <span className="text-caption px-1.5 rounded" style={{ backgroundColor: badge.bg, color: badge.fg }}>
+          <span
+            className="text-caption px-1.5 rounded"
+            data-permission-risk-unknown={badge.unknown ? '1' : undefined}
+            title={badge.note}
+            style={{ backgroundColor: badge.bg, color: badge.fg }}
+          >
             {badge.text}
           </span>
         )}
