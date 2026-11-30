@@ -348,6 +348,7 @@ function AppContent() {
     currentSession,
     sessionModels,
     fetchSessions,
+    reloadSessionMessages,
     deleteSession,
     updateSessionModel,
     addSession,
@@ -1335,6 +1336,37 @@ function AppContent() {
   );
 
   /**
+   * C4 补口（2026-11-30）：手动打检查点。
+   *
+   * `POST /api/sessions/:id/checkpoints` 从 C4 起就存在，但此前前端没有任何
+   * 入口 —— 用户永远见不到检查点卡片，也就无从点「回到这一步」。
+   * 与回滚走同一条「后端干重活，前端报信」的路：成功后强制重拉当前会话
+   * 消息（checkpoint 块已落库，重拉才画得出卡片）；失败把后端的人话原因
+   * 原样交给用户（非 git 目录 / 没绑 cwd 都会是 400 明说），绝不假成功。
+   * 按钮的显示/隐藏（群聊、没绑目录）由 ChatHeader 的传入方裁定，这里不管。
+   */
+  const handleCreateCheckpoint = useCallback(
+    async (label?: string) => {
+      if (!currentSessionId) return;
+      try {
+        const res = await api.post(`/api/sessions/${currentSessionId}/checkpoints`, {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ label: label?.trim() || '手动检查点' }),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(j?.error || `HTTP ${res.status}`);
+        await reloadSessionMessages(currentSessionId);
+        MessagePlugin.success(`检查点已创建：${typeof j.ref === 'string' ? j.ref : ''}`);
+      } catch (err) {
+        MessagePlugin.error(
+          `打检查点失败：${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    },
+    [currentSessionId, reloadSessionMessages]
+  );
+
+  /**
    * 会话栏「+」菜单里的「重新探测」。
    *
    * 这个应用里没有「加好友」——联系人就是本机已装、能被探测到的 Agent。
@@ -2187,6 +2219,15 @@ function AppContent() {
                           // 会谎报一个不存在的「共同工作目录」。
                           cwd={currentSession.cwd}
                           onCwdChange={cwd => void setSessionCwd(currentSession.id, cwd)}
+                          // C4 补口：打检查点。这个头部本身只在非群聊时渲染
+                          // （群聊有自己的头部，且群聊没有单一 cwd 语义，
+                          // 与回滚同一道闸）；再要求已绑工作目录 —— 没绑目录
+                          // 时后端必然 400，摆一个点了必报错的按钮就是假控件。
+                          onCreateCheckpoint={
+                            currentSession.cwd
+                              ? () => void handleCreateCheckpoint()
+                              : undefined
+                          }
                           // A77：工作区面板开关。窄屏（≤900）下它是一个浮层
                           // 抽屉（C2），不再是「点了没反应的假控件」。
                           workspaceOpen={workspaceOpen}

@@ -315,6 +315,7 @@ export const en: Record<MessageKey, string> = {
 
   // A226: cross-agent session handoff
   'chat.handoff': 'Hand over to…',
+  'chat.createCheckpoint': 'Checkpoint',
   'handoff.title': 'Hand over this session',
   'handoff.subtitle': 'The new agent continues with a summary of the conversation; your next message goes to it',
   'handoff.search': 'Search agents',

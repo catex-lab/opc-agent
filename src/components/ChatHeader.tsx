@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { MoreHorizontal, PanelRight, CalendarClock, ArrowLeftRight, IdCard, Trash2 } from 'lucide-react';
+import { MoreHorizontal, PanelRight, CalendarClock, ArrowLeftRight, IdCard, Trash2, GitCommitHorizontal } from 'lucide-react';
 import { PanelHeader } from './PanelHeader';
 import { StatusDot } from './StatusDot';
 import { AgentDetailModal } from './AgentDetailModal';
@@ -45,6 +45,14 @@ interface ChatHeaderProps {
   workspaceOpen?: boolean;
   /** A77：展开 / 收起工作区文件面板。不传则不渲染开关（窄屏单栏模式） */
   onToggleWorkspace?: () => void;
+  /**
+   * C4 补口（2026-11-30）：手动打检查点。后端 POST /api/sessions/:id/checkpoints
+   * 一直存在，但此前前端没有任何入口，用户永远见不到检查点卡片。
+   * 由上层决定是否传入：只给「非群聊 + 已绑工作目录」的会话传 ——
+   * 群聊没有单一 cwd 语义（与回滚同一道闸）；没绑目录时后端必然 400，
+   * 摆一个点了必报错的按钮就是假控件。不传 = 头部不渲染。
+   */
+  onCreateCheckpoint?: () => void;
   onDelete: () => void;
   /**
    * N-1：这是不是一条「还没开始」的空壳会话（新建会话页）。
@@ -101,6 +109,7 @@ export function ChatHeader({
   scenario,
   cwd,
   onCwdChange,
+  onCreateCheckpoint,
   workspaceOpen,
   onToggleWorkspace,
   onDelete,
@@ -231,6 +240,23 @@ export function ChatHeader({
           {/* A63：工作区徽标。最左 —— 它表达的是「当前在哪儿干活」，
               是随时要看的状态；删除是低频操作，继续躲在 ⋯ 里。 */}
           {onCwdChange && <WorkspaceBadge cwd={cwd} onChange={onCwdChange} />}
+          {/* C4 补口：打检查点。与工作区徽标相邻 —— 它做的事（git 快照）
+              就发生在徽标指的那个目录里；图标 + 文字与工作区开关同规格，
+              窄宽下的退化交给 kb-ui.css 的容器查询。 */}
+          {onCreateCheckpoint && (
+            <button
+              type="button"
+              onClick={onCreateCheckpoint}
+              title={t('chat.createCheckpoint')}
+              aria-label={t('chat.createCheckpoint')}
+              data-create-checkpoint
+              className="flex h-8 items-center gap-1 rounded-lg bg-transparent px-2 text-xs transition-colors hover:bg-[var(--tc-hover-chrome)]"
+              style={{ color: 'var(--td-text-color-secondary)' }}
+            >
+              <GitCommitHorizontal size={14} />
+              <span data-create-checkpoint-label>{t('chat.createCheckpoint')}</span>
+            </button>
+          )}
           {/* 知识库入口：范围是会话级状态，和「在哪儿干活」一样需要随时看到 */}
           {sessionId && <KbScopeChip sessionId={sessionId} sessionTitle={sessionTitle} />}
           {/* A82（需求）：工作区开关紧贴「⋯」的**左侧**。

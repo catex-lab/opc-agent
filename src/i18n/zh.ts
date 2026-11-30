@@ -312,6 +312,7 @@ export const zh = {
 
   // A226：跨 Agent 会话转交
   'chat.handoff': '转交给…',
+  'chat.createCheckpoint': '打检查点',
   'handoff.title': '转交这个会话',
   'handoff.subtitle': '对方将带着此前对话的摘要继续，你的下一条消息由它接手',
   'handoff.search': '搜索 AGENT',

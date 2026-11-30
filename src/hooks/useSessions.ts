@@ -189,6 +189,19 @@ export function useSessions() {
     }
   }, [markLoaded]);
 
+  /**
+   * C4 补口（2026-11-30）：写操作后强制重拉当前会话消息。
+   *
+   * `loadSessionMessages` 按 `attemptedLoads` 去重 —— 每个会话默认只拉一次，
+   * 这对「切会话」是对的，但对「会话内容在服务端刚刚被改写」是错的：
+   * 打完检查点后 checkpoint 块已经落库，界面必须重拉才能看到卡片。
+   * 做法：先撤销去重标记，再走标准加载路径（映射逻辑不复制，免得两处漂移）。
+   */
+  const reloadSessionMessages = useCallback(async (sessionId: string) => {
+    attemptedLoads.current.delete(sessionId);
+    await loadSessionMessages(sessionId);
+  }, [loadSessionMessages]);
+
   // 删除会话
   //
   // B1：返回 `trashId` —— 后端删除时留了一份快照进回收站，前端据此给出
@@ -475,6 +488,7 @@ export function useSessions() {
     sessionModels,
     fetchSessions,
     loadSessionMessages,
+    reloadSessionMessages,
     isMessagesLoaded,
     deleteSession,
     updateSessionModel,

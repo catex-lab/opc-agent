@@ -668,7 +668,25 @@ try {
       // 栏头「重新读取」应同时刷新列表与差异（P4 的手动重扫入口）
       await page.locator('[data-ext-refresh]').click();
       await openDrift();
-      const total = await page.getAttribute('[data-ext-drift]', 'data-ext-drift-total');
+      // 2026-11-30 整链第 107 段假红：重扫是异步的，openDrift 只等到「列表元素
+      // 可见」，徽标可能还挂着挂载时的旧总数（=1，只有 beta），读属性读在
+      // 重扫落 DOM 之前 —— 紧随其后的 delta 行断言却过了，证明更新正好落在
+      // 两次读之间。单跑 97/97、整链才红，与 [8] 段当年的 600ms 同一类病。
+      // 改成轮询等总数真正 ≥2（超时后按实际值判红），不靠读的时机猜。
+      let total = null;
+      try {
+        await page.waitForFunction(
+          () =>
+            Number(
+              document.querySelector('[data-ext-drift]')?.getAttribute('data-ext-drift-total') ?? '0'
+            ) >= 2,
+          undefined,
+          { timeout: 15000 }
+        );
+      } catch {
+        /* 超时：total 保持 null，下面按实际值判红 */
+      }
+      total = await page.getAttribute('[data-ext-drift]', 'data-ext-drift-total');
       ok(Number(total) >= 2, '差异提示出现且条数 ≥ 2', total);
       ok(
         (await page.getAttribute('[data-ext-drift-row="skill:delta"]', 'data-ext-drift-state')) === 'new',
