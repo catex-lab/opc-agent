@@ -70,7 +70,7 @@ function at(...seg: string[]): string {
 }
 
 /**
- * 15 个受支持 Agent 的完整清单。
+ * 17 个受支持 Agent 的完整清单（2026-12-01 起，原 15 条 + qwen / grok）。
  *
  * 顺序刻意按「能用的在前」排：有目录的 9 个 → 只有注入的 4 个 → 什么都不行的。
  * 界面上直接按这个顺序渲染，用户第一眼看到的就是能用的。
@@ -96,6 +96,41 @@ export const TARGETS: readonly TargetSpec[] = [
   { agentId: 'hermes', label: 'hermes', skillsDir: null, mode: 'unsupported', note: '无技能目录，无挂载接口' },
   { agentId: 'pi', label: 'pi', skillsDir: null, mode: 'unsupported', note: '无技能目录，无挂载接口' },
   { agentId: 'antigravity', label: 'antigravity', skillsDir: null, mode: 'unsupported', note: '无技能目录，无挂载接口' },
+
+  /* ── 2026-12-01 接入的两家（qwen / grok）──────────────────────────
+   *
+   * 这两条都是**先实测、再写 mode**，不按「它应该像谁」推：
+   *
+   * qwen：`qwen --help`（本机 1.0.0-preview）里确实有 `--plugin-dir <dir>`
+   *   与 `--mcp-config <config>`，看起来与 qoder 同构 —— 但 OPC 侧
+   *   `definitions.ts` 的 qwen `buildArgs` **没有**调 `mcpArgsFor` /
+   *   `skillArgsFor`，而且 qoder 那套 plugin 壳（`.qoder-plugin/plugin.json`）
+   *   qwen 认不认没有实测过。所以这里只能标 unsupported：标 flag 会让
+   *   「可分发目标」把 qwen 算进去，用户以为送过去了，实际一个参数都没传。
+   *   要升级成 flag 的条件写在这条 note 里，改的时候照做即可。
+   *
+   * grok：`grok inspect`（1.0.70）实测报 `Skills (30)`，其中 `agently-mail`
+   *   等标 `user` 来源 ⇒ 它**自己读** `~/.grok/skills`，所以目录照实写。
+   *   但 `grok --help` 里只有 `mcp` / `plugin` 两个**管理子命令**，没有
+   *   `--mcp-config` / `--plugin-dir` 这类启动参数 ⇒ 零写入约束下 OPC
+   *   送不进去，mode 仍是 unsupported。
+   */
+  {
+    agentId: 'qwen',
+    label: 'qwen',
+    // 本机 ~/.qwen 下只有 bin/cache/logs/projects/settings.json，没有 skills 子目录。
+    skillsDir: null,
+    mode: 'unsupported',
+    note: 'help 里有 --plugin-dir / --mcp-config，但 OPC 侧未接线（qoder 那套 plugin 壳格式未核实）',
+  },
+  {
+    agentId: 'grok',
+    label: 'grok',
+    // 实测存在：grok inspect 报 30 条技能，user 来源的都来自这里。
+    skillsDir: at('.grok', 'skills'),
+    mode: 'native',
+    note: '自己读 ~/.grok/skills（grok inspect 实测 30 条），但没有启动参数可挂载，OPC 零写入 ⇒ 送不进去',
+  },
 ];
 
 export function targetOf(agentId: string): TargetSpec | undefined {

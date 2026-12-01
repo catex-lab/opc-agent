@@ -822,7 +822,11 @@ export function SettingsPage({
                   {selected && (
                     <span
                       className="absolute -right-1.5 -top-1.5 flex h-[18px] w-[18px] items-center justify-center rounded-full"
-                      style={{ backgroundColor: 'var(--td-brand-color)', color: '#fff' }}
+                      /* 2026-12-01：深色主题下品牌色反转为浅灰（#e5e5e5），
+                         写死 #fff 就是浅灰底 + 白对号 ⇒ 对号彻底看不见。
+                         与 ErrorBoundary.tsx 同一口径，改走 --tc-on-brand
+                         （浅色 #fff / 深色 #171717），让前景随底色一起翻。 */
+                      style={{ backgroundColor: 'var(--td-brand-color)', color: 'var(--tc-on-brand)' }}
                       data-theme-check
                       aria-hidden
                     >

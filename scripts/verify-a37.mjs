@@ -291,6 +291,62 @@ console.log('\n[3] 外观：去说明文字 / 主题按钮只留标签 / 描边 
   const unselected = opts.find(o => o.pressed !== 'true');
   ok(unselected && unselected.borderStyle === 'solid', '未选中项仍占住描边位置（不跳）', unselected?.borderStyle);
 
+  /* ── 2026-12-01：选中角标的对号在暗色下必须还看得见 ──────────────
+   *
+   * 实测事故：角标底色取 `var(--td-brand-color)`（浅 #1f1f1f / 深 #e5e5e5，
+   * **随主题反转**），而对号写死 `color:'#fff'` ⇒ 深色下白字压浅灰圆，
+   * 肉眼完全看不见。只断言「有角标」会两边都绿，所以这里读**计算样式**
+   * 并算 WCAG 对比度，且浅色/深色各测一次 —— 只测一档等于没测。
+   */
+  const settingsSrc = await readFile(join(ROOT, 'src/components/SettingsPage.tsx'), 'utf8');
+  const badgeIdx = settingsSrc.indexOf('data-theme-check');
+  const badgeSrc = badgeIdx < 0 ? '' : settingsSrc.slice(Math.max(0, badgeIdx - 500), badgeIdx + 120);
+  ok(/--tc-on-brand/.test(badgeSrc), '角标前景色走 --tc-on-brand 令牌（随底色一起翻）');
+  ok(!/color: '#fff'/.test(badgeSrc), '角标没有写死白字（暗色下会消失）');
+
+  const readBadge = () => page.evaluate(() => {
+    const el = document.querySelector('[data-theme-check]');
+    if (!el) return null;
+    const cs = getComputedStyle(el);
+    const rgb = s => (s.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+    const lum = ([r, g, b]) => {
+      const f = v => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const fg = rgb(cs.color), bg = rgb(cs.backgroundColor);
+    if (fg.length < 3 || bg.length < 3) return { fg: cs.color, bg: cs.backgroundColor, contrast: 0 };
+    const a = lum(fg), b = lum(bg);
+    return {
+      fg: cs.color,
+      bg: cs.backgroundColor,
+      contrast: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+    };
+  });
+
+  await page.locator('[data-theme-option="light"]').click();
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[data-theme-check]');
+    return !!el && el.closest('[data-theme-option]')?.getAttribute('data-theme-option') === 'light';
+  }, undefined, { timeout: 5000 });
+  const lightBadge = await readBadge();
+  ok(!!lightBadge, '浅色主题：选中角标存在');
+  ok(lightBadge && lightBadge.contrast >= 3,
+    '浅色主题：对号与圆底对比度 ≥ 3:1',
+    lightBadge && `${lightBadge.fg} on ${lightBadge.bg} = ${lightBadge.contrast.toFixed(2)}`);
+
+  await page.locator('[data-theme-option="dark"]').click();
+  // 底色必须真的翻过去了，否则读到的是浅色残留值 → 假绿
+  await page.waitForFunction(prevBg => {
+    const el = document.querySelector('[data-theme-check]');
+    return !!el && el.closest('[data-theme-option]')?.getAttribute('data-theme-option') === 'dark'
+      && getComputedStyle(el).backgroundColor !== prevBg;
+  }, lightBadge?.bg, { timeout: 5000 });
+  const darkBadge = await readBadge();
+  ok(!!darkBadge, '深色主题：选中角标存在');
+  ok(darkBadge && darkBadge.contrast >= 3,
+    '★ 深色主题：对号与圆底对比度 ≥ 3:1（写死白字在此精确红）',
+    darkBadge && `${darkBadge.fg} on ${darkBadge.bg} = ${darkBadge.contrast.toFixed(2)}`);
+
   await page.screenshot({ path: join(OUT, 'a37-settings-appearance.png'), fullPage: false });
   await ctx.close();
 }

@@ -30,6 +30,8 @@ import traeLogo from './assets/agent-logos/trae.svg';
 import piLogo from './assets/agent-logos/pi.png';
 import antigravityLogo from './assets/agent-logos/antigravity.png';
 import deepseekHarnessLogo from './assets/agent-logos/deepseek-harness.svg';
+import qwenLogo from './assets/agent-logos/qwen.svg';
+import grokLogo from './assets/agent-logos/grok.svg';
 
 export interface AgentLogo {
   /** Vite 解析后的资源地址 */
@@ -173,6 +175,26 @@ export const AGENT_LOGOS: Record<string, AgentLogo> = {
     // 品牌色取 DSH 产品主色（与 descriptor.color 同源），用于兜底色块与强调
     hex: '#378ADD',
     source: '用户提供：DeepSeek Harness 官方 logomark-mono.svg（E:\\aiapp\\LOGO\\）',
+  },
+  // 2026-12-01 接入。两家都从 asvg.app 取官方 logomark，不自己画。
+  qwen: {
+    src: qwenLogo,
+    // 紫色渐变几何标（#6336E7 → #6F69F7），自带 alpha=.84 的半透明填充；
+    // 放在浅色底上才是设计意图的样子，深底会糊成一片紫。
+    tile: 'light',
+    fit: 'contain',
+    hex: '#615CED',
+    source: 'https://asvg.app/assets/svg/qwen/qwen-logomark-color.svg',
+  },
+  grok: {
+    src: grokLogo,
+    // mono logomark（fill=currentColor）：经 <img> 渲染时 currentColor 不继承
+    // CSS 颜色 → 落成黑色字形，和 deepseek-harness 同一个坑，同样要浅色底衬。
+    // viewBox 是 35×33 的非正方形，靠 object-fit: contain 居中留白。
+    tile: 'light',
+    fit: 'contain',
+    hex: '#1A1A1A',
+    source: 'https://asvg.app/assets/svg/grok/grok-logomark-mono.svg',
   },
 };
 

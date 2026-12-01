@@ -29,7 +29,15 @@ import {
   ListChecks,
   ExternalLink,
 } from 'lucide-react';
-import { Model, PermissionMode, RegisteredAgent, AgentModelSource, CliConfiguredModel } from '../types';
+import {
+  Model,
+  PermissionMode,
+  RegisteredAgent,
+  AgentModelSource,
+  CliConfiguredModel,
+  AVAILABILITY_META,
+} from '../types';
+import { StatusDot } from './StatusDot';
 import { IMAGE_SIZES, IMAGE_MODELS } from '../imageOptions';
 import { PermissionGapNotice } from './PermissionGapNotice';
 import { ModelSelectPopup } from './ModelSelectPopup';
@@ -749,6 +757,23 @@ export function ChatInput({
               // 后端 extractMentioned 同时认 id 和展示名，这里也必须都认，
               // 否则用户 @hermes 之后 chips 不高亮，会以为没生效。
               const used = mentionRe(m).test(inputValue);
+              /* 在线状态点（2026-12-01）。
+               *
+               * 这颗点以前表达的是「是否已 @」—— 与 chip 的底色 + 文字色重复，
+               * 等于用两种语言说同一件事，而「这个 Agent 现在能不能干活」这个
+               * 更重要的信息反而没地方放。改成表达在线状态：
+               *   在线（availability === 'ready'）→ 绿色实心点
+               *   其余（未登录 / 未安装 / 未探测…）→ 灰色空心点
+               * 形状沿用全应用统一的「实心=在线 / 空心=不在线」（见 StatusDot），
+               * 色弱用户也能靠填充与否区分。「已 @」仍由底色 + aria-pressed 表达。
+               *
+               * 具体是哪种非在线状态，写在 title 里 —— 只给两种视觉、不丢信息。
+               */
+              const availability = m.status?.availability;
+              const online = availability === 'ready';
+              const presenceLabel = availability
+                ? AVAILABILITY_META[availability].label
+                : AVAILABILITY_META.unknown.label;
               return (
                 <button
                   key={m.id}
@@ -756,18 +781,21 @@ export function ChatInput({
                   onClick={() => toggleMention(m)}
                   // title 随状态变：点下去会发生什么，直接写在提示里。
                   // （打靶脚本改用 data-mention-name 定位，不依赖这句文案。）
-                  title={used ? t('chat.input.mentionRemove', { name: m.name }) : t('chat.input.mentionAdd', { name: m.name })}
+                  title={`${used ? t('chat.input.mentionRemove', { name: m.name }) : t('chat.input.mentionAdd', { name: m.name })} · ${presenceLabel}`}
                   aria-pressed={used}
                   data-mention-name={m.name}
+                  data-mention-presence={online ? 'online' : 'offline'}
                   className="flex items-center gap-1 rounded-full px-2 py-[3px] text-caption transition-opacity hover:opacity-80"
                   style={{
                     backgroundColor: used ? 'var(--td-brand-color-light)' : 'var(--td-bg-color-secondarycontainer)',
                     color: used ? 'var(--td-brand-color)' : 'var(--td-text-color-secondary)',
                   }}
                 >
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: used ? 'var(--td-brand-color)' : 'var(--td-text-color-placeholder)' }}
+                  <StatusDot
+                    color={online ? AVAILABILITY_META.ready.dot : 'var(--tc-status-muted)'}
+                    shape={online ? 'solid' : 'hollow'}
+                    size={6}
+                    statusLabel={presenceLabel}
                   />
                   {m.name}
                 </button>

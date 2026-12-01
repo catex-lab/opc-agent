@@ -1149,6 +1149,8 @@ function honestEmptySummary(catalogSrc: string): boolean {
     zcode: 'zcode 0.17.0 无 --model、无枚举命令；模型只能读配置文件（P1 处理）',
     workbuddy: 'SDK 清单（sdk-models + 官方产品配置），不走 CLI 枚举',
     doubao: 'http 通道，模型由用户在设置里填',
+    qwen: 'qwen 有 --list-models（help 原文 "List available models for the current session"），但 2026-12-01 本机实测只返回 "Warning: no models available."（未配置 provider）⇒ 输出格式无从核实，走手动填',
+    grok: 'grok 有 models 子命令，但 2026-12-01 本机未登录，输出是未认证兜底清单（grok-4.6 / grok-4.5）+ "You are not authenticated."，登录后的形状未核实 ⇒ 不接静态目录，走手动填',
   };
 
   const declared = [...defsSrc.matchAll(/^ {6}id: '([a-z][a-z0-9-]*)',$/gm)].map(m => m[1] as string);

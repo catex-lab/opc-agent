@@ -5338,9 +5338,9 @@ html[data-opc-glass='1'] t-chat-sender {
  * `--tc-logo-mark` 那两个「随主题反转」的令牌就不再被 Logo 使用了
  * （位图没有 currentColor，翻不过来）—— 定义保留，只作历史记录，别再加引用。
  *
- * 位图自带深蓝描边，实测深色底上本来就比浅色底更清晰（白毛 vs 深底对比强）。
- * 这里只把整体亮度提一点点，免得白毛在 #1c1c1c 上显灰；**不加对比度**，
- * 加了会让深蓝环压成黑边。
+ * 位图自带金属亮环与深色内衬，深色底上仍能读出轮廓（亮环 vs 深底对比强）。
+ * 这里只把整体亮度提一点点，免得银灰在 #1c1c1c 上显灰；**不加对比度**，
+ * 加了会让内衬的暗部压成死黑。
  */
 :root.dark [data-app-logo] img {
   filter: brightness(1.06);
@@ -7004,12 +7004,27 @@ html[data-opc-glass='1'] t-chat-sender {
   background: linear-gradient(
     180deg,
     transparent 0%,
-    color-mix(in srgb, var(--tc-surface-content) 10%, transparent) 6%,
-    color-mix(in srgb, var(--tc-surface-content) 38%, transparent) 14%,
-    color-mix(in srgb, var(--tc-surface-content) 52%, transparent) 100%
+    color-mix(in srgb, var(--tc-surface-content) 8%, transparent) 18%,
+    color-mix(in srgb, var(--tc-surface-content) 22%, transparent) 45%,
+    color-mix(in srgb, var(--tc-surface-content) 38%, transparent) 100%
   );
   backdrop-filter: blur(12px) saturate(1.15);
   -webkit-backdrop-filter: blur(12px) saturate(1.15);
+  /* 2026-12-02 对齐 WorkBuddy 的柔和淡出：
+   *
+   * 原来只有背景是渐变的，而 `backdrop-filter` **不吃背景 alpha** —— 从伪元素
+   * 顶边第一像素起模糊就是满强度，于是那条顶边成为一道硬切线。旧渐变还极陡
+   * （0%→6% 就到 10%，14% 到 38%），在 ~150px 浮层上只有 9~21px 过渡，
+   * 肉眼就是一条线。用户帖子的红框正是这处。
+   *
+   * mask 作用于元素的**最终光栅结果**（含 backdrop-filter），所以把模糊也一起
+   * 淡入，硬边就消失了。浮层高度来自现成的 ResizeObserver（inputHeight），
+   * 附件行出现/消失时整条淡出区自动跟着长高/缩短，不会像固定高度那样跳。
+   *
+   * 为什么不再另加一层渐变 div：mask 是把自己淡成透明，露出的是什么颜色它
+   * 不需要知道 —— 明暗主题、玻璃态各一套配色的老问题不会再回来。 */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 34%, black 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, black 34%, black 100%);
 }
 
 /* 渐变之上才是真正的行内容（玻璃行 / 提示行 / 输入卡） */

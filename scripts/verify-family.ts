@@ -75,6 +75,10 @@ const FROZEN_IDS = [
   'antigravity',
   'kimicli',
   'trae',
+  // 2026-12-01：Qwen Code（阿里，独立账号体系）与 Grok Build（xAI）。
+  // 两条都是新接入的**独立** family，不与既有条目共享 authScope。
+  'qwen',
+  'grok',
 ];
 
 /** kind（我们怎么接）→ 允许的 surface（产品形态）。

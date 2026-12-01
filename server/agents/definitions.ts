@@ -26,6 +26,8 @@ export function mapClaudeCodeLine(obj: unknown): AgentEvent | AgentEvent[] | nul
     result?: string;
     total_cost_usd?: number;
     usage?: { input_tokens?: number; output_tokens?: number; inputTokens?: number; outputTokens?: number };
+    /** 失败时的原因列表（qwen 实测：`result` 为空，真原因在这里） */
+    errors?: unknown;
     message?: { content?: Array<Record<string, any>> };
   };
   if (!o || typeof o !== 'object') return null;
@@ -69,7 +71,26 @@ export function mapClaudeCodeLine(obj: unknown): AgentEvent | AgentEvent[] | nul
   }
 
   if (o.type === 'result') {
-    if (o.is_error) return { type: 'error', message: String(o.result ?? '执行失败') };
+    if (o.is_error) {
+      /* 2026-12-01 实测（qwen 1.0.0-preview）：
+       *
+       *   {"type":"result","subtype":"error_during_execution","is_error":true,
+       *    "errors":["Main model \"auto\" of provider \"qoder\" not found in its
+       *               catalog. Run /auth to sign in again, or /model to choose
+       *               another model."]}
+       *
+       * 这一行的 **`result` 字段不存在**，可执行的原因全在 `errors[]` 里。
+       * 旧写法只读 `result` ⇒ 用户看到的是兜底的「执行失败」，而真正该做的
+       * 动作（去 /auth 登录、去 /model 选模型）被吞掉了 —— 这正是本项目最
+       * 忌讳的那类「界面在骗人」。所以这里补一条兜底：result 空则拼 errors。
+       * 对既有 Claude Code 系无影响（它们的 result 本来就有值，走第一条分支）。
+       */
+      const fromResult = typeof o.result === 'string' ? o.result.trim() : '';
+      const fromErrors = Array.isArray(o.errors)
+        ? o.errors.filter((e): e is string => typeof e === 'string' && e.trim() !== '').join('；')
+        : '';
+      return { type: 'error', message: fromResult || fromErrors || '执行失败' };
+    }
     const u = o.usage ?? {};
     const tokens =
       Number(u.input_tokens ?? u.inputTokens ?? 0) + Number(u.output_tokens ?? u.outputTokens ?? 0);
@@ -78,6 +99,111 @@ export function mapClaudeCodeLine(obj: unknown): AgentEvent | AgentEvent[] | nul
   }
 
   return null;
+}
+
+/**
+ * Grok Build（grok 1.0.70）`--output-format streaming-json` 的行映射。
+ *
+ * 事件名与字段取自本机二进制内的示例串（`grep -a '"type":"…"' grok.exe`），
+ * 不是凭印象编的：
+ *   {"type":"text","data":"…"}                       文本增量
+ *   {"type":"thought","data":"…"}                    思考增量
+ *   {"type":"tool_call","toolCallId","title","toolName","rawInput","status"}
+ *   {"type":"tool_call_update",…}                    工具状态更新（不产生新卡片）
+ *   {"type":"assistant","message":{"content":[{"type":"tool_use",…}]}}  Claude 同构
+ *   {"type":"result","subtype":"success","is_error":false,"result":"…",
+ *    "total_cost_usd":…,"usage":{…}}
+ *   {"type":"error","message":"…"}
+ *
+ * ⚠️ 成功流未在本机实测（2026-12-01 本机未登录，只观察到 error 事件）——
+ * 按二进制内的示例串实现；未知行一律忽略，不把原始 JSON 当文本打到界面。
+ * 已知取舍：`assistant` 行只取 tool_use（文本已由 text 增量给出，避免重复）；
+ * `usage` 行忽略（result 行已带 usage，双计会让费用翻倍）。
+ */
+export function createGrokMapper() {
+  let sawText = false;
+  return (obj: unknown): AgentEvent | AgentEvent[] | null => {
+    const o = obj as {
+      type?: string;
+      data?: unknown;
+      message?: { content?: Array<Record<string, any>> } | string;
+      result?: unknown;
+      is_error?: boolean;
+      usage?: Record<string, unknown>;
+      total_cost_usd?: number;
+      toolCallId?: unknown;
+      tool_use_id?: unknown;
+      title?: unknown;
+      toolName?: unknown;
+      rawInput?: unknown;
+      isError?: unknown;
+    };
+    if (!o || typeof o !== 'object') return null;
+    switch (o.type) {
+      case 'error':
+        return { type: 'error', message: String(o.message ?? '执行失败') };
+      case 'text':
+        if (typeof o.data === 'string' && o.data) {
+          sawText = true;
+          return { type: 'text', content: o.data };
+        }
+        return null;
+      case 'thought':
+        return typeof o.data === 'string' && o.data
+          ? { type: 'thinking', content: o.data }
+          : null;
+      case 'tool_call':
+        return {
+          type: 'tool',
+          id: String(o.toolCallId ?? ''),
+          name: String(o.title || o.toolName || 'tool'),
+          input: o.rawInput,
+        };
+      case 'tool_result':
+        return {
+          type: 'tool_result',
+          toolId: String(o.toolCallId ?? o.tool_use_id ?? ''),
+          content: typeof o.data === 'string' ? o.data : JSON.stringify(o.data ?? ''),
+          isError: !!o.isError,
+        };
+      case 'assistant': {
+        // `message` 在 error 行里是字符串（错误文案），assistant 行里是对象。
+        // 这里只取对象形态，字符串形态没有 tool_use 可还原。
+        const msg = o.message;
+        const content = typeof msg === 'object' && msg ? msg.content : undefined;
+        if (!Array.isArray(content)) return null;
+        const events: AgentEvent[] = [];
+        for (const b of content) {
+          if (b?.type === 'tool_use') {
+            events.push({
+              type: 'tool',
+              id: String(b.id ?? ''),
+              name: String(b.name ?? 'tool'),
+              input: b.input,
+            });
+          }
+        }
+        return events.length ? events : null;
+      }
+      case 'result': {
+        if (o.is_error) return { type: 'error', message: String(o.result ?? '执行失败') };
+        const events: AgentEvent[] = [];
+        // 只有全程没收到 text 增量时才用 result 的整段文本兜底（防止重复）
+        if (!sawText && typeof o.result === 'string' && o.result) {
+          events.push({ type: 'text', content: o.result });
+        }
+        const u = (o.usage ?? {}) as { input_tokens?: number; output_tokens?: number };
+        const tokens = Number(u.input_tokens ?? 0) + Number(u.output_tokens ?? 0);
+        const cost = typeof o.total_cost_usd === 'number' ? o.total_cost_usd : undefined;
+        if (tokens > 0 || cost != null) {
+          events.push({ type: 'usage', tokens: tokens || undefined, cost });
+        }
+        return events.length ? events : null;
+      }
+      default:
+        return null;
+    }
+  };
 }
 
 /** 权限模式 → 各 CLI 的审批参数 */
@@ -2554,6 +2680,135 @@ cli: {
       createMapper: () => createCodexLineageMapper('Trae'),
     },
   },
+  // ── Qwen Code（2026-12-01 接入）──────────────────────────────────
+  {
+    descriptor: {
+      id: 'qwen',
+      name: 'Qwen Code',
+      vendor: 'Alibaba',
+      kind: 'cli',
+      family: 'qwen',
+      familyName: 'Qwen',
+      surface: 'cli',
+      region: 'cn',
+      regionName: '国内',
+      authScope: 'qwen',
+      authScopeName: 'Qwen 账号',
+      capabilities: ['chat', 'code', 'write', 'tools'],
+      // 依据：本机 1.0.0-preview `qwen -p … -o stream-json` 实测 ——
+      // init 行带 session_id，assistant/result 与 Claude Code 同构
+      // （system/init → assistant.message.content[] → result.usage），
+      // 所以能给出 thinking / tool / usage 三类事件。
+      eventCapabilities: ['thinking', 'tool', 'usage'],
+      description: '阿里 Qwen Code（Claude Code 兼容的终端 Agent），经本机 qwen CLI 接入',
+      icon: 'qwen',
+      color: '#615CED',
+      command: 'qwen',
+      installHint:
+        'npm i -g @qwen-code/qwen-code（官方包，bin 名 qwen），然后运行 qwen 完成账号登录与模型配置',
+    },
+    cli: {
+      bin: 'qwen',
+      buildArgs: (prompt, ctx) => {
+        // 依据：本机 1.0.0-preview `qwen --help` 实测 ——
+        //   `-p/--print` 非交互；`-o/--output-format` choices: text|json|stream-json；
+        //   `--permission-mode` choices: default|accept_edits|bypass_permissions|dont_ask|auto；
+        //   `-m/--model`、`-r/--resume <id>`。
+        const args = ['-p', prompt, '-o', 'stream-json'];
+        // ⚠️ qwen 没有「只读 / plan」档 —— plan 落回 default，
+        // 不谎称只读（P4-5 的教训：不落地的权限承诺是假保障）。
+        const mode =
+          ctx.permissionMode === 'acceptEdits'
+            ? 'accept_edits'
+            : ctx.permissionMode === 'bypassPermissions'
+              ? 'bypass_permissions'
+              : 'default';
+        args.push('--permission-mode', mode);
+        if (ctx.model) args.push('-m', ctx.model);
+        if (ctx.resumeToken) args.push('-r', ctx.resumeToken);
+        return args;
+      },
+      parse: 'jsonl',
+      mapLine: mapClaudeCodeLine,
+      extractResumeToken: obj => {
+        const o = obj as { type?: string; subtype?: string; session_id?: unknown };
+        return o.type === 'system' && o.subtype === 'init' && typeof o.session_id === 'string'
+          ? o.session_id
+          : null;
+      },
+    },
+    // 登录态：Qwen Code 是 Gemini CLI 的分支，OAuth 凭据落在 ~/.qwen/oauth_creds.json。
+    // 本机当前没有这个文件（`qwen --list-models` 也报 no models available），
+    // 所以会如实显示「需要登录/配置」，而不是假装可用。
+    //
+    // ⚠️ 这个文件名是**按 gemini-cli 分支同构推断**的，本机无凭据文件可对照。
+    // 若将来有已登录机器发现路径不同，改这里即可（判错的后果只是「已登录却
+    // 显示未登录」，不会反向误报）。
+    extraPaths: ['%USERPROFILE%\\.qwen\\bin\\qwen', '%USERPROFILE%\\.qwen\\bin'],
+    authFiles: ['.qwen/oauth_creds.json'],
+  },
+
+  // ── Grok Build（2026-12-01 接入）────────────────────────────────
+  {
+    descriptor: {
+      id: 'grok',
+      name: 'Grok Build',
+      vendor: 'xAI',
+      kind: 'cli',
+      family: 'grok',
+      familyName: 'Grok',
+      surface: 'cli',
+      region: 'intl',
+      regionName: '国际',
+      authScope: 'x.ai',
+      authScopeName: 'xAI 账号',
+      capabilities: ['chat', 'code', 'write', 'tools'],
+      eventCapabilities: ['thinking', 'tool', 'usage', 'cost'],
+      description: 'xAI Grok Build 终端 Agent，经本机 grok CLI 单轮模式接入',
+      icon: 'grok',
+      color: '#1A1A1A',
+      command: 'grok',
+      installHint:
+        '官方安装脚本为 Unix 版（curl -fsSL https://x.ai/cli/install.sh | bash）；Windows 官方命令未核实到，装好后运行 grok login',
+    },
+    cli: {
+      bin: 'grok',
+      buildArgs: (prompt, ctx) => {
+        // 依据：本机 1.0.70 `grok --help` 实测 ——
+        //   `-p/--single <PROMPT>` 单轮、打印结果后退出；
+        //   `--output-format` choices: plain|json|streaming-json|streaming-messages-json；
+        //   `--permission-mode` choices: default|acceptEdits|auto|dontAsk|bypassPermissions|plan；
+        //   `-m/--model`、`-r/--resume [id]`。
+        const args = ['-p', prompt, '--output-format', 'streaming-json'];
+        const mode =
+          ctx.permissionMode === 'plan'
+            ? 'plan'
+            : ctx.permissionMode === 'acceptEdits'
+              ? 'acceptEdits'
+              : ctx.permissionMode === 'bypassPermissions'
+                ? 'bypassPermissions'
+                : 'default';
+        args.push('--permission-mode', mode);
+        if (ctx.model) args.push('-m', ctx.model);
+        if (ctx.resumeToken) args.push('-r', ctx.resumeToken);
+        return args;
+      },
+      parse: 'jsonl',
+      // 成功流未实测（本机未登录），映射依据见 createGrokMapper 的注释。
+      createMapper: () => createGrokMapper(),
+      extractResumeToken: obj => {
+        const o = obj as { session_id?: unknown; sessionId?: unknown };
+        const id = o.session_id ?? o.sessionId;
+        return typeof id === 'string' ? id : null;
+      },
+    },
+    authEnvs: ['XAI_API_KEY'],
+    // 官方安装脚本把二进制放在 ~/.grok/bin（本机实测 grok.exe / grok-1.0.70.exe），
+    // 同时它也会把该目录写进用户 PATH。两处都认，PATH 被清掉的场景仍能找到。
+    extraPaths: ['%USERPROFILE%\\.grok\\bin'],
+    // 本机实测：~/.grok/auth.json.lock 存在但没有 auth.json ⇒ 未登录。
+    authFiles: ['.grok/auth.json'],
+  },
 ];
 
 /**
@@ -2757,6 +3012,29 @@ const INSTALL_INFO: Record<string, AgentInstall> = {
     note: '需要 hermes-acp 可执行文件；本应用未收录可核实的官方安装入口',
     checkedAt: CHECKED,
     checkedFrom: '定义里只有 extraPaths（%LOCALAPPDATA%\\hermes\\bin），没有官方 URL',
+  },
+  qwen: {
+    method: 'npm',
+    pkg: '@qwen-code/qwen-code',
+    command: 'npm i -g @qwen-code/qwen-code',
+    // url 指向 GitHub 仓库而不是 npmjs 包页：`INSTALL_HOSTS` 里 github.com 是
+    // 既有白名单成员（codex / gemini / pi 同款），换成 npmjs 等于为一个包页
+    // 新开一条白名单口子 —— 那个页面本身也只是 README 的镜像，没有额外信息。
+    url: 'https://github.com/QwenLM/qwen-code',
+    requires: 'node',
+    note: '官方 npm 包（2026-12-01 核实 latest 0.29.1，bin 名 qwen）；装完运行 qwen 登录',
+    checkedAt: '2026-12-01',
+    checkedFrom:
+      'npm view @qwen-code/qwen-code version/bin/repository.url 实查（0.29.1，bin=qwen，仓库 QwenLM/qwen-code）；本机已装 1.0.0-preview',
+  },
+  grok: {
+    method: 'unknown',
+    requires: 'none',
+    // 不画「去下载」：只核实到 Unix 安装脚本（~/.grok/README.md），
+    // Windows 官方命令没有可信来源，画一个按钮等于给一个可能 404 的承诺。
+    note: '官方安装脚本仅核实到 Unix 版（curl -fsSL https://x.ai/cli/install.sh | bash）；Windows 官方入口未核实，本机已装在 ~/.grok/bin；装完运行 grok login 或设 XAI_API_KEY',
+    checkedAt: '2026-12-01',
+    checkedFrom: '~/.grok/README.md 的 Install 段实读（只有 curl/bash 一种）；Windows 命令未找到',
   },
 };
 

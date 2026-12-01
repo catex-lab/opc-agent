@@ -1195,6 +1195,19 @@ try {
   ok((await wbPopup.count()) === 1, '[7] 浮层打开了');
 
   const wbRows = page4.locator('[data-model-row]');
+  /* 2026-12-02 整链第 105 段假红：上面 90s 等的是「触发器出现」，而触发器的
+     模型芯片在平台清单只回来 1 条时就已经挂载了 —— 剩下 29 条还在异步到达。
+     紧接 400ms 就数行数，读到的是 1（本轮实际 1+1=2，前提断言红），
+     而后面的 tooltip / 键盘断言因为读得更晚反而全绿。
+     这里轮询等清单真的铺开（>5 行是下面前提断言自己要求的门槛），
+     不是加 sleep：sleep 只是把概率挪小，轮询才钉「最终有没有」。 */
+  await page4
+    .waitForFunction(() => document.querySelectorAll('[data-model-row]').length > 5, undefined, {
+      timeout: 30000,
+    })
+    .catch(() => {
+      /* 超时：让下面的前提断言按实际行数判红，不在这里吞掉失败 */
+    });
   const wbRowCount = await wbRows.count();
   ok(wbRowCount >= 1, '[7] 平台清单渲染出来了', `${wbRowCount} 行`);
 
@@ -1260,7 +1273,30 @@ try {
   // 先把游标夹到 0（多按几次 ArrowUp，有 clamp），再按主清单行数走到 configured 首行。
   for (let i = 0; i < wbRowCount + 2; i++) await page4.keyboard.press('ArrowUp');
   for (let i = 0; i < wbRowCount; i++) await page4.keyboard.press('ArrowDown');
-  const cfgHighlighted = await cfgRow.evaluate(el => getComputedStyle(el).backgroundColor);
+  /* 2026-12-01 整链第 105 段假红：这一行带 `transition-colors`，背景色是**渐变**
+     过去的（令牌终值 `--tc-fill-hover: rgba(15,17,21,0.04)`）。
+     紧接 keypress 就读 computed style，读到的是过渡的第一帧：
+       - 运气好 → rgba(15, 17, 21, 0.02)（走了一半）→ 绿
+       - 运气差 → rgba(0, 0, 0, 0)（还没开始）→ 红
+     也就是说这条断言**一直在读中间帧**，能不能过取决于当时的帧时机。
+     改成轮询等它落定（不是加 sleep：sleep 只是把概率挪小，仍有失败窗口，
+     而且会让这条无谓多等一个固定时长）。超时后按实际值判红，报错文案不变。 */
+  let cfgHighlighted = await cfgRow.evaluate(el => getComputedStyle(el).backgroundColor);
+  try {
+    await page4.waitForFunction(
+      sel => {
+        const el = document.querySelector(sel);
+        if (!el) return false;
+        const bg = getComputedStyle(el).backgroundColor;
+        return bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent';
+      },
+      `[data-configured-model][data-model-id="${cfgId}"]`,
+      { timeout: 3000 }
+    );
+    cfgHighlighted = await cfgRow.evaluate(el => getComputedStyle(el).backgroundColor);
+  } catch {
+    // 超时：保持第一次读到的值（= 确实没有游标高亮），下面按实际值判红
+  }
   ok(cfgHighlighted !== 'rgba(0, 0, 0, 0)' && cfgHighlighted !== 'transparent',
     '★ [7] 方向键能走到 configured 行（该行有游标高亮）', cfgHighlighted);
   await page4.keyboard.press('Enter');

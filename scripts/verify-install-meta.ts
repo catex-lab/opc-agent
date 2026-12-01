@@ -68,6 +68,9 @@ const EXPECTED_HOST: Record<string, string> = {
   gemini: 'github.com',
   pi: 'github.com',
   claude: 'github.com',
+  // 2026-12-01：Qwen Code 的官方仓库（npm 包 @qwen-code/qwen-code 的
+  // repository.url 实查指向它）。与 codex / gemini / pi 同一条白名单口子。
+  qwen: 'github.com',
   opencode: 'opencode.ai',
   antigravity: 'antigravity.google',
   kimicli: 'code.kimi.com',
@@ -77,7 +80,7 @@ const EXPECTED_HOST: Record<string, string> = {
 };
 
 // ============= [1] 字段齐全 + method 合法 =============
-section('[1] 15 条都有 install，method 合法');
+section(`[1] ${defs.length} 条都有 install，method 合法`);
 for (const d of defs) {
   ok(Boolean(d.install), `${d.id}: 缺 install 字段`);
   if (!d.install) continue;
@@ -235,13 +238,21 @@ for (const d of defs) {
 // ============= [10] 分布计数冻结 =============
 section('[10] 分布计数（改一条要有人知道）');
 const count = (m: InstallMethod) => defs.filter(d => d.install?.method === m).length;
-eq(count('npm'), 5, 'npm 类条数');
+eq(count('npm'), 6, 'npm 类条数（2026-12-01 加 qwen：@qwen-code/qwen-code）');
 eq(count('script'), 4, 'script 类条数');
 // 这里数的是**定义总数**（含下架保留项），不是可选名册；下架名单由 a150 单独钉。
 eq(count('installer'), 3, 'installer 类条数（deepseek-harness / zcode / trae）');
 eq(count('key'), 3, 'key 类条数');
-eq(count('unknown'), 2, 'unknown 类条数（含 qoder-cn：官方没有独立 CLI 安装入口）');
-eq(defs.length, 17, '内置定义总数（含下架保留项；A76 qoder-cn + A210 deepseek-harness）');
+eq(
+  count('unknown'),
+  3,
+  'unknown 类条数（qoder-cn 无独立 CLI 入口 / hermes 无官方 URL / grok 只核实到 Unix 脚本）'
+);
+eq(
+  defs.length,
+  19,
+  '内置定义总数（含下架保留项；A76 qoder-cn + A210 deepseek-harness + 2026-12-01 qwen/grok）'
+);
 
 // ============= 结果 =============
 console.log('\n— 一览');

@@ -638,8 +638,12 @@ ok(
 ok(
   !inputMaskIsGlass(
     maskBlock.replace(
-      'color-mix(in srgb, var(--tc-surface-content) 38%, transparent) 14%',
-      'var(--td-bg-color-page) 14%'
+      /* 2026-12-02：遮罩斜坡放缓，旧档位 `38% … 14%` 已被替换掉；
+         探针必须钉**当前**的前段档位，否则 replace 变成 no-op、
+         探针自己先假绿（本轮整链就断在这里）。仍取 ≤20% 的那一档，
+         满足 inputMaskIsGlass 的「顶段柔和过渡」判定。 */
+      'color-mix(in srgb, var(--tc-surface-content) 8%, transparent) 18%',
+      'var(--td-bg-color-page) 18%'
     )
   ),
   '反向探针：退回页面实底必须判红',

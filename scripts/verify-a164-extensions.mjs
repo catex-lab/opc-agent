@@ -232,7 +232,10 @@ try {
   ok(list.stats.skillCount === 4, 'stats.skillCount = 4', `=${list.stats.skillCount}`);
   ok(list.stats.mcpCount === 1, 'stats.mcpCount = 1', `=${list.stats.mcpCount}`);
   ok(list.stats.duplicateCount === 1, 'stats.duplicateCount = 1（只有 alpha 是重复的）', `=${list.stats.duplicateCount}`);
-  ok(list.targets.length === 15, '矩阵拿到 15 个 Agent 的完整名册', `=${list.targets.length}`);
+  /* 2026-12-01：15 → 17（接入 qwen / grok）。这个数字**刻意手写**，
+     不从 TARGETS 派生 —— 新增 Agent 时漏改这里，就等于「矩阵少了一个
+     目标却没人发现」，那正是本闸门要防的（§34 期望值不同源）。 */
+  ok(list.targets.length === 17, '矩阵拿到 17 个 Agent 的完整名册', `=${list.targets.length}`);
 
   // ── [3] 去重：一条 item、两条 source ────────────────────────────
   console.log('\n[3] 去重');
@@ -259,7 +262,7 @@ try {
   ok(detail.item.body === localBody, 'GET 读回本地改过的正文');
   ok(detail.item.locallyModified === true, 'GET 仍显示 locally_modified=1');
   ok(detail.item.contentHash !== detail.item.bodyHash, 'content_hash（源指纹）与 body_hash（本地指纹）分开');
-  ok(detail.targets.length === 15, '详情也带矩阵（15 行）', `=${detail.targets.length}`);
+  ok(detail.targets.length === 17, '详情也带矩阵（17 行）', `=${detail.targets.length}`);
 
   // ── [5] 源变了 + 本地改过 → 冲突，绝不覆盖 ─────────────────────
   console.log('\n[5] 冲突不覆盖');

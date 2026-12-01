@@ -72,6 +72,10 @@ const CONTRACT: Array<[string, string, string]> = [
   ['hermes', 'unsupported', '无挂载接口'],
   ['pi', 'unsupported', '无挂载接口'],
   ['antigravity', 'unsupported', '无挂载接口'],
+  // 2026-12-01 接入的两家：help 里有没有参数、目录存不存在，都是实测过的，
+  // 但「OPC 侧真把参数传出去」这一步没做 ⇒ 一律 unsupported，不标 flag。
+  ['qwen', 'unsupported', '未接线'],
+  ['grok', 'unsupported', '零写入'],
 ];
 
 // 假 home 必须在 import targets 之前设好：TARGETS 在模块加载时把路径算死。
