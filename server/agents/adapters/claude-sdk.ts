@@ -41,6 +41,10 @@ import type {
   WarmQuery,
 } from '@anthropic-ai/claude-agent-sdk';
 import { kbMcpServerSpec, KB_MCP_SERVER_NAME } from '../../kb/tool.js';
+// 2026-12-03：上下文占用（used/size）—— 与 ACP 走同一个合成出口，
+// 保证「最后一次请求的输入侧」这条口径全通道一致。
+import { buildContextUsage, contextUsageEvent } from '../contextUsage.js';
+import { getModelContextLimit } from '../modelCatalog.js';
 
 /**
  * 惰性动态加载 SDK（2026-11-23 合规改造：用户自装）。
@@ -298,7 +302,13 @@ export class ClaudeSdkAdapter implements AgentProvider {
         source: 'runtime',
       },
       plan: unknown,
-      contextUsage: unknown,
+      // 2026-12-03：回合结束时按「最后一次请求的输入侧 token」合成上下文占用。
+      // 分母（窗口上限）来自模型目录，目录里没有就只发分子 —— 不猜。
+      contextUsage: {
+        state: 'supported',
+        reason: '回合结束时按最后一次请求的输入侧 token 投影上下文占用（窗口上限取自模型目录，取不到则不显示百分比）',
+        source: 'runtime',
+      },
       mode: unknown,
       mcp: {
         state: 'supported',
@@ -460,6 +470,18 @@ export class ClaudeSdkAdapter implements AgentProvider {
     void (async () => {
       let tokens = 0;
       let cost: number | undefined;
+      /**
+       * 上下文占用只认**最后一次请求**的输入侧。
+       *
+       * `result.usage` 是整轮累计（这轮所有 API 调用的求和），拿它当占用会
+       * 把 `cache_read_input_tokens` 按调用次数重复累加 —— 多轮工具调用时
+       * 能虚高好几倍。逐条 `assistant` 消息带的才是那一次请求的真实输入量，
+       * 所以这里只记「最后一条」。
+       *
+       * 子代理消息（`parent_tool_use_id` 非空）**不参与**：它有自己的上下文，
+       * 混进来会让主会话的占用突然跳到另一个量级。
+       */
+      let lastPrompt = { input: 0, cacheCreate: 0, cacheRead: 0 };
       let claimed: ClaudeWarmEntry | null = null;
       // P5 修2：看门狗声明在 try 外（finally 也要够得着）
       const waitNote = armWaitNote(
@@ -497,6 +519,28 @@ export class ClaudeSdkAdapter implements AgentProvider {
         for await (const msg of q) {
           // P5 修2：首个内容事件到达 → 撤看门狗
           if (msg.type === 'assistant' || msg.type === 'stream_event') waitNote.markContent();
+          // 上下文占用：只取主链最后一条 assistant 消息的**本次请求**输入量。
+          // 见 lastPrompt 的注释 —— 这里刻意不看 result.usage（整轮累计）。
+          if (msg.type === 'assistant' && !msg.parent_tool_use_id) {
+            const u = (
+              msg.message as
+                | {
+                    usage?: {
+                      input_tokens?: number;
+                      cache_creation_input_tokens?: number;
+                      cache_read_input_tokens?: number;
+                    };
+                  }
+                | undefined
+            )?.usage;
+            if (u) {
+              lastPrompt = {
+                input: Number(u.input_tokens ?? 0),
+                cacheCreate: Number(u.cache_creation_input_tokens ?? 0),
+                cacheRead: Number(u.cache_read_input_tokens ?? 0),
+              };
+            }
+          }
           const mapped = mapClaudeSdkMessage(msg, ctx, queue, streamState);
           if (mapped === 'result') {
             const r = msg as {
@@ -516,6 +560,15 @@ export class ClaudeSdkAdapter implements AgentProvider {
             tokens =
               Number(r.usage?.input_tokens ?? 0) + Number(r.usage?.output_tokens ?? 0);
             cost = typeof r.total_cost_usd === 'number' ? r.total_cost_usd : undefined;
+            // 上下文占用必须在 done **之前**推：投影器收到 done 就封口本轮，
+            // 之后再来的块会落进下一条消息（或直接丢掉）。
+            const ctxUsage = buildContextUsage({
+              inputTokens: lastPrompt.input,
+              cacheCreationTokens: lastPrompt.cacheCreate,
+              cacheReadTokens: lastPrompt.cacheRead,
+              size: getModelContextLimit(this.descriptor.id, ctx.model || ''),
+            });
+            if (ctxUsage) queue.push(contextUsageEvent(ctxUsage));
             // P5 修1：result = 语义整轮结束（SDK 自己的 duration_ms 更准）——
             // done **在这里推**，不等迭代器排干（与 codex-sdk 同款修正）。
             doneSent = true;

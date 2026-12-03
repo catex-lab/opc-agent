@@ -120,6 +120,19 @@ export interface ModelDetail {
   description?: string;
   /** 同上：没有档位信息就不填，前端据此隐藏控件 */
   reasoning?: ReasoningConfig;
+  /**
+   * 上下文窗口上限（token）。
+   *
+   * 只有**来源自己声明**过才填，三个来源三种写法：
+   *   - models.dev 的 `limit.context`
+   *   - codex `debug models` 的 `context_window`
+   *   - pi `--list-models` 的 context 列（`1M` / `272K`）
+   *
+   * qoder / cursor 的枚举输出里**没有**这个信息 ⇒ 不填。绝不按模型名去猜
+   * 「这个名字看着像 200K」——它唯一的用途是给「上下文占用」算分母，
+   * 分母猜错，百分比就是假数据。
+   */
+  contextLength?: number;
 }
 
 /**
@@ -488,11 +501,14 @@ interface CatalogState {
  *          「模型由 Agent 决定」—— 改完看不到效果，最容易被误判成「没接上」
  * - 4 → 5：新增 `issues`（枚举失败原因）。旧缓存没有这个字段，
  *          失败会继续静默一轮；升版本让用户下一轮就能看到真实原因。
+ * - 5 → 6：`details` 的值加了 `contextLength`（上下文窗口上限）。
+ *          不升的话旧缓存读回来全是 undefined ⇒「上下文占用」永远只有
+ *          分子没有分母，界面看起来像「这个功能没做」。
  *
  * 不升版本的后果是旧缓存读回来所有模型都没有 `reasoning`，
  * 前端控件会「莫名消失」——而原因在磁盘里，排查时根本看不出异常。
  */
-const CACHE_VERSION = 5;
+const CACHE_VERSION = 6;
 
 let state: CatalogState | null = null;
 let memFetchedAt = 0;
@@ -684,6 +700,9 @@ export function parseCodexModels(
       name: m.display_name || (m.slug as string),
       description: describeCodexModel(m),
       reasoning: codexReasoningOf(m),
+      ...(typeof m.context_window === 'number' && m.context_window > 0
+        ? { contextLength: m.context_window }
+        : {}),
     }));
 }
 
@@ -781,7 +800,13 @@ export function parsePiModels(stdout: string): CatalogEntry[] {
     if (context) bits.push(`上下文 ${context}`);
     if (maxOut) bits.push(`输出 ${maxOut}`);
     if (/^yes$/i.test((thinking ?? '').trim())) bits.push('支持思考');
-    out.push({ id, name: model, ...(bits.length ? { description: bits.join(' · ') } : {}) });
+    const contextLength = parseContextText(context);
+    out.push({
+      id,
+      name: model,
+      ...(bits.length ? { description: bits.join(' · ') } : {}),
+      ...(contextLength ? { contextLength } : {}),
+    });
   }
   return out;
 }
@@ -837,6 +862,29 @@ function fmtContext(n?: number): string {  if (!n) return '?';
 /** 单价：最多 3 位小数，去掉尾随 0（models.dev 里会出现 $0.44819/M 这种） */
 function fmtPrice(n: number): string {
   return String(Number(n.toFixed(3)));
+}
+
+/**
+ * 把 CLI 表格里的上下文写法解析成 token 数（`fmtContext` 的逆运算）。
+ *
+ * pi 的 `--list-models` 给的是**人类可读**的列：`1M` / `272K` / `1.5M`，
+ * 也可能直接是 `200000`。要拿它当分母就必须还原成整数。
+ *
+ * 解析不出来一律返回 `undefined`：`?`、`-`、`unknown` 这类占位符必须变成
+ * 「没有分母」，而不是变成 0 或某个默认值 —— 分母是假的，百分比就是假的。
+ *
+ * 注意 `K`/`M` 按 1000/1000000 算（厂商标称口径），不按 1024。CLI 写
+ * `1M` 时指的是标称 100 万，不是 1048576。
+ */
+export function parseContextText(text: string | undefined): number | undefined {
+  const raw = (text ?? '').trim().toUpperCase().replace(/[,\s]/g, '');
+  if (!raw) return undefined;
+  const m = raw.match(/^([0-9]+(?:\.[0-9]+)?)([KM]?)$/);
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  const mult = m[2] === 'K' ? 1000 : m[2] === 'M' ? 1_000_000 : 1;
+  return Math.round(n * mult);
 }
 
 const MODALITY_ORDER = ['text', 'image', 'video', 'audio', 'pdf'];
@@ -1216,6 +1264,7 @@ async function refreshCatalog(): Promise<CatalogState> {
         name: e.name,
         description: e.description,
         reasoning: e.reasoning,
+        contextLength: e.contextLength,
       };
     }
     details[agentId] = detail;
@@ -1415,6 +1464,37 @@ export async function getDefaultModelForAgent(agentId: string): Promise<string |
 export function isCatalogModel(agentId: string, modelId: string): boolean {
   const refs = state?.agents[agentId];
   return refs ? refs.includes(modelId) : false;
+}
+
+/**
+ * 该模型的上下文窗口上限（token）—— **同步**，只查内存，不跑 CLI。
+ *
+ * 唯一的消费者是「上下文占用」的分母：`used / size`。拿不到就返回
+ * `undefined`，调用方必须**不发 size**，而不是发一个默认的 200K。
+ * 一个假分母会让「已用 3%」和「已用 60%」变成随机数。
+ *
+ * 两处来源，按顺序：
+ *   1. `details[agentId][modelId].contextLength` —— CLI 自己声明的
+ *      （codex 的 `context_window`、pi 的 context 列）
+ *   2. `providers[provider][model].limit.context` —— models.dev 的元数据，
+ *      只对 `provider/model` 形态的模型 id 有意义
+ *
+ * 注意 **不查 `state.agents[agentId]` 是否包含该模型**：会话里存的 model
+ * 可能是上一轮选的、目录刚刷新还没跟上，那种情况下限依然有效，不该因此丢掉分母。
+ */
+export function getModelContextLimit(agentId: string, modelId: string): number | undefined {
+  const st = state;
+  if (!st || !modelId) return undefined;
+
+  const own = st.details?.[agentId]?.[modelId]?.contextLength;
+  if (typeof own === 'number' && Number.isFinite(own) && own > 0) return own;
+
+  const slash = modelId.indexOf('/');
+  if (slash > 0) {
+    const ctx = st.providers[modelId.slice(0, slash)]?.[modelId.slice(slash + 1)]?.limit?.context;
+    if (typeof ctx === 'number' && Number.isFinite(ctx) && ctx > 0) return ctx;
+  }
+  return undefined;
 }
 
 /**

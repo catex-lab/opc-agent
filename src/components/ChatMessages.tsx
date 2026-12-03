@@ -22,7 +22,7 @@ import { ImageBubble } from './ImageBubble';
 import { AnswerMarkdown } from './AnswerMarkdown';
 import { SMOOTH_SETTLE_MS } from '../hooks/useSmoothText';
 import { TypingText } from './TypingText';
-import { formatUsage } from '../utils/formatUsage';
+import { formatUsage, lastContextUsage } from '../utils/formatUsage';
 import { stripEmoji } from '../utils/plainText';
 import { useTranslation } from '../i18n';
 import { useAgentLogin } from '../agentLogin';
@@ -1420,10 +1420,20 @@ const MessageRow = memo(function MessageRow({
   // A36：耗时已经挪到头部（「已处理 47m42s」），这里只在**有费用或 token**
   // 时才渲染 —— 否则同一轮会出现两个时长（头部 47m42s + 这里 2862.0s），
   // 而且底下那个还带着一位小数，读起来像两条不同的数据。
-  const usageText =
+  //
+  // 2026-12-03：这一行现在同时承载**上下文占用**。两者必须并排而不是
+  // 各占一行：`本轮 14.6k` 说「这轮花了多少」，`上下文 1.5%` 说「装了
+  // 多少」，只有放在同一行、用不同前缀，用户才不会把后者当成前者的别名。
+  const turnUsageText =
     message.role === 'assistant' && (message.cost || message.tokens)
       ? formatUsage(message)
       : null;
+  const contextView =
+    message.role === 'assistant' ? lastContextUsage(toBlocks(message)) : null;
+  // `data-usage` 仍取整行文案（verify:usage-stats 的静态契约），
+  // 但渲染时拆成两段 —— 上下文那段要单独上色和挂悬浮详情。
+  const usageText =
+    [turnUsageText, contextView?.label].filter(Boolean).join(' · ') || null;
 
   /**
    * A206：空助手消息不再画成「一行 Agent 名字 + 什么都没有」的空泡。
@@ -1639,7 +1649,30 @@ const MessageRow = memo(function MessageRow({
             style={{ color: 'var(--td-text-color-placeholder)' }}
             data-usage={usageText}
           >
-            {usageText}
+            {turnUsageText}
+            {turnUsageText && contextView ? ' · ' : ''}
+            {contextView && (
+              // 上下文占用：数字 + 微型条，完整数字与语义声明在悬浮详情里。
+              // `title` 而不是弹层组件 —— 这是一条元信息，不值得为它开一层
+              // portal 与定位逻辑；鼠标移开就该消失。
+              <span
+                className="tc-ctx"
+                data-ctx-level={contextView.level}
+                data-ctx-percent={contextView.percent ?? ''}
+                title={contextView.tooltip}
+              >
+                {typeof contextView.percent === 'number' && (
+                  <span className="tc-ctx-meter" aria-hidden="true">
+                    <i
+                      style={{
+                        width: `${Math.min(100, Math.max(0, contextView.percent))}%`,
+                      }}
+                    />
+                  </span>
+                )}
+                {contextView.label}
+              </span>
+            )}
           </span>
         )}
 
@@ -2060,15 +2093,14 @@ export function ChatMessages({
     // C2：ACP 原生能力事件先按 note 胶囊可见（落库即可查）。完整的时间轴卡片
     // 与展开内容是 C3 的事；这里不画假按钮，只如实报出事件类型和关键值。
     if (block.type === 'capability') {
+      // 2026-12-03：上下文占用**不再**画成灰底调试胶囊。
+      // 那个 `contextUsage · 14578 / 1000000（上下文占用，非本轮消耗）` 有两个
+      // 毛病：一是 `contextUsage` 是内部枚举名，二是原始 token 数字要用户自己
+      // 算百分比。它现在合并进气泡底部的元信息行（`14 秒 · 本轮 14.6k · 上下文 1.5%`），
+      // 完整数字收进悬浮详情。这里返回 null 而不是改文案 —— 同一件事只留一个出口。
+      if (block.kind === 'contextUsage') return null;
       const detail = (() => {
         const d = block.data;
-        if (block.kind === 'contextUsage') {
-          const used = Number(d.used);
-          const size = Number(d.size);
-          return Number.isFinite(used) && Number.isFinite(size)
-            ? `${used} / ${size}（上下文占用，非本轮消耗）`
-            : '上下文占用';
-        }
         if (block.kind === 'plan' && Array.isArray(d.entries)) return `${d.entries.length} 项`;
         if (block.kind === 'commands' && Array.isArray(d.commands)) return `${d.commands.length} 条命令`;
         if (block.kind === 'mode') return String(d.mode ?? '未知模式');

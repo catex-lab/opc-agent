@@ -64,20 +64,23 @@ async function main() {
   eq(formatUsage({ cost: 0.0123 }), '$0.01', '费用按分显示');
   eq(formatUsage({ cost: 5 }), '$5.00', '整数费用补两位小数');
   eq(formatUsage({ cost: 0.004 }), '<$0.01', '极小费用显示 <$0.01（不与「没花钱」混淆）');
-  eq(formatUsage({ tokens: 850 }), '850 tokens', 'token < 1000 原样');
-  eq(formatUsage({ tokens: 12345 }), '12.3k tokens', 'token ≥ 1000 显示 k');
+  // 2026-12-03：token 段加了「本轮」前缀 —— 同一条元信息行还要放「上下文 1.5%」，
+  // 两个 token 数字并排时不加前缀会被读成同一个东西（一个说这轮花了多少，
+  // 一个说上下文装了多少，量级能差十倍）。这是**契约变更**，不是文案微调。
+  eq(formatUsage({ tokens: 850 }), '本轮 850', 'token < 1000 原样（带「本轮」前缀）');
+  eq(formatUsage({ tokens: 12345 }), '本轮 12.3k', 'token ≥ 1000 显示 k（带「本轮」前缀）');
   eq(
     formatUsage({ durationMs: 2340, cost: 0.05, tokens: 12345 }),
-    '2 秒 · $0.05 · 12.3k tokens',
+    '2 秒 · $0.05 · 本轮 12.3k',
     '三项齐全时按 耗时 · 费用 · token 顺序、以 · 连接'
   );
   // 顺序必须固定：三项随机排列会让用户对不上哪个数是哪个
   eq(
     formatUsage({ tokens: 500, cost: 0.02, durationMs: 1200 }),
-    '1 秒 · $0.02 · 500 tokens',
+    '1 秒 · $0.02 · 本轮 500',
     '字段传入顺序不影响输出顺序（固定为 耗时→费用→token）'
   );
-  eq(formatUsage({ tokens: 300 }), '300 tokens', '只有 token（ACP 场景）也能渲染');
+  eq(formatUsage({ tokens: 300 }), '本轮 300', '只有 token（ACP 场景）也能渲染');
 
   // ==================================================== B. buildSessionMarkdown
   const { buildSessionMarkdown, safeFileName } = await import('../src/utils/exportSession.js');

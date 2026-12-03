@@ -171,7 +171,8 @@ await page.goto(base, { waitUntil: 'networkidle' });
     const text = (await usageEl.first().getAttribute('data-usage')) ?? '';
     // 2026-11-20：耗时段走 formatHandledDurationText 统一口径（<1 分按秒、
     // ≥1 分分+秒），2340ms → 「2 秒」。夹具三列是 2340ms / $0.05 / 12345。
-    ok(text === '2 秒 · $0.05 · 12.3k tokens', 'usage 文案与 formatUsage 一致', text);
+    // 2026-12-03：token 段加了「本轮」前缀（同一条元信息行还要放「上下文 x%」）。
+    ok(text === '2 秒 · $0.05 · 本轮 12.3k', 'usage 文案与 formatUsage 一致', text);
   }
   // 老消息（没有三列）不能出现 usage 行 —— 这是「不假装花了 0 元」的断言
   const oldBubble = page.locator('.tc-bubble-assistant:has-text("迁移前的老回复")');

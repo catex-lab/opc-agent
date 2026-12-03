@@ -432,7 +432,14 @@ export class CliAdapter implements AgentProvider {
       fork: unknown,
       subagent: unknown,
       plan: unknown,
-      contextUsage: unknown,
+      // 2026-12-03：通用 CLI 通道的 `result.usage` 是整轮累计（各 CLI 都是这么给的），
+      // 没有「单次请求的输入侧计数」这条可核验的证据 ⇒ 不投影上下文占用，
+      // 而不是拿累计值凑一个看起来像的数字。
+      contextUsage: {
+        state: 'unknown',
+        reason: '该通道只回报整轮累计 usage，没有单次请求的输入侧计数，无法投影上下文占用',
+        source: 'unverified',
+      },
       mode: unknown,
       mcp: {
         state: 'unknown',

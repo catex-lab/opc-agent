@@ -2314,6 +2314,67 @@ t-chat-sender [slot='footer-prefix'] input:focus-visible {
   color: var(--td-text-color-secondary);
 }
 
+/* ===== 上下文占用元信息（2026-12-03）=====
+ *
+ * 位置：助手气泡底部那一行小字（`14 秒 · 本轮 14.6k · 上下文 1.5%`）。
+ *
+ * 它替掉的是原来那个灰底调试胶囊
+ * `contextUsage · 14578 / 1000000（上下文占用，非本轮消耗）`：
+ * 内部枚举名露在界面上、原始数字要用户自己除一遍、还和元信息行重复。
+ *
+ * 三档配色只在**有分母**时生效（0–60 中性 / 60–85 琥珀 / 85+ 警戒橙红）。
+ * 没有分母就只显示 `上下文 14.6k`，连条都不画 —— 一条没有刻度的进度条
+ * 只会让人以为「快满了」。
+ */
+.tc-ctx {
+  /* 与前面的「本轮 14.6k」同一行，靠间距分开，不加分隔符（已经有 · 了） */
+  margin-left: 0.5em;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375em;
+  /* 悬浮详情用的是原生 title，光标给一点提示 */
+  cursor: help;
+  white-space: nowrap;
+}
+
+.tc-ctx[data-ctx-level='warning'] {
+  color: var(--td-warning-color);
+}
+
+.tc-ctx[data-ctx-level='danger'] {
+  color: var(--td-error-color);
+}
+
+/* 微型条：只表达「占了多少」，与过程流时间轴那根条无关（别混用 is-* 类） */
+.tc-ctx-meter {
+  display: inline-block;
+  width: 28px;
+  height: 3px;
+  border-radius: 999px;
+  background-color: var(--td-bg-color-component);
+  overflow: hidden;
+  /* 基线对齐到文字中段，不然 3px 的条会贴在字脚 */
+  vertical-align: middle;
+}
+
+.tc-ctx-meter i {
+  display: block;
+  height: 100%;
+  /* 1% 的占用也要看得见：4px 是这条能表达「有」的最小宽度（--space-1） */
+  min-width: var(--space-1);
+  border-radius: inherit;
+  background-color: var(--td-text-color-placeholder);
+  transition: width 200ms ease;
+}
+
+.tc-ctx[data-ctx-level='warning'] .tc-ctx-meter i {
+  background-color: var(--td-warning-color);
+}
+
+.tc-ctx[data-ctx-level='danger'] .tc-ctx-meter i {
+  background-color: var(--td-error-color);
+}
+
 /* ── A33：答案全宽（去卡片化）────────────────────────────────────────
  *
  * 回答正文不再被气泡卡片包住，直接铺满消息列宽，

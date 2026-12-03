@@ -193,7 +193,15 @@ export class CodexSdkAdapter implements AgentProvider {
       fork: unknown,
       subagent: unknown,
       plan: unknown,
-      contextUsage: unknown,
+      // 2026-12-03：`turn.completed.usage` 是**整轮累计**（这轮每次 API 调用的求和），
+      // 拿它当上下文占用会把 cache 命中按调用次数重复累加。SDK 的事件里没有
+      // 「单次请求的输入侧计数」（`token_count.last_token_usage` 只在 CLI 的
+      // JSONL 里出现，SDK 的 ThreadEvent 不转发），所以这里如实保持 unknown。
+      contextUsage: {
+        state: 'unknown',
+        reason: '该 SDK 只回报整轮累计 usage，没有单次请求的输入侧计数，无法投影上下文占用',
+        source: 'unverified',
+      },
       mode: unknown,
       mcp: {
         state: 'unsupported',

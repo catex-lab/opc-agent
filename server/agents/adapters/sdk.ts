@@ -305,7 +305,13 @@ export class SdkAdapter implements AgentProvider {
       fork: unknown,
       subagent: unknown,
       plan: unknown,
-      contextUsage: unknown,
+      // 2026-12-03：平台 SDK 的 `result` 只带 `duration` / `cost`，没有 token 侧的
+      // 分项（更没有单次请求的输入计数）⇒ 如实保持 unknown，不猜。
+      contextUsage: {
+        state: 'unknown',
+        reason: '平台 SDK 未暴露 token 分项，没有单次请求的输入侧计数，无法投影上下文占用',
+        source: 'unverified',
+      },
       mode: unknown,
       mcp: {
         state: 'unknown',
