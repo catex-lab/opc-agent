@@ -832,11 +832,15 @@ async function main() {
     );
     ok(detail.opened && detail.hasTextStatus, '文字状态行仍在（去掉点不能把信息一起去掉）');
 
-    // 源码契约：几何只允许在 index.css 一处定义
-    const css = fs.readFileSync(path.join(ROOT, 'src/index.css'), 'utf8');
+    // 源码契约：几何只允许在令牌源一处定义。
+    // 2026-12-03 阶段 0 把 --tc-btn-* 搬到 styles/tokens.css，仍要拼上
+    // index.css（.tc-btn-brand/.tc-btn-secondary 两个类在那里），否则假红。
+    const css = ['src/styles/tokens.css', 'src/index.css']
+      .map(f => fs.readFileSync(path.join(ROOT, f), 'utf8'))
+      .join('\n');
     ok(
       /--tc-btn-height: 32px/.test(css) && /\.tc-btn-brand,\s*\n\.tc-btn-secondary \{/.test(css),
-      '[契约] 按钮几何收在 index.css 一处（令牌 + 两个类共用）'
+      '[契约] 按钮几何收在令牌源一处（令牌 + 两个类共用）'
     );
     const offenders = [];
     for (const f of ['src/components/InstallCard.tsx', 'src/components/NewGroupDialog.tsx', 'src/components/GetAgentsDialog.tsx', 'src/components/ConfirmDialog.tsx', 'src/components/RemarkDialog.tsx', 'src/components/AgentDetailPanel.tsx', 'src/App.tsx']) {
