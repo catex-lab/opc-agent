@@ -15,15 +15,19 @@
  *
  * 这道闸门把「例外」本身变成红灯。
  *
- * ## 检查五组
+ * ## 检查分组
  *
  *   A 字号任意值        text-[13.5px]
  *   B 未映射的档位      text-xl / text-2xl / text-3xl …（tailwind.config 没接令牌的那些）
  *   C 颜色任意值        bg-[#3a3a3a] / text-[#fff] / border-[#000]
  *   D 内联字号裸数字    fontSize: 12（白名单见下）
  *   E 令牌接线          令牌源（styles/tokens.css + index.css）八档齐全 + 每档都被 tailwind.config 引用 + 值没被偷改
+ *   I 内联间距裸数字    style={{ padding: 8 }}（stage 1 棘轮，只许减不许增）
+ *   J 几何任意值        w-[188px] / h-[40px] / max-h-[190px] / top-[Npx]（同上）
+ *   K CSS 离档值        离档 font-size 与离 4px 网格的 gap（同上）
  *
  * E 是反向保护：前四组防「绕过令牌」，E 防「令牌本身被改散」。
+ * I/J/K 封堵审计报告点名的闸门盲区：不判对错，冻结当前存量、只许减不许增。
  * 改任何一档字号都必须同时改这里 —— 强迫改的人说明为什么八档不够用。
  *
  * ## 白名单为什么是这几个
@@ -602,6 +606,120 @@ if (DUMP) {
   const rows = [...sizeSmallByFile.entries()].sort((a, b) => b[1] - a[1]);
   if (rows.length === 0) console.log('  （无）');
   for (const [k, v] of rows) console.log(`  ${String(v).padStart(2)}  ${k}`);
+  console.log('');
+}
+
+// ── I/J/K：阶段 1 棘轮（内联间距 / 几何任意值 / CSS 离档值）────────────
+/**
+ * 来源：`E:/aiapp/opc/Design-Token-审计报告-20261203.md` 阶段 1。
+ *
+ * 原闸门只拦 `text-[Npx]` / `bg-[#hex]`，审计报告点名的三类欠账没人管：
+ * 内联间距、Tailwind 几何任意值、CSS 里离档的字号与离网格的 gap。
+ *
+ * 这一组**不判对错，只冻结存量**：阈值取 2026-12-03 阶段 0 之后实测的
+ * 代码命中数（注释已剥离，头像/xterm 沿用 D 组的文件级白名单），只许减不许增。
+ * 基线**不是待清零清单** —— 收口时一处一处定性，够了就把阈值下调；
+ * 大批量盲改 + 极低验证覆盖是审计报告明确不要做的事。
+ *
+ * 每组都配「能命中违规夹具 / 不误伤合规夹具」两条自检：
+ * 否则「0 处命中」可能只是正则写错了，棘轮会静默失效。
+ */
+const SPACING_EXEMPT = new Set(['AgentAvatar.tsx', 'UserAvatar.tsx', 'WorkspaceTerminal.tsx']);
+const SPACING_BASELINE = 24;
+const GEOMETRY_BASELINE = 80;
+const OFFSCALE_FONT_BASELINE = 7;
+const OFFGRID_GAP_BASELINE = 37;
+/** 字号允许值直接取 E 组的八档；间距允许值取 --space-1…6（4/8/12/16/20/24）。 */
+const FONT_PX = new Set(Object.values(EXPECTED));
+const SPACE_PX = new Set([4, 8, 12, 16, 20, 24]);
+
+const SPACING_RE = /\b(padding|paddingTop|paddingRight|paddingBottom|paddingLeft|paddingInline|paddingBlock|margin|marginTop|marginRight|marginBottom|marginLeft|marginInline|marginBlock|gap|rowGap|columnGap)\s*:\s*(-?\d+(?:\.\d+)?)\b/g;
+const GEOMETRY_RE = /\b(?:(?:min|max)-[wh]|[wh]|top|right|bottom|left|inset|size|basis)-\[\d+(?:\.\d+)?px\]/g;
+const FONT_RE = /(?:^|[{;])\s*font-size:\s*(\d+(?:\.\d+)?)px/gm;
+const GAP_RE = /(?:^|[{;])\s*(?:gap|row-gap|column-gap):\s*(\d+(?:\.\d+)?)px/gm;
+
+function fixture(id, re, bad, clean) {
+  re.lastIndex = 0;
+  ok(re.test(bad), `[自检] 棘轮 ${id} 能命中违规夹具「${bad}」`, '正则写错了，0 处命中不可信');
+  re.lastIndex = 0;
+  ok(!re.test(clean), `[自检] 棘轮 ${id} 不误伤合规夹具「${clean}」`, '合规写法被判违规');
+}
+fixture('I', SPACING_RE, 'style={{ padding: 8 }}', "style={{ padding: 'var(--space-2)' }}");
+fixture('J', GEOMETRY_RE, 'className="w-[188px] max-h-[190px]"', 'className="w-full max-h-[var(--tile)]"');
+fixture('K1', FONT_RE, '.probe { font-size: 13.5px; }', '.probe { font-size: var(--text-body); }');
+fixture('K2', GAP_RE, '.probe { gap: 6px; }', '.probe { gap: var(--space-2); }');
+
+const spacingByFile = new Map();
+const geometryByFile = new Map();
+let spacingNow = 0;
+let geometryNow = 0;
+for (const file of files) {
+  const rel = path.relative(SRC, file).split(path.sep).join('/');
+  const base = path.basename(file);
+  const lines = blankComments(fs.readFileSync(file, 'utf8')).split(/\r?\n/);
+  lines.forEach((line, i) => {
+    if (!SPACING_EXEMPT.has(base)) {
+      SPACING_RE.lastIndex = 0;
+      let m;
+      while ((m = SPACING_RE.exec(line)) !== null) {
+        spacingNow++;
+        const key = `${rel}:${i + 1}`;
+        spacingByFile.set(key, (spacingByFile.get(key) ?? 0) + 1);
+      }
+    }
+    GEOMETRY_RE.lastIndex = 0;
+    let g;
+    while ((g = GEOMETRY_RE.exec(line)) !== null) {
+      geometryNow++;
+      const key = `${rel}:${i + 1}`;
+      geometryByFile.set(key, (geometryByFile.get(key) ?? 0) + 1);
+    }
+  });
+}
+
+const cssSources = TOKEN_SOURCES
+  .filter(rel => fs.existsSync(path.join(SRC, rel)))
+  .map(rel => ({ rel, text: blankComments(fs.readFileSync(path.join(SRC, rel), 'utf8')) }));
+const offFontHits = [];
+const offGapHits = [];
+for (const { rel, text } of cssSources) {
+  text.split(/\r?\n/).forEach((line, i) => {
+    for (const m of line.matchAll(FONT_RE)) {
+      if (!FONT_PX.has(Number(m[1]))) offFontHits.push(`${rel}:${i + 1} ${m[0].trim()}`);
+    }
+    for (const m of line.matchAll(GAP_RE)) {
+      if (!SPACE_PX.has(Number(m[1]))) offGapHits.push(`${rel}:${i + 1} ${m[0].trim()}`);
+    }
+  });
+}
+
+const dist = map => [...map.entries()]
+  .sort((a, b) => b[1] - a[1])
+  .slice(0, 10)
+  .map(([k, n]) => `${k}×${n}`)
+  .join(' · ');
+function ratchet(id, label, now, base, over) {
+  ok(
+    now <= base,
+    `[${id}] ${label}（基线 ${base}，当前 ${now}）`,
+    now > base
+      ? `多了 ${now - base} 处 —— ${over}`
+      : now < base
+        ? `已降到 ${now}，可以把基线 ${id} 下调到 ${now}`
+        : undefined
+  );
+}
+ratchet('I', '内联 padding/margin/gap 裸数字只许减不许增', spacingNow, SPACING_BASELINE, `分布：${dist(spacingByFile)}`);
+ratchet('J', 'Tailwind 几何任意值只许减不许增', geometryNow, GEOMETRY_BASELINE, `分布：${dist(geometryByFile)}`);
+ratchet('K1', 'CSS 离档 font-size 只许减不许增', offFontHits.length, OFFSCALE_FONT_BASELINE, offFontHits.join(' | '));
+ratchet('K2', 'CSS 离 4px 网格的 gap 只许减不许增', offGapHits.length, OFFGRID_GAP_BASELINE, offGapHits.slice(0, 12).join(' | '));
+
+if (DUMP) {
+  console.log('\n阶段 1 棘轮命中：');
+  console.log(`  内联间距 ${spacingNow}：${dist(spacingByFile) || '（无）'}`);
+  console.log(`  几何任意值 ${geometryNow}：${dist(geometryByFile) || '（无）'}`);
+  console.log(`  离档字号 ${offFontHits.length}：${offFontHits.join(' | ') || '（无）'}`);
+  console.log(`  离网格 gap ${offGapHits.length}：${offGapHits.slice(0, 12).join(' | ') || '（无）'}`);
   console.log('');
 }
 
