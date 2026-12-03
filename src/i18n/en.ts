@@ -575,7 +575,7 @@ export const en: Record<MessageKey, string> = {
   'chat.error.reprobed': 'Re-probed',
   'chat.error.statusRefreshed': 'Status refreshed: {message}',
   'chat.error.retry': 'Retry this message',
-  'chat.error.retryHint': 'Resend this message; the original text stays below, expand for technical details.',
+  'chat.error.retryHint': 'Resend it; the original text stays below.',
   'chat.evidence.alarm': 'Files do not match',
   'chat.evidence.check': 'Check disk',
   'chat.evidence.checkFailed': 'Check failed (HTTP {status}) {text}',
