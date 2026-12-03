@@ -709,6 +709,26 @@ function AppContent() {
   const manualModel = !!activeModelSource.manual;
 
   /**
+   * P0-2 补丁：手动模式下不许让「平台默认模型」占着选中值。
+   *
+   * `useModels` 在选中值为空时会补一个平台目录默认值（`data.defaultModel`
+   * 或 `list[0]`），这是给「用平台清单的 Agent」准备的。但 claude 这类
+   * 手动模式 Agent 的清单恒为空 —— 平台清单一旦晚到（整链高负载下实测
+   * 会晚于首帧），补进来的名字就顶在芯片上，用户以为它生效，其实 CLI
+   * 根本没收到。A151 闸门 [6]「invalid 不写进会话」在整链里偶发红就是
+   * 这个窗口。
+   *
+   * 判据只看「值是否恰好来自平台目录」：用户手填的名字不在这里面，
+   * 不会被误清。空值在手动脉冲里本来就是合法状态（= 让用户自己填）。
+   */
+  useEffect(() => {
+    if (!manualModel) return;
+    if (selectedModel && models.some(m => m.modelId === selectedModel)) {
+      setSelectedModel('');
+    }
+  }, [manualModel, models, selectedModel, setSelectedModel]);
+
+  /**
    * 标定一个「未验证」模型（A151 / P2）。
    *
    * 触发点只有一个：用户**在菜单里点了那一条**。不挂在打开菜单、启动应用

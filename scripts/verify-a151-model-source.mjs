@@ -1098,7 +1098,14 @@ try {
   ok(msg1.includes('not available right now'), '[6] CLI 说没这个名字时贴原话', msg1.slice(0, 50));
   ok((await page3.locator('[data-model-manual-force]').count()) === 0,
     '[6] invalid 时不给「仍然使用」（那等于放行一个假控件）');
-  ok((await gTrigger.innerText()).trim() === '手动指定模型', '[6] invalid 不写进会话');
+  const sessionModelAfterInvalid = await page3.evaluate(async () => {
+    const r = await fetch('/api/sessions');
+    const d = await r.json();
+    const cur = (d.sessions ?? []).find(s => s.id === location.pathname.split('/').pop());
+    return cur?.model ?? null;
+  }).catch(() => 'n/a');
+  ok((await gTrigger.innerText()).trim() === '手动指定模型', '[6] invalid 不写进会话',
+    `实际=${(await gTrigger.innerText()).trim()} / 会话model=${JSON.stringify(sessionModelAfterInvalid)}`);
 
   // 第二次：CLI 没给出可判读的回应 → 允许用户自己拍板
   manualProbe = 'unknown';
