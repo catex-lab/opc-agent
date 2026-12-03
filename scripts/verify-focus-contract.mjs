@@ -158,13 +158,14 @@ await mkdir(OUT, { recursive: true });
 await mkdir(FIXTURE_DIR, { recursive: true });
 if (WANT_SHOTS) await mkdir(SHOTS_DIR, { recursive: true });
 
-const [indexCss, kbCss, contractCss] = await Promise.all([
+const [tokensCss, indexCss, kbCss, contractCss] = await Promise.all([
+  readFile(join(ROOT, 'src', 'styles', 'tokens.css'), 'utf8'),
   readFile(join(ROOT, 'src', 'index.css'), 'utf8'),
   readFile(join(ROOT, 'src', 'kb-ui.css'), 'utf8'),
   readFile(join(ROOT, 'src', 'focus-contract.css'), 'utf8'),
 ]);
-// 真实级联顺序：kb-ui → focus-contract → index.css 正文。
-await writeFile(join(FIXTURE_DIR, 'styles.css'), `${kbCss}\n${contractCss}\n${cssBodyOnly(indexCss)}`, 'utf8');
+// 真实级联顺序：阶段 0 后的令牌源 → kb-ui → focus-contract → index.css 正文。
+await writeFile(join(FIXTURE_DIR, 'styles.css'), `${tokensCss}\n${kbCss}\n${contractCss}\n${cssBodyOnly(indexCss)}`, 'utf8');
 await writeFile(join(FIXTURE_DIR, 'entry.tsx'), FIXTURE_ENTRY, 'utf8');
 await writeFile(
   join(FIXTURE_DIR, 'index.html'),

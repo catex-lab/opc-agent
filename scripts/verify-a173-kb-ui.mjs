@@ -429,7 +429,12 @@ await mkdir(FIXTURE_DIR, { recursive: true });
 await mkdir(SHOTS, { recursive: true });
 await mkdir(HEADER_SHOTS, { recursive: true });
 
-const indexCss = await readFile(join(ROOT, 'src', 'index.css'), 'utf8');
+// 阶段 0 后令牌定义在 styles/tokens.css，index.css 只剩组件规则。
+// 夹具里的「tokens.css」必须按真实级联顺序拼两份，否则 19 个令牌块全丢。
+const indexCss = [
+  await readFile(join(ROOT, 'src', 'styles', 'tokens.css'), 'utf8'),
+  await readFile(join(ROOT, 'src', 'index.css'), 'utf8'),
+].join('\n');
 await writeFile(join(FIXTURE_DIR, 'tokens.css'), themeTokensFromIndexCss(indexCss), 'utf8');
 await writeFile(join(FIXTURE_DIR, 'entry.tsx'), FIXTURE_SOURCE, 'utf8');
 await writeFile(

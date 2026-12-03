@@ -553,7 +553,9 @@ const cardSrc = read('src/components/UpdateCard.tsx');
 ok(cardSrc.includes('parseUpdateNotes') && cardSrc.includes('data-update-notes'), '关于页用结构化渲染而非原文直出', '缺解析器接线');
 ok(!cardSrc.includes('className="tc-update-notes">{release.notes}'), '旧的 `<p>{release.notes}</p>` 已移除');
 
-const css = read('src/index.css');
+// 令牌定义已在阶段 0 搬到 styles/tokens.css；组件规则仍在 index.css。
+// 两者拼接后，「遮罩令牌」断言才不会假红（判据不变）。
+const css = read('src/styles/tokens.css') + '\n' + read('src/index.css');
 /* 2026-11-04：说明正文从更新区挪进弹层，限高责任也一起转移。
    原期望：`.tc-update-notes` 自身带 `max-height`，在 700px 卡片内滚动。
    新期望：`.tc-update-notes` 只需可滚动；高度由 `.tc-update-notes-dialog`

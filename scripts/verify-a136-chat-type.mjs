@@ -247,7 +247,12 @@ if (light.para && dark.para && light.bubble && dark.bubble) {
 
 console.log('\n[3] 源码契约：别把 16px 又从别处引回来');
 {
-  const raw = await readFile(join(process.cwd(), 'src/index.css'), 'utf-8');
+  // 阶段 0 把 --leading-* 等顶层令牌搬到 styles/tokens.css；只拼 index.css 会
+  // 让「令牌 = 1.75」这条假红。组件规则仍在 index.css，两份按真实级联顺序读。
+  const raw = [
+    await readFile(join(process.cwd(), 'src/styles/tokens.css'), 'utf-8'),
+    await readFile(join(process.cwd(), 'src/index.css'), 'utf-8'),
+  ].join('\n');
   // ⚠️ 必须先剥注释再匹配。第一版没剥，`/::part(md_p)[\s\S]{0,240}line-height:var(...)/`
   // 命中的是 `.tc-bubble-assistant` 上方**注释里**那句「`::part(md_p)` 自己写了
   // 14px / var(--leading-loose)」—— 把真规则改回手写值，闸门照样 18/18 全绿。
