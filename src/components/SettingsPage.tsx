@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, type CSSProperties } from 'react';
 import { useOverflowY } from '../hooks/useOverflowY';
+import { PRESET_COLORS } from '../agentPalette';
 import { emitEnvChanged } from '../lib/credentialEvents';
 import { 
   Form, 
@@ -214,14 +215,9 @@ const PRESET_ICONS = [
   { name: 'Lightbulb', icon: Lightbulb },
 ];
 
-// 预设色板 —— 全部取自腾讯调色板。
-// 原先混入了 Material Design 的 #a25eb5 / #5c6bc0 / #26a69a，
-// 与相邻的腾讯蓝/绿放在一排时明显是两个体系，故统一替换为
-// 腾讯紫 #834EC2、腾讯靛 #4B5EAA、腾讯青 #0E7A5F（与"擅长领域"标签同源）。
-const PRESET_COLORS = [
-  '#1f1f1f', '#5f5e5a', '#00a870', '#ed7b2f',
-  '#e34d59', '#834ec2', '#b0479e', '#0e7a8c',
-];
+// 预设色板统一从 agentPalette.ts 取，避免与 AgentConfigDialog 各存一份。
+// 历史背景：原先混入了 Material Design 的 #a25eb5 / #5c6bc0 / #26a69a，
+// 与相邻的腾讯蓝/绿放在一排时明显是两个体系，故统一替换为腾讯调色板。
 
 // UI-审查 P1：选项名从英文原词改为中英一致的 label key（复用 ChatInput 的同一组文案），
 // 避免把「全放行」这种危险档显示成英文原词 + 绿色（绿=安全的暗示是误导）。

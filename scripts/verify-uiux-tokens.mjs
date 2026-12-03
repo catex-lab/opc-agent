@@ -21,7 +21,7 @@
  *   B 未映射的档位      text-xl / text-2xl / text-3xl …（tailwind.config 没接令牌的那些）
  *   C 颜色任意值        bg-[#3a3a3a] / text-[#fff] / border-[#000]
  *   D 内联字号裸数字    fontSize: 12（白名单见下）
- *   E 令牌接线          index.css 八档齐全 + 每档都被 tailwind.config 引用 + 值没被偷改
+ *   E 令牌接线          令牌源（styles/tokens.css + index.css）八档齐全 + 每档都被 tailwind.config 引用 + 值没被偷改
  *
  * E 是反向保护：前四组防「绕过令牌」，E 防「令牌本身被改散」。
  * 改任何一档字号都必须同时改这里 —— 强迫改的人说明为什么八档不够用。
@@ -169,7 +169,18 @@ ok(violations.length === 0, `源码里没有绕过令牌的写法（扫了 ${fil
   violations.length ? `共 ${violations.length} 处` : undefined);
 
 // ── E：令牌接线 ─────────────────────────────────────────────────────
-const css = fs.readFileSync(path.join(SRC, 'index.css'), 'utf8');
+/**
+ * 令牌定义已于 2026-12-03 抽离到 styles/tokens.css，index.css 只留组件样式
+ * 与少量组件作用域变量。这里拼接两份作为「令牌源」整体：
+ *   · 不只读 tokens.css —— 块外仍有 --tc-sidebar-width 等组件作用域覆盖；
+ *   · 不只读 index.css   —— 八档字号与状态色已不在其中，会假红。
+ * 两份文件按此顺序拼接，同名声明的先后关系与实际级联一致。
+ */
+const TOKEN_SOURCES = ['styles/tokens.css', 'index.css'];
+const css = TOKEN_SOURCES
+  .filter(rel => fs.existsSync(path.join(SRC, rel)))
+  .map(rel => fs.readFileSync(path.join(SRC, rel), 'utf8'))
+  .join('\n');
 const tw = fs.readFileSync(path.join(ROOT, 'tailwind.config.js'), 'utf8');
 
 const EXPECTED = {
@@ -189,7 +200,7 @@ for (const m of css.matchAll(/--text-([a-z-]+):\s*([0-9.]+)px/g)) {
 }
 
 for (const [name, px] of Object.entries(EXPECTED)) {
-  ok(declared.has(name), `index.css 定义了 --text-${name}`, '缺档');
+  ok(declared.has(name), `令牌源定义了 --text-${name}`, '缺档');
   if (declared.has(name)) {
     ok(declared.get(name) === px, `--text-${name} = ${px}px（没被偷改）`, `实际 ${declared.get(name)}px`);
   }

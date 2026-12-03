@@ -11,6 +11,7 @@ import {
   MessagePlugin
 } from 'tdesign-react';
 import { CustomAgent } from '../types';
+import { PRESET_COLORS } from '../agentPalette';
 import { useTranslation, type MessageKey } from '../i18n';
 import { Bot, Sparkles, Code, FileText, Globe, Lightbulb, Plus, PencilLine, Trash2, Check } from 'lucide-react';
 
@@ -30,12 +31,6 @@ const PRESET_ICONS = [
   { name: 'FileText', icon: FileText },
   { name: 'Globe', icon: Globe },
   { name: 'Lightbulb', icon: Lightbulb },
-];
-
-// 预设色板 —— 与 SettingsPage 保持完全一致（腾讯调色板）
-const PRESET_COLORS = [
-  '#1f1f1f', '#5f5e5a', '#00a870', '#ed7b2f',
-  '#e34d59', '#834ec2', '#b0479e', '#0e7a8c',
 ];
 
 /* name/description/systemPrompt 是**写进会话的数据**（Agent 名与发给模型的提示词），
