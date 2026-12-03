@@ -413,13 +413,23 @@ section('接线：主进程 / preload / 装饰 / 设置项');
 
   const css = read('src/index.css');
   const cssStart = css.indexOf('A174：回答内容分级渲染');
-  const cssBlock = cssStart >= 0 ? css.slice(cssStart) : '';
+  /* A174 样式段只到下一个 `/* =====` 分区标题为止。旧写法从锚点一直切到
+     文件末尾，后面任何功能（例如底部渐隐的 mask 用 `#000`）都会被算进
+     「A174 样式」，把本闸门打红 —— 这是断言范围过宽造成的假红，不是样式
+     真的写死了颜色。找不到下一段时才回退到文件尾，避免误伤整段为空。 */
+  const nextSection = cssStart >= 0 ? css.indexOf('\n/* =====', cssStart) : -1;
+  const cssBlock = cssStart >= 0
+    ? css.slice(cssStart, nextSection > cssStart ? nextSection : undefined)
+    : '';
+  /* 硬编码色断言必须先剥注释：注释里出现 `#151517` / `#2c2c2e` 这类
+     **说明性**色值是合法的（它们不是样式声明）。剥注释后仍按原样判样式声明。 */
+  const cssCode = cssBlock.replace(/\/\*[\s\S]*?\*\//g, '');
   ok(cssBlock.includes('::part(md_a)'), '行内链接走 ::part(md_a)，不改 Cherry 内部');
   const mdARule = cssBlock.slice(cssBlock.indexOf('::part(md_a)'), cssBlock.indexOf('::part(md_a):hover'));
   ok(/text-decoration:\s*underline/.test(mdARule), '行内链接保留下划线（没有把可点性抹掉）');
   ok(/text-underline-offset:\s*3px/.test(mdARule), '下划线 offset 3px');
   ok(/text-decoration-thickness:\s*1px/.test(mdARule), '下划线 1px');
-  ok(!/#[0-9a-fA-F]{3,8}/.test(cssBlock), '分级渲染样式里没有硬编码十六进制颜色（只用令牌）');
+  ok(!/#[0-9a-fA-F]{3,8}/.test(cssCode), '分级渲染样式里没有硬编码十六进制颜色（只用令牌；剥注释后判定）');
   ok(/var\(--tc-|var\(--td-/.test(cssBlock), '用的是既有令牌');
   ok(cssBlock.includes('repeat(2, minmax(0, 1fr))'), '链接卡是 2 列等宽网格');
 
@@ -444,7 +454,7 @@ section('接线：主进程 / preload / 装饰 / 设置项');
   ok(/data-align='right'/.test(cssBlock), '数值列右对齐有样式落点');
   ok(/th:first-child[\s\S]*?white-space: nowrap/.test(cssBlock), '首列不换行');
   ok(/rgb\(var\(--color-/.test(cssBlock), '表格/图表卡颜色全部走 --color-* 令牌');
-  ok(!/#[0-9a-fA-F]{3,8}/.test(cssBlock), '新增样式没有硬编码十六进制颜色');
+  ok(!/#[0-9a-fA-F]{3,8}/.test(cssCode), '新增样式没有硬编码十六进制颜色（剥注释后判定）');
 }
 
 /* ══════════════ 汇总 ══════════════ */

@@ -121,6 +121,23 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 await mkdir(OUT, { recursive: true });
 
+// ── 菜单层级契约（2026-12-02）─────────────────────────────────────────
+// 用户报「过程卡片覆盖弹窗」：过程吸顶条 .pf-dock-top 是 z-index 41，
+// 而聊天头部「更多」下拉写的是 z-30 ⇒ 吸顶条压在菜单上面。
+// 契约 41 是**手写的**，不从被测源码派生：有人把吸顶条抬到 60 时，
+// 下面的 `dockZ === DOCK_Z` 会红，不能靠「菜单跟着抬高」蒙混过关。
+const DOCK_Z = 41;
+const dockCss = await readFile(join(ROOT, 'src/trace/processPanel.css'), 'utf8');
+const dockBlock = dockCss.match(/\.pf-dock-top\s*\{[\s\S]*?\}/)?.[0] || '';
+const dockZ = Number(dockBlock.match(/z-index:\s*(\d+)/)?.[1]);
+ok(dockZ === DOCK_Z, `过程吸顶条层级仍是契约值 ${DOCK_Z}`, `实测 ${dockZ}`);
+for (const file of ['ChatHeader.tsx', 'GroupChatHeader.tsx']) {
+  const src = await readFile(join(ROOT, 'src/components', file), 'utf8');
+  const menus = [...src.matchAll(/className="tc-glass[^"]*?(z-\[\d+\]|z-\d+)(?:\s|")/g)].map(m => m[1]);
+  ok(menus.length > 0 && menus.every(z => z === 'z-[60]'),
+    `${file}：头部下拉都在浮层档 z-[60]`, menus.join(', ') || '没找到');
+}
+
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
 const errors = [];
 
@@ -235,6 +252,36 @@ async function expectOverlay(page, label, sel) {
   return m;
 }
 
+/**
+ * 真刀真枪验层级：在菜单正上方塞一个 z-index = 过程吸顶条的探针，
+ * 再用 elementFromPoint 看命中的是不是菜单本身。
+ *
+ * 不直接比 computed zIndex 就够了吗？不够 —— 父级 stacking context 会把
+ * 一个写着 z-[60] 的子元素整体压到很低。只有真实命中能证明「点得到」。
+ * 探针用完立刻移除，不影响后续断言。
+ */
+async function expectMenuAboveDock(page, tag) {
+  const r = await page.evaluate(z => {
+    const menu = document.querySelector('[data-chat-more] .tc-glass');
+    if (!menu) return { err: '菜单不存在' };
+    const box = menu.getBoundingClientRect();
+    const probe = document.createElement('div');
+    probe.dataset.zProbe = '1';
+    probe.style.cssText = `position:fixed;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px;z-index:${z};background:red;`;
+    document.body.appendChild(probe);
+    const x = Math.round(box.left + box.width / 2);
+    const y = Math.round(box.top + 14);
+    const hit = document.elementFromPoint(x, y);
+    const inside = !!hit && menu.contains(hit);
+    const hitDesc = hit ? `${hit.tagName.toLowerCase()}${hit.dataset?.zProbe ? '[z-probe]' : ''}` : 'null';
+    probe.remove();
+    return { inside, hitDesc, x, y };
+  }, DOCK_Z);
+  ok(!r.err && r.inside,
+    `${tag} · 头部菜单压得住过程吸顶条（z>${DOCK_Z}，真实命中）`,
+    r.err || `命中 ${r.hitDesc} @ ${r.x},${r.y}`);
+}
+
 for (const dark of [false, true]) {
   const tag = dark ? '深色' : '浅色';
   console.log(`\n================ ${tag} · 透明度 100% ================`);
@@ -323,6 +370,7 @@ for (const dark of [false, true]) {
       await more.click();
       await page.waitForTimeout(450);
       await expectOverlay(page, `${tag} · 头部「更多」下拉`, '[data-chat-more] .tc-glass');
+      await expectMenuAboveDock(page, tag);
       await page.mouse.click(700, 700);
       await page.waitForTimeout(350);
     } else {

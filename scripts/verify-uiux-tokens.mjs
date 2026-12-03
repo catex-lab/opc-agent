@@ -607,47 +607,93 @@ if (DUMP) {
   console.log('');
 }
 
-/* 输入浮层遮罩：正文不许从输入卡两侧透出来，也不能在聊天中部画浅灰带。
+/* 输入区：2026-12-02 起是**布局内实底底栏**，不再用渐隐毛玻璃浮层压正文。
  * 判据钉三个不变量（不钉具体像素）：
- *   ① 遮罩仍覆盖整个浮层（height 100%）；
- *   ② 顶段有渐变过渡（20% 以内出现停靠点）；
- *   ③ 靠 backdrop-filter 糊字，而不是刷页面实底。
- * 两个反向探针分别退回「无毛玻璃」和「实底」，都必须判红。 */
-function inputMaskIsGlass(rule) {
-  if (!rule || !/linear-gradient/.test(rule)) return false;
-  if (!/height:\s*100%/.test(rule)) return false;
-  if (!/backdrop-filter\s*:\s*blur\(/.test(rule)) return false;
-  const flat = rule.replace(/\s+/g, ' ');
-  if (/var\(--td-bg-color-page\)\s+\d+%/.test(flat)) return false;
-  const stops = [...flat.matchAll(/(\d+)%/g)].map(m => Number(m[1]));
-  return stops.some(p => p > 0 && p <= 20);
+ *   ① 底栏本体走**内容面**令牌，与正文同面 —— 抬升面在深色档比内容面亮
+ *      11.2 L*，会画出一条横贯窗口的亮带（用户截图反馈）；
+ *   ② 顶部分隔线必须不存在 —— 与正文同面就该连成一整块；
+ *   ③ 旧的 ::before 遮罩彻底移除 —— 它顶段 34% 全透明，群聊成员 chip
+ *      正落在那里，正文会从 chip 缝隙与输入卡下缘露出来。
+ * 反向探针分别退回「透明底」「抬升面」「hairline」「加回遮罩」，都必须判红。 */
+/** 只取底部渐隐那一段，避免反向探针的 replace 命中前面别的 mask-image。 */
+function fadeBlockOf(styleText) {
+  const start = styleText.indexOf('.tc-chat-fade-bottom {');
+  if (start < 0) return '';
+  return styleText.slice(start, styleText.indexOf('\n}', start) + 2);
 }
 
-const maskStart = css.indexOf('.tcv2-inputwrap::before');
-const maskBlock = maskStart >= 0 ? css.slice(maskStart, css.indexOf('}', maskStart)) : '';
+function inputIsDockedFooter(block, styleText) {
+  if (!block) return false;
+  // ① 底栏不叠第二层底色：底色由会话列提供，渐隐终点才与底栏严格同色
+  if (!/background-color:\s*transparent/.test(block)) return false;
+  // ② 顶部分隔线必须不存在
+  if (/border(?:-top)?:\s*1px solid/.test(block)) return false;
+  // ③ 旧 ::before 遮罩不许回来
+  if (/\.tcv2-inputwrap::before\s*\{/.test(styleText)) return false;
+  // ④ 正文底部渐隐存在，且留白与渐隐同高
+  const fadeStart = styleText.indexOf('.tc-chat-fade-bottom {');
+  const fadeBlock = fadeStart < 0 ? '' : styleText.slice(fadeStart, styleText.indexOf('\n}', fadeStart) + 2);
+  if (!fadeBlock) return false;
+  if (!/(^|\n)\s*mask-image:\s*linear-gradient/.test(fadeBlock)) return false;
+  if (!/padding-bottom:\s*var\(--tc-chat-fade-h\)/.test(fadeBlock)) return false;
+  return /--tc-chat-fade-h:\s*40px/.test(fadeBlock);
+}
+
+const footerStart = css.indexOf('.tcv2-inputwrap {');
+const footerBlock = footerStart < 0 ? '' : css.slice(footerStart, css.indexOf('\n}', footerStart) + 2);
 ok(
-  inputMaskIsGlass(maskBlock),
-  '输入浮层遮罩覆盖全高、顶段柔和过渡且用毛玻璃而非实底',
-  '实底会画出浅灰带；90px 渐变会让正文从两侧透出来'
+  inputIsDockedFooter(footerBlock, css),
+  '输入区是布局内底栏：不叠第二层底色、无分隔线，正文底部有 40px 渐隐',
+  '玻璃浮层会让正文从成员 chip 缝隙露出'
 );
 ok(
-  !inputMaskIsGlass(maskBlock.replace(/(-webkit-)?backdrop-filter\s*:[^;]+;/g, '')),
-  '反向探针：去掉毛玻璃必须判红',
-  '探针仍绿 = 断言没真正钉住「靠模糊遮字」'
+  !inputIsDockedFooter(
+    footerBlock.replace('background-color: transparent', 'background-color: var(--tc-surface-content)'),
+    css
+  ),
+  '反向探针：底栏重新叠一层内容面必须判红',
+  '探针仍绿 = 玻璃态下渐隐终点会与底栏错色'
 );
 ok(
-  !inputMaskIsGlass(
-    maskBlock.replace(
-      /* 2026-12-02：遮罩斜坡放缓，旧档位 `38% … 14%` 已被替换掉；
-         探针必须钉**当前**的前段档位，否则 replace 变成 no-op、
-         探针自己先假绿（本轮整链就断在这里）。仍取 ≤20% 的那一档，
-         满足 inputMaskIsGlass 的「顶段柔和过渡」判定。 */
-      'color-mix(in srgb, var(--tc-surface-content) 8%, transparent) 18%',
-      'var(--td-bg-color-page) 18%'
+  !inputIsDockedFooter(
+    footerBlock,
+    css.replace('--tc-chat-fade-h: 40px', '--tc-chat-fade-h: 32px')
+  ),
+  '反向探针：渐隐高度偏离 40px 必须判红',
+  '探针仍绿 = 高度断言没钉住'
+);
+ok(
+  !inputIsDockedFooter(
+    footerBlock.replace('  position: relative;', '  position: relative;\n  border-top: 1px solid var(--tc-edge);'),
+    css
+  ),
+  '反向探针：加回顶部分隔线必须判红',
+  '探针仍绿 = 线会把底栏切出来'
+);
+ok(
+  !inputIsDockedFooter(
+    footerBlock,
+    css + '\n.tcv2-inputwrap::before { content: ""; }'
+  ),
+  '反向探针：加回渐隐伪元素必须判红',
+  '探针仍绿 = 旧的透字遮罩会悄悄回来'
+);
+const bottomFadeBlock = fadeBlockOf(css);
+ok(
+  bottomFadeBlock.includes('  mask-image: linear-gradient('),
+  '反向探针锚点存在：底部渐隐块里就是标准 mask-image',
+  '锚点找不到时探针会变成 no-op 假绿'
+);
+ok(
+  !inputIsDockedFooter(
+    footerBlock,
+    css.replace(
+      bottomFadeBlock,
+      bottomFadeBlock.replace('  mask-image: linear-gradient(', '  mask-image: none;')
     )
   ),
-  '反向探针：退回页面实底必须判红',
-  '探针仍绿 = 浅灰带会悄悄回来'
+  '反向探针：去掉底部 mask 必须判红',
+  '探针仍绿 = 渐隐断言没钉住'
 );
 
 /**

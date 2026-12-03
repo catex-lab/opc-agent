@@ -728,14 +728,12 @@ export function ChatInput({
 
   return (
     <div
+      data-chat-composer
       className="tcv2-inputwrap px-4 pb-3 pt-2"
       style={{
-        /* 2026-11-21 v2（定版四图）：整块常驻毛玻璃退役 —— 输入卡本体
-           （t-chat-sender 的 ::part(t-chat__input__content)）本来就是实底
-           卡（底色 + 16px 圆角 + 投影），wrapper 只做定位；半透明只留给
-           「按需出现的行」：附件行（下方 .tcv2-glassrow）、待发送排队行
-           （排队功能落地后同款）。底部锚定渐变见 index.css
-           .tcv2-inputwrap::before。 */
+        /* 2026-12-02：这一层就是布局内的实底底栏本体（见 index.css
+           .tcv2-inputwrap：实底 + 顶部分隔线）。半透明只留给「按需出现的行」：
+           附件行（下方 .tcv2-glassrow）、待发送排队行。底栏不再覆盖正文。 */
       }}
     >
       {/* A215：内容列宽度与居中规则的唯一来源（.tc-chat-column，见 index.css）。

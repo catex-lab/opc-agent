@@ -284,6 +284,11 @@ ok(
 const grokArgs = GROK?.cli?.buildArgs('hi', { permissionMode: 'plan', model: 'grok-4.6' }) ?? [];
 ok(grokArgs[0] === '-p', '3-5 grok 用 -p（=--single 单轮）', grokArgs);
 ok(
+  grokArgs.includes('--no-auto-update'),
+  '3-5b grok 自动化必须关后台更新检查（隐藏 flag，本机 1.0.70 实测接受）',
+  grokArgs
+);
+ok(
   grokArgs.includes('--output-format') && grokArgs.includes('streaming-json'),
   '3-6 grok 要 streaming-json'
 );

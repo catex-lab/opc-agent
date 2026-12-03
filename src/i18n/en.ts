@@ -1201,6 +1201,7 @@ export const en: Record<MessageKey, string> = {
   // T6-2 (UI polish 2026-11-18): source column in plain words; raw commands move to hover title
   'settings.models.sourceCli': 'Command-line enumeration',
   'settings.models.sourceSdk': 'Official SDK',
+  'settings.models.sourceAcp': 'ACP runtime discovery',
   'settings.models.title': 'Model catalog',
   'settings.models.unverified': 'Unverified',
   'settings.permission.add': 'Add rule',

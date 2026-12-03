@@ -136,6 +136,78 @@ export function mergeAcpModelOptions(
   return out;
 }
 
+/**
+ * 模型发现的**状态**，不是模型列表本身。
+ *
+ * 只描述「这份清单什么时候、从哪条 ACP 路径拿到的」，不改变模型选择权：
+ * Hermes 即使上报几百条，也仍是 `modelSelection:'agent'` —— 它不接受可信的
+ * 客户端切换，菜单不能因为「看得见」就变成假控件。
+ */
+export type AcpModelDiscoveryState = 'not-yet' | 'ok' | 'empty' | 'error';
+export type AcpModelDiscoverySource =
+  | 'none'
+  | 'availableModels'
+  | 'configOptions'
+  | 'mixed'
+  | 'user-routes';
+
+export interface AcpModelDiscoveryInfo {
+  state: AcpModelDiscoveryState;
+  source: AcpModelDiscoverySource;
+  count: number;
+  /** 真正从 ACP 拿到清单的时刻；0 = 还没拿到过 */
+  probedAt: number;
+  note?: string;
+}
+
+/** 把一次现场发现压成可展示的状态。纯函数，供闸门直接断言。 */
+export function summarizeAcpModelDiscovery(input: {
+  state?: AcpModelDiscoveryState;
+  reportedModels: number;
+  discoveredRoutes: number;
+  modelCount: number;
+  now?: number;
+  note?: string;
+}): AcpModelDiscoveryInfo {
+  const reported = Number.isFinite(input.reportedModels) ? Math.max(0, input.reportedModels) : 0;
+  const discovered = Number.isFinite(input.discoveredRoutes) ? Math.max(0, input.discoveredRoutes) : 0;
+  const count = Number.isFinite(input.modelCount) ? Math.max(0, input.modelCount) : 0;
+  const source: AcpModelDiscoverySource =
+    reported > 0 && discovered > 0
+      ? 'mixed'
+      : reported > 0
+        ? 'availableModels'
+        : discovered > 0
+          ? 'configOptions'
+          : count > 0
+            ? 'user-routes'
+            : 'none';
+  const state = input.state ?? (count > 0 ? 'ok' : 'empty');
+  return {
+    state,
+    source,
+    count,
+    probedAt: input.now ?? Date.now(),
+    ...(input.note ? { note: input.note } : {}),
+  };
+}
+
+/**
+ * ACP `config_option_update` 里的模型配置更新。
+ *
+ * 协议类型是「完整 configOptions 集合」；这里只挑 model 那一项，绝不把
+ * `reasoning_effort` 之类当成模型。没有 model 项时返回空数组，由调用方
+ * 忽略本次通知 —— 宁可不更新，也不能把已有清单清成 empty。
+ */
+export function parseAcpModelConfigUpdate(update: Json): ModelRoute[] {
+  if (update.sessionUpdate !== 'config_option_update') return [];
+  const raw = (update.configOptions ?? update.configurationOptions) as
+    | readonly AcpConfigOptionLike[]
+    | null
+    | undefined;
+  return parseAcpModelConfigOptions(raw);
+}
+
 /** ACP 现场发现 + 用户登记可能撞同一条路由；按 provider/model 去重，先发现的优先。 */
 export function dedupeModelRoutes(routes: readonly ModelRoute[]): ModelRoute[] {
   const seen = new Set<string>();
@@ -550,6 +622,13 @@ export class AcpAdapter implements AgentProvider {
   private models: AcpModelOption[] = [];
   /** 从 ACP configOptions 发现的统一路由，供后续 set_config_option / 路由校验使用 */
   private modelRoutes: ModelRoute[] = [];
+  /** 这份清单的现场发现状态；只描述来源/时刻，不改变模型选择权 */
+  private modelDiscovery: AcpModelDiscoveryInfo = {
+    state: 'not-yet',
+    source: 'none',
+    count: 0,
+    probedAt: 0,
+  };
 
   /** 单个 RPC 请求的超时（可注入；默认 90 秒 = 产品默认值） */
   private readonly requestTimeoutMs: number;
@@ -591,6 +670,11 @@ export class AcpAdapter implements AgentProvider {
   /** 原始路由（含 providerId / 凭据引用），比 availableModels 的字符串更能表达来源 */
   get availableRoutes() {
     return this.modelRoutes;
+  }
+
+  /** 只读快照：调用方拿到的永远是副本，不能反向改适配器内部状态 */
+  get modelDiscoveryInfo(): AcpModelDiscoveryInfo {
+    return { ...this.modelDiscovery };
   }
 
   // ============= 进程管理 =============
@@ -815,6 +899,14 @@ export class AcpAdapter implements AgentProvider {
     this.acpSessions.clear();
     this.allowlists.clear();
     this.pendingPerms.clear();
+    // 清单本身先留着（菜单不能突然空掉），但必须说清它来自旧进程；
+    // 下一次 session/new / config_option_update 会覆盖这条说明。
+    if (this.modelDiscovery.state !== 'not-yet' && this.modelDiscovery.state !== 'error') {
+      this.modelDiscovery = {
+        ...this.modelDiscovery,
+        note: 'ACP 进程已重建；清单将在下一次会话或配置更新时刷新',
+      };
+    }
   }
 
   /** 超时后的自动重建：旧连接作废 + 全新进程 + 重新 initialize。 */
@@ -832,6 +924,11 @@ export class AcpAdapter implements AgentProvider {
     const update = params?.update;
     if (!sessionId || !update) return;
 
+    // 模型发现先于队列归属检查：config_option_update 可能在两个 prompt
+    // 之间到达，那时 streams 里没有队列，但这条通知仍然是对的模型事实。
+    // 结构化消费只改内存清单；mapUpdate 下面照旧把原文送进 raw，一条不丢。
+    this.applyModelConfigUpdate(update);
+
     const queue = this.streams.get(sessionId);
     if (!queue) return;
 
@@ -842,6 +939,30 @@ export class AcpAdapter implements AgentProvider {
     const ev = mapUpdate(update, this.flavor);
     if (Array.isArray(ev)) ev.forEach(item => queue.push(item));
     else if (ev) queue.push(ev);
+  }
+
+  /**
+   * 只消费 model 那一类 config_option_update。
+   *
+   * 刻意不覆盖用户当前选中的模型路由：选中值属于会话状态，这里只刷新
+   * 「有哪些可选」。没有 model 项的更新一律忽略，避免厂商发半包时把菜单清空。
+   */
+  private applyModelConfigUpdate(update: Json): void {
+    const discovered = parseAcpModelConfigUpdate(update);
+    if (discovered.length === 0) return;
+    const routes = dedupeModelRoutes([
+      ...discovered,
+      ...modelRoutesForAgent(this.descriptor.id),
+    ]);
+    const merged = mergeAcpModelOptions(undefined, routes);
+    this.modelRoutes = routes;
+    this.models = merged;
+    this.modelDiscovery = summarizeAcpModelDiscovery({
+      reportedModels: 0,
+      discoveredRoutes: discovered.length,
+      modelCount: merged.length,
+      note: '来自 ACP config_option_update',
+    });
   }
 
   private handleServerRequest(msg: Json): void {
@@ -1050,9 +1171,22 @@ export class AcpAdapter implements AgentProvider {
           ]);
           if (routes.length > 0) this.modelRoutes = routes;
           const merged = mergeAcpModelOptions(available, routes);
-          if (merged.length > 0) this.models = merged;
+          this.models = merged;
+          this.modelDiscovery = summarizeAcpModelDiscovery({
+            reportedModels: Array.isArray(available) ? available.filter(isAcpModelOption).length : 0,
+            discoveredRoutes: discovered.length,
+            modelCount: merged.length,
+            note: '来自 ACP session/new',
+          });
           break;
         } catch (err) {
+          this.modelDiscovery = {
+            state: 'error',
+            source: this.modelDiscovery.source,
+            count: this.modelDiscovery.count,
+            probedAt: Date.now(),
+            note: '创建 ACP 会话失败；模型清单未更新',
+          };
           const timeout = err instanceof AcpRequestTimeoutError;
           if (timeout && attempt < SESSION_NEW_RETRY_BUDGET) {
             console.error('[ACP] session/new 超时，自动重启连接（杀进程树）并重试');

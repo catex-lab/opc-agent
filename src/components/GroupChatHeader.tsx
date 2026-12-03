@@ -326,7 +326,7 @@ export function GroupChatHeader({
               <div
                 data-chat-worktree-hint
                 role="status"
-                className="tc-glass tc-pop-in absolute right-0 top-full z-30 mt-1 flex w-[300px] items-center gap-2 rounded-xl px-3 py-2 shadow-popup"
+                className="tc-glass tc-pop-in absolute right-0 top-full z-[60] mt-1 flex w-[300px] items-center gap-2 rounded-xl px-3 py-2 shadow-popup"
               >
                 <span className="min-w-0 flex-1 text-caption leading-4" style={{ color: 'var(--td-text-color-secondary)' }}>
                   先在群里绑定一个 git 仓库目录，才能开启并行隔离。
@@ -445,7 +445,7 @@ function ModePicker({
       </summary>
 
       <div
-        className="tc-glass absolute right-0 top-full z-30 mt-1 w-[280px] overflow-hidden rounded-xl py-1 shadow-popup"
+        className="tc-glass absolute right-0 top-full z-[60] mt-1 w-[280px] overflow-hidden rounded-xl py-1 shadow-popup"
         data-orchestration-menu
       >
         {MODE_ORDER.map(mode => {

@@ -4121,11 +4121,23 @@ t-chat-sender [slot='footer-prefix'] input:focus-visible {
  *
  * 所以这里覆盖品牌色本身，作用域锁在 t-chat-sender 内，页面别处的品牌色
  * 不受影响。hover / active 必须一起给：不给的话 t=100 时鼠标移上去会从
- * 0.72 突然跳到 1.0，一颗圆在玻璃上「啪」地变实。 */
+ * 0.72 突然跳到 1.0，一颗圆在玻璃上「啪」地变实。
+ *
+ * 2026-12-02 补：上面那条只管**有内容时的 focus 态**（品牌底 + 反色图标）。
+ * 输入框空着时走 default 态，组件读的是另外两个变量：
+ *   --td-chat-input-button-default-bg    = --td-bg-color-secondarycomponent
+ *   --td-chat-input-button-default-color = --td-bg-color-container
+ * 这两个在玻璃 100% 档 alpha 都归零 → 底色和图标一起消失，只剩壁纸透出来
+ * 的假圆（用户截图：深浅两档都看不见发送键）。这里给图标一个**不透明**的
+ * 反色令牌，底色给 --tc-solid 下限：空框时仍看得见一颗带箭头的按钮。 */
 html[data-opc-glass='1'] t-chat-sender {
   --td-brand-color: var(--tc-solid);
   --td-brand-color-hover: var(--tc-solid-hover);
   --td-brand-color-active: var(--tc-solid-active);
+  /* default 态（空输入框）：底色下限 + 不透明反色图标。
+     --tc-on-brand 是浅深两档各自的反色（#fff / #171717），不跟透明度降档。 */
+  --td-chat-input-button-default-bg: var(--tc-solid);
+  --td-chat-input-button-default-color: var(--tc-on-brand);
 }
 
 /* =====================================================================
@@ -6976,67 +6988,70 @@ html[data-opc-glass='1'] t-chat-sender {
   }
 }
 
-/* ══════════ 输入区 v2（2026-11-21 定版四图）══════════
+/* ══════════ 输入区 v2（2026-11-21 定版四图；2026-12-02 改实底底栏）══════════
  *
- * 整块常驻毛玻璃退役：输入卡本体（t-chat-sender 的
- * ::part(t-chat__input__content)）本来就是实底卡，wrapper（.tcv2-inputwrap）
- * 只做定位；半透明只留给「按需出现的行」—— 附件行 / 待发送排队行。
- * 只有粘贴上传附件、图片、待发送时才有半透明行（用户定版口径）。
+ * 输入卡本体（t-chat-sender 的 ::part(t-chat__input__content)）自带实底色，
+ * wrapper（.tcv2-inputwrap）现在是**参与 flex 布局的底栏**，不再绝对覆盖
+ * 在消息滚动区之上：正文在底栏上沿就结束，物理上不可能从成员 chip 缝隙
+ * 或输入卡下缘透出来。这是微信 / Slack / Discord / 飞书等 IM 与主流
+ * AI 聊天页的通行做法。
+ *
+ * 底栏走**内容面**而不是抬升面：正文区也是内容面，两块相邻区域同色，
+ * 深色档才不会在窗口底部画出一条亮一整档的横带（2026-12-02 的截图反馈：
+ * raised #2c2c2e 对 content #151517 差 11.2 L*）。抬升只属于坐在底栏里的
+ * 输入卡与附件行 —— 它们是「浮在底栏上的卡片」，底栏本身不是浮在正文上的
+ * 卡片。玻璃态下两个令牌都跟着透明度滑块一起淡出（verify:surface 的 100%
+ * 档），底栏背后没有正文在滚，透明也不会透字。
+ *
+ * 半透明只留给「按需出现的行」—— 附件行 / 待发送排队行，且它们现在
+ * 落在底栏内部；行抬到 raised 72%，与内容面底栏拉开一档，保住浮起语义。
  */
 
 .tcv2-inputwrap {
   position: relative;
+  /* 2026-12-02：顶部分隔线去掉。底栏与正文同走内容面（含玻璃态透明度），
+     用户要的是「一整块」的观感，任何线都会把它切成两段。
+     输入区靠输入卡自身的投影与背景差交代「这里能打字」，不靠线。
+     2026-12-03：底栏也不再叠第二层内容面 —— 会话列本身已经是内容面，
+     再叠一层会让底栏在玻璃态下比正文略浓，底部渐隐的终点与底栏对不上，
+     出现一条很淡的接缝。底色统一由会话列提供，任何透明度下都严格同色。 */
+  background-color: transparent;
 }
 
-/* 底部锚定遮罩：正文从输入卡两侧的缝隙里穿过去时收在页底色里。
-   *
- * 2026-11-22 二修：早先「90px / 55%」漏字，「全高实底」又在聊天中部
- * 画出一条浅灰带。现在改为毛玻璃遮罩：覆盖整个浮层，但只用极低不透明度
- * 的 surface 色 + backdrop-filter 把下方文字糊掉 —— 视觉上接近透明，
- * 正文仍读不出来，两个毛病一起收。z-index 低于行内容，卡片投影保持不变。 */
-.tcv2-inputwrap::before {
-  content: '';
-  position: absolute;
-  inset: auto 0 0 0;
-  height: 100%;
-  pointer-events: none;
-  z-index: 0;
-  background: linear-gradient(
-    180deg,
-    transparent 0%,
-    color-mix(in srgb, var(--tc-surface-content) 8%, transparent) 18%,
-    color-mix(in srgb, var(--tc-surface-content) 22%, transparent) 45%,
-    color-mix(in srgb, var(--tc-surface-content) 38%, transparent) 100%
+/* ===== 消息区底部渐隐（2026-12-03，方案 A）=====
+ *
+ * 底栏是布局内实底，正文滚到它上沿就被硬切 —— 用户截图里那条「一刀切」
+ * 的边就是它。主流 IM 的做法不是把边挪上去，而是让正文自己淡出：内容在
+ * 最后一段距离内渐隐成透明，视觉边界自然上移，而且**没有任何覆盖层**。
+ *
+ * 为什么不在底栏上加渐变带：玻璃态 / 100% 透明档下，渐变终点的 alpha 不到
+ * 1，正文会从带子里透出来 —— 那正是上一轮修掉的 bug。mask 是让内容真的
+ * 变透明，不存在透字。
+ *
+ * padding-bottom 与渐隐同高：滚到底时被淡掉的是这段留白，不是最后一行字。
+ */
+.tc-chat-fade-bottom {
+  --tc-chat-fade-h: 40px;
+  padding-bottom: var(--tc-chat-fade-h);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 calc(100% - var(--tc-chat-fade-h)),
+    transparent
   );
-  backdrop-filter: blur(12px) saturate(1.15);
-  -webkit-backdrop-filter: blur(12px) saturate(1.15);
-  /* 2026-12-02 对齐 WorkBuddy 的柔和淡出：
-   *
-   * 原来只有背景是渐变的，而 `backdrop-filter` **不吃背景 alpha** —— 从伪元素
-   * 顶边第一像素起模糊就是满强度，于是那条顶边成为一道硬切线。旧渐变还极陡
-   * （0%→6% 就到 10%，14% 到 38%），在 ~150px 浮层上只有 9~21px 过渡，
-   * 肉眼就是一条线。用户帖子的红框正是这处。
-   *
-   * mask 作用于元素的**最终光栅结果**（含 backdrop-filter），所以把模糊也一起
-   * 淡入，硬边就消失了。浮层高度来自现成的 ResizeObserver（inputHeight），
-   * 附件行出现/消失时整条淡出区自动跟着长高/缩短，不会像固定高度那样跳。
-   *
-   * 为什么不再另加一层渐变 div：mask 是把自己淡成透明，露出的是什么颜色它
-   * 不需要知道 —— 明暗主题、玻璃态各一套配色的老问题不会再回来。 */
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 34%, black 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, black 34%, black 100%);
+  mask-image: linear-gradient(
+    to bottom,
+    #000 calc(100% - var(--tc-chat-fade-h)),
+    transparent
+  );
 }
 
-/* 渐变之上才是真正的行内容（玻璃行 / 提示行 / 输入卡） */
-.tcv2-inputwrap > .tc-chat-column {
-  position: relative;
-  z-index: 1;
-}
+/* 行内容（成员 chip / 提示行 / 附件行 / 输入卡）都在底栏自己的实底之上，
+   不需要再靠 z-index 压住任何东西。 */
 
 /* 半透明行：毛玻璃 72% + blur12 —— 附件行 / 待发送排队行共用。
    行是薄的（约 38-60px），只在有内容时挂载，发完/撤掉即消失。 */
 .tcv2-glassrow {
-  background-color: color-mix(in srgb, var(--tc-surface-content) 72%, transparent);
+  background-color: color-mix(in srgb, var(--tc-surface-raised) 72%, transparent);
   -webkit-backdrop-filter: blur(12px) saturate(1.15);
   backdrop-filter: blur(12px) saturate(1.15);
   border: 1px solid var(--tc-glass-border);

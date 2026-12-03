@@ -149,11 +149,13 @@ window.fetch = function (input, init) {
   return __origFetch ? __origFetch.apply(window, arguments) : Promise.resolve(undefined);
 };
 // props 里的函数不能跨 evaluate 序列化，所以在页面里定义好，Node 只传数据。
-window.__mountFixture = function (agents, comingSoon) {
+window.__mountFixture = function (agents, comingSoon, contactIds) {
   window.__mount({
     open: true,
     agents: agents,
     comingSoon: comingSoon,
+    // 夹具默认「不在通讯录」，才能单独验安装分组；通讯录归属由参数显式给。
+    contactIds: new Set(contactIds || []),
     onClose: function () { window.__closed++; },
     onViewDetail: function (id) { window.__viewDetail.push(id); }
   });
@@ -226,8 +228,8 @@ try {
 
   // 真正挂载：函数留在页面端，只把可序列化的数据传进去。
   await page.evaluate(
-    ({ agents, comingSoon }) => window.__mountFixture(agents, comingSoon),
-    { agents: AGENTS, comingSoon: MOUNT_COMING_SOON }
+    ({ agents, comingSoon, contactIds }) => window.__mountFixture(agents, comingSoon, contactIds),
+    { agents: AGENTS, comingSoon: MOUNT_COMING_SOON, contactIds: [] }
   );
   // React 18 的 createRoot().render 是异步的，等弹窗真正出现再做断言。
   await page.waitForSelector('[data-get-agents]', { timeout: 10000 });
@@ -298,6 +300,37 @@ try {
     dom.agentRows.some(r => r.id === AGENTS[0].id && r.text.includes(AGENTS[0].name)),
     `肯定式：not-installed 夹具「${AGENTS[0].name}」出现在真 Agent 行`
   );
+
+  // ---- [3b] 通讯录里已有的条目不再进获取清单（2026-12-02 用户要求） ----
+  // 同一份夹具，只把它的 id 标成「通讯录可见」，安装行必须整组消失。
+  // 这是反向对照：证明 [3] 的绿不是「这个组件永远画安装行」。
+  console.log('\n[3b] 通讯录里已有的 Agent 不重复出现在获取清单');
+  await page.evaluate(
+    ({ agents, comingSoon, ids }) => window.__mountFixture(agents, comingSoon, ids),
+    { agents: AGENTS, comingSoon: MOUNT_COMING_SOON, ids: [AGENTS[0].id] }
+  );
+  await page.waitForTimeout(180);
+  const inContacts = await page.evaluate(() => ({
+    rows: document.querySelectorAll('[data-get-agents-row]').length,
+    groups: document.querySelectorAll('[data-get-agents-group]').length,
+    empty: !!document.querySelector('[data-get-agents-empty]'),
+    emptyText: document.querySelector('[data-get-agents-empty]')?.textContent || '',
+    comingSoon: document.querySelectorAll('[data-coming-soon-row]').length,
+  }));
+  ok(inContacts.rows === 0, '否定式：通讯录里已有的条目不再画安装行', String(inContacts.rows));
+  ok(inContacts.groups === 0, '否定式：安装分组整组消失（不留空标题）', String(inContacts.groups));
+  ok(
+    inContacts.empty && inContacts.emptyText.includes('通讯录'),
+    '肯定式：给出「已在通讯录」的空态说明（不是静默不见）',
+    inContacts.emptyText
+  );
+  ok(inContacts.comingSoon === COMING_SOON.length, '肯定式：即将接入分组不受影响', String(inContacts.comingSoon));
+  // 恢复夹具，后面几段沿用原来的安装行做「有按钮」的对照。
+  await page.evaluate(
+    ({ agents, comingSoon }) => window.__mountFixture(agents, comingSoon, []),
+    { agents: AGENTS, comingSoon: MOUNT_COMING_SOON }
+  );
+  await page.waitForTimeout(180);
 
   // ---- [4] 否定式：占位行不可安装 + 肯定式对照 -------------------------
   console.log('\n[4] 占位行不可安装（否定式 + 肯定式对照）');

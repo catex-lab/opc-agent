@@ -686,7 +686,8 @@ async function runLeader(
     return;
   }
 
-  const candidates = members.slice(1);
+  // 自定义主控可能不是 members[0]：排除真正的主控，别把第一位误踢出候选。
+  const candidates = members.filter(id => id !== leader);
   deps.note(`主控 ${deps.displayName(leader)} 正在分工`);
 
   const plan = await deps.runAgent(
@@ -768,7 +769,8 @@ async function runDispatch(
     return;
   }
 
-  const candidates = members.slice(1);
+  // 同 leader：主控可指定，候选必须按 controller 过滤，不能假设它就是 members[0]。
+  const candidates = members.filter(id => id !== controller);
   const rankedCandidates = deps.skillScore
     ? [...candidates].sort((a, b) => deps.skillScore!(b, prompt) - deps.skillScore!(a, prompt))
     : candidates;

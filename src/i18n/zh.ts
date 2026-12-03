@@ -1198,6 +1198,7 @@ export const zh = {
   // T6-2（UI 优化 2026-11-18）：来源列改人话，命令原文收进行悬停 title
   'settings.models.sourceCli': '命令行枚举',
   'settings.models.sourceSdk': '官方接口',
+  'settings.models.sourceAcp': 'ACP 现场发现',
   'settings.models.title': '模型清单',
   'settings.models.unverified': '未验证',
   'settings.permission.add': '添加规则',

@@ -157,6 +157,16 @@ function contractChecks(mutate?: (src: string, file: string) => string): void {
       assert.ok(S('server/orchestrator.ts').includes('parseLeaderPlan'));
       assert.ok(S('server/orchestrator.ts').includes('已退化为广播'));
     });
+    check('A230 leader：前端 KNOWN_MODES 与后端 OrchestrationMode 同口径', () => {
+      const src = S('src/hooks/useGroupChat.ts');
+      assert.match(src, /KNOWN_MODES: OrchestrationMode\[\] = \[[^\]]*'leader'/);
+    });
+    check('A230 leader/dispatch：候选按真正主控过滤，不再写死 slice(1)', () => {
+      const src = S('server/orchestrator.ts');
+      assert.ok(!src.includes('const candidates = members.slice(1);'));
+      assert.ok(src.includes('const candidates = members.filter(id => id !== leader);'));
+      assert.ok(src.includes('const candidates = members.filter(id => id !== controller);'));
+    });
   }
 }
 

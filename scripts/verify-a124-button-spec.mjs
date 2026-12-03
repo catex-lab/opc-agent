@@ -668,7 +668,13 @@ async function main() {
   // ── 断言 / 汇总 ──
   const all = groups.flatMap(([, rows]) => rows);
   const actions = all.filter(r => ACTION_LABELS.some(l => r.text === l || r.text.startsWith(l)));
-  const chips = all.filter(r => /DeepSeek|GLM|SiliconFlow|Ollama/.test(r.text));
+  // 预设平台芯片只指「登录配置」里那几颗 24px 快捷选择。
+  // 不能在 all 上按名字筛：模型清单里新加的 ACP 行也叫「DeepSeek Harness」，
+  // 但它是 40px 的列表行，不是芯片，混进来会把这条几何断言判假红。
+  const chips = groups
+    .filter(([label]) => label.startsWith('①'))
+    .flatMap(([, rows]) => rows)
+    .filter(r => /DeepSeek|GLM|SiliconFlow|Ollama/.test(r.text));
 
   if (DUMP) {
     const hs = [...new Set(actions.map(r => r.h))].sort((a, b) => a - b);

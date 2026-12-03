@@ -322,15 +322,19 @@ console.log('\n[6] 真探测（起子进程，几秒内完成）');
   );
 
   let zcode = await reg.probeOne('zcode', true);
-  if (zcodeInstalled && isVersionTimeoutUnknown(zcode?.status)) {
-    // 先用宽松超时把引擎冷启动预热一次（和 [3] 里 trae 实跑用 20s 同理），
-    // 再按产品侧 3s 的严格阈值重探同一个真实 probeOne。
-    // 断言仍是下面两条，一条不减；status 由真探测产生，不伪造。
+  /* 整链跑到这一段时，前面几十段浏览器 / Electron 子进程还在收尾，磁盘与
+     CPU 都很忙；zcode 的 Node 引擎 `--version` 冷启动偶发超过产品侧 3s
+     快失败阈值。预热一次仍可能撞上同一波负载，所以最多再重探两次；只认
+     「产品明确回报的版本探测超时」，not-installed / 其他 unknown 一律不重探。
+     断言仍是下面两条，一条不减；status 由真探测产生，不伪造。 */
+  for (let attempt = 0; zcodeInstalled && isVersionTimeoutUnknown(zcode?.status) && attempt < 2; attempt++) {
     if (zcode?.status.binaryPath) {
       const warmTarget = resolveAnyLaunchTarget(zcode.status.binaryPath);
       if (!warmTarget.problem) await runCapture(warmTarget, ['--version'], { timeoutMs: 20000 });
     }
-    console.log('  … zcode 版本探测冷启动超过 3s：预热后按原阈值重探一次（断言不减）');
+    console.log(
+      `  … zcode 版本探测冷启动超过 3s：预热后按原阈值重探（第 ${attempt + 1}/2 次，断言不减）`
+    );
     zcode = await reg.probeOne('zcode', true);
   }
   if (zcodeInstalled) {

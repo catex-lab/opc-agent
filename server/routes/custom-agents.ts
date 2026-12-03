@@ -11,6 +11,7 @@ import type { Express } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import * as db from '../db.js';
 import { makeProvenance, type Provenance } from '../../shared/provenance.js';
+import type { AcpModelDiscoveryInfo } from '../agents/adapters/acp.js';
 import { agentAcceptsModel, findDef, registerCustomDefs } from '../agents/definitions.js';
 import { clearAgentLogo, deleteAvatarFileIfUnused } from '../avatar-store.js';
 import { clearCredential, getRawCredentialKey, saveCredential } from '../agent-credentials.js';
@@ -452,6 +453,50 @@ function agentModelsProvenance(source: string, note: string): Provenance {
   return makeProvenance(source, { probedAt: Date.now(), verified: false, note });
 }
 
+/** ACP 现场发现的来源名。只说不夸大：用户自定义路由不算「向 Agent 验过」。 */
+const ACP_DISCOVERY_SOURCE_LABEL: Record<AcpModelDiscoveryInfo['source'], string> = {
+  none: '尚未从 ACP 获取',
+  availableModels: 'ACP models.availableModels',
+  configOptions: 'ACP configOptions[model]',
+  mixed: 'ACP availableModels + configOptions',
+  'user-routes': '用户自定义路由',
+};
+
+/**
+ * ACP 模型清单的溯源。
+ *
+ * `verified` 只在 ACP 运行时真的报过清单时为 true；这说的是「清单来自服务方」，
+ * 不是「客户端切换已验证」。Hermes 的 set_model 对任意 id 都返回 ok，因此即使
+ * 它上报了几百条，note 里也必须写清模型由 Agent 自己决定。
+ */
+function acpModelsProvenance(
+  agentLabel: string,
+  info: AcpModelDiscoveryInfo,
+  modelSelection: 'client' | 'agent' | undefined
+): Provenance {
+  const note =
+    info.state === 'not-yet'
+      ? '尚未建立 ACP 会话；这不是「没有模型」'
+      : info.state === 'error'
+        ? (info.note ?? 'ACP 会话创建失败；清单未更新')
+        : info.state === 'empty'
+          ? 'ACP 本次没有上报模型；等下一次会话或配置更新'
+          : modelSelection === 'client'
+            ? '已确认本应用可通过 session/set_config_option 切换'
+            : '清单来自 Agent 运行时；但客户端切换不可信，模型由 Agent 自己决定';
+  const verified =
+    info.state === 'ok' &&
+    (info.source === 'availableModels' || info.source === 'configOptions' || info.source === 'mixed');
+  return makeProvenance(
+    `${agentLabel} · ${ACP_DISCOVERY_SOURCE_LABEL[info.source]}`,
+    {
+      probedAt: info.probedAt > 0 ? info.probedAt : Date.now(),
+      verified,
+      note: info.note && info.state === 'ok' ? `${note}（${info.note}）` : note,
+    }
+  );
+}
+
 // 某个 Agent 上报的可用模型（动态目录：CLI 枚举 + models.dev 元数据）
 app.get("/api/agents/:agentId/models", async (req, res) => {
   try {
@@ -487,6 +532,15 @@ app.get("/api/agents/:agentId/models", async (req, res) => {
       ...userRoutes.filter(route => !configuredIds.has(route.id)),
     ];
     const models = await registry.modelsFor(agentId);
+    // ACP 现场发现状态与聊天菜单的可选性分开：Hermes 有清单但不可切，
+    // DSH 才有 modelSelection:'client'。设置页要看的是「Agent 看见了什么」。
+    const acpDiscovery = registry.modelDiscoveryFor(agentId);
+    const acpForUi = acpDiscovery
+      ? {
+          ...acpDiscovery,
+          models: acpDiscovery.count > 0 ? registry.modelDiscoveryModelsFor(agentId) ?? [] : [],
+        }
+      : null;
     // 一并给出该 Agent 自己的默认模型：列表按 provider 分组后，第一条
     // 不再等于「默认模型」（opencode 的默认是 zai/glm-4.7，而列表第一条
     // 是 OpenCode Zen 的免费模型）。前端据此选初始值，不靠下标猜。
@@ -570,8 +624,11 @@ app.get("/api/agents/:agentId/models", async (req, res) => {
       source: list.length > 0 ? "catalog" : "unknown",
       selectable: list.length > 0,
       unverified,
-      provenance:
-        list.length > 0
+      // 与 `models` 分开：这里可能包含 Hermes 那种「看得见但不可切」的清单。
+      ...(acpForUi ? { discovery: acpForUi } : {}),
+      provenance: acpDiscovery
+        ? acpModelsProvenance(findDef(agentId)?.descriptor.name ?? agentId, acpDiscovery, findDef(agentId)?.modelSelection)
+        : list.length > 0
           ? (getCatalogSummary().provenance ??
               agentModelsProvenance("模型目录尚未加载", "先去「设置 → 模型清单」刷新一次"))
           : agentModelsProvenance(

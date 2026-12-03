@@ -25,8 +25,14 @@ function ok(cond: boolean, label: string, detail?: string) {
 const root = mkdtempSync(join(tmpdir(), 'opc-start-server-'));
 const runner = join(process.cwd(), '.tmp');
 
-/** 用独立的 tsx 子进程跑一段脚本，返回 stdout */
-function runTsx(script: string, env: Record<string, string>, timeoutMs = 20_000): string {
+/**
+ * 用独立的 tsx 子进程跑一段脚本，返回 stdout。
+ *
+ * 60s 是**夹具超时**，不是产品 SLA：本机环境的 NODE_OPTIONS 会注入沙箱 shim，
+ * 子进程启动偶发要 20s 以上，20s 会把「还在 import」误判成「启动失败」。
+ * 真正的判据仍看 NULL/FUNC/LISTEN/HTTP 这些实际输出，放宽这里不放宽断言。
+ */
+function runTsx(script: string, env: Record<string, string>, timeoutMs = 60_000): string {
   const file = join(root, `probe-${Math.random().toString(36).slice(2)}.mjs`);
   writeFileSync(file, script);
   try {

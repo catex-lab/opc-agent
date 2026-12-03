@@ -430,9 +430,10 @@ export function ChatPage({
     return () => window.removeEventListener('keydown', onKey);
   }, [panelOpen, panelSelected, panelMode, panelRestore, changePanelMode]);
   /**
-   * 2026-11-21：输入区改为**玻璃浮层**（内容从它底下滚过）后，滚动容器的
-   * 底部内边距与「回到最新」按钮的位置都要跟随输入区的实测高度 ——
-   * autosize + 附件条会变高，写死必错，ResizeObserver 现测。
+   * 输入区现在是**布局内的实底底栏**（2026-12-02），不再盖在正文上。
+   * 但 autosize / 附件行 / 群成员 chip 换行都会改变它的高度：右下角的
+   * 回合进度 chips 要贴在底栏上沿，滚动容器高度变化后也要重新贴底，
+   * 所以仍然用 ResizeObserver 实测，不能写死。
    */
   const [inputHeight, setInputHeight] = useState(0);
   const inputWrapRef = useRef<HTMLDivElement>(null);
@@ -459,7 +460,7 @@ export function ChatPage({
     const container = scrollContainerRef.current;
     if (!container) return;
     const gap = container.scrollHeight - container.scrollTop - container.clientHeight;
-    // 输入浮层实测高度写回时 paddingBottom 会突然增大，scrollHeight 跟着涨；
+    // 输入底栏变高时滚动容器被 flex 挤压，scrollHeight 跟着变；
     // 这时的 gap 不是「用户上滑」，不能把贴底状态清掉（否则补一次贴底就没了）。
     const grew = container.scrollHeight - lastScrollHeightRef.current > 8;
     lastScrollHeightRef.current = container.scrollHeight;
@@ -628,10 +629,9 @@ export function ChatPage({
    * 观感就是「打开聊天记录时闪了一下」。`useLayoutEffect` 在绘制前把
    * 滚动位置定好，这一帧根本不存在。
    *
-   * `inputHeight` 也必须在依赖里：切会话首帧先按 paddingBottom=0 贴底，
-   * 随后输入浮层实测高度写回、paddingBottom 增加 ~130px，滚动高度变大，
+   * `inputHeight` 也必须在依赖里：输入底栏变高时滚动容器被 flex 挤压，
    * 而 `[data-msg-list]` 本身高度没变 —— 只观察内容的 ResizeObserver
-   * 不会触发，底部就留下一条空档。输入高度进来后这里再贴一次。
+   * 不会触发，底部就留下一条空档。输入高度写回后这里再贴一次。
    */
   useLayoutEffect(() => {
     const sessionId = currentSession?.id;
@@ -1028,9 +1028,8 @@ export function ChatPage({
           从设置页切回消息栏时，这个页面**一次都不该**挂起来（见 App.tsx
           的 handleNavigate 注释）。 */}
       <div data-chat-page data-panel-mode={panelMode} className="relative flex min-h-0 flex-1">
-        {/* 输入浮层是这一列的 absolute 子元素；这一列必须 relative，
-            否则它会以 data-chat-page 为包含块、铺到右侧面板底下。
-            2026-11-22：a215 量出的 121px 左右偏移就是这个原因。 */}
+        {/* 输入底栏是这一列的布局内子元素；这一列仍需 relative，
+            给右下角回合 chips 与吸顶面板做定位基准。 */}
         <div
           className="relative flex min-w-0 flex-1 flex-col"
           /* 吸顶面板改为与四种形态共用同一个 DOM 实例后，不再在流里占位；
@@ -1054,8 +1053,7 @@ export function ChatPage({
           <div
             ref={scrollContainerRef}
             data-chat-scroll
-            className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-6 [overflow-anchor:none] [scrollbar-gutter:stable]"
-            style={{ paddingBottom: inputHeight ? inputHeight + 8 : undefined }}
+            className="tc-chat-fade-bottom min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-6 [overflow-anchor:none] [scrollbar-gutter:stable]"
             onScroll={handleScrollFollow}
           >
             {showNewChatView ? (
@@ -1134,9 +1132,9 @@ export function ChatPage({
               }}
               className="absolute left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full px-3 py-1.5 text-caption shadow-md transition-colors"
               style={{
-                /* 2026-11-21：输入区改为玻璃浮层后，按钮要浮在玻璃上方而不是
-                    被它盖住 —— bottom 跟随输入区实测高度。 */
-                bottom: inputHeight ? inputHeight + 16 : 16,
+                /* 2026-12-02：输入区回到布局内，按钮挂在滚动区这一层的
+                    下缘即可，底栏已经不覆盖正文。 */
+                bottom: 16,
                 backgroundColor: 'var(--tc-surface-content)',
                 border: '1px solid var(--tc-hairline)',
                 color: 'var(--td-text-color-secondary)',
@@ -1168,8 +1166,8 @@ export function ChatPage({
             没接 onReasoningEffortChange、或当前模型没有档位表时，
             ChatInput 内部不渲染那颗下拉。
           */}
-          {/* 2026-11-21 对齐 ZCode：回合进行中的悬浮进度 chips（右下角，
-              跟随玻璃输入浮层上缘）。数据来自最后一条助手消息的工具块。 */}
+          {/* 回合进行中的悬浮进度 chips（右下角，贴合实底底栏上沿）。
+              数据来自最后一条助手消息的工具块。 */}
           {loading && turnChips.total > 0 && (
             <div
               className="absolute right-4 z-20 flex items-center gap-1.5"
@@ -1201,10 +1199,10 @@ export function ChatPage({
             </div>
           )}
 
-          {/* 2026-11-21：输入区改为玻璃浮层（absolute 覆在滚动内容之上，
-              圆角只在上方）—— 滚动区加等高内边距，正文从玻璃底下滚过。
-              「上一轮指令未完成」横幅也搬进浮层：留在流里会被玻璃盖住。 */}
-          <div ref={inputWrapRef} className="absolute inset-x-0 bottom-0 z-10">
+          {/* 2026-12-02：输入区回归布局内实底底栏（主流 IM 做法）。
+              正文滚动区在它上沿结束，成员 chip / 附件行都坐在实底上，
+              不再有「正文从缝隙透出来」的问题。底栏圆角由会话列统一裁切。 */}
+          <div ref={inputWrapRef} className="relative shrink-0">
           {!isGroup &&
             currentSession?.dangling &&
             !loading &&

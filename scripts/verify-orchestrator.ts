@@ -449,6 +449,11 @@ function makeDeps(opts: {
     deps
   );
   eq(calls[0]!.agentId, 'writer', '主控可选：dispatch 的路由者是指定的 writer');
+  ok(
+    calls[0]!.prompt.includes('- ctrl（CTRL）') && !calls[0]!.prompt.includes('- writer（WRITER）'),
+    '候选排除真正的主控：dispatch 的 members[0] 仍可被调度，writer 自己不再当候选',
+    calls[0]!.prompt.slice(0, 200)
+  );
 
   const { deps: deps2, calls: calls2 } = makeDeps({
     reply: (_id, phase) => (phase === 'route' ? '{"assignments":[{"agentId":"w1","subtask":"拆出来的活"}]}' : '产出'),
@@ -458,6 +463,11 @@ function makeDeps(opts: {
     deps2
   );
   eq(calls2[0]!.agentId, 'w1', '主控可选：leader 的队长是指定的 w1');
+  ok(
+    calls2[0]!.prompt.includes('- a（A）') && !calls2[0]!.prompt.includes('- w1（W1）'),
+    '候选排除真正的主控：leader 的 members[0] 仍可被分工，w1 自己不再当候选',
+    calls2[0]!.prompt.slice(0, 200)
+  );
 
   // 指定了不在成员列表里的 id：回落第一个成员，不炸
   const { deps: deps3, calls: calls3 } = makeDeps({

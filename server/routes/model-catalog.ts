@@ -9,12 +9,15 @@
 import type { Express } from 'express';
 import { getCatalogSummary, loadCatalog } from '../agents/modelCatalog.js';
 import { invalidateAllModelCaches } from '../model-cache.js';
+import type { AcpModelDiscoveryInfo } from '../agents/adapters/acp.js';
 
 export interface ModelCatalogRoutesDeps {
   /** 已缓存的 WorkBuddy（SDK）模型条数；0 表示「还没取过」，不是「没有模型」 */
   cachedModelCount: () => number;
   /** 强制重取 SDK 模型清单（index.ts 的 loadSdkModels） */
   loadSdkModels: (force?: boolean) => Promise<{ models: readonly unknown[]; defaultModel?: string }>;
+  /** ACP 现场发现快照：只读内存，不允许在设置页打开时起进程 */
+  acpModelDiscovery: () => Record<string, AcpModelDiscoveryInfo>;
 }
 
 export function registerModelCatalogRoutes(app: Express, deps: ModelCatalogRoutesDeps): void {
@@ -32,6 +35,8 @@ export function registerModelCatalogRoutes(app: Express, deps: ModelCatalogRoute
         ...getCatalogSummary(),
         // WorkBuddy 走 SDK，不在 catalog 里。0 表示「还没取过」，不是「没有模型」
         workbuddyCount: deps.cachedModelCount(),
+        // ACP 现场发现不是 CLI 目录的一部分；单独平级下发，绝不混进 counts。
+        acpDiscovery: deps.acpModelDiscovery(),
       });
     } catch (error: any) {
       res.status(500).json({ error: error?.message || "读取模型清单失败" });
@@ -74,6 +79,8 @@ export function registerModelCatalogRoutes(app: Express, deps: ModelCatalogRoute
       res.json({
         ...summary,
         workbuddy,
+        // 刷新按钮只重跑 CLI/SDK 目录；ACP 清单跟真实会话走，这里只读快照。
+        acpDiscovery: deps.acpModelDiscovery(),
         tookMs: Date.now() - startedAt,
       });
     } catch (error: any) {

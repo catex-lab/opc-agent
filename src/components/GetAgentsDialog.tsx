@@ -47,6 +47,15 @@ interface GetAgentsDialogProps {
    */
   hiddenAgents?: RegisteredAgent[];
   /**
+   * 已经**就绪/可用**的 Agent id（2026-12-02 用户明确要求）。
+   *
+   * 已经能用的条目**不进**「获取 Agent」清单 —— 再列一遍是同一件事说两遍。
+   * 未安装 / 待设置的 Agent 虽然在名册里也有状态行，但正是获取清单要引导的对象，
+   * 不能塞进这个集合（2026-12-03 整链回归：把它当「所有名册行」会让清单恒空）。
+   * 缺省按「agents 全已就绪」处理（最保守）；正常调用方显式传 ready id 集合。
+   */
+  contactIds?: Set<string>;
+  /**
    * A210「即将接入」占位清单。独立的平级数据，**不是** RegisteredAgent：
    * 不可点、不参与 groups / readyCount / isInstallable / InstallCard。
    */
@@ -103,6 +112,7 @@ export function GetAgentsDialog({
   open,
   agents,
   hiddenAgents = [],
+  contactIds,
   comingSoon = [],
   onClose,
   onReprobe,
@@ -133,7 +143,16 @@ export function GetAgentsDialog({
     };
   }, [open, onClose]);
 
-  const pending = useMemo(() => agents.filter(isInstallable), [agents]);
+  // 默认口径：没有显式传 contactIds 时，把 agents 全当作「已经就绪」。
+  // 这样任何新调用方都不会把用户已经能用的 Agent 重复列进获取清单。
+  const defaultContactIds = useMemo(() => new Set(agents.map(a => a.id)), [agents]);
+  const shownIds = contactIds ?? defaultContactIds;
+  const hiddenIds = useMemo(() => new Set(hiddenAgents.map(a => a.id)), [hiddenAgents]);
+  // hidden 条目已有单独的「重新添加」分组，不再在安装分组里出现第二次。
+  const pending = useMemo(
+    () => agents.filter(a => isInstallable(a) && !shownIds.has(a.id) && !hiddenIds.has(a.id)),
+    [agents, shownIds, hiddenIds]
+  );
   const readyCount = agents.filter(a => a.status.availability === 'ready').length;
 
   const groups = useMemo(() => {
@@ -284,7 +303,7 @@ export function GetAgentsDialog({
                 style={{ color: 'var(--td-text-color-secondary)' }}
                 data-get-agents-empty
               >
-                全部就绪，没有需要获取的条目
+                名单里的 Agent 都已在通讯录中，没有需要获取的条目
               </div>
             ) : null
           ) : (

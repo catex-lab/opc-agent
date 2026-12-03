@@ -32,6 +32,16 @@ import { httpErrorText } from '../lib/http-error';
  *   不写成「0 个模型」——那会被读成「这个 Agent 没有模型」。
  */
 
+interface AcpDiscoveryView {
+  state: 'not-yet' | 'ok' | 'empty' | 'error';
+  source: string;
+  count: number;
+  probedAt: number;
+  note?: string;
+  /** 只读展示用：Hermes 有清单但客户端不可切，不能混进聊天菜单 */
+  models?: Array<{ modelId?: string; name?: string; verified?: boolean }>;
+}
+
 interface CatalogSummary {
   /** 这轮枚举完成的时间戳（0 = 还没枚举过） */
   fetchedAt: number;
@@ -41,6 +51,8 @@ interface CatalogSummary {
   issues?: Record<string, { reason: string; at: number }>;
   /** WorkBuddy 的 SDK 清单条数（0 表示还没取过，不是「没有模型」） */
   workbuddyCount?: number;
+  /** ACP 现场发现：与 CLI 目录平级，打开本页不触发会话 */
+  acpDiscovery?: Record<string, AcpDiscoveryView>;
   /** 仅刷新接口返回：WorkBuddy 重取的结果 */
   workbuddy?: { count: number; error?: string };
   /** 仅刷新接口返回：本次耗时 */
@@ -63,6 +75,30 @@ const CATALOG_AGENTS: Array<{
   { id: 'pi', label: 'Pi', source: 'pi --list-models', sourceKey: 'settings.models.sourceCli' },
 ];
 
+/**
+ * ACP 现场发现不是 CLI 枚举：清单来自真实 session/new / config_option_update，
+ * 所以打开本页不会为它起进程；没建立过会话时如实显示「尚未枚举」。
+ */
+const ACP_CATALOG_AGENTS: Array<{
+  id: string;
+  label: string;
+  source: string;
+  sourceKey: MessageKey;
+}> = [
+  {
+    id: 'hermes',
+    label: 'Hermes',
+    source: 'ACP session/new / config_option_update（只读展示）',
+    sourceKey: 'settings.models.sourceAcp',
+  },
+  {
+    id: 'deepseek-harness',
+    label: 'DeepSeek Harness',
+    source: 'ACP session/new / config_option_update（可切换）',
+    sourceKey: 'settings.models.sourceAcp',
+  },
+];
+
 const LABELS: Record<string, string> = {
   opencode: 'OpenCode',
   qoder: 'Qoder',
@@ -71,6 +107,8 @@ const LABELS: Record<string, string> = {
   cursor: 'Cursor',
   pi: 'Pi',
   workbuddy: 'WorkBuddy',
+  hermes: 'Hermes',
+  'deepseek-harness': 'DeepSeek Harness',
 };
 
 function labelOf(id: string): string {
@@ -187,6 +225,17 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
       : data.workbuddy.count
     : data?.workbuddyCount;
 
+  const acpRows = ACP_CATALOG_AGENTS.map(a => {
+    const info = data?.acpDiscovery?.[a.id];
+    // "尚未建立会话" 不能显示成 "0 个模型"；真的上报空清单才显示 0。
+    const count = info?.state === 'not-yet' ? undefined : info?.count;
+    const issue =
+      info && (info.state === 'error' || info.state === 'empty')
+        ? { reason: info.note ?? info.state, at: info.probedAt }
+        : undefined;
+    return { ...a, count, issue };
+  });
+
   const rows = [
     ...CATALOG_AGENTS.map(a => ({
       ...a,
@@ -203,6 +252,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
       // WorkBuddy 走 SDK，不参与 CLI 枚举；它的失败另走 workbuddy.error。
       issue: undefined,
     },
+    ...acpRows,
   ];
 
   const loadDetail = useCallback((agentId: string) => {
@@ -220,9 +270,14 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
         if (!res.ok) throw new Error(httpErrorText(res.status));
         const json = (await res.json()) as {
           models?: Array<{ modelId?: string; name?: string; verified?: boolean }>;
+          /** ACP 只读发现：Hermes 不会把它放进聊天可选菜单，但设置页要看得到 */
+          discovery?: { models?: Array<{ modelId?: string; name?: string; verified?: boolean }> };
         };
-        const list: ModelNameEntry[] = Array.isArray(json.models)
-          ? json.models
+        // ACP 行优先读 discovery.models：Hermes 的 models 数组刻意为空（不可切），
+        // 直接读它会把「Agent 看到了 60 条」错显示成「尚未枚举」。
+        const sourceModels = json.discovery?.models ?? json.models;
+        const list: ModelNameEntry[] = Array.isArray(sourceModels)
+          ? sourceModels
               .filter(
                 (m): m is { modelId: string; name?: string; verified?: boolean } =>
                   !!m && typeof m.modelId === 'string'
@@ -251,7 +306,10 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
   // 展开哪一行才拉哪一行的名字；尚未枚举过就不发无意义的请求。
   useEffect(() => {
     if (!expanded || details[expanded]) return;
-    const count = expanded === 'workbuddy' ? workbuddyCount : data?.counts?.[expanded];
+    const count =
+      expanded === 'workbuddy'
+        ? workbuddyCount
+        : (data?.counts?.[expanded] ?? data?.acpDiscovery?.[expanded]?.count);
     if (!count) return;
     loadDetail(expanded);
   }, [expanded, details, data, workbuddyCount, loadDetail]);
@@ -302,11 +360,13 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
 
           {rows.map((row, i) => {
             const isExpanded = expanded === row.id;
+            const discoveryState = data?.acpDiscovery?.[row.id]?.state;
             return (
               <div
                 key={row.id}
                 style={i > 0 ? { borderTop: '1px solid var(--tc-edge)' } : undefined}
                 data-catalog-row={row.id}
+                data-catalog-discovery={discoveryState}
               >
                 {/* 整行可点展开。展开只是「看」，不改任何枚举行为 ——
                     T6-1 的 (b) 方案：让用户在这里就能看到模型明细。 */}

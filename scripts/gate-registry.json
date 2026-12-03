@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "_readme": "verify:* 脚本的挂链登记。规则：一个脚本要么出现在 verify:ui / CI 里，要么在这里登记并写明链外原因。新增链外脚本必须登记，否则 verify:gate-registry 判红。分类理由按脚本头部自述与实现形态填写，不是运行结论。",
-  "maxOfflineUnit": 18,
+  "maxOfflineUnit": 17,
   "categories": {
     "offline-unit": "纯离线单测（无浏览器 / 无打包产物 / 无本机 CLI）。链外属历史未接线，已登记待逐条评估挂链；数量受棘轮约束，只许减不许增。",
     "composite": "组合命令，把多个子脚本串成一条人工入口；可直接单跑子脚本，整条不进主链。",
@@ -13,10 +13,6 @@
     "mutation-probe": "反向探针：临时把实现退回坏版本再跑闸门，证明断言真会变红；会改工作树并自行恢复，故意不进主链。"
   },
   "entries": {
-    "verify:orchestrator": {
-      "category": "offline-unit",
-      "reason": "编排引擎决策逻辑的纯函数验证：先后顺序、prompt 内容、路由解析、失败兜底，不调真实 LLM、不联网。"
-    },
     "verify:routing": {
       "category": "offline-unit",
       "reason": "Agent 路由与可用性判定：模型命名空间跨 Agent 不复用、请求值采用/拦下/回退，全部用夹具断言。"

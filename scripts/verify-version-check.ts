@@ -19,6 +19,7 @@ import './lib/temp-data-dir.js';
 
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { resetClaudeSdkCache } from '../server/agents/claudeSdkLocator.js';
@@ -320,7 +321,9 @@ function killTree(child: ReturnType<typeof spawn> | undefined) {
 {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const dataDir = fs.mkdtempSync(path.join(process.cwd(), '.tmp', 'verchk-server-'));
+  // 系统临时目录（C 盘），不要放仓库 .tmp：实测 E 盘上 node:sqlite 初始化会卡到
+  // 90s 超时，而同一份服务端用 C 盘目录几秒就监听。夹具路径，不是产品行为。
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verchk-server-'));
   const child = spawn('npx tsx server/index.ts', {
     cwd: process.cwd(),
     shell: true,

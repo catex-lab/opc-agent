@@ -12,6 +12,7 @@
 import { AGENT_DEFS, RETIRED_AGENT_IDS, findDef, eventSourceOf } from './definitions.js';
 import type { AgentDefinition } from './definitions.js';
 import { createProvider, AcpAdapter } from './adapters/index.js';
+import type { AcpModelDiscoveryInfo } from './adapters/acp.js';
 import { familyHintsFor } from './familyHints.js';
 import { installEnv } from './installEnv.js';
 import { recoveryHintFor, appendFailureAdvice } from './recovery.js';
@@ -426,6 +427,37 @@ class AgentRegistry {
       return declared.map(modelId => ({ modelId, name: modelId }));
     }
     return mergeModelOptions(declared, catalog);
+  }
+
+  /**
+   * ACP 现场发现的状态（来源 / 时刻 / 条数）。
+   *
+   * 只读内存，绝不因为设置页打开就起进程 —— 这里看不到信息时如实返回 null，
+   * 让上层说「尚未建立 ACP 会话」，而不是拿空数组冒充「没有模型」。
+   */
+  modelDiscoveryFor(id: string): AcpModelDiscoveryInfo | null {
+    const p = this.providers.get(id);
+    return p instanceof AcpAdapter ? p.modelDiscoveryInfo : null;
+  }
+
+  /** 给「设置 → 模型清单」的一次性快照；键只覆盖真正挂了 ACP 适配器的 Agent。 */
+  modelDiscoverySummary(): Record<string, AcpModelDiscoveryInfo> {
+    const out: Record<string, AcpModelDiscoveryInfo> = {};
+    for (const [id, p] of this.providers) {
+      if (p instanceof AcpAdapter) out[id] = p.modelDiscoveryInfo;
+    }
+    return out;
+  }
+
+  /**
+   * ACP 现场发现的模型名，**只读展示**用。
+   *
+   * 与 `modelsFor()` 刻意分开：Hermes 也有几百条 ACP 上报，但它不接受可信的
+   * 客户端切换，所以聊天菜单拿不到；设置页展示「Agent 自己看到了什么」则是事实。
+   */
+  modelDiscoveryModelsFor(id: string): ModelOption[] | null {
+    const p = this.providers.get(id);
+    return p instanceof AcpAdapter ? [...p.availableModels] : null;
   }
 
   private isFresh(id: string): boolean {

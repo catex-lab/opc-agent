@@ -2779,7 +2779,11 @@ cli: {
         //   `--output-format` choices: plain|json|streaming-json|streaming-messages-json；
         //   `--permission-mode` choices: default|acceptEdits|auto|dontAsk|bypassPermissions|plan；
         //   `-m/--model`、`-r/--resume [id]`。
-        const args = ['-p', prompt, '--output-format', 'streaming-json'];
+        // `--no-auto-update` 是隐藏 flag（`--help` 不列），但本机 1.0.70 实测接受：
+        //   自动化调用必须显式关掉后台更新检查，否则 x.ai / storage.googleapis.com
+        //   不可达时会在启动阶段拖住甚至挂起（Hermes grok skill 的自动化规则同款）。
+        // 放在 prompt 之后：verify-agent-line-mappers 钉住 args[0] === '-p'。
+        const args = ['-p', prompt, '--no-auto-update', '--output-format', 'streaming-json'];
         const mode =
           ctx.permissionMode === 'plan'
             ? 'plan'

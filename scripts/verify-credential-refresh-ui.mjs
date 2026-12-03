@@ -238,6 +238,14 @@ try {
 
   const triggerText = p => p.locator('[data-model-trigger]').innerText();
   const accountText = p => p.locator('[data-account-provenance]').innerText();
+  /* 三个页面是先后打开的：A 打开后还要等 B、C，等它们都开完再读 A 时，
+     A 的模型清单早已落位；B/C 则是刚打开就读，容易读到触发器初始的
+     「选择模型」。这不是产品没刷新，而是闸门抢跑。先等目标文案出现，
+     再做「停在快照 1」的肯定式断言；等不到仍按原样判红。 */
+  const waitForTrigger = async (p, needle, timeoutMs = 15000) => {
+    await waitUntil(async () => (await triggerText(p)).includes(needle), timeoutMs);
+    return triggerText(p);
+  };
 
   /* ============= [2] 页面真的开了（整页 ErrorBoundary 会让后面全红） ============= */
   console.log('\n[2] 页面打开与初始快照');
@@ -259,16 +267,17 @@ try {
   const baseA = { ...state.A };
   const baseB = { ...state.B };
   const baseC = { ...state.C };
-  const aTrigger0 = await triggerText(A.page);
+  const aTrigger0 = await waitForTrigger(A.page, 'SNAP-1');
   const aAccount0 = await accountText(A.page);
-  const bTrigger0 = await triggerText(B.page);
+  const bTrigger0 = await waitForTrigger(B.page, 'SNAP-1');
   const bAccount0 = await accountText(B.page);
+  const cTrigger0 = await waitForTrigger(C.page, 'SNAP-1');
   ok(aTrigger0.includes('SNAP-1'), '[2] A 模型触发器是快照 1', aTrigger0.trim());
   ok(aAccount0.includes('ACCT-SNAP-1'), '[2] A 账号卡是快照 1', aAccount0.slice(0, 60));
   ok(!aTrigger0.includes('SNAP-2') && !aAccount0.includes('ACCT-SNAP-2'),
     '[2] 否定式：初始不该出现快照 2');
   ok(bTrigger0.includes('SNAP-1') && bAccount0.includes('ACCT-SNAP-1'), '[2] B 同样停在快照 1');
-  ok((await triggerText(C.page)).includes('SNAP-1') &&
+  ok(cTrigger0.includes('SNAP-1') &&
      (await accountText(C.page)).includes('ACCT-SNAP-1'), '[2] C 同样停在快照 1');
 
   /* ============= [3] 只换夹具、不操作：证明没有轮询 ============= */

@@ -32,8 +32,12 @@ const dataDir = join(root, 'd1');
 const PORT = 39777;
 const TOKEN = 'vt-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 
-/** 独立 tsx 子进程跑一段脚本（照 verify-start-server 的 runTsx 惯例） */
-function runTsx(script: string, env: Record<string, string>, timeoutMs = 20_000): string {
+/**
+ * 独立 tsx 子进程跑一段脚本（照 verify-start-server 的 runTsx 惯例）。
+ * 60s 只是夹具超时，避开 NODE_OPTIONS 沙箱 shim 造成的启动抖动；
+ * 「断 IPC 后 8s 内退出」是产品断言，仍然原样判。
+ */
+function runTsx(script: string, env: Record<string, string>, timeoutMs = 60_000): string {
   const file = join(root, `probe-${Math.random().toString(36).slice(2)}.mjs`);
   writeFileSync(file, script);
   try {

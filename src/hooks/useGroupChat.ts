@@ -63,8 +63,8 @@ interface RunState {
   kbRefs?: KbCitationRef[];
 }
 
-/** 五种编排模式。group_init 里的值必须落在这里面才算合法 */
-const KNOWN_MODES: OrchestrationMode[] = ['dispatch', 'broadcast', 'relay', 'debate', 'mention'];
+/** 六种编排模式。group_init 里的值必须落在这里面才算合法 */
+const KNOWN_MODES: OrchestrationMode[] = ['dispatch', 'broadcast', 'relay', 'debate', 'mention', 'leader'];
 
 interface UseGroupChatOptions {
   currentSessionId: string | null;

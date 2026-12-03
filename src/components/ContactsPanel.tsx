@@ -258,7 +258,17 @@ export function ContactsPanel({
   const total = agents.length;
   /** 一条都没就绪 = 真正的新用户场景（安装包里不带任何 CLI），值得在列表顶上提示 */
   const readyCount = agents.filter(a => a.status.availability === 'ready').length;
-  const installableCount = agents.filter(isInstallable).length;
+  // 「获取 Agent」只收**还没有就绪**的条目：已经能用的不重复推荐。
+  // 未安装 / 待设置的 Agent 虽然也在名册里显示状态行，但正是获取清单要引导的对象，
+  // 不能算作「通讯录里已有」（2026-12-03 整链 verify:header-contacts 抓到的口径回归）。
+  // hiddenAgents 走弹窗里的「重新添加」恢复分组，也不算可获取。
+  const hiddenIds = new Set(hiddenAgents.map(a => a.id));
+  const contactIds = new Set(
+    agents.filter(a => a.status.availability === 'ready' && !hiddenIds.has(a.id)).map(a => a.id)
+  );
+  const installableCount = agents.filter(
+    a => isInstallable(a) && !contactIds.has(a.id) && !hiddenIds.has(a.id)
+  ).length;
 
   // ── A223：手动接入条目的编辑 / 移除 ──────────────────────────────
   // 移除走确认框：删的是「联系人」，误触右键直接删没有后悔药。
@@ -836,6 +846,7 @@ export function ContactsPanel({
         open={getAgentsOpen}
         agents={agents}
         hiddenAgents={hiddenAgents}
+        contactIds={contactIds}
         comingSoon={comingSoon}
         onClose={() => setGetAgentsOpen(false)}
         onReprobe={onProbe}

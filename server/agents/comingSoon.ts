@@ -55,8 +55,10 @@ export const COMING_SOON_STATUS_LABEL: Record<ComingSoonAgent['status'], string>
 };
 
 /**
- * 精选 9 家：全部来自 2026-11-12 生态调研中**有第一方证据**的条目。
- * 不含项目已接入的 17 条，不含「只有 IDE 插件 / 只有云 API / 无流式输出」
+ * 精选 7 家：全部来自 2026-11-12 生态调研中**有第一方证据**的条目。
+ * （原 9 家中 deepseek-harness、grok-build/qwen-code 已分别于 11-24、12-01
+ * 转正并从本清单移除，见下方对应注释。）
+ * 不含项目已接入的 19 条，不含「只有 IDE 插件 / 只有云 API / 无流式输出」
  * 的厂商（那些放进来等于承诺一个做不到的形态）。
  */
 export const COMING_SOON_AGENTS: readonly ComingSoonAgent[] = [
@@ -78,26 +80,15 @@ export const COMING_SOON_AGENTS: readonly ComingSoonAgent[] = [
     reason: '官方 kiro-cli acp，支持 session/load 与工具调用流式',
     color: '#0F6E56',
   },
-  {
-    id: 'grok-build',
-    name: 'Grok Build',
-    vendor: 'xAI',
-    tier: 'acp',
-    status: 'soon',
-    reason: '官方声明原生 ACP，另有 streaming-json 输出',
-    color: '#5F5E5A',
-  },
   // deepseek-harness 已于 2026-11-24 转正（AGENT_DEFS，kind: 'acp'）——
   // 按本文件「真接入时用同一个 id 转正」的口径从占位清单移除。
-  {
-    id: 'qwen-code',
-    name: 'Qwen Code',
-    vendor: '阿里巴巴',
-    tier: 'stream-json',
-    status: 'planned',
-    reason: 'qwen -p --output-format stream-json；ACP 入口是 qwen serve',
-    color: '#534AB7',
-  },
+  //
+  // grok-build / qwen-code 于 2026-12-01 接入（AGENT_DEFS 的 id 分别是
+  // `grok` / `qwen`，非同 id）：grok -p --output-format streaming-json，
+  // qwen -p -o stream-json。两条占位描述的正是已交付的 CLI 形态，
+  // 留在「即将接入 / 规划中」里会与通讯录的在线状态直接矛盾，
+  // 按同一口径移除。
+
   {
     id: 'codebuddy-code',
     name: 'CodeBuddy Code',

@@ -667,6 +667,58 @@ console.log('\n[8b] 输入框：非玻璃态下不靠描边也分得清（A93）
   await ctx.close();
 }
 
+// ============= [9] 100% 档发送键图标必须仍可见 =============
+/**
+ * 发送键有两态：输入框有内容时走 focus 态（品牌底 + 反色图标），
+ * 空框时走 default 态，组件读 `--td-chat-input-button-default-bg/color`。
+ * 后者在玻璃 100% 档原本是 `--td-bg-color-container`（alpha 归零），
+ * 于是底色和图标一起消失，只剩壁纸透出来的假圆 —— 用户报的「发送键看不见」。
+ *
+ * 这里打到最外层可观测量：跨两层 shadow 找到发送图标 svg，量它的
+ * **实际渲染色 alpha**，而不是去断言某个中间变量。
+ */
+const READ_SEND_ICON = () => {
+  const host = document.querySelector('t-chat-sender');
+  if (!host) return { err: '没有 t-chat-sender' };
+  const deepFind = (root, sel) => {
+    if (!root) return null;
+    const hit = root.querySelector(sel);
+    if (hit) return hit;
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) {
+        const found = deepFind(el.shadowRoot, sel);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+  const svg = deepFind(host.shadowRoot, 'svg.t-icon-send-filled');
+  if (!svg) return { err: '找不到发送图标' };
+  const cs = getComputedStyle(svg);
+  const alphaOf = c => {
+    const m = c && c.match(/rgba?\(([^)]*)\)/);
+    if (!m) return 0;
+    const p = m[1].split(/[,/]/).map(s => s.trim()).filter(Boolean);
+    return p.length >= 4 ? Number(p[3]) : 1;
+  };
+  return { color: cs.color, alpha: alphaOf(cs.color) };
+};
+
+console.log('\n[9] 发送键：100% 透明档图标必须不透明');
+for (const dark of [false, true]) {
+  const ctx = await newContext(100, dark);
+  const page = await ctx.newPage();
+  watch(page);
+  await open(page, '/chat/s1?glass=1');
+  const r = await page.evaluate(READ_SEND_ICON);
+  ok(
+    !r.err && r.alpha >= 0.99,
+    `${dark ? '深色' : '浅色'}：发送键图标 alpha ≥ 0.99（空框时也看得见箭头）`,
+    r.err || `${r.color} alpha=${r.alpha}`
+  );
+  await ctx.close();
+}
+
 // ============= [10] 控制台 =============
 console.log('\n[10] 控制台');
 ok(errors.length === 0, '无控制台错误', errors.slice(0, 3).join(' | ') || 'clean');

@@ -235,7 +235,7 @@ ok(nullTiming.timing?.t2 === null, '本轮无正文时 t2=null 原样下发，�
 // ── 4. comingSoon 数据隔离 ───────────────────────────────────────────────
 group('4. 「即将接入」占位清单隔离');
 const list = soon.COMING_SOON_AGENTS;
-eq(list.length, 9, '精选 9 家（DSH 2026-11-24 转正后；肯定式：清单不是空的）');
+eq(list.length, 7, '精选 7 家（DSH 2026-11-24 + Grok/Qwen 2026-12-01 转正后；肯定式：清单不是空的）');
 eq(new Set(list.map(a => a.id)).size, list.length, 'id 无重复');
 ok(list.every(a => a.id && a.name && a.vendor && a.reason && a.color), '每家字段完整');
 ok(list.every(a => ['acp', 'stream-json', 'evaluating'].includes(a.tier)), 'tier 取值合法');
@@ -243,7 +243,7 @@ ok(list.every(a => ['soon', 'planned'].includes(a.status)), 'status 取值合法
 ok(list.every(a => !/20\d\d|v\d+\.\d+|Q[1-4]/i.test(a.reason)), 'reason 不给日期 / 版本 / 季度承诺');
 eq(soon.COMING_SOON_STATUS_LABEL.soon, '即将接入', '状态文案口径');
 eq(soon.COMING_SOON_STATUS_LABEL.planned, '规划中', '规划中文案口径');
-eq(soon.comingSoonIds().length, 9, 'comingSoonIds() 可用于闸门比对');
+eq(soon.comingSoonIds().length, 7, 'comingSoonIds() 可用于闸门比对（9 家中 Grok/Qwen 已转正）');
 
 // 否定式：占位 id 绝不能出现在真 Agent 定义里
 const defsSrc = code('server/agents/definitions.ts');
