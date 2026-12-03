@@ -127,13 +127,21 @@ function parseColor(s) {
 }
 
 /**
- * 2026-11-10：把闸门里硬编码的 rail 色与 src/index.css 的 `--tc-surface-rail`
- * 令牌绑在一起。window-glass 只测打包版，设计令牌一变而闸门没同步改，就会出现
+ * 2026-11-10：把闸门里硬编码的 rail 色与 `--tc-surface-rail` 令牌绑在一起。
+ * window-glass 只测打包版，设计令牌一变而闸门没同步改，就会出现
  * 「钉旧值还绿」的假象（A92/A94 时代 rail 是 #ececec/#232323，现统一为
  * #f9fafb/#1b1b1c，旧字面量已修）。令牌再变，这两条先红，逼你同步改字面量。
+ *
+ * 2026-12-03：阶段 0 把令牌搬到 `src/styles/tokens.css`，只读 index.css 会
+ * 得到「无」的假红。令牌源与 verify-uiux-tokens 保持同一口径：先 tokens.css
+ * 再 index.css（后者仍可有组件作用域覆盖）。判据不变，只改读取源。
  */
 (function assertRailLiteralMatchesSource() {
-  const css = readFileSync(path.join(process.cwd(), 'src', 'index.css'), 'utf8');
+  const css = ['styles/tokens.css', 'index.css']
+    .map(rel => path.join(process.cwd(), 'src', rel))
+    .filter(p => existsSync(p))
+    .map(p => readFileSync(p, 'utf8'))
+    .join('\n');
   const hexToRgb = hex => {
     const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
     return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
