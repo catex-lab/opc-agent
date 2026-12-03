@@ -915,12 +915,19 @@ function AppContent() {
   // 会话里**没有记模型**（新会话 / 老数据）时不要写空值 —— 那会把上面
   // 按 Agent 默认模型选好的值清掉，界面变成一个空的模型下拉。
   // 该 Agent 真的没有模型列表时，由上面的 effect 负责清空。
+  //
+  // #16 / P0-2：`currentSession` 每次 fetchSessions / 会话更新都是新对象引用，
+  // 跟它重跑就会把用户刚选好的、或清单同步 effect 刚回落的模型反复拉回服务端
+  // 存的旧值（夹具里是 SDK_DEFAULT_MODEL，根本不在当前清单里）—— 高负载下
+  // 两个 effect 互相覆盖，触发器就长期停在「选择模型」。改成**同一会话只恢复
+  // 一次**：拿到值才标记，切到别的会话再切回来仍会重新恢复。
+  const restoredSessionRef = useRef<string | null>(null);
   useEffect(() => {
-    if (currentSessionId && sessionModels[currentSessionId]) {
-      setSelectedModel(sessionModels[currentSessionId]);
-    } else if (currentSession?.model) {
-      setSelectedModel(currentSession.model);
-    }
+    if (!currentSessionId || restoredSessionRef.current === currentSessionId) return;
+    const preferred = sessionModels[currentSessionId] || currentSession?.model;
+    if (!preferred) return; // 列表/会话还在途，下轮再试，不提前标记
+    restoredSessionRef.current = currentSessionId;
+    setSelectedModel(preferred);
   }, [currentSessionId, sessionModels, currentSession, setSelectedModel]);
 
   useEffect(() => {

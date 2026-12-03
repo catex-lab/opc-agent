@@ -570,6 +570,8 @@ export const zh = {
   'chat.error.reprobing': '探测中…',
   'chat.error.reprobed': '已重新探测',
   'chat.error.statusRefreshed': '状态已刷新：{message}',
+  'chat.error.retry': '重试本条',
+  'chat.error.retryHint': '重新发送这条消息；原文保留在下方，可展开查看技术细节。',
   'chat.evidence.alarm': '有文件对不上',
   'chat.evidence.check': '核对磁盘',
   'chat.evidence.checkFailed': '核对失败（HTTP {status}）{text}',

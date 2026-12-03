@@ -2221,6 +2221,31 @@ export function ChatMessages({
         {errorKind === 'auth' && (
           <AuthErrorActions agentId={message.agentId} authUrl={resolveAgent(message.agentId)?.status?.authUrl} />
         )}
+        {/* P0-3：非 auth 类（ACP 超时 / session/prompt 之类）也给一键恢复。
+            只复用既有的「重试本条」回调 —— 群聊等不支持重跑的场景 onRegenerate
+            本就没传，按钮随之不渲染，不给点了没反应的假控件。
+            原文保持原样（verify:acp-session-timeout 钉住了诚实文案，不改写），
+            旁边补一句人话提示，告诉用户下一步能做什么。 */}
+        {errorKind !== 'auth' && (
+          <div className="mt-2 flex flex-col gap-1.5" data-call-error-actions>
+            <div className="flex flex-wrap items-center gap-2">
+              {onRegenerate && (
+                <button
+                  type="button"
+                  className="tc-btn-secondary"
+                  data-call-error-retry
+                  onClick={() => onRegenerate(message)}
+                >
+                  <RefreshCw size={14} style={{ flexShrink: 0 }} />
+                  {t('chat.error.retry')}
+                </button>
+              )}
+            </div>
+            <div className="text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
+              {t('chat.error.retryHint')}
+            </div>
+          </div>
+        )}
       </div>
     ) : null;
 

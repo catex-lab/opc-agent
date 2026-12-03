@@ -10,12 +10,27 @@ interface PermissionDockProps {
   sessionLabel?: string;
 }
 
-/** 焦点在可编辑元素里时，快捷键必须让路 —— 否则打字打一半就把命令批准了。 */
-function isTyping(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  if (!el) return false;
-  const tag = el.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+/**
+ * 焦点在可编辑元素里时，快捷键必须让路 —— 否则打字打一半就把命令批准了。
+ *
+ * P0-1：输入框（`t-chat-sender`）内部嵌了两层 Shadow DOM。键盘事件跨边界
+ * 冒泡到 document 时，`e.target` 会被重定为宿主元素 `T-CHAT-SENDER`，只看
+ * tagName 会把它当成「不在打字」，回车审批就在用户打字中途误触。
+ * `composedPath()` 保留边界内的真实节点（textarea 本身），逐层查一遍；
+ * 没有该 API 时退回 target，能力降级而不是把功能关掉。
+ */
+export function isTyping(e: KeyboardEvent): boolean {
+  const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+  const nodes: unknown[] = path.length > 0 ? path : [e.target];
+  for (const node of nodes) {
+    const el = node as HTMLElement | null;
+    if (!el || typeof el.tagName !== 'string') continue;
+    const tag = el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -56,7 +71,7 @@ export function PermissionDock({ currentSessionId, sessionLabel }: PermissionDoc
   useEffect(() => {
     if (!head) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isTyping(e.target)) return;
+      if (isTyping(e)) return;
       // 卡片内的按钮自带 Enter/Space 激活；文档级监听跳过，避免一次按键两次答复
       if (e.target instanceof Element && e.target.closest('[data-permission-card]')) return;
       if (e.key === 'Enter') {
