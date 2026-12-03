@@ -92,3 +92,6 @@ data/
 # data/ 下的已由上面的 data/ 规则挡住；这里补仓库根这一层（chat.db 等）。
 /*.db
 /*.sqlite
+
+# ── vite 加载配置时生成的临时文件（每次跑 vite 都会出现，含时间戳）─────
+vite.config.ts.timestamp-*
