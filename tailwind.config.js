@@ -59,6 +59,21 @@ export default {
         'base': ['var(--text-body-lg)', { lineHeight: 'var(--leading-normal)' }],
         'lg': ['var(--text-title)', { lineHeight: 'var(--leading-tight)' }],
       },
+      /**
+       * 字重与行高（阶段 1）：只绑定已有令牌，不引入新档位。
+       * body/bold 跟随主题（深色会降一档，见 --tc-fw-* 注释）；
+       * medium/semibold 仍用 Tailwind 默认值 —— 令牌里没有对应档，
+       * 把它们硬绑到 body 会改变现有 71/29 处文字的视觉重量。
+       */
+      fontWeight: {
+        'body': 'var(--tc-fw-body)',
+        'bold': 'var(--tc-fw-bold)',
+      },
+      lineHeight: {
+        'tight': 'var(--leading-tight)',
+        'normal': 'var(--leading-normal)',
+        'loose': 'var(--leading-loose)',
+      },
       spacing: {
         /* 8pt 网格：在 Tailwind 默认间距之外补上 4/12/20 这几个
            「半步」档位（默认只有 1=4px、2=8px、3=12px、4=16px、5=20px，
@@ -83,7 +98,8 @@ export default {
         'lg': 'var(--td-radius-medium)',
         'xl': 'var(--td-radius-large)',
         '2xl': 'var(--td-radius-extraLarge)',
-        '3xl': '20px',
+        /* 原先这里还有 '3xl': '20px'：全仓 0 处使用，却是一条
+           绕开 TDesign 圆角体系的字面量死档；阶段 1 一并删掉。 */
       },
       boxShadow: {
         /* 阴影令牌化：业务里直接 shadow-card / shadow-popup，

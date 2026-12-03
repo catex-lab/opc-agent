@@ -223,6 +223,24 @@ const fontSizeBlock = tw.slice(tw.indexOf('fontSize:'), tw.indexOf('spacing:'));
 const literalPx = [...fontSizeBlock.matchAll(/\[[^,\]]*?([0-9.]+px)/g)].map(m => m[0]);
 ok(literalPx.length === 0, 'tailwind.config 的 fontSize 块里没有字面量 px', literalPx.join(' | '));
 
+/** 阶段 1：字重/行高也必须接线到已有令牌；剥注释后再判，别让说明文字蒙混过关。 */
+const twCode = tw.replace(/\/\*[\s\S]*?\*\//g, '');
+for (const [name, token] of [['body', '--tc-fw-body'], ['bold', '--tc-fw-bold']]) {
+  ok(
+    new RegExp(`['"]?${name}['"]?\\s*:\\s*'var\\(${token}\\)'`).test(twCode),
+    `tailwind fontWeight.${name} 绑定 ${token}`,
+    '审美档位漂在配置里，改主题时不会跟着令牌走'
+  );
+}
+for (const [name, token] of [['tight', '--leading-tight'], ['normal', '--leading-normal'], ['loose', '--leading-loose']]) {
+  ok(
+    new RegExp(`['"]?${name}['"]?\\s*:\\s*'var\\(${token}\\)'`).test(twCode),
+    `tailwind lineHeight.${name} 绑定 ${token}`,
+    '行高档位漂在配置里，与 --leading-* 形成第二套真源'
+  );
+}
+ok(!/'3xl':\s*'20px'/.test(twCode), "tailwind 圆角没有字面量 3xl 死档", '20px 绕开了 TDesign 圆角令牌');
+
 // ── F：状态词色阶（A134）─────────────────────────────────────────────
 /**
  * 状态词是 11px 小字，靠「文字 + 颜色」两条线索。颜色若不到 4.5:1，
@@ -626,7 +644,9 @@ if (DUMP) {
  */
 const SPACING_EXEMPT = new Set(['AgentAvatar.tsx', 'UserAvatar.tsx', 'WorkspaceTerminal.tsx']);
 const SPACING_BASELINE = 24;
-const GEOMETRY_BASELINE = 80;
+const GEOMETRY_BASELINE = 68;
+/** 80 → 68 ← 2026-12-03 阶段 1：NavRail 的 w-[48/56px]、h-[40px]、w-[44px] 共 12 处
+ *  收敛到 --tc-rail-*，TitleBar 同步读同一对令牌（见 tokens.css 注释）。 */
 const OFFSCALE_FONT_BASELINE = 7;
 const OFFGRID_GAP_BASELINE = 37;
 /** 字号允许值直接取 E 组的八档；间距允许值取 --space-1…6（4/8/12/16/20/24）。 */
@@ -722,6 +742,55 @@ if (DUMP) {
   console.log(`  离网格 gap ${offGapHits.length}：${offGapHits.slice(0, 12).join(' | ') || '（无）'}`);
   console.log('');
 }
+
+// ── L：阶段 1 收口的令牌使用（深灰浮层 / 导航几何）──────────────────────
+const FLYOUT_TOKENS = ['--tc-flyout-surface', '--tc-flyout-surface-strong', '--tc-on-flyout', '--tc-flyout-hairline', '--tc-flyout-shadow'];
+const RAIL_TOKENS = ['--tc-rail-width', '--tc-rail-width-compact', '--tc-rail-button-size', '--tc-rail-button-height'];
+for (const token of [...FLYOUT_TOKENS, ...RAIL_TOKENS]) {
+  ok(css.includes(`${token}:`), `${token} 在令牌源里定义`, '收口时只改了消费方，令牌没落地');
+}
+const cssPlain = blankComments(css);
+function blockOf(text, selector) {
+  const start = text.indexOf(selector);
+  return start < 0 ? '' : text.slice(start, text.indexOf('\n}', start) + 2);
+}
+function flyoutUsesTokens(text) {
+  return [
+    ['.tc-copy-flash {', ['background: var(--tc-flyout-surface-strong)', 'color: var(--tc-on-flyout)']],
+    ['.tc-sel-toolbar {', ['background-color: var(--tc-flyout-surface)', 'color: var(--tc-on-flyout)', 'box-shadow: var(--tc-flyout-shadow)', 'border: 1px solid var(--tc-flyout-hairline)']],
+    ['.tc-sel-btn {', ['color: var(--tc-on-flyout)']],
+    ['.tc-sel-btn:hover {', ['background-color: var(--tc-flyout-hairline)']],
+  ].every(([selector, decls]) => {
+    const block = blockOf(text, selector);
+    return !!block && decls.every(d => block.includes(d));
+  });
+}
+ok(flyoutUsesTokens(cssPlain), '深灰浮层四处都走 --tc-flyout-* / --tc-on-flyout', '还有写死的 #1f2328/#1f2329/#fff/阴影');
+ok(
+  !flyoutUsesTokens(cssPlain.replace('background-color: var(--tc-flyout-surface)', 'background-color: #1f2328')),
+  '反向探针：浮层底色退回字面量必须判红',
+  '探针仍绿 = 消费方断言没钉住'
+);
+
+const navSrc = fs.readFileSync(path.join(SRC, 'components', 'NavRail.tsx'), 'utf8');
+const titleSrc = fs.readFileSync(path.join(SRC, 'components', 'TitleBar.tsx'), 'utf8');
+function navUsesTokens(text) {
+  return /width:\s*compact \? 'var\(--tc-rail-width-compact\)' : 'var\(--tc-rail-width\)'/.test(text) &&
+    /h-\[var\(--tc-rail-button-height\)\] w-\[var\(--tc-rail-button-size\)\]/.test(text) &&
+    !/w-\[48px\]|w-\[56px\]|h-\[40px\]|w-\[44px\]/.test(text);
+}
+ok(navUsesTokens(navSrc), 'NavRail 四组几何都走 --tc-rail-* 令牌', '又冒出 w-[56px] / h-[40px] 这类字面量');
+ok(
+  !navUsesTokens(navSrc.replace("width: compact ? 'var(--tc-rail-width-compact)' : 'var(--tc-rail-width)'", "width: compact ? 'var(--tc-rail-width-compact)' : 56")),
+  '反向探针：NavRail 退回 56px 字面量必须判红',
+  '探针仍绿 = 几何断言没钉住'
+);
+ok(
+  /compact \? 'var\(--tc-rail-width-compact\)' : 'var\(--tc-rail-width\)'/.test(titleSrc),
+  'TitleBar 的 railWidth 读同一对导航宽度令牌',
+  '两边各写一份数字，标记就会与图标中轴错开'
+);
+ok(!/const railWidth = compact \? 48 : 56;/.test(titleSrc), 'TitleBar 不再另写一份 48/56 数字', '旧数字还在，改令牌时不会同步');
 
 // ── 输出 ────────────────────────────────────────────────────────────
 if (DUMP) {

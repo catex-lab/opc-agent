@@ -131,9 +131,9 @@ export function TitleBar({
   // 早先直接 px-4 起排：18px 的标记左边缘落在 16px，中心在 25px，
   // 与导航图标的中轴对不上（差 7px），放大看是能看出来的错位。
   // 宽度跟着 compact 一起收，窄屏也不歪。
-  // ⚠️ 这两个数字必须等于 NavRail 的 `w-[56px]` / `w-[48px]`，
-  //    改一处不改另一处，标记就会歪到图标左边去。
-  const railWidth = compact ? 48 : 56;
+  // ⚠️ 必须与 NavRail 同宽：两边都读 --tc-rail-width(-compact) 这一对令牌。
+  //    改成各写一份数字，标记就会歪到图标左边去。
+  const railWidth = compact ? 'var(--tc-rail-width-compact)' : 'var(--tc-rail-width)';
 
   /**
    * logo 格的开关契约（紧凑模式整块不挂）。

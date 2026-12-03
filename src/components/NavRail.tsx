@@ -135,10 +135,15 @@ export function NavRail({
       // （52 → 44），栏宽跟着 64 → 56；呼吸位始终 6px，不随图标变。
       // 窄屏 48 不动：那里按钮已是 44×44、两侧只有 2px，再收就压到按钮；
       // 图标 20 在 44 的盒子里左右各 12px，本来就不挤。
-      // ⚠️ 改这里必须同步改 TitleBar 的 railWidth（那边靠同宽把应用标记
-      //    对准导航图标的中轴），两处不一致标记就会歪。
-      className={`flex shrink-0 flex-col items-center gap-1.5 py-3 ${compact ? 'w-[48px]' : 'w-[56px]'}`}
+      // ⚠️ 宽度已收敛到 --tc-rail-width / --tc-rail-width-compact；TitleBar
+      //    的 railWidth 读同一对令牌（靠同宽把应用标记对准导航图标中轴），
+      //    只改一处标记就会歪。按钮尺寸同理走 --tc-rail-button-*。
+      className="flex shrink-0 flex-col items-center gap-1.5 py-3"
       style={{
+        // 宽度走内联令牌：Tailwind 在本组件里只生成了 compact 那张
+        // w-[var(...)] 类，非紧凑那张没进产物（实测导航条 56 → 44）。
+        // 这里和下面的 backgroundColor 一样直接写 style，两态都稳。
+        width: compact ? 'var(--tc-rail-width-compact)' : 'var(--tc-rail-width)',
         // A92：导航条从「框架面」里再拆出一档（--tc-surface-rail），是外框的
         // 最外层。原来它和会话列表共用 chrome，两栏 ΔL* = 0，只靠一条 1px
         // 分隔线撑着，读起来是「一整块灰」而不是两层。
@@ -176,7 +181,7 @@ export function NavRail({
                 transition-all duration-200 ease-out
                 focus-visible:outline-none focus-visible:ring-2
                 focus-visible:ring-[var(--td-brand-color)] focus-visible:ring-offset-1
-                ${compact ? 'h-11 w-11' : 'h-[40px] w-[44px]'}
+                ${compact ? 'h-11 w-11' : 'h-[var(--tc-rail-button-height)] w-[var(--tc-rail-button-size)]'}
                 ${active
                   ? 'text-[var(--td-text-color-primary)]'
                   : 'text-[var(--td-text-color-secondary)] hover:text-[var(--td-text-color-primary)] hover:bg-[var(--tc-hover-chrome)]'
@@ -216,7 +221,7 @@ export function NavRail({
             transition-all duration-200 ease-out
             focus-visible:outline-none focus-visible:ring-2
             focus-visible:ring-[var(--td-brand-color)] focus-visible:ring-offset-1
-            ${compact ? 'h-11 w-11' : 'h-[40px] w-[44px]'}
+            ${compact ? 'h-11 w-11' : 'h-[var(--tc-rail-button-height)] w-[var(--tc-rail-button-size)]'}
             ${knowledgeDisabled
               ? 'cursor-not-allowed opacity-40'
               : 'hover:text-[var(--td-text-color-primary)] hover:bg-[var(--tc-hover-chrome)]'
@@ -250,7 +255,7 @@ export function NavRail({
               hover:bg-[var(--tc-hover-chrome)]
               focus-visible:outline-none focus-visible:ring-2
               focus-visible:ring-[var(--td-brand-color)] focus-visible:ring-offset-1
-              ${compact ? 'h-11 w-11' : 'h-[40px] w-[44px]'}
+              ${compact ? 'h-11 w-11' : 'h-[var(--tc-rail-button-height)] w-[var(--tc-rail-button-size)]'}
             `}
           >
             <Bell size={20} strokeWidth={2} />
@@ -274,7 +279,7 @@ export function NavRail({
               hover:bg-[var(--tc-hover-chrome)]
               focus-visible:outline-none focus-visible:ring-2
               focus-visible:ring-[var(--td-brand-color)] focus-visible:ring-offset-1
-              ${compact ? 'h-11 w-11' : 'h-[40px] w-[44px]'}
+              ${compact ? 'h-11 w-11' : 'h-[var(--tc-rail-button-height)] w-[var(--tc-rail-button-size)]'}
             `}
           >
             <RefreshCw
@@ -296,7 +301,7 @@ export function NavRail({
             transition-all duration-200
             focus-visible:outline-none focus-visible:ring-2
             focus-visible:ring-[var(--td-brand-color)] focus-visible:ring-offset-1
-            ${compact ? 'h-11 w-11' : 'h-[40px] w-[44px]'}
+            ${compact ? 'h-11 w-11' : 'h-[var(--tc-rail-button-height)] w-[var(--tc-rail-button-size)]'}
             ${isActive('settings')
               ? 'text-[var(--td-text-color-primary)]'
               : 'text-[var(--td-text-color-secondary)] hover:text-[var(--td-text-color-primary)] hover:bg-[var(--tc-hover-chrome)]'

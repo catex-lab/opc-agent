@@ -136,6 +136,18 @@
 | `--td-radius-large` | 12px | `rounded-xl` | 有内容厚度的卡片、弹窗 |
 | `--td-radius-extraLarge` | 16px | `rounded-2xl` | 大弹窗 |
 
+`rounded-3xl` 已删（全仓 0 处使用，20px 绕开了上表五档）。
+
+**导航几何（阶段 1 收口）**：宽屏 `--tc-rail-width` 56 / 窄屏 `--tc-rail-width-compact` 48，
+按钮 `--tc-rail-button-size` 44 / `--tc-rail-button-height` 40。NavRail 与 TitleBar 的
+logo 定位格必须读同一对宽度令牌；实测 Tailwind 只生成 compact 那张
+`w-[var(--tc-rail-width)]` 类，因此宽度用内联 `style` 写令牌，不用 Tailwind 任意值。
+
+**深灰浮层（阶段 1 收口）**：`--tc-flyout-surface` `#1f2328`（选区工具条）、
+`--tc-flyout-surface-strong` `#1f2329`（复制提示）、`--tc-on-flyout` 白字、
+`--tc-flyout-hairline` 12% 白、`--tc-flyout-shadow`。两者 portal 到 body，
+明暗主题下都用同一档深灰底，不跟随主题面。
+
 ---
 
 ## 4. 控件清单（每个控件只有一个入口）

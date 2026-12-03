@@ -2494,8 +2494,8 @@ t-chat-sender [slot='footer-prefix'] input:focus-visible {
   height: 22px;
   padding: 0 8px;
   border-radius: 999px;
-  background: #1f2329;
-  color: #fff;
+  background: var(--tc-flyout-surface-strong);
+  color: var(--tc-on-flyout);
   font-size: 11px;
   line-height: 1;
   white-space: nowrap;
@@ -2612,10 +2612,10 @@ t-chat-sender [slot='footer-prefix'] input:focus-visible {
   gap: 2px;
   padding: 5px 4px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background-color: #1f2328;
-  color: #fff;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--tc-flyout-hairline);
+  background-color: var(--tc-flyout-surface);
+  color: var(--tc-on-flyout);
+  box-shadow: var(--tc-flyout-shadow);
 }
 
 .tc-sel-toolbar::after {
@@ -2625,7 +2625,7 @@ t-chat-sender [slot='footer-prefix'] input:focus-visible {
   left: 50%;
   transform: translateX(-50%);
   border: 5px solid transparent;
-  border-top-color: #1f2328;
+  border-top-color: var(--tc-flyout-surface);
 }
 
 /* 选区靠近窗口顶部时，工具条翻到下方，箭头方向也跟着翻 */
@@ -2633,7 +2633,7 @@ t-chat-sender [slot='footer-prefix'] input:focus-visible {
   top: auto;
   bottom: 100%;
   border-top-color: transparent;
-  border-bottom-color: #1f2328;
+  border-bottom-color: var(--tc-flyout-surface);
 }
 
 .tc-sel-btn {
@@ -2644,7 +2644,7 @@ t-chat-sender [slot='footer-prefix'] input:focus-visible {
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: #fff;
+  color: var(--tc-on-flyout);
   font-size: 12px;
   line-height: 1;
   white-space: nowrap;
@@ -2652,7 +2652,7 @@ t-chat-sender [slot='footer-prefix'] input:focus-visible {
 }
 
 .tc-sel-btn:hover {
-  background-color: rgba(255, 255, 255, 0.12);
+  background-color: var(--tc-flyout-hairline);
 }
 
 .tc-sel-sep {

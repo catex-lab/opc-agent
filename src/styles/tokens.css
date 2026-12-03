@@ -304,6 +304,24 @@
    *    它靠 `-gap - 1px` 把高亮线钉回列表栏的右边线上（见该组件注释）。 */
   --tc-column-gap: 6px;
   --tc-column-radius: var(--td-radius-medium);
+  /* ── 深灰浮层（阶段 1 收口）──────────────────────────────────────────
+   * 选区工具条与复制成功提示 portal 到 body，明暗主题下都用同一档深灰底
+   * + 白字：跟着主题走会让浅色档里出现「另一个应用」的浮层。原先
+   * #1f2328 / #1f2329 / #fff / 阴影写在三处 CSS 规则里，改配色必漏一处。
+   * 两组底色差 1 个色阶是有意的（工具条更沉、提示更亮），不要合并。 */
+  --tc-flyout-surface: #1f2328;
+  --tc-flyout-surface-strong: #1f2329;
+  --tc-on-flyout: #ffffff;
+  --tc-flyout-hairline: rgba(255, 255, 255, 0.12);
+  --tc-flyout-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  /* ── 导航条几何（阶段 1 收口）────────────────────────────────────────
+   * NavRail 与 TitleBar 的 logo 定位格必须同宽，否则标记与图标中轴错开。
+   * 56 = 按钮 44 + 两侧各 6px 呼吸位；窄屏 48 = 44 + 两侧各 2px。
+   * ⚠️ 改这里必须同步 TitleBar 的 railWidth（它现在也读这两个变量）。 */
+  --tc-rail-width: 56px;
+  --tc-rail-width-compact: 48px;
+  --tc-rail-button-size: 44px;
+  --tc-rail-button-height: 40px;
   /* 三个窗口按钮的宽度：46px 是 Windows 自带的规格（46×标题条高度）。
      换宽度会让按钮的落点与用户肌肉记忆错位，非必要不要改。 */
   --tc-caption-width: 46px;
