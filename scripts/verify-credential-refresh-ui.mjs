@@ -239,12 +239,22 @@ try {
   const triggerText = p => p.locator('[data-model-trigger]').innerText();
   const accountText = p => p.locator('[data-account-provenance]').innerText();
   /* 三个页面是先后打开的：A 打开后还要等 B、C，等它们都开完再读 A 时，
-     A 的模型清单早已落位；B/C 则是刚打开就读，容易读到触发器初始的
-     「选择模型」。这不是产品没刷新，而是闸门抢跑。先等目标文案出现，
-     再做「停在快照 1」的肯定式断言；等不到仍按原样判红。 */
-  const waitForTrigger = async (p, needle, timeoutMs = 15000) => {
-    await waitUntil(async () => (await triggerText(p)).includes(needle), timeoutMs);
-    return triggerText(p);
+     A 的模型清单早已落位；B 则是刚打开就读，容易读到触发器初始的
+     「选择模型」（整链负载下实测 15s 都不够，单跑/轻载时又正常）——
+     这是闸门抢跑，不是产品没刷新。
+
+     等的是**任一快照文案**，不是指定 SNAP-1：若页面偷偷刷新成 SNAP-2，
+     立刻读到并判红，不会为等 SNAP-1 白耗一整个超时窗口；若始终停在
+     占位文案，等满后照原样返回，断言仍判红。肯定式/否定式都不放宽。 */
+  const readTrigger = async (p, timeoutMs = 45000) => {
+    const deadline = Date.now() + timeoutMs;
+    let last = '';
+    while (Date.now() < deadline) {
+      last = await triggerText(p);
+      if (last.includes('SNAP-1') || last.includes('SNAP-2')) return last;
+      await sleep(150);
+    }
+    return last;
   };
 
   /* ============= [2] 页面真的开了（整页 ErrorBoundary 会让后面全红） ============= */
@@ -267,16 +277,17 @@ try {
   const baseA = { ...state.A };
   const baseB = { ...state.B };
   const baseC = { ...state.C };
-  const aTrigger0 = await waitForTrigger(A.page, 'SNAP-1');
+  const aTrigger0 = await readTrigger(A.page);
   const aAccount0 = await accountText(A.page);
-  const bTrigger0 = await waitForTrigger(B.page, 'SNAP-1');
+  const bTrigger0 = await readTrigger(B.page);
   const bAccount0 = await accountText(B.page);
-  const cTrigger0 = await waitForTrigger(C.page, 'SNAP-1');
+  const cTrigger0 = await readTrigger(C.page);
   ok(aTrigger0.includes('SNAP-1'), '[2] A 模型触发器是快照 1', aTrigger0.trim());
   ok(aAccount0.includes('ACCT-SNAP-1'), '[2] A 账号卡是快照 1', aAccount0.slice(0, 60));
   ok(!aTrigger0.includes('SNAP-2') && !aAccount0.includes('ACCT-SNAP-2'),
     '[2] 否定式：初始不该出现快照 2');
-  ok(bTrigger0.includes('SNAP-1') && bAccount0.includes('ACCT-SNAP-1'), '[2] B 同样停在快照 1');
+  ok(bTrigger0.includes('SNAP-1') && bAccount0.includes('ACCT-SNAP-1'),
+    '[2] B 同样停在快照 1', `${bTrigger0.trim()} / ${bAccount0.slice(0, 40)}`);
   ok(cTrigger0.includes('SNAP-1') &&
      (await accountText(C.page)).includes('ACCT-SNAP-1'), '[2] C 同样停在快照 1');
 
@@ -293,9 +304,10 @@ try {
   ok(state.B.models === baseB.models && state.B.agentModels === baseB.agentModels &&
      state.B.account === baseB.account,
     '[3] B 没有偷偷重拉');
-  ok((await triggerText(A.page)).includes('SNAP-1'), '[3] A 模型触发器仍是快照 1');
+  ok((await readTrigger(A.page)).includes('SNAP-1'), '[3] A 模型触发器仍是快照 1');
   ok((await accountText(A.page)).includes('ACCT-SNAP-1'), '[3] A 账号卡仍是快照 1');
-  ok((await triggerText(B.page)).includes('SNAP-1'), '[3] B 模型触发器仍是快照 1');
+  ok((await readTrigger(B.page)).includes('SNAP-1'), '[3] B 模型触发器仍是快照 1',
+    (await triggerText(B.page)).trim());
   ok((await accountText(B.page)).includes('ACCT-SNAP-1'), '[3] B 账号卡仍是快照 1');
   ok(state.C.models === baseC.models && state.C.agentModels === baseC.agentModels &&
      state.C.account === baseC.account, '[3] C 没有偷偷重拉');
@@ -350,7 +362,7 @@ try {
      state.B.account === baseB.account,
     '[6] B 三条请求数都没变',
     `models=${state.B.models} agentModels=${state.B.agentModels} account=${state.B.account}`);
-  const bTrigger1 = await triggerText(B.page);
+  const bTrigger1 = await readTrigger(B.page);
   const bAccount1 = await accountText(B.page);
   ok(bTrigger1.includes('SNAP-1') && !bTrigger1.includes('SNAP-2'),
     '[6] B 模型触发器仍是快照 1', bTrigger1.trim());
@@ -363,7 +375,7 @@ try {
      state.C.account === baseC.account,
     '[6] C 保存失败后三条请求数都没变（刷新不是 POST / 重渲染带来的）',
     `models=${state.C.models} agentModels=${state.C.agentModels} account=${state.C.account}`);
-  const cTrigger1 = await triggerText(C.page);
+  const cTrigger1 = await readTrigger(C.page);
   const cAccount1 = await accountText(C.page);
   ok(cTrigger1.includes('SNAP-1') && !cTrigger1.includes('SNAP-2'),
     '[6] C 模型触发器仍是快照 1', cTrigger1.trim());
