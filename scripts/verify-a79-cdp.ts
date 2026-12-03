@@ -81,7 +81,10 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
       /* 令牌文件还没落（探针在握手前打）→ 无头请求；/api/health 有豁免 */
     }
   }
-  const res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(20_000) });
+  // 整链后段负载下，CDP 端点发现这一次 fetch 曾被 20s 硬截止误杀
+  // （同代码单跑 57/57 绿，整链第 124 段 44/45 + TimeoutError）。
+  // 这里只放宽**夹具等待**到 60s，端点/回环/target 唯一性等产品断言不变。
+  const res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(60_000) });
   return (await res.json()) as T;
 }
 
