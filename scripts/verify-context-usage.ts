@@ -204,6 +204,21 @@ async function main() {
   ok(/14,578/.test(normal?.tooltip ?? ''), 'C-9 悬浮详情给完整分子', normal?.tooltip);
   ok(/1,000,000/.test(normal?.tooltip ?? ''), 'C-10 悬浮详情给完整分母', normal?.tooltip);
   ok(/非本轮消耗/.test(normal?.tooltip ?? ''), 'C-11 悬浮详情必须写明「非本轮消耗」', normal?.tooltip);
+  ok(
+    /14\.6k \/ 1M \(1\.5%\)/.test(normal?.tooltip ?? ''),
+    'C-11b M5 紧凑整串 `14.6k / 1M (1.5%)` 在 Tooltip 里',
+    normal?.tooltip
+  );
+  eq(
+    fmt.formatContextUsage(500, 1_000_000)?.label,
+    '上下文 <0.1%',
+    'C-11c M5 小于 0.1% 不写成 0%'
+  );
+  ok(
+    /<0\.1%/.test(fmt.formatContextUsage(500, 1_000_000)?.tooltip ?? ''),
+    'C-11d M5 紧凑串里同样是 <0.1%',
+    fmt.formatContextUsage(500, 1_000_000)?.tooltip
+  );
 
   eq(fmt.formatContextUsage(700_000, 1_000_000)?.level, 'warning', 'C-12 70% 进琥珀档');
   eq(fmt.formatContextUsage(600_000, 1_000_000)?.level, 'warning', 'C-13 60% 是琥珀档的下边界（含）');

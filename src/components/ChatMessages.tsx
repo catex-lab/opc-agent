@@ -1645,7 +1645,7 @@ const MessageRow = memo(function MessageRow({
             故不预占，收尾帧净增 24.5px 保持现状（不是待修 bug）。 */}
         {message.role === 'assistant' && usageText && !statusSettling && (
           <span
-            className="text-caption"
+            className="text-secondary"
             style={{ color: 'var(--td-text-color-placeholder)' }}
             data-usage={usageText}
           >

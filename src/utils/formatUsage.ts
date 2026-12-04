@@ -99,9 +99,16 @@ export interface ContextUsageView {
   tooltip: string;
 }
 
-/** 百分比文案：`1.5%` / `85%` / `100%`（不出现 `85.0%`） */
+/**
+ * 百分比文案：`1.5%` / `85%` / `100%`（不出现 `85.0%`）。
+ *
+ * M5：<0.1% 不写 `0%`。0.04% 与真的 0% 是两回事——前者「装了，只是很少」，
+ * 后者「没装」。写 `0%` 等于把有数据说成没数据，和 formatUsage 对 `$0.00`
+ * 的处理是同一条纪律。窗口极大（1M）而上下文很小时这一段并不罕见。
+ */
 function percentText(pct: number): string {
   if (pct >= 99.95) return '100%';
+  if (pct > 0 && pct < 0.1) return '<0.1%';
   const one = pct.toFixed(1);
   return `${one.endsWith('.0') ? one.slice(0, -2) : one}%`;
 }
@@ -145,9 +152,13 @@ export function formatContextUsage(
 
   const pct = (used / size) * 100;
   const level: ContextLevel = pct >= 85 ? 'danger' : pct >= 60 ? 'warning' : 'normal';
+  // M5：Tooltip 先给一眼可读的紧凑整串 `14.6k / 1M (1.5%)`，再给精确数字。
+  // 两者都留——紧凑串用于快速判断量级，精确值用于核对；删任一个都会
+  // 让「1M 上下文装了 14578」这类场景要么看不懂、要么没法核。
+  const compact = `${formatTokenCompact(used)} / ${formatTokenCompact(size)} (${percentText(pct)})`;
   const head = en
-    ? `Context ${used.toLocaleString('en-US')} / ${size.toLocaleString('en-US')} tokens (${percentText(pct)}), not this turn's usage.`
-    : `上下文 ${used.toLocaleString('zh-CN')} / ${size.toLocaleString('zh-CN')} tokens（${percentText(pct)}），非本轮消耗。`;
+    ? `Context ${compact} — ${used.toLocaleString('en-US')} / ${size.toLocaleString('en-US')} tokens, not this turn's usage.`
+    : `上下文 ${compact} — ${used.toLocaleString('zh-CN')} / ${size.toLocaleString('zh-CN')} tokens，非本轮消耗。`;
   const hint =
     level === 'danger'
       ? en

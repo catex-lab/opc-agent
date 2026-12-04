@@ -409,7 +409,7 @@ export const zh = {
   'chat.action.shareTitle': '分享（复制完整 Markdown）',
   'chat.action.branch': '分支',
   'chat.action.branchTitle': '从此处分支会话',
-  'chat.action.groupHiddenHint': '群聊暂不提供重新生成、分支：一条消息可能有多个作者，上下文说不清。',
+  'chat.action.groupHiddenHint': '群聊暂不提供重新生成、分支、检查点回滚：一条消息可能有多个作者，上下文说不清。',
   'chat.action.copyMessage': '复制这条消息',
   'chat.action.edit': '编辑',
   'chat.action.editTitle': '编辑（填回输入框）',
