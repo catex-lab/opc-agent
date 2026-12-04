@@ -191,7 +191,10 @@ console.log('\n[1] 设置是弹窗：主界面在下面，关闭回到来路');
   ok(!shape.missing, '弹窗与面板都在');
   if (!shape.missing) {
     ok(shape.hasBackdrop, '有遮罩层');
-    ok(shape.radius >= 12, '面板是圆角卡片（不是整页铺满）', `${shape.radius}px`);
+    // 2026-12-04：设置分区容器统一走 --tc-radius-card（10px）。
+    // 这里仍卡「不是整页铺满（0）」与「小 chip（8px）」两档，
+    // 不用 token 自身做期望值——否则 token 改坏时断言会跟着假绿。
+    ok(shape.radius >= 10, '面板是圆角卡片（不是整页铺满）', `${shape.radius}px`);
     ok(shape.width < shape.winW - 40 && shape.height < shape.winH - 40, '面板小于窗口（浮层而非页面）', `${shape.width}×${shape.height} / ${shape.winW}×${shape.winH}`);
     ok(shape.listStillThere, '底下的会话列表仍在（主界面没被替换）', `列表项 ${before} 个`);
     ok(shape.hasClose, '右上角有关闭键');
