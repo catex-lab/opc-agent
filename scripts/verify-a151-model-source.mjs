@@ -717,7 +717,7 @@ try {
   await trigger.first().waitFor({ state: 'attached', timeout: 20000 }).catch(() => {});
   ok((await trigger.count()) === 1, '[3] 模型触发器存在（只读清单也要能打开看）');
   const triggerText = (await trigger.innerText().catch(() => '')).trim();
-  ok(triggerText.includes('模型由 Agent 决定'), '[3] 触发器上不写模型名（写了就等于说「现在用的是它」）',
+  ok(triggerText.includes('自动匹配模型'), '[3] 触发器上不写模型名（写了就等于说「现在用的是它」）',
     triggerText);
 
   await trigger.click();

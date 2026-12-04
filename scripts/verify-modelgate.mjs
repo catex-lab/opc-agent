@@ -122,8 +122,8 @@ console.log('\n[1] 自管模型的 Agent（hermes，models 为空）');
 await page.goto(`${base}/chat/g-hermes`, { waitUntil: 'networkidle' });
 await page.waitForTimeout(1400);
 {
-  const badge = await page.locator('text=模型由 Agent 决定').count();
-  check('渲染「模型由 Agent 决定」说明徽标', badge > 0);
+  const badge = await page.locator('text=自动匹配模型').count();
+  check('渲染「自动匹配模型」说明徽标', badge > 0);
 
   const sender = page.locator('.t-chat-sender, t-chat-sender, [class*="chat-sender"]').first();
   const ta = page.locator('textarea').first();
@@ -147,7 +147,7 @@ console.log('\n[2] 有模型列表的 Agent（workbuddy）');
 await page.goto(`${base}/chat/g-wb`, { waitUntil: 'networkidle' });
 await page.waitForTimeout(1400);
 {
-  const badge = await page.locator('text=模型由 Agent 决定').count();
+  const badge = await page.locator('text=自动匹配模型').count();
   check('不渲染说明徽标', badge === 0);
   // ⚠️ A73 起模型选择器不再是 TDesign `<Select>`，触发器是一颗自带
   // `data-model-trigger` 的按钮，选中项是**文本节点**（不再是 input 的 value）。

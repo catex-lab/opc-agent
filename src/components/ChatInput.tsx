@@ -1146,7 +1146,8 @@ export function ChatInput({
               注意：models 为空表示「该 Agent 自己管模型」——hermes 用自己
               配置里的默认模型，opencode 之外有些 ACP Agent 也不上报列表。
               这时不能把发送键也禁掉（否则 agent 明明在线却发不出消息），
-              改成显示一个不可点的说明徽标，诚实地告诉用户模型由 Agent 决定。
+              改成显示一个不可点的说明徽标（「自动匹配模型」），诚实告诉用户
+              这块不由他选，但也不必因此把发送键一起禁掉。
             */}
             {models.length > 0 || manualModel ? (
               /* A73：换成自绘触发器 + ModelSelectPopup。
