@@ -691,8 +691,12 @@ h4 {
  *
  * 九个设置分区此前容器语言不一：模型清单/登录配置/自定义路由是
  * raised 卡 + 1px 边，自定义助手/关于是浅底无边框，其余直接铺在
- * 面板底上。这里统一成同一套：内容区一张 raised 卡（淡墨边 + 10px
- * 圆角），卡内条目浅一档、去掉轮廓，分组标题同档。
+ * 面板底上。这里统一成同一套：内容区一张 raised 卡（10px 圆角），
+ * 卡内条目浅一档、去掉轮廓，分组标题同档。
+ *
+ * 2026-12-04 二改：**去掉外圈描边**。上版给内容区加了 1px --tc-edge，
+ * 在每个分区里画出一整圈线框（截图反馈：像多套了一层容器）。现在只留
+ * raised 底色与圆角，靠色差分层，不再描边。
  *
  * 视觉先在 `.render-check/uniform-preview` 用运行时注入验证过：9/9
  * 分区写框宽度与关闭按钮位置零漂移。**不加 padding** —— 实测 padding
@@ -702,7 +706,7 @@ h4 {
  * 行同款做法）；作用域限定在 data-settings-panel，不外溢到主界面。 */
 [data-settings-panel] {
   background-color: var(--tc-surface-raised) !important;
-  border: 1px solid var(--tc-edge) !important;
+  border: none !important;
   border-radius: var(--tc-radius-card) !important;
 }
 
