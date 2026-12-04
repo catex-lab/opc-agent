@@ -20,9 +20,8 @@
   --color-input: 250 250 250;
   --color-card: 250 250 250;
   --color-card-foreground: 23 23 23;
-  /* 腾讯品牌蓝 #0052D9 → RGB 分量写法，供 rgb(var(--color-accent)) 取用 */
-  --color-accent: 0 82 217;
-  --color-accent-foreground: 255 255 255;
+  /* 品牌色不在这里定义：走 TDesign 的 --td-brand-color（石墨黑），
+   * 别再加回 --color-accent 这类蓝色分量变量（全仓零消费，只会误导后来人）。 */
 }
 
 
@@ -38,8 +37,6 @@
   --color-input: 38 38 38;
   --color-card: 28 28 28;
   --color-card-foreground: 250 250 250;
-  --color-accent: 69 138 255;
-  --color-accent-foreground: 23 23 23;
 }
 
 
