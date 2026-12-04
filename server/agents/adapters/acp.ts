@@ -19,9 +19,10 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { normalizeSessionCapabilities, type CapabilityDecl, type CapabilityInput } from '../../../shared/agent-capabilities.js';
 import { injectionDeclFor } from '../../extensions/targets.js';
-import { flavorFor, VANILLA, type AcpFlavor, type Json } from './acp-flavors.js';
+import { flavorFor, VANILLA, type AcpFlavor, type AcpModelMeta, type Json } from './acp-flavors.js';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { AsyncQueue, linkAbort } from '../channel.js';
 import {
@@ -56,8 +57,10 @@ import {
   type PermissionOption,
 } from '../../../shared/permissions.js';
 import {
+  findAcpModelConfigOption,
   parseAcpModelConfigOptions,
   parseModelRouteValue,
+  parseRouteConfigOptions,
   routeKey,
   routeLabel,
   routeToValue,
@@ -95,6 +98,14 @@ interface AcpModelOption {
   modelId: string;
   name: string;
   description?: string;
+  /**
+   * 展示分组（ACP 的 provider 分组名）。
+   *
+   * 与 `ModelRoute.providerId` 同源，但用途不同：providerId 是路由归属，
+   * group 只决定菜单里怎么分组。同源却分开存，是因为菜单不该因为
+   * 「这条路由没有 provider」就把模型塞进「未分组」。
+   */
+  group?: string;
 }
 
 /** ACP 上报的模型条目只认 modelId；name 缺失时退回 id，不凭空编展示名。 */
@@ -109,6 +120,7 @@ export function acpModelOptionsFromRoutes(routes: readonly ModelRoute[]): AcpMod
     modelId: routeToValue(route),
     name: routeLabel(route),
     ...(route.description ? { description: route.description } : {}),
+    ...(route.providerId ? { group: route.providerId } : {}),
   }));
 }
 
@@ -125,6 +137,7 @@ export function mergeAcpModelOptions(
         modelId: item.modelId,
         name: typeof item.name === 'string' && item.name ? item.name : item.modelId,
         ...(typeof item.description === 'string' ? { description: item.description } : {}),
+        ...(typeof item.group === 'string' && item.group ? { group: item.group } : {}),
       }))
     : [];
   const seen = new Set(out.map(item => item.modelId));
@@ -136,14 +149,120 @@ export function mergeAcpModelOptions(
   return out;
 }
 
+/** 一次 `session/new`（或 config_option_update）能提供的模型事实从哪来。 */
+export type AcpModelCatalogSource =
+  | 'configOptions'
+  | 'availableModels'
+  | 'mixed'
+  | 'meta'
+  | 'none';
+
+/**
+ * 一次模型抽取的完整结果。
+ *
+ * 为什么要比 `ModelRoute[]` 多带 configId / currentValue：
+ * 切换模型最终要发 `session/set_config_option`，那个调用必须带**配置项 id**
+ * 与目标值。只留 routes 的话，调用方还得回头再解析一遍原始报文 —— 那就是
+ * 「同一份事实两种读法」，两边迟早不一致。
+ */
+export interface AcpModelCatalog {
+  /** 展示条目（带 group）；顺序 = availableModels 优先，configOptions 补在后面 */
+  models: AcpModelOption[];
+  /** 统一路由；切换与归属校验都用这份 */
+  routes: ModelRoute[];
+  /** `session/set_config_option` 的 configId（实测 'model'）；只有 configOptions 路径才有 */
+  configId?: string;
+  /** ACP 报的当前选中值原文（可能是 JSON 字符串或数组，未归一化） */
+  currentValue?: unknown;
+  source: AcpModelCatalogSource;
+}
+
+/**
+ * 从 `session/new` 返回（或 `config_option_update` 的等价形状）里抽模型事实。
+ *
+ * 三条来源，按优先级：
+ *   1. `models.availableModels`（Hermes 原有路径）
+ *   2. `configOptions[model]`（DSH 0.2.2-rc.5 实测；带 configId / currentValue）
+ *   3. `flavor.extractModelsFromMeta`（非标准字段兜底，**只在 1、2 都空时才问**）
+ *
+ * 纯函数：不读全局、不碰实例状态、不发请求。这样闸门可以直接喂报文断言，
+ * 不必起 ACP 进程。
+ */
+export function extractAcpModels(
+  sessionResult: unknown,
+  flavor?: AcpFlavor
+): AcpModelCatalog {
+  const res = (sessionResult && typeof sessionResult === 'object' ? sessionResult : {}) as Json;
+  const configOptions = (res.configOptions ?? res.configurationOptions) as
+    | readonly AcpConfigOptionLike[]
+    | null
+    | undefined;
+  const modelOption = findAcpModelConfigOption(configOptions);
+  const routes = modelOption ? parseRouteConfigOptions(modelOption.options) : [];
+
+  const available = (res.models as { availableModels?: unknown } | undefined)?.availableModels;
+  const reportedCount = Array.isArray(available) ? available.filter(isAcpModelOption).length : 0;
+
+  let models = mergeAcpModelOptions(available, routes);
+  let source: AcpModelCatalogSource =
+    reportedCount > 0 && routes.length > 0
+      ? 'mixed'
+      : reportedCount > 0
+        ? 'availableModels'
+        : routes.length > 0
+          ? 'configOptions'
+          : 'none';
+
+  // 兜底只在标准两路都空时才走：非标准字段是猜测，不能覆盖协议层已给的事实。
+  if (models.length === 0 && flavor?.extractModelsFromMeta) {
+    const meta = flavor.extractModelsFromMeta(res);
+    const normalized: AcpModelOption[] = [];
+    for (const item of Array.isArray(meta) ? meta : []) {
+      const id = typeof item?.modelId === 'string' ? item.modelId.trim() : '';
+      if (!id) continue;
+      const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : id;
+      const group = item.group ?? item.providerId;
+      normalized.push({
+        modelId: id,
+        name,
+        ...(typeof item.description === 'string' && item.description
+          ? { description: item.description }
+          : {}),
+        ...(typeof group === 'string' && group ? { group } : {}),
+      });
+    }
+    if (normalized.length > 0) {
+      models = normalized;
+      source = 'meta';
+    }
+  }
+
+  const configId = typeof modelOption?.id === 'string' && modelOption.id
+    ? modelOption.id
+    : modelOption ? 'model' : undefined;
+
+  return {
+    models,
+    routes,
+    ...(configId ? { configId } : {}),
+    ...(modelOption && 'currentValue' in modelOption
+      ? { currentValue: modelOption.currentValue }
+      : {}),
+    source,
+  };
+}
+
 /**
  * 模型发现的**状态**，不是模型列表本身。
  *
  * 只描述「这份清单什么时候、从哪条 ACP 路径拿到的」，不改变模型选择权：
  * Hermes 即使上报几百条，也仍是 `modelSelection:'agent'` —— 它不接受可信的
  * 客户端切换，菜单不能因为「看得见」就变成假控件。
+ *
+ * `auth_required` 与 `empty` 必须分开：前者是「你还没登录，登录后就有」，
+ * 后者是「登录了，但这家确实没报」。合成一个状态，用户会去查错方向。
  */
-export type AcpModelDiscoveryState = 'not-yet' | 'ok' | 'empty' | 'error';
+export type AcpModelDiscoveryState = 'not-yet' | 'ok' | 'empty' | 'error' | 'auth_required';
 export type AcpModelDiscoverySource =
   | 'none'
   | 'availableModels'
@@ -239,6 +358,29 @@ const INIT_TIMEOUT = 60_000;
  */
 const DEFAULT_REQUEST_TIMEOUT = 90 * 1000;
 const REQUEST_TIMEOUT_ENV = 'OPC_ACP_REQUEST_TIMEOUT_MS';
+
+/**
+ * 临时探测会话的预算：20 秒。
+ *
+ * 探测只为读清单，慢就不该等 —— 设置页被一个挂死的 CLI 拖住，比「暂时没探到」
+ * 更糟。这个值刻意比默认 RPC 超时（90s）短一个数量级。
+ */
+const PROBE_SESSION_TIMEOUT = 20_000;
+/** 探测会话收尾（session/cancel）的预算：收不掉不影响已经拿到的清单。 */
+const PROBE_CANCEL_TIMEOUT = 5_000;
+
+/**
+ * 探测时服务方要求先登录。
+ *
+ * 单独一类错误，因为处置完全不同：鉴权失败要引导用户去登录，
+ * 其它失败要报「桥坏了/超时」。混成一句「获取模型失败」等于两种药方搅成废话。
+ */
+export class AcpAuthRequiredError extends Error {
+  constructor(public readonly detail: string) {
+    super(`需要先登录：${detail}`);
+    this.name = 'AcpAuthRequiredError';
+  }
+}
 
 /**
  * 超时自愈耗尽后的用户文案。
@@ -622,6 +764,16 @@ export class AcpAdapter implements AgentProvider {
   private models: AcpModelOption[] = [];
   /** 从 ACP configOptions 发现的统一路由，供后续 set_config_option / 路由校验使用 */
   private modelRoutes: ModelRoute[] = [];
+  /**
+   * 切换模型要用的配置项 id（ACP 实测是 `model`）。
+   *
+   * 只有走过 `configOptions[model]` 这条路径才会有值；Hermes 那种只报
+   * `availableModels` 的 Agent 恒为 undefined —— 没有 configId 就意味着
+   * 「本应用没有可信的切换通道」，界面据此保持只读，不画假下拉。
+   */
+  private modelConfigId: string | undefined;
+  /** ACP 自己报的当前选中值原文（未归一化，可能是 JSON 字符串或数组） */
+  private modelCurrentValue: unknown;
   /** 这份清单的现场发现状态；只描述来源/时刻，不改变模型选择权 */
   private modelDiscovery: AcpModelDiscoveryInfo = {
     state: 'not-yet',
@@ -670,6 +822,15 @@ export class AcpAdapter implements AgentProvider {
   /** 原始路由（含 providerId / 凭据引用），比 availableModels 的字符串更能表达来源 */
   get availableRoutes() {
     return this.modelRoutes;
+  }
+
+  /**
+   * 切换模型的通道。`null` = 这个 Agent 没报过 `configOptions[model]`，
+   * 也就是**本应用没有可信的切换通道** —— 界面应保持只读，而不是画个假下拉。
+   */
+  get modelSwitchConfig(): { configId: string; currentValue?: unknown } | null {
+    if (!this.modelConfigId) return null;
+    return { configId: this.modelConfigId, currentValue: this.modelCurrentValue };
   }
 
   /** 只读快照：调用方拿到的永远是副本，不能反向改适配器内部状态 */
@@ -948,21 +1109,35 @@ export class AcpAdapter implements AgentProvider {
    * 「有哪些可选」。没有 model 项的更新一律忽略，避免厂商发半包时把菜单清空。
    */
   private applyModelConfigUpdate(update: Json): void {
-    const discovered = parseAcpModelConfigUpdate(update);
-    if (discovered.length === 0) return;
+    // 只认 config_option_update；其它 update 里即使带 configOptions 也不是「模型事实」。
+    if (update.sessionUpdate !== 'config_option_update') return;
+    const catalog = extractAcpModels(update, this.flavor);
+    if (catalog.routes.length === 0) return;
     const routes = dedupeModelRoutes([
-      ...discovered,
+      ...catalog.routes,
       ...modelRoutesForAgent(this.descriptor.id),
     ]);
     const merged = mergeAcpModelOptions(undefined, routes);
     this.modelRoutes = routes;
     this.models = merged;
+    this.rememberModelConfig(catalog);
     this.modelDiscovery = summarizeAcpModelDiscovery({
       reportedModels: 0,
-      discoveredRoutes: discovered.length,
+      discoveredRoutes: catalog.routes.length,
       modelCount: merged.length,
       note: '来自 ACP config_option_update',
     });
+  }
+
+  /**
+   * 记住切换模型所需的配置项 id 与当前值。
+   *
+   * 只在新报文真的带了 configOptions 时更新：厂商发半包（只带 availableModels）
+   * 时不能把已知的 configId 清掉，否则下一次切换会退化成「不知道往哪写」。
+   */
+  private rememberModelConfig(catalog: AcpModelCatalog): void {
+    if (catalog.configId) this.modelConfigId = catalog.configId;
+    if ('currentValue' in catalog) this.modelCurrentValue = catalog.currentValue;
   }
 
   private handleServerRequest(msg: Json): void {
@@ -1158,24 +1333,25 @@ export class AcpAdapter implements AgentProvider {
 
           // Hermes 走 models.availableModels；DSH 0.2.2-rc.5 的 session/new
           // 把它放在 configOptions[model].options 的 provider 分组里（实测
-          // models.availableModels 为空）。两者都收，前者排在前面保持旧行为。
-          const available = (res.models as { availableModels?: unknown } | undefined)?.availableModels;
-          const discovered = parseAcpModelConfigOptions(
-            (res.configOptions ?? res.configurationOptions) as readonly AcpConfigOptionLike[] | null | undefined
-          );
+          // models.availableModels 为空）。抽取统一交给 extractAcpModels，
+          // 保证 session/new 与 config_option_update 两条路径读出同一种形状
+          // （含 configId / currentValue，切换模型要用）。
+          const catalog = extractAcpModels(res, this.flavor);
           // 用户登记过的路由也属于这个 Agent；否则「设置里存好了」在菜单里
           // 等于不存在。现场发现的排在前面，同名时保留 ACP 原文的展示名。
           const routes = dedupeModelRoutes([
-            ...discovered,
+            ...catalog.routes,
             ...modelRoutesForAgent(this.descriptor.id),
           ]);
           if (routes.length > 0) this.modelRoutes = routes;
-          const merged = mergeAcpModelOptions(available, routes);
-          this.models = merged;
+          this.models = mergeAcpModelOptions(catalog.models, routes);
+          this.rememberModelConfig(catalog);
           this.modelDiscovery = summarizeAcpModelDiscovery({
-            reportedModels: Array.isArray(available) ? available.filter(isAcpModelOption).length : 0,
-            discoveredRoutes: discovered.length,
-            modelCount: merged.length,
+            reportedModels: catalog.source === 'availableModels' || catalog.source === 'mixed'
+              ? catalog.models.length
+              : 0,
+            discoveredRoutes: catalog.routes.length,
+            modelCount: this.models.length,
             note: '来自 ACP session/new',
           });
           break;
@@ -1337,6 +1513,88 @@ export class AcpAdapter implements AgentProvider {
     return true;
   }
 
+  /**
+   * 只为读模型清单开一个**临时会话**：cwd=系统临时目录、mcpServers=[]、20s 预算。
+   *
+   * 为什么允许这么做（此前一度否决）：设置页想显示「这个 Agent 现在能提供哪些
+   * 模型」，而清单只在 `session/new` 的返回里。没有探测就只能等用户先聊一句 ——
+   * 「打开设置看不到清单」本身就被当成缺陷报过。
+   *
+   * 沙箱约束是硬要求，不是建议：
+   *   - `cwd = os.tmpdir()`：绝不把用户的工程目录交给一个只为读清单而起的会话；
+   *   - `mcpServers: []`：不加载任何 MCP，探测不会触发工具、不会读写用户数据；
+   *   - 独立预算（默认 20s）：探测慢不该拖住设置页，超时就当没探到；
+   *   - 读完 `session/cancel`：临时会话不进 `acpSessions` 映射，不属于任何 OPC 会话。
+   *
+   * 返回的是抽取结果（含 configId / currentValue）；鉴权失败抛
+   * `AcpAuthRequiredError`，由调用方转成 `auth_required` 状态 —— 不能静默空数组，
+   * 那会让用户以为「这个 Agent 真的没有模型」。
+   */
+  async probeModels(options: { timeoutMs?: number } = {}): Promise<AcpModelCatalog> {
+    const timeoutMs = resolveTimeoutMs(options.timeoutMs, PROBE_SESSION_TIMEOUT);
+    let rpc: JsonRpcStdio;
+    let res: Json;
+    try {
+      rpc = await this.ensureRpc();
+      res = (await rpc.request(
+        'session/new',
+        { cwd: os.tmpdir(), mcpServers: [] },
+        timeoutMs
+      )) as Json;
+    } catch (err) {
+      const message = (err as Error)?.message ?? '';
+      if (this.flavor.requiresSignIn?.(message)) {
+        throw new AcpAuthRequiredError(message);
+      }
+      throw err;
+    }
+
+    const catalog = extractAcpModels(res, this.flavor);
+    const sessionId = typeof res.sessionId === 'string' ? res.sessionId : '';
+    if (sessionId) {
+      // 用完即弃：cancel 失败不影响已经拿到的清单，也不该让探测整体失败。
+      try {
+        await rpc.request('session/cancel', { sessionId }, PROBE_CANCEL_TIMEOUT);
+      } catch {
+        /* 临时会话收不掉时交给进程空闲回收，不向上抛 */
+      }
+    }
+    return catalog;
+  }
+
+  /**
+   * 把一次**外部**探测的结论写回适配器。
+   *
+   * 探测可能是用临时会话做的（那个临时实例读完就 dispose 了），但结论属于
+   * 这个 Agent：清单、configId、发现状态都该记在常驻实例上，否则设置页刚
+   * 探完、聊天菜单还是空的。
+   *
+   * 用户登记过的路由照旧合并进来 —— 现场发现不该把用户配置挤掉。
+   */
+  applyProbedCatalog(
+    catalog: AcpModelCatalog,
+    state: AcpModelDiscoveryState,
+    note?: string
+  ): void {
+    const routes = dedupeModelRoutes([
+      ...catalog.routes,
+      ...modelRoutesForAgent(this.descriptor.id),
+    ]);
+    if (routes.length > 0) this.modelRoutes = routes;
+    this.models = mergeAcpModelOptions(catalog.models, routes);
+    this.rememberModelConfig(catalog);
+    this.modelDiscovery = summarizeAcpModelDiscovery({
+      state,
+      reportedModels:
+        catalog.source === 'availableModels' || catalog.source === 'mixed'
+          ? catalog.models.length
+          : 0,
+      discoveredRoutes: catalog.routes.length,
+      modelCount: this.models.length,
+      ...(note ? { note } : {}),
+    });
+  }
+
   /** 进程退出时清理，供 registry 在服务关闭时调用 */
   dispose(): void {
     const rpc = this.rpc;
@@ -1347,8 +1605,143 @@ export class AcpAdapter implements AgentProvider {
   }
 }
 
-// ============= 协议 → 统一事件 映射 =============
+/** 探测失败/未探测时的空结果：形状完整，调用方不必再判 null。 */
+const EMPTY_MODEL_CATALOG: AcpModelCatalog = { models: [], routes: [], source: 'none' };
 
+/** 把 flavor 钩子给的裸元信息归一成 catalog（routes 用同一套解析，保证形状一致）。 */
+function catalogFromMeta(metas: readonly AcpModelMeta[]): AcpModelCatalog {
+  const models: AcpModelOption[] = [];
+  const routes: ModelRoute[] = [];
+  const seen = new Set<string>();
+  for (const meta of metas) {
+    const id = typeof meta?.modelId === 'string' ? meta.modelId.trim() : '';
+    if (!id) continue;
+    const providerId = meta.providerId ?? meta.group;
+    const key = providerId ? `${providerId}/${id}` : id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    models.push({
+      modelId: providerId ? JSON.stringify([providerId, id]) : id,
+      name: meta.name?.trim() || id,
+      ...(meta.description ? { description: meta.description } : {}),
+      ...(meta.group ?? providerId ? { group: (meta.group ?? providerId) as string } : {}),
+    });
+    routes.push({
+      modelId: id,
+      ...(providerId ? { providerId } : {}),
+      origin: 'official',
+      source: 'session-config',
+      ...(meta.name?.trim() ? { displayName: meta.name.trim() } : {}),
+      ...(meta.description ? { description: meta.description } : {}),
+    });
+  }
+  return {
+    models,
+    routes,
+    ...(models.length > 0 ? { source: 'meta' as const } : { source: 'none' as const }),
+  };
+}
+
+/** 一次探测的结论：清单 + 该显示成什么状态。 */
+export interface AcpProbeResult {
+  catalog: AcpModelCatalog;
+  state: AcpModelDiscoveryState;
+  note?: string;
+}
+
+/**
+ * 探测一个 ACP Agent 的模型清单，三条路按成本从低到高：
+ *
+ *   1. `flavor.probeModelsViaCli` —— 最便宜，不产生会话（拿不到就降级）
+ *   2. 已有常驻适配器 —— 复用它的进程，只多开一个临时会话
+ *   3. 新建临时适配器 —— 只为这一次探测 spawn，读完立刻 dispose
+ *
+ * 第 3 条是最后手段：它要付一次进程启动的代价，所以放在最后。`flavor`
+ * 显式声明 `supportsEphemeralProbeSession: false` 时**不会**走到这一步 ——
+ * 有副作用的 Agent 宁可报「未探测」，也不硬闯。
+ *
+ * 鉴权失败一律转成 `auth_required`，不返回空数组：空数组在界面上等于
+ * 「这个 Agent 没有模型」，而真相是「你还没登录」。
+ */
+export async function probeAcpModels(
+  def: AgentDefinition,
+  opts: {
+    flavor?: AcpFlavor;
+    /** 已有的常驻适配器；传了就先复用它，省一次 spawn */
+    resident?: AcpAdapter | null;
+    timeoutMs?: number;
+    /** flavor 的 CLI 钩子要用的可执行文件路径 */
+    executable?: string | null;
+  } = {}
+): Promise<AcpProbeResult> {
+  const flavor = opts.flavor ?? flavorFor(def.descriptor.id);
+  const timeoutMs = resolveTimeoutMs(opts.timeoutMs, PROBE_SESSION_TIMEOUT);
+
+  const authResult = (err: AcpAuthRequiredError): AcpProbeResult => ({
+    catalog: EMPTY_MODEL_CATALOG,
+    state: 'auth_required',
+    note: err.detail || '这个 Agent 还没登录',
+  });
+
+  const fromCatalog = (catalog: AcpModelCatalog, note: string): AcpProbeResult => ({
+    catalog,
+    state: catalog.models.length > 0 ? 'ok' : 'empty',
+    ...(catalog.models.length > 0 ? { note } : {}),
+  });
+
+  // 1) CLI 枚举：不产生会话，最便宜
+  if (flavor.probeModelsViaCli) {
+    try {
+      const metas = await flavor.probeModelsViaCli({
+        agentId: def.descriptor.id,
+        executable: opts.executable ?? null,
+        timeoutMs,
+      });
+      if (metas && metas.length > 0) {
+        return fromCatalog(catalogFromMeta(metas), '来自 CLI 枚举');
+      }
+    } catch (err) {
+      // CLI 这条路失败不算探测失败：降级到会话探测，由它给出最终结论。
+      if (err instanceof AcpAuthRequiredError) return authResult(err);
+    }
+  }
+
+  // 2) 复用常驻会话
+  if (opts.resident) {
+    try {
+      return fromCatalog(await opts.resident.probeModels({ timeoutMs }), '来自常驻 ACP 会话');
+    } catch (err) {
+      if (err instanceof AcpAuthRequiredError) return authResult(err);
+      // 常驻会话坏了 → 降级到临时会话，别把「常驻会话坏了」当成「探测失败」。
+    }
+  }
+
+  // 3) 临时会话（有副作用的 flavor 不许走这条）
+  if (flavor.supportsEphemeralProbeSession === false) {
+    return {
+      catalog: EMPTY_MODEL_CATALOG,
+      state: 'not-yet',
+      note: '这个 Agent 不支持临时探测会话；等它自己上报模型清单',
+    };
+  }
+
+  const temp = new AcpAdapter(def, { flavor, requestTimeoutMs: timeoutMs });
+  try {
+    return fromCatalog(await temp.probeModels({ timeoutMs }), '来自临时探测会话');
+  } catch (err) {
+    if (err instanceof AcpAuthRequiredError) return authResult(err);
+    return {
+      catalog: EMPTY_MODEL_CATALOG,
+      state: 'error',
+      note: (err as Error)?.message || '临时探测会话失败',
+    };
+  } finally {
+    // 探测进程用完即弃：不留常驻进程，也不进 acpSessions 映射。
+    temp.dispose();
+  }
+}
+
+// ============= 协议 → 统一事件 映射 =============
 /**
  * 把 ACP 的 session/update 映射成统一事件；返回 null 表示无需呈现
  *（空 chunk 这类「确实没内容」的情况，与「不认识」是两件事）。

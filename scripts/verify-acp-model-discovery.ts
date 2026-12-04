@@ -1,8 +1,10 @@
 /**
  * ACP 模型发现闸门：状态可观测 + config_option_update 结构化消费。
  *
- * 边界（与两份优化建议的取舍）：
- * - 只做现场发现状态的只读投影，不创建临时探测会话；
+ * 边界（2026-12-04 更新）：
+ * - 现场发现状态仍是只读投影；**临时探测会话已解禁**（用户推翻旧决策，
+ *   见 PLAN-ACP-SESSION-POOL.md），但必须满足沙箱约束：cwd=系统临时目录、
+ *   mcpServers=[]、独立预算。第 [6] 组从「禁止出现」改成「出现就必须沙箱化」。
  * - 不按 credentialRef 分桶缓存，不新增 AcpDiscoveredModel 平行类型；
  * - Hermes 即使上报几百条，也保持 `modelSelection:'agent'`，聊天菜单不给假控件。
  *
@@ -145,7 +147,9 @@ console.log('\n[3] 适配器接线：结构更新在队列检查前，raw 旁路
     '3-1 config_option_update 先更新模型发现，再做队列归属检查'
   );
   ok(
-    acpSrc.includes('if (discovered.length === 0) return;'),
+    // 钉不变量而不是旧变量名：实现从 `discovered` 换成 `catalog.routes` 后，
+    // 语义（没有 model 项就提前返回、绝不清空已有清单）完全没变。
+    /if \(catalog\.routes\.length === 0\) return;/.test(acpSrc),
     '3-2 没有 model 项的更新直接忽略，不能清空已有清单'
   );
   ok(
@@ -213,10 +217,45 @@ console.log('\n[6] 边界：没有引入被暂缓的三件事');
   const combined = `${acpSrc}\n${registrySrc}\n${flavorSrc}\n${cacheSrc}`;
 
   ok(!combined.includes('AcpDiscoveredModel'), '6-1 没有新增平行模型类型');
+
+  /**
+   * 6-2：临时探测会话从「禁止」改为「允许但必须沙箱化」（2026-12-04 用户推翻旧决策）。
+   *
+   * 这条断言刻意不钉「有没有出现某个符号」——那是旧决策的守卫，方向已变。
+   * 现在钉的是**沙箱不变量**：探测会话一旦存在，就必须 cwd=系统临时目录、
+   * 不加载任何 MCP、有自己的短预算。取方法体失败时 probeBody 为空 ⇒ 全红
+   * （fail-closed：方法改名/搬家必须让人看见，而不是静默通过）。
+   */
+  const probeStart = acpSrc.indexOf('async probeModels(');
+  // 锚点必须是**代码**而不是注释：acpSrc 已剥注释，用 '/** ...' 当锚点会取不到。
+  const probeEnd = acpSrc.indexOf('dispose(): void', probeStart);
+  const probeBody =
+    probeStart >= 0 && probeEnd > probeStart ? acpSrc.slice(probeStart, probeEnd) : '';
+
   ok(
-    !/supportsEphemeralProbeSession|probeModelsViaCli|inflightModelProbes/.test(combined),
-    '6-2 没有自动临时探测会话/Single-flight 探测'
+    probeBody.includes('os.tmpdir()'),
+    '6-2a 探测会话 cwd 必须是系统临时目录（不碰用户工程）',
+    probeBody ? '' : '未找到 probeModels 方法体'
   );
+  ok(
+    /mcpServers:\s*\[\]/.test(probeBody),
+    '6-2b 探测会话不加载任何 MCP（不触发工具、不读写用户数据）'
+  );
+  ok(
+    /PROBE_SESSION_TIMEOUT/.test(probeBody),
+    '6-2c 探测有独立预算（默认 20s，不拖住设置页）'
+  );
+  ok(
+    /session\/cancel/.test(probeBody),
+    '6-2d 探测会话用完即弃（session/cancel 收尾）'
+  );
+  // 反向探针：把沙箱 cwd 改回进程 cwd，上面 6-2a 必须变红。
+  const mutantProbe = acpSrc.replace('cwd: os.tmpdir()', 'cwd: process.cwd()');
+  ok(
+    mutantProbe !== acpSrc && !mutantProbe.includes('cwd: os.tmpdir()'),
+    '★ 6-2 反向探针：把探测 cwd 改成进程 cwd 真的会变红'
+  );
+
   ok(!cacheSrc.includes('acp:${agentId}:${credentialRef}'), '6-3 没有按凭据分桶缓存');
 
   eq(findDef('hermes')?.modelSelection ?? 'agent', 'agent', '6-4 Hermes 仍不可切（不是假控件）');

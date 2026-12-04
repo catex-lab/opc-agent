@@ -12,7 +12,8 @@
 import { AGENT_DEFS, RETIRED_AGENT_IDS, findDef, eventSourceOf } from './definitions.js';
 import type { AgentDefinition } from './definitions.js';
 import { createProvider, AcpAdapter } from './adapters/index.js';
-import type { AcpModelDiscoveryInfo } from './adapters/acp.js';
+import { probeAcpModels, type AcpModelDiscoveryInfo } from './adapters/acp.js';
+import { flavorFor } from './adapters/acp-flavors.js';
 import { familyHintsFor } from './familyHints.js';
 import { installEnv } from './installEnv.js';
 import { recoveryHintFor, appendFailureAdvice } from './recovery.js';
@@ -158,6 +159,14 @@ class AgentRegistry {
   private providers = new Map<string, AgentProvider>();
   private statuses = new Map<string, AgentStatus>();
   private probedAt = new Map<string, number>();
+  /**
+   * 进行中的模型探测（single-flight）。键是 agentId，值是那一次的 Promise。
+   *
+   * 单独一张表而不是复用 `probedAt`：那是**状态探测**（进程在不在），
+   * 这是**模型探测**（清单有什么），缓存语义完全不同，混用会让
+   * 「刚探过状态」挡住「还没探过模型」。
+   */
+  private modelProbes = new Map<string, Promise<AcpModelDiscoveryInfo | null>>();
   /**
    * 正在进行中的探测。
    *
@@ -449,6 +458,15 @@ class AgentRegistry {
     return out;
   }
 
+  /** 挂了 ACP 适配器的 Agent id。刷新按钮据此决定要探测谁。 */
+  acpAgentIds(): string[] {
+    const out: string[] = [];
+    for (const [id, p] of this.providers) {
+      if (p instanceof AcpAdapter) out.push(id);
+    }
+    return out;
+  }
+
   /**
    * ACP 现场发现的模型名，**只读展示**用。
    *
@@ -458,6 +476,49 @@ class AgentRegistry {
   modelDiscoveryModelsFor(id: string): ModelOption[] | null {
     const p = this.providers.get(id);
     return p instanceof AcpAdapter ? [...p.availableModels] : null;
+  }
+
+  /**
+   * 主动探测一个 ACP Agent 的模型清单（设置页「刷新」/ 打开模型页时调用）。
+   *
+   * single-flight：同一个 Agent 的并发探测只跑一次。没有这道闸，用户连点
+   * 三下刷新就会起三个临时 ACP 进程 —— 每个都要 spawn + initialize，
+   * 在 Windows 上还会互相抢同一份 CLI 配置锁。
+   *
+   * 结论写回**常驻适配器**（`applyProbedCatalog`），哪怕这次是用临时实例探的：
+   * 设置页探完，聊天菜单必须立刻能看到同一份清单。
+   *
+   * 非 ACP Agent 返回 null（这条能力只对 ACP 有意义）。
+   */
+  async probeModelsFor(id: string): Promise<AcpModelDiscoveryInfo | null> {
+    const provider = this.providers.get(id);
+    if (!(provider instanceof AcpAdapter)) return null;
+    const def = findDef(id);
+    if (!def) return null;
+
+    const running = this.modelProbes.get(id);
+    if (running) return running;
+
+    const task = (async () => {
+      try {
+        const result = await probeAcpModels(def, {
+          flavor: flavorFor(id),
+          resident: provider,
+        });
+        provider.applyProbedCatalog(result.catalog, result.state, result.note);
+        return provider.modelDiscoveryInfo;
+      } catch (err) {
+        // 探测是「顺带更好」的能力，失败不能把调用方拖进 500：
+        // 记成 error 状态，让界面说「这次没探到」，清单保持上一次的。
+        console.error(`[registry] 探测 ${id} 模型清单失败：${(err as Error)?.message ?? err}`);
+        return provider.modelDiscoveryInfo;
+      } finally {
+        this.modelProbes.delete(id);
+      }
+    })();
+
+    this.modelProbes.set(id, task);
+    return task;
   }
 
   private isFresh(id: string): boolean {

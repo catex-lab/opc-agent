@@ -804,8 +804,11 @@ registerCustomAgentRoutes(app, {
 registerModelCatalogRoutes(app, {
   cachedModelCount: () => cachedModelsGetter().length,
   loadSdkModels,
-  // ACP 现场发现只读内存：设置页打开/刷新都不为它另起进程。
+  // ACP 现场发现只读内存：设置页打开时不为它另起进程。
   acpModelDiscovery: () => registry.modelDiscoverySummary(),
+  // 只有用户点「刷新」才会走到探测（临时会话，沙箱化 cwd=tmpdir）。
+  acpAgentIds: () => registry.acpAgentIds(),
+  probeAcpModels: id => registry.probeModelsFor(id),
 });
 
 // ============= Agent 凭据（应用内登录）=============

@@ -1192,6 +1192,8 @@ export const zh = {
   'settings.models.loading': '正在读取模型清单…',
   'settings.models.minAgo': '{n} 分钟前',
   'settings.models.never': '尚未枚举',
+  'settings.models.authRequired': '需要登录',
+  'settings.models.authRequiredHint': '这个 Agent 还没登录；在它的设置里登录后点刷新才有清单。',
   'settings.models.refresh': '刷新模型清单',
   'settings.models.refreshed': '模型清单已刷新',
   'settings.models.refreshedWith': '模型清单已刷新：{parts}',

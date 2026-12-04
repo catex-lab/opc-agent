@@ -177,22 +177,34 @@ export function parseRouteConfigOptions(options: readonly RouteConfigOption[] | 
 }
 
 /**
- * 从 ACP 顶层 configOptions 里挑出模型那一项再解析。
+ * 从 ACP 顶层 configOptions 里挑出**模型那一项**，原样返回。
  *
  * 不能遍历所有 configOptions 一把抓：DSH 同时返回 reasoning_effort，
  * 它的 `off` / `high` 会被 parseModelRouteValue 当成合法裸模型名。
  * 判据取 id / category（实测分别是 `model` / `model`），名字只作兜底。
+ *
+ * 单独导出是因为切换模型时还需要这一项自己的 `id`（= session/set_config_option
+ * 的 configId）与 `currentValue`；只拿 routes 会丢掉这两个字段。
  */
-export function parseAcpModelConfigOptions(
+export function findAcpModelConfigOption(
   configOptions: readonly AcpConfigOptionLike[] | null | undefined
-): ModelRoute[] {
-  if (!Array.isArray(configOptions)) return [];
-  const modelOption = configOptions.find(option =>
+): AcpConfigOptionLike | null {
+  if (!Array.isArray(configOptions)) return null;
+  return configOptions.find(option =>
     !!option && (option.id === 'model' || option.category === 'model')
   ) ?? configOptions.find(option => {
     if (!option || typeof option !== 'object') return false;
     return String(option.name ?? '').toLowerCase() === 'model';
-  });
+  }) ?? null;
+}
+
+/**
+ * 从 ACP 顶层 configOptions 里挑出模型那一项再解析。
+ */
+export function parseAcpModelConfigOptions(
+  configOptions: readonly AcpConfigOptionLike[] | null | undefined
+): ModelRoute[] {
+  const modelOption = findAcpModelConfigOption(configOptions);
   return modelOption ? parseRouteConfigOptions(modelOption.options) : [];
 }
 

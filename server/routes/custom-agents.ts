@@ -477,13 +477,15 @@ function acpModelsProvenance(
   const note =
     info.state === 'not-yet'
       ? '尚未建立 ACP 会话；这不是「没有模型」'
-      : info.state === 'error'
-        ? (info.note ?? 'ACP 会话创建失败；清单未更新')
-        : info.state === 'empty'
-          ? 'ACP 本次没有上报模型；等下一次会话或配置更新'
-          : modelSelection === 'client'
-            ? '已确认本应用可通过 session/set_config_option 切换'
-            : '清单来自 Agent 运行时；但客户端切换不可信，模型由 Agent 自己决定';
+      : info.state === 'auth_required'
+        ? '这个 Agent 还没登录；登录后重新探测才有清单（不是「没有模型」）'
+        : info.state === 'error'
+          ? (info.note ?? 'ACP 会话创建失败；清单未更新')
+          : info.state === 'empty'
+            ? 'ACP 本次没有上报模型；等下一次会话或配置更新'
+            : modelSelection === 'client'
+              ? '已确认本应用可通过 session/set_config_option 切换'
+              : '清单来自 Agent 运行时；但客户端切换不可信，模型由 Agent 自己决定';
   const verified =
     info.state === 'ok' &&
     (info.source === 'availableModels' || info.source === 'configOptions' || info.source === 'mixed');

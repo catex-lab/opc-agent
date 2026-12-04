@@ -18,6 +18,10 @@ export interface ModelCatalogRoutesDeps {
   loadSdkModels: (force?: boolean) => Promise<{ models: readonly unknown[]; defaultModel?: string }>;
   /** ACP 现场发现快照：只读内存，不允许在设置页打开时起进程 */
   acpModelDiscovery: () => Record<string, AcpModelDiscoveryInfo>;
+  /** 挂了 ACP 适配器的 Agent id（只有点「刷新」才探测它们） */
+  acpAgentIds: () => string[];
+  /** 主动探测一个 ACP Agent 的模型清单（single-flight，失败不抛） */
+  probeAcpModels: (agentId: string) => Promise<AcpModelDiscoveryInfo | null>;
 }
 
 export function registerModelCatalogRoutes(app: Express, deps: ModelCatalogRoutesDeps): void {
@@ -74,13 +78,33 @@ export function registerModelCatalogRoutes(app: Express, deps: ModelCatalogRoute
       const counts = Object.entries(summary.counts)
         .map(([id, n]) => `${id}=${n}`)
         .join(' ');
-      console.log(`[ModelCatalog] 用户手动刷新：${counts} workbuddy=${workbuddy.count}，耗时 ${Date.now() - startedAt}ms`);
+
+      /**
+       * ACP 清单也一起刷新（2026-12-04 起）。
+       *
+       * 只在这里探测、不在 GET 里探测：GET 是「打开设置页」，探测要 spawn
+       * 进程（临时会话），把打开页面变成起进程会让设置页卡住 —— 既有注释
+       * 「想真刷新是用户点按钮的动作」这条边界保持不变。
+       *
+       * 失败不阻断刷新：ACP 探测是「顺带更好」，任何一个 Agent 探不到都
+       * 只影响它自己那一行状态，不能让整次刷新 500。
+       */
+      const acpIds = deps.acpAgentIds();
+      const acpProbe = await Promise.allSettled(
+        acpIds.map(id => deps.probeAcpModels(id))
+      );
+      const acpErrors = acpProbe
+        .map((r, i) => (r.status === 'rejected' ? `${acpIds[i]}: ${(r.reason as Error)?.message ?? r.reason}` : null))
+        .filter((x): x is string => !!x);
+
+      console.log(`[ModelCatalog] 用户手动刷新：${counts} workbuddy=${workbuddy.count} acp=${acpIds.length}，耗时 ${Date.now() - startedAt}ms`);
 
       res.json({
         ...summary,
         workbuddy,
-        // 刷新按钮只重跑 CLI/SDK 目录；ACP 清单跟真实会话走，这里只读快照。
+        // 探测后的最新快照（含 auth_required / empty 等状态）
         acpDiscovery: deps.acpModelDiscovery(),
+        ...(acpErrors.length > 0 ? { acpErrors } : {}),
         tookMs: Date.now() - startedAt,
       });
     } catch (error: any) {

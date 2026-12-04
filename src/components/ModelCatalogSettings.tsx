@@ -33,7 +33,8 @@ import { httpErrorText } from '../lib/http-error';
  */
 
 interface AcpDiscoveryView {
-  state: 'not-yet' | 'ok' | 'empty' | 'error';
+  /** auth_required：还没登录（不是没模型，也不是枚举失败） */
+  state: 'not-yet' | 'ok' | 'empty' | 'error' | 'auth_required';
   source: string;
   count: number;
   probedAt: number;
@@ -227,13 +228,18 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
 
   const acpRows = ACP_CATALOG_AGENTS.map(a => {
     const info = data?.acpDiscovery?.[a.id];
-    // "尚未建立会话" 不能显示成 "0 个模型"；真的上报空清单才显示 0。
-    const count = info?.state === 'not-yet' ? undefined : info?.count;
+    // "尚未建立会话" / "需要登录" 都不能显示成 "0 个模型"：
+    // 前者是没聊过，后者是没登录，只有真上报了空清单才是 0。
+    const count =
+      info?.state === 'not-yet' || info?.state === 'auth_required' ? undefined : info?.count;
     const issue =
       info && (info.state === 'error' || info.state === 'empty')
         ? { reason: info.note ?? info.state, at: info.probedAt }
         : undefined;
-    return { ...a, count, issue };
+    // auth_required 单独一档：它不是失败，是「差一步登录」——
+    // 和「枚举失败」共用红色会让用户去查网络，方向完全错。
+    const needsLogin = info?.state === 'auth_required';
+    return { ...a, count, issue, needsLogin };
   });
 
   const rows = [
@@ -241,6 +247,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
       ...a,
       count: data?.counts?.[a.id],
       issue: data?.issues?.[a.id],
+      needsLogin: false,
     })),
     // WorkBuddy 不走 CLI 枚举，走 SDK（官方接口）；0 = 还没取过，不是「没有模型」
     {
@@ -251,6 +258,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
       count: workbuddyCount,
       // WorkBuddy 走 SDK，不参与 CLI 枚举；它的失败另走 workbuddy.error。
       issue: undefined,
+      needsLogin: false,
     },
     ...acpRows,
   ];
@@ -384,12 +392,24 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                   </span>
                   <span
                     className="min-w-0 flex-1 text-right text-body tabular-nums"
-                    style={{ color: 'var(--td-text-color-secondary)' }}
+                    style={{
+                      color: row.needsLogin
+                        ? 'var(--td-warning-color)'
+                        : 'var(--td-text-color-secondary)',
+                    }}
                     data-catalog-count={row.id}
+                    {...(row.needsLogin
+                      ? {
+                          'data-catalog-auth-required': row.id,
+                          title: t('settings.models.authRequiredHint'),
+                        }
+                      : {})}
                   >
-                    {typeof row.count === 'number'
-                      ? t('settings.models.count', { n: row.count })
-                      : t('settings.models.never')}
+                    {row.needsLogin
+                      ? t('settings.models.authRequired')
+                      : typeof row.count === 'number'
+                        ? t('settings.models.count', { n: row.count })
+                        : t('settings.models.never')}
                   </span>
                   {/* 枚举失败就地可见：失败原因脱敏后来自服务端，不猜、不吞。
                       「0 个 / 尚未枚举」不等于「没有模型」，旁边必须说清失败。 */}

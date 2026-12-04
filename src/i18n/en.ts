@@ -1195,6 +1195,8 @@ export const en: Record<MessageKey, string> = {
   'settings.models.loading': 'Loading model list…',
   'settings.models.minAgo': '{n} minutes ago',
   'settings.models.never': 'Not enumerated yet',
+  'settings.models.authRequired': 'Sign-in required',
+  'settings.models.authRequiredHint': 'Sign in to this agent, then refresh.',
   'settings.models.refresh': 'Refresh model list',
   'settings.models.refreshed': 'Model list refreshed',
   'settings.models.refreshedWith': 'Model list refreshed: {parts}',
