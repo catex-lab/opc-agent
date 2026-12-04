@@ -28,7 +28,18 @@ import {
 import { buildTraceRows, stepRows } from '../trace/rows';
 import { flowIcon } from '../trace/icons';
 import { useTranslation, type MessageKey } from '../i18n';
+import type { TaskPanelRow } from '../taskPanel';
 import '../trace/processPanel.css';
+
+/** 汇总计数（与 taskPanel.summarizeTaskRows 同形，这里只声明形状避免循环依赖） */
+export interface TaskPanelSummary {
+  total: number;
+  running: number;
+  review: number;
+  done: number;
+  blocked: number;
+  pendingChanges: number;
+}
 
 const VERB_KEY: Record<string, MessageKey> = {
   '写入': 'chat.trace.verb.write',
@@ -151,9 +162,19 @@ function axisRows(blocks: readonly Block[]): { rows: AxisRow[]; win: [number, nu
   return { rows, win: [min, Math.max(max, min)] };
 }
 
+/** 面板分区：过程流（默认）与任务（期三）。互斥，不同时占右侧。 */
+export type PanelView = 'process' | 'tasks';
+
 export interface ProcessPanelProps {
   blocks: readonly Block[];
   isStreaming?: boolean;
+  /** 当前分区；缺省 process，保持历史调用方与闸门不变 */
+  view?: PanelView;
+  onViewChange?: (view: PanelView) => void;
+  /** 任务分区数据（期三）：由 useGroupTasks 派生好传进来，面板只画 */
+  taskRows?: readonly TaskPanelRow[];
+  taskSummary?: TaskPanelSummary;
+  onRefreshTasks?: () => void;
   /** 当前选中的步骤 id（点击聊天里的步骤 → 面板高亮对应行） */
   selectedId?: string | null;
   onSelectStep?: (id: string) => void;
@@ -188,6 +209,11 @@ function phaseKey(p: FlowPhase): string {
 export function ProcessPanel({
   blocks,
   isStreaming = false,
+  view = 'process',
+  onViewChange,
+  taskRows = [],
+  taskSummary,
+  onRefreshTasks,
   selectedId,
   onSelectStep,
   open,
@@ -543,10 +569,114 @@ export function ProcessPanel({
         </button>
         <b>{t('chat.flow.panelTitle')}</b>
         <span className="pf-panel-pill" data-panel-pill>
-          {t('chat.flow.panel.stepCount', { n: rows.length })}
+          {view === 'tasks'
+            ? t('chat.flow.panel.taskCount', { n: taskRows.length })
+            : t('chat.flow.panel.stepCount', { n: rows.length })}
         </span>
         {isStreaming && <i className="pf-live" data-panel-live aria-hidden="true" />}
       </div>
+
+      {/* 分区切换（期三）：过程 / 任务。与内容区同宽，切分区不改变面板外框尺寸。 */}
+      {onViewChange && (
+        <div className="pf-panel-tabs" data-panel-tabs role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'process'}
+            className={`pf-panel-tab${view === 'process' ? ' is-active' : ''}`}
+            data-panel-tab="process"
+            onClick={() => onViewChange('process')}
+          >
+            {t('chat.flow.panel.tabProcess')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'tasks'}
+            className={`pf-panel-tab${view === 'tasks' ? ' is-active' : ''}`}
+            data-panel-tab="tasks"
+            onClick={() => onViewChange('tasks')}
+          >
+            {t('chat.flow.panel.tabTasks')}
+            {taskSummary && taskSummary.review > 0 && (
+              <span className="pf-panel-tab-badge" data-panel-tab-badge>
+                {taskSummary.review}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
+
+      {view === 'tasks' ? (
+        <div className="pf-task-body" data-panel-tasks>
+          {taskRows.length === 0 ? (
+            <div className="pf-task-empty" data-panel-tasks-empty>
+              {t('chat.flow.panel.tasksEmpty')}
+            </div>
+          ) : (
+            <>
+              {taskSummary && (
+                <div className="pf-task-summary" data-panel-task-summary>
+                  {taskSummary.running > 0 && (
+                    <span className="pf-task-chip is-running">
+                      {t('chat.flow.panel.stateRunning')} {taskSummary.running}
+                    </span>
+                  )}
+                  {taskSummary.review > 0 && (
+                    <span className="pf-task-chip is-review">
+                      {t('chat.flow.panel.stateReview')} {taskSummary.review}
+                    </span>
+                  )}
+                  {taskSummary.done > 0 && (
+                    <span className="pf-task-chip is-done">
+                      {t('chat.flow.panel.stateDone')} {taskSummary.done}
+                    </span>
+                  )}
+                  {taskSummary.blocked > 0 && (
+                    <span className="pf-task-chip is-blocked">
+                      {t('chat.flow.panel.stateBlocked')} {taskSummary.blocked}
+                    </span>
+                  )}
+                </div>
+              )}
+              <div className="pf-task-list" data-panel-task-list>
+                {taskRows.map(row => (
+                  <div
+                    key={row.id}
+                    className={`pf-task-row is-${row.state}`}
+                    data-panel-task-row={row.id}
+                    data-task-state={row.state}
+                  >
+                    <span className="pf-task-state" data-task-state-dot aria-hidden="true" />
+                    <div className="pf-task-main">
+                      <span className="pf-task-title" title={row.title}>{row.title}</span>
+                      <span className="pf-task-meta">
+                        {row.agentIds.join('、') || '—'}
+                        {row.pendingChanges > 0 && (
+                          <span className="pf-task-changes" data-task-changes>
+                            {t('chat.flow.panel.changeCount', { n: row.pendingChanges })}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          {onRefreshTasks && (
+            <button
+              type="button"
+              className="pf-task-refresh"
+              data-panel-task-refresh
+              onClick={onRefreshTasks}
+            >
+              {t('chat.flow.panel.refresh')}
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
 
       {/* 阶段图例（与流程内图例同款） */}
       {phases.length > 0 && (
@@ -621,6 +751,8 @@ export function ProcessPanel({
                 : ''}
           </span>
         </div>
+      )}
+        </>
       )}
     </aside>
 

@@ -491,3 +491,188 @@ body:has([data-settings-modal]) [data-process-panel],
 body:has([data-settings-modal]) .pf-mode-menu {
   display: none;
 }
+
+/* ── 期三分区：过程 / 任务（2026-12-04）─────────────────────────────
+ *
+ * 同一块面板里两个分区，互斥显示。外框尺寸由 .pf-panel / .pf-dock-* /
+ * .pf-float 决定，与内容无关 —— 切分区时 height/top/width 三维都不变
+ * （A138 尺寸纪律）。这里只画 tab 与任务行，不碰任何尺寸档位。 */
+
+.pf-panel-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background-color: var(--td-bg-color-component);
+  flex-shrink: 0;
+}
+
+.pf-panel-tab {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.pf-panel-tab:hover:not(.is-active) {
+  background-color: var(--tc-fill-hover);
+}
+
+.pf-panel-tab.is-active {
+  background-color: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+}
+
+.pf-panel-tab-badge {
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background-color: var(--td-brand-color);
+  color: #fff;
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+}
+
+.pf-task-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+}
+
+.pf-task-empty {
+  padding: 12px 4px;
+  color: var(--td-text-color-placeholder);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.pf-task-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.pf-task-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background-color: var(--td-bg-color-component);
+  font-size: 11px;
+  color: var(--td-text-color-secondary);
+}
+
+.pf-task-chip.is-review {
+  color: var(--td-warning-color);
+}
+
+.pf-task-chip.is-blocked {
+  color: var(--td-error-color);
+}
+
+.pf-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pf-task-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  background-color: var(--td-bg-color-component);
+}
+
+.pf-task-state {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background-color: var(--td-text-color-placeholder);
+}
+
+.pf-task-row.is-running .pf-task-state {
+  background-color: var(--td-brand-color);
+}
+
+.pf-task-row.is-review .pf-task-state {
+  background-color: var(--td-warning-color);
+}
+
+.pf-task-row.is-done .pf-task-state {
+  background-color: var(--td-success-color);
+}
+
+.pf-task-row.is-blocked .pf-task-state {
+  background-color: var(--td-error-color);
+}
+
+.pf-task-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.pf-task-title {
+  font-size: 12px;
+  color: var(--td-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pf-task-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--td-text-color-placeholder);
+}
+
+.pf-task-changes {
+  color: var(--td-warning-color);
+}
+
+.pf-task-refresh {
+  flex-shrink: 0;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background-color: var(--td-bg-color-component);
+  color: var(--td-text-color-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.pf-task-refresh:hover {
+  background-color: var(--tc-fill-hover);
+}
+
+/* 顶部分区条只显示过程（任务需要纵向空间，吸顶形态挤不下） */
+.pf-dock-top .pf-panel-tabs,
+.pf-dock-top .pf-task-body {
+  display: none;
+}

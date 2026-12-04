@@ -25,7 +25,8 @@ import { ChatInput } from '../components/ChatInput';
 import { GroupChatHeader } from '../components/GroupChatHeader';
 import { GroupMemberPanel } from '../components/GroupMemberPanel';
 import { GroupSettingsPanel } from '../components/GroupSettingsPanel';
-import { ProcessPanel } from '../components/ProcessPanel';
+import { ProcessPanel, type PanelView } from '../components/ProcessPanel';
+import { useGroupTasks } from '../hooks/useGroupTasks';
 import { AgentDetailModal } from '../components/AgentDetailModal';
 import { PermissionGapNotice } from '../components/PermissionGapNotice';
 import { WorkflowDialog } from '../components/WorkflowDialog';
@@ -301,6 +302,11 @@ export function ChatPage({
   const [panelOpen, setPanelOpen] = useState(true);
   const [panelSelected, setPanelSelected] = useState<string | null>(null);
   /**
+   * C4 期三：面板分区。群聊下「任务」视图替代成员栏（互斥，不同时占右侧）；
+   * 单聊恒为 process，切换入口不显示。
+   */
+  const [panelView, setPanelView] = useState<PanelView>('process');
+  /**
    * 2026-11-22：过程面板四态。初值来自 preferences.json（首帧同步注入），
    * 没设过的人默认右侧停靠；窄屏默认最小化。用户一旦手动改过就不再自动改。
    */
@@ -563,6 +569,9 @@ export function ChatPage({
     },
     onOrchestrationSync: mode => onOrchestrationChange(mode),
   });
+
+  /** 群任务快照（期三）：只读，随一轮结束刷新（编排收尾会落 pending_review） */
+  const groupTasks = useGroupTasks(isGroup ? currentSessionId : null, group.isLoading);
 
   /** A41：动态工作流弹窗（只对群聊开放 —— 单聊没有「编排」可言） */
   const [workflowOpen, setWorkflowOpen] = useState(false);
@@ -983,6 +992,13 @@ export function ChatPage({
     onMinPosChange: changePanelMinPos,
     restoreMode: panelRestore,
     inputHeight,
+    // 期三：群聊只有任务分区（过程在消息流里，再给一个「过程」tab 会点了没内容）；
+    // 关闭任务面板靠再点一次头部「任务」按钮。单聊不传 view 相关，保持原样。
+    view: panelView,
+    onViewChange: undefined,
+    taskRows: groupTasks.rows,
+    taskSummary: groupTasks.summary,
+    onRefreshTasks: isGroup ? groupTasks.refresh : undefined,
   };
 
   return (
@@ -1002,6 +1018,8 @@ export function ChatPage({
           onBack={onBack}
           onOpenWorkflow={openWorkflow}
           onOpenPlan={openPlan}
+          onOpenTasks={() => setPanelView(v => (v === 'tasks' ? 'process' : 'tasks'))}
+          tasksOpen={panelView === 'tasks'}
           // A115：群头像。用户在群设置里换的，头部 leading 据此切成一整颗
           groupAvatar={groupAvatar}
           groupAvatarImage={groupAvatarImage}
@@ -1278,7 +1296,12 @@ export function ChatPage({
             2026-10-20：群设置面板不再浮在会话之上（那样会盖住输入框）。
             2026-11-22：单聊时同一槽位放「过程」面板（参考页 side 面板），
             群聊仍是成员/设置面板。 */}
-        {isGroup && !settingsOpen && (
+        {/* 期三：群聊切到「任务」分区时，任务面板占据右栏，与成员栏互斥
+            （同一块位置只放一个，不同时占右侧）。 */}
+        {isGroup && !settingsOpen && panelView === 'tasks' && currentSession && (
+          <ProcessPanel {...processPanelProps} />
+        )}
+        {isGroup && !settingsOpen && panelView !== 'tasks' && (
           <GroupMemberPanel
             members={groupMembers}
             allAgents={allAgents}

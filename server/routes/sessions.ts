@@ -193,6 +193,41 @@ export function registerSessionRoutes(app: Express): void {
   });
 
   // 创建新会话
+  /**
+   * 群聊任务面板的快照（C4 期三）。
+   *
+   * 只读：返回这一会话的 group_tasks 台账 + 每个成员的 group_workspaces
+   * 槽位。前端任务面板据此画「负责人 / 状态 / 工作区 / 待审查变更数」。
+   *
+   * 为什么单独一个端点而不是塞进 GET /api/sessions/:id：
+   *   · 任务台账只在群聊有意义，单聊拉一次是白付；
+   *   · 面板要跟随 run 结束刷新，独立端点能单独重取，不用整会话重载。
+   *
+   * changes_json 在这里解析成数组，前端不必再 parse 一次坏值（历史遗留
+   * 手改库的坏 JSON 会让整个面板崩掉）。
+   */
+  app.get("/api/sessions/:sessionId/group-tasks", (req, res) => {
+    try {
+      const { sessionId } = req.params;
+      const session = db.getSession(sessionId);
+      if (!session) return res.status(404).json({ error: "会话不存在" });
+
+      const tasks = db.listGroupTasks(sessionId).map(task => ({
+        ...task,
+        member_ids: parseJsonColumn(task.member_ids) ?? [],
+      }));
+      const workspaces = db.listGroupWorkspaces(sessionId).map(slot => ({
+        ...slot,
+        changes: parseJsonColumn(slot.changes_json) ?? [],
+      }));
+
+      res.json({ tasks, workspaces });
+    } catch (error: any) {
+      console.error("[GroupTasks] Error:", error);
+      res.status(500).json({ error: error?.message || "获取任务快照失败" });
+    }
+  });
+
   app.post("/api/sessions", (req, res) => {
     try {
       const {

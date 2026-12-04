@@ -70,6 +70,10 @@ interface GroupChatHeaderProps {
   onOpenWorkflow: () => void;
   /** C4 期二：打开计划确认卡（先看清分工再执行） */
   onOpenPlan: () => void;
+  /** C4 期三：切到任务面板（与成员栏互斥）。缺省不显示入口。 */
+  onOpenTasks?: () => void;
+  /** 当前是否停在任务分区（按钮高亮） */
+  tasksOpen?: boolean;
   /**
    * A115：群头像（头像预设 id）。用户在群设置里换的。
    * 2026-11-12 起是渲染链的一环（image > 预设 > 拼贴），不再单独决定
@@ -103,6 +107,8 @@ export function GroupChatHeader({
   onBack,
   onOpenWorkflow,
   onOpenPlan,
+  onOpenTasks,
+  tasksOpen = false,
   groupAvatar,
   groupAvatarImage,
   sessionId,
@@ -261,6 +267,23 @@ export function GroupChatHeader({
         <>
           {/* 知识库入口：范围只在当前会话内生效，群聊同样给会话级开关 */}
           {sessionId && <KbScopeChip sessionId={sessionId} sessionTitle={title} />}
+          {/* C4 期三：任务面板入口。与成员栏互斥，点一次切过去。 */}
+          {onOpenTasks && (
+            <button
+              type="button"
+              onClick={onOpenTasks}
+              data-chat-tasks
+              aria-pressed={tasksOpen}
+              title="任务面板：看每个成员的任务与进度"
+              aria-label="任务面板"
+              className="flex h-8 items-center gap-1 rounded-lg bg-transparent px-2 text-xs transition-colors hover:bg-[var(--tc-fill-hover)]"
+              style={{ color: tasksOpen ? 'var(--td-brand-color)' : 'var(--td-text-color-secondary)' }}
+            >
+              <ListChecks size={14} />
+              任务
+            </button>
+          )}
+
           {/* C4 期二：计划确认卡。与工作流并列的第三种选择——先看清分工
               再执行。同规格按钮，不引入新尺寸档位。 */}
           <button

@@ -158,6 +158,7 @@ export function GroupMemberPanel({ members, allAgents, onMembersChange }: GroupM
   return (
     <aside
       className="relative hidden shrink-0 flex-col lg:flex"
+      data-group-members
       style={{
         width: 'var(--tc-member-panel-width)',
         backgroundColor: 'var(--tc-surface-chrome)',
