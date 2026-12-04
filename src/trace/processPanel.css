@@ -676,3 +676,178 @@ body:has([data-settings-modal]) .pf-mode-menu {
 .pf-dock-top .pf-task-body {
   display: none;
 }
+
+/* ── 期四：待审查变更 ───────────────────────────────────────────────
+ * 挂在任务面板底部（同一滚动区），所以这里只做「分隔 + 紧凑行」，
+ * 不再造一层卡片：面板本身已经是 raised 面，套卡片会出现两级边框。
+ * 冲突横幅用 warning 色而非 error —— 它是「需要人工决定」，不是失败。
+ */
+
+.pf-review-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--tc-edge);
+}
+
+.pf-review-title {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--td-text-color-placeholder);
+  letter-spacing: 0.02em;
+}
+
+.pf-review {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pf-review-empty {
+  font-size: 12px;
+  color: var(--td-text-color-placeholder);
+  padding: 4px 0;
+}
+
+.pf-review-conflict {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background-color: color-mix(in srgb, var(--td-warning-color) 10%, transparent);
+  color: var(--td-warning-color);
+  font-size: 11px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.pf-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pf-review-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background-color: var(--td-bg-color-component);
+}
+
+.pf-review-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pf-review-agent {
+  font-size: 12px;
+  color: var(--td-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pf-review-badge {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--td-text-color-secondary);
+  background-color: var(--tc-fill-hover);
+}
+
+.pf-review-badge.is-active,
+.pf-review-badge.is-pending_review {
+  color: var(--td-warning-color);
+  background-color: color-mix(in srgb, var(--td-warning-color) 12%, transparent);
+}
+
+.pf-review-badge.is-merged {
+  color: var(--td-success-color);
+  background-color: color-mix(in srgb, var(--td-success-color) 12%, transparent);
+}
+
+.pf-review-badge.is-conflict,
+.pf-review-badge.is-failed {
+  color: var(--td-error-color);
+  background-color: color-mix(in srgb, var(--td-error-color) 12%, transparent);
+}
+
+.pf-review-badge.is-abandoned {
+  color: var(--td-text-color-placeholder);
+  background-color: var(--tc-fill-hover);
+}
+
+.pf-review-count {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--td-text-color-placeholder);
+}
+
+.pf-review-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.pf-review-files li {
+  font-size: 11px;
+  color: var(--td-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* 路径可点开看全名，不让它在窄栏里被截成无法辨认的前缀 */
+  direction: rtl;
+  text-align: left;
+}
+
+.pf-review-blocked {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--td-error-color);
+  word-break: break-all;
+}
+
+.pf-review-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pf-review-refresh {
+  align-self: flex-start;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background-color: var(--td-bg-color-component);
+  color: var(--td-text-color-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.pf-review-refresh:hover:not(:disabled) {
+  background-color: var(--tc-fill-hover);
+}
+
+.pf-review-refresh:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* 顶部分区条只显示过程，审查区一并隐藏（与任务区同一判据） */
+.pf-dock-top .pf-review-section {
+  display: none;
+}

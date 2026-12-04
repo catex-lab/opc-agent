@@ -18,6 +18,7 @@ import { projectIdForCwd } from '../project-ownership.js';
 import { registry } from '../agents/registry.js';
 import type { PermissionMode } from '../agents/types.js';
 import { runHub } from '../run-hub.js';
+import * as groupReview from '../group-review.js';
 import { resolveModelForAgent, SDK_DEFAULT_MODEL } from '../model-routing.js';
 import { AUTO_SESSION_TITLE } from '../../shared/session-title.js';
 import { PERMISSION_MODE_LABEL } from '../../shared/scenarios.js';
@@ -225,6 +226,56 @@ export function registerSessionRoutes(app: Express): void {
     } catch (error: any) {
       console.error("[GroupTasks] Error:", error);
       res.status(500).json({ error: error?.message || "获取任务快照失败" });
+    }
+  });
+
+  /**
+   * 待审查变更快照（C4 期四）。
+   *
+   * 返回每个隔离槽位的改动文件、冲突判定、可采纳性。冲突是**整体审查问题**：
+   * 被两个以上成员改到的文件列在 conflictFiles 里，对应槽位 adoptable=false
+   * ——UI 不许对它们单独给「采纳」按钮假装安全。
+   */
+  app.get("/api/group-workspaces/:sessionId/review", async (req, res) => {
+    try {
+      const { sessionId } = req.params;
+      if (!db.getSession(sessionId)) return res.status(404).json({ error: "会话不存在" });
+      const snapshot = await groupReview.buildReviewSnapshot(sessionId);
+      res.json(snapshot);
+    } catch (error: any) {
+      console.error("[GroupReview] Error:", error);
+      res.status(500).json({ error: error?.message || "获取待审查快照失败" });
+    }
+  });
+
+  /**
+   * 决策一个槽位：adopt / keep / discard。
+   *
+   * discard 必须带 `confirm: true`——删槽位是不可逆操作（虽然磁盘目录保留），
+   * 没有二次确认就不执行。这是完成标准 3 的服务端一半（UI 那半在期四面板）。
+   */
+  app.post("/api/group-workspaces/:sessionId/decide", async (req, res) => {
+    try {
+      const { sessionId } = req.params;
+      const { agentId, action, confirm } = req.body ?? {};
+      if (!db.getSession(sessionId)) return res.status(404).json({ error: "会话不存在" });
+      if (typeof agentId !== 'string' || !agentId.trim()) {
+        return res.status(400).json({ error: "缺 agentId" });
+      }
+      if (!groupReview.isReviewAction(action)) {
+        return res.status(400).json({ error: `action 只能是 adopt / keep / discard，收到 ${JSON.stringify(action)}` });
+      }
+      if (action === 'discard' && confirm !== true) {
+        return res.status(400).json({ error: "丢弃需要二次确认（confirm: true）", needConfirm: true });
+      }
+      const result = await groupReview.applyDecision(sessionId, agentId.trim(), action);
+      if (!result.ok && result.error) {
+        return res.status(409).json(result);
+      }
+      res.json(result);
+    } catch (error: any) {
+      console.error("[GroupReview] Decide error:", error);
+      res.status(500).json({ error: error?.message || "决策失败" });
     }
   });
 

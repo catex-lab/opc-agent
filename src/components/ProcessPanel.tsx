@@ -175,6 +175,8 @@ export interface ProcessPanelProps {
   taskRows?: readonly TaskPanelRow[];
   taskSummary?: TaskPanelSummary;
   onRefreshTasks?: () => void;
+  /** 期四：待审查面板（可选）。传了就在任务列表下方挂一块审查区 */
+  reviewPanel?: React.ReactNode;
   /** 当前选中的步骤 id（点击聊天里的步骤 → 面板高亮对应行） */
   selectedId?: string | null;
   onSelectStep?: (id: string) => void;
@@ -214,6 +216,7 @@ export function ProcessPanel({
   taskRows = [],
   taskSummary,
   onRefreshTasks,
+  reviewPanel,
   selectedId,
   onSelectStep,
   open,
@@ -673,6 +676,14 @@ export function ProcessPanel({
             >
               {t('chat.flow.panel.refresh')}
             </button>
+          )}
+          {/* 期四：待审查变更。不放进 taskRows 的三元里 —— 任务已结案但槽位
+              仍待审是常态（编排收尾落 pending_review），那时列表可能是空的。 */}
+          {reviewPanel && (
+            <div className="pf-review-section" data-panel-review>
+              <div className="pf-review-title">{t('chat.review.open')}</div>
+              {reviewPanel}
+            </div>
           )}
         </div>
       ) : (

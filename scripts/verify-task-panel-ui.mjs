@@ -81,6 +81,12 @@ await ctx.route('**/api/**', async route => {
   const url = route.request().url();
   const json = o => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
   if (/\/group-tasks$/.test(url)) return json({ tasks: TASKS, workspaces: WORKSPACES });
+  // 期四：任务面板底部挂着待审查区。这个夹具**必须**给真形状 ——
+  // 以前落进兜底 `{}` 会让面板读 undefined.length 把整页崩掉（ErrorBoundary）。
+  // 空槽位是有意的：本闸门只验任务区，审查区细节归 verify:group-review-ui。
+  if (/\/group-workspaces\/[^/]+\/review$/.test(url)) {
+    return json({ sessionId: GID, baseDir: null, slots: [], conflictFiles: [], hasAdoptable: false });
+  }
   if (/\/api\/agents\/[^/]+\/models/.test(url)) return json({ models: [] });
   if (url.includes('/api/agents/probe')) return json({ agents: AGENTS });
   if (/\/api\/agents(\?|$)/.test(url)) return json({ agents: AGENTS });
@@ -158,6 +164,13 @@ ok(panelBox && Math.round(panelBox.y) >= 0 && panelBottom <= 900 + 1,
 // 群聊任务面板不该有「过程」tab：过程在消息流里，给了 tab 点了也没内容
 ok((await page.locator('[data-panel-tab]').count()) === 0,
   '群聊任务面板没有多余的分区 tab（关闭靠再点头部按钮）');
+
+// 期四：审查区挂在任务区底部。夹具给的是空槽位，所以只验「这一块存在且
+// 说人话」——它同时也是「响应形状不对不会崩」的活体回归（此前落兜底 `{}` 就白屏）。
+ok((await page.locator('[data-panel-review]').count()) === 1, '任务面板底部有审查区');
+const emptyReview = await page.locator('[data-review-empty]').innerText().catch(() => '');
+ok(emptyReview.length > 0 && !emptyReview.includes('chat.review'),
+  '空审查区给的是人话而不是 i18n key', emptyReview);
 
 // 再点一次「任务」按钮 → 回到成员栏
 if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);

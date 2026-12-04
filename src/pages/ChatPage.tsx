@@ -1,6 +1,7 @@
 import { useState, useRef, useLayoutEffect, useCallback, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { MessagePlugin } from 'tdesign-react';
+import { v4 as uuidv4 } from 'uuid';
 /*
  * 注意：chat 组件库的样式**不在这里引**，统一放在 main.tsx。
  * 在这里引会让 TDesign 的 :root 变量随懒加载后注入，把首屏的品牌色盖掉。
@@ -27,6 +28,8 @@ import { GroupMemberPanel } from '../components/GroupMemberPanel';
 import { GroupSettingsPanel } from '../components/GroupSettingsPanel';
 import { ProcessPanel, type PanelView } from '../components/ProcessPanel';
 import { useGroupTasks } from '../hooks/useGroupTasks';
+import { useGroupReview } from '../hooks/useGroupReview';
+import { GroupReviewPanel } from '../components/GroupReviewPanel';
 import { AgentDetailModal } from '../components/AgentDetailModal';
 import { PermissionGapNotice } from '../components/PermissionGapNotice';
 import { WorkflowDialog } from '../components/WorkflowDialog';
@@ -573,6 +576,32 @@ export function ChatPage({
   /** 群任务快照（期三）：只读，随一轮结束刷新（编排收尾会落 pending_review） */
   const groupTasks = useGroupTasks(isGroup ? currentSessionId : null, group.isLoading);
 
+  /** 待审查变更（期四）：采纳/保留/丢弃，决策结果落一条 note 回群聊 */
+  const groupReview = useGroupReview(isGroup ? currentSessionId : null);
+
+  /**
+   * 期四：把「采纳/保留/丢弃」的结果落成一条群 note。
+   *
+   * 为什么落消息而不只弹 toast：采纳会改主工作区，是事后要能追溯的动作；
+   * 只弹一个 3 秒消失的提示，用户关掉面板就再也找不到「谁被合并了」。
+   * 形态与 useGroupChat 的 group_note 分支保持一致（note 标记 + note 块），
+   * 渲染层不必为它单开一条分支。
+   */
+  const pushGroupNote = useCallback(
+    (text: string) => {
+      if (!currentSessionId || !text) return;
+      upsertGroupMessage(currentSessionId, {
+        id: uuidv4(),
+        role: 'assistant',
+        content: text,
+        timestamp: new Date(),
+        note: true,
+        blocks: [{ id: uuidv4(), type: 'note', text, level: 'info' }],
+      });
+    },
+    [currentSessionId, upsertGroupMessage]
+  );
+
   /** A41：动态工作流弹窗（只对群聊开放 —— 单聊没有「编排」可言） */
   const [workflowOpen, setWorkflowOpen] = useState(false);
   const openWorkflow = useCallback(() => {
@@ -999,6 +1028,17 @@ export function ChatPage({
     taskRows: groupTasks.rows,
     taskSummary: groupTasks.summary,
     onRefreshTasks: isGroup ? groupTasks.refresh : undefined,
+    // 期四：待审查变更区挂在任务面板底部（不另开第三个分区 —— 它只对
+    // 「有待审槽位」的群有意义，独立 tab 会在多数会话里点开即空）。
+    reviewPanel: isGroup ? (
+      <GroupReviewPanel
+        snapshot={groupReview.snapshot}
+        loading={groupReview.loading}
+        onDecide={groupReview.decide}
+        onRefresh={groupReview.refresh}
+        onNote={pushGroupNote}
+      />
+    ) : undefined,
   };
 
   return (

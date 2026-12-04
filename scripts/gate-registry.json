@@ -160,6 +160,10 @@
     "verify:plan-card-probe": {
       "category": "mutation-probe",
       "reason": "把 jsString 改成不转义的裸字符串，证明编译产物的引号/换行断言会精确变红；会临时改源码并恢复，故不进主链。"
+    },
+    "verify:group-review-probe": {
+      "category": "mutation-probe",
+      "reason": "删掉 applyDecision 的可采纳守卫，证明「冲突不许单独采纳」的三条断言会精确变红；会临时改源码并恢复，故不进主链。"
     }
   }
 }
