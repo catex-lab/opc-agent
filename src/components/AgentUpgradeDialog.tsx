@@ -101,6 +101,7 @@ export function AgentUpgradeDialog({ agent, onClose, onStarted }: AgentUpgradeDi
             type="button"
             onClick={onClose}
             aria-label={t('agentDetail.close')}
+            data-dialog-close
             className="tc-icon-btn -mr-1 h-8 w-8 shrink-0"
             style={{ color: 'var(--td-text-color-secondary)' }}
           >

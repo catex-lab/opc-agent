@@ -390,7 +390,7 @@ export function KnowledgeBasePanel({
               知识库 · {sessionTitle || (sessionId ? `会话 ${sessionId.slice(0, 8)}` : '当前会话')}
             </h2>
           </div>
-          <button type="button" className="kb-icon-btn" onClick={onClose} aria-label="关闭知识库">
+          <button type="button" className="kb-icon-btn" onClick={onClose} aria-label="关闭知识库" data-dialog-close>
             <X size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </header>

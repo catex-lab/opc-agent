@@ -517,6 +517,16 @@ ensureColumn('project_tasks', 'assignee_agent_id', 'assignee_agent_id TEXT');
  */
 ensureColumn('sessions', 'group_worktree', 'group_worktree INTEGER');
 ensureColumn('sessions', 'auto_merge', 'auto_merge INTEGER');
+/**
+ * 群头像（2026-12-05）：预设 id 与自定义图片 URL 都落到会话行。
+ *
+ * 此前只写 localStorage，应用重装 / Chromium profile 重置后整张表消失，
+ * 而服务端 group-avatars.json 只登记「图片引用」、没有可回读的快照接口，
+ * 用户看到的就是「头像恢复默认」。两列都允许 NULL / 空串 = 没设过，
+ * 与旧行为一致；localStorage 继续作为同一会话内的即时回显镜像。
+ */
+ensureColumn('sessions', 'group_avatar', 'group_avatar TEXT');
+ensureColumn('sessions', 'group_avatar_image', 'group_avatar_image TEXT');
 // 群聊消息来源。老消息为 NULL，前端按「无作者」渲染成单气泡，行为不变。
 ensureColumn('messages', 'author_agent_id', 'author_agent_id TEXT');
 // P4-4：生图消息的图片块。老消息为 NULL（纯文本），语义正确。
@@ -633,6 +643,10 @@ export interface DbSession {
   group_worktree?: number | null;
   /** C4 期一：编排结束是否自动汇合。NULL = 新默认 false，1 = 老行为 */
   auto_merge?: number | null;
+  /** 群头像预设 id；NULL / 空串 = 用成员拼贴兜底 */
+  group_avatar?: string | null;
+  /** 群自定义头像 URL（/api/avatars/<file>）；NULL / 空串 = 没上传 */
+  group_avatar_image?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -1341,6 +1355,8 @@ export function updateSession(
       | 'handoff_context'
       | 'group_worktree'
       | 'auto_merge'
+      | 'group_avatar'
+      | 'group_avatar_image'
     >
   >
 ): boolean {
@@ -1427,6 +1443,16 @@ export function updateSession(
   if (updates.auto_merge !== undefined) {
     fields.push('auto_merge = ?');
     values.push(updates.auto_merge);
+  }
+  // 群头像两列：与上面同构 —— null / 空串 = 清回默认，undefined = 这一项不动。
+  // 值合法性（只收短 id / /api/avatars/ 下的 URL）由路由层校验。
+  if (updates.group_avatar !== undefined) {
+    fields.push('group_avatar = ?');
+    values.push(updates.group_avatar);
+  }
+  if (updates.group_avatar_image !== undefined) {
+    fields.push('group_avatar_image = ?');
+    values.push(updates.group_avatar_image);
   }
 
   if (fields.length === 0) return false;

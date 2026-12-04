@@ -133,7 +133,15 @@ function killTree(child) {
   const pid = child.pid;
   if (!pid) return;
   if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    // 2026-12-05：这里原来是 fire-and-forget 的 spawn(taskkill)，进程树还没被
+    // 拆完脚本就往下走；服务端拉起的 headless Agent 于是留在后台，整链跑到
+    // a151 时机器已经被几颗 22s CPU 的孤儿子进程拖住（单跑 a151 却 156/156）。
+    // 用 spawnSync + timeout：既等回收完，又不会在沙箱拦 reg/sc 时无限卡住。
+    spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], {
+      stdio: 'ignore',
+      windowsHide: true,
+      timeout: 5000,
+    });
   } else {
     child.kill('SIGTERM');
   }
@@ -141,9 +149,10 @@ function killTree(child) {
 
 /** 真起服务端。`keepData` = 重启后复用同一个数据目录（验持久化用） */
 async function startServer(port) {
-  const child = spawn('npx tsx server/index.ts', {
+  // 不套 shell：shell 的 pid 不是服务端 pid，taskkill /T 会漏掉真正的
+  // node → headless Agent 子树。直接 spawn(process.execPath, tsx-cli) 拿真 pid。
+  const child = spawn(process.execPath, [path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'server/index.ts'], {
     cwd: ROOT,
-    shell: true,
     windowsHide: true,
     env: {
       ...process.env,

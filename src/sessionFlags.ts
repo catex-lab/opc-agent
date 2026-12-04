@@ -162,6 +162,38 @@ export function subscribeSessionFlags(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
+/**
+ * 2026-12-05：从服务端会话行回填群头像镜像。
+ *
+ * 头像现在落 sessions.group_avatar / group_avatar_image（重装后仍在），
+ * 但渲染入口仍是本模块的订阅 Hook（三处消费者共用）。每次会话列表拉回来
+ * 就用库里的值重建这两个键 —— 镜像不再是与库分叉的第二份事实，而是库的
+ * 即时投影；有人没走 setter 直接改 localStorage 也会被下一次拉取纠正。
+ */
+export function hydrateGroupAvatars(
+  sessions: ReadonlyArray<{ id: string; groupAvatar?: string; groupAvatarImage?: string }>
+): void {
+  const next: FlagMap = { ...snapshot };
+  let changed = false;
+  for (const s of sessions) {
+    const avatar = s.groupAvatar ?? '';
+    const image = s.groupAvatarImage ?? '';
+    const prev = next[s.id] ?? {};
+    if ((prev.avatar ?? '') === avatar && (prev.avatarImage ?? '') === image) continue;
+    const flags: SessionFlags = { ...prev };
+    if (avatar) flags.avatar = avatar;
+    else delete flags.avatar;
+    if (image) flags.avatarImage = image;
+    else delete flags.avatarImage;
+    if (Object.keys(flags).length === 0) delete next[s.id];
+    else next[s.id] = flags;
+    changed = true;
+  }
+  if (!changed) return;
+  write(next);
+  for (const fn of listeners) fn();
+}
+
 const getSnapshot = (): FlagMap => snapshot;
 
 /** 列表组件订阅用 */
@@ -217,7 +249,10 @@ export function setGroupRemark(sessionId: string, remark: string): void {
 
 /** A115：换群头像（群聊设置里改）。空串 = 回到「多人群」图标兜底 */
 export function setGroupAvatar(sessionId: string, avatar: string): void {
-  patch(sessionId, { avatar: avatar.trim() });
+  const value = avatar.trim();
+  patch(sessionId, { avatar: value });
+  // 2026-12-05：localStorage 只是即时回显镜像；重装后事实来源是库。
+  persistSessionPreference(sessionId, { groupAvatar: value || null });
 }
 
 /** A115：读群头像预设 id，没有时返回空串（非 Hook，供事件回调里读） */
@@ -247,7 +282,9 @@ export function groupAvatarImage(sessionId: string): string {
 
 /** 设置自定义图片头像。空串 = 移除，渲染自动落回下一优先级（预设 / 拼贴） */
 export function setGroupAvatarImage(sessionId: string, url: string): void {
-  patch(sessionId, { avatarImage: url.trim() });
+  const value = url.trim();
+  patch(sessionId, { avatarImage: value });
+  persistSessionPreference(sessionId, { groupAvatarImage: value || null });
 }
 
 /** 同 useGroupAvatar，但订的是自定义图片这一个键 */

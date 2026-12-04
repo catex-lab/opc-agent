@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Session, Message, PermissionMode } from '../types';
 import { api } from '../api';
 import { httpErrorText } from '../lib/http-error';
+import { hydrateGroupAvatars } from '../sessionFlags';
 
 const STORAGE_KEYS = {
   sessionModels: 'sessionModels',
@@ -103,6 +104,10 @@ export function useSessions() {
             ? undefined
             : !!s.group_worktree,
           autoMerge: s.auto_merge === null || s.auto_merge === undefined ? false : !!s.auto_merge,
+          // 群头像：库是事实来源。空值还原成空串（= 成员拼贴兜底），
+          // 漏映射会让重装后头像又变回默认，正是这次要修的现象。
+          groupAvatar: s.group_avatar ?? '',
+          groupAvatarImage: s.group_avatar_image ?? '',
           scenarioId: s.scenario_id ?? undefined,
           systemPrompt: s.system_prompt ?? undefined,
           // 置顶是持久状态，刷新后必须还原，否则「钉住的会话」每次重开都掉下来
@@ -115,6 +120,9 @@ export function useSessions() {
           messages: []
         }));
         setSessions(loadedSessions);
+        // 群头像：库是事实来源，拉到会话后重建 localStorage 即时镜像。
+        // 不这么做的话，重装后库里有头像、镜像却是空的，界面仍回默认。
+        hydrateGroupAvatars(loadedSessions);
         // 列表重建后所有会话的 messages 都被清空，之前的「已尝试拉取」
         // 记录必须一并作废，否则消息会再也加载不出来。
         attemptedLoads.current.clear();

@@ -2331,6 +2331,8 @@ function AppContent() {
                       >
                       <ChatPage
                         currentSession={currentSession}
+                        // C4：群设置里的工作区徽标与单聊头部共用同一条 PATCH 链
+                        onGroupWorkspaceChange={cwd => void setSessionCwd(currentSession.id, cwd)}
                         currentSessionId={currentSessionId}
                         messagesLoaded={isMessagesLoaded(currentSession.id)}
                         models={activeModels}

@@ -584,6 +584,18 @@ body:has([data-settings-modal]) .pf-mode-menu {
   color: var(--td-warning-color);
 }
 
+/* 2026-12-05：「待审查 N」从静态徽标改成可点击入口。
+   重置 button 默认边框/背景，保留既有胶囊令牌；hover 只给反馈不改尺寸。 */
+.pf-task-chip.is-review[data-review-jump] {
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.pf-task-chip.is-review[data-review-jump]:hover {
+  background-color: var(--tc-hover-chrome);
+}
+
 .pf-task-chip.is-blocked {
   color: var(--td-error-color);
 }

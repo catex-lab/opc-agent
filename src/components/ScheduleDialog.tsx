@@ -211,7 +211,7 @@ export function ScheduleDialog({ open, session, onClose }: ScheduleDialogProps) 
               </p>
             </div>
           </div>
-          <Button variant="text" shape="circle" icon={<X />} onClick={onClose} aria-label={t('sched.cancel')} />
+          <Button variant="text" shape="circle" icon={<X />} onClick={onClose} aria-label={t('sched.cancel')} data-dialog-close />
         </div>
 
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">

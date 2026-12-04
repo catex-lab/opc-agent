@@ -23,6 +23,7 @@ import {
   type NotifyMode,
 } from '../sessionFlags';
 import { GroupAvatar, AvatarPickerGrid, groupAvatarMembersOf } from './UserAvatar';
+import { WorkspaceBadge } from './WorkspaceBadge';
 import { useTranslation, type MessageKey } from '../i18n';
 import { agentStatusViewOf, availabilityLabelOf, type RegisteredAgent } from '../types';
 
@@ -131,6 +132,9 @@ interface GroupSettingsPanelProps {
   /** 成员变动（本地 + PATCH 持久化，与成员栏走同一个回调） */
   onMembersChange: (agentIds: string[]) => void;
   sessionId: string | null;
+  /** C4 补：群级工作区目录。单聊头部不放徽标（语义不清），改由这里收口 */
+  cwd?: string;
+  onWorkspaceChange?: (cwd: string) => void;
   pinned: boolean;
   onTogglePin: (pinned: boolean) => void;
   /** 清空聊天记录；返回删除条数，-1 表示失败 */
@@ -147,6 +151,8 @@ export function GroupSettingsPanel({
   allAgents,
   onMembersChange,
   sessionId,
+  cwd,
+  onWorkspaceChange,
   pinned,
   onTogglePin,
   onClearMessages,
@@ -422,6 +428,7 @@ export function GroupSettingsPanel({
             onClick={onClose}
             title={t('groupSettings.close')}
             aria-label={t('groupSettings.closeAria')}
+            data-dialog-close
             className="tc-icon-btn h-7 w-7 shrink-0"
             style={{ color: 'var(--td-text-color-secondary)' }}
           >
@@ -601,6 +608,16 @@ export function GroupSettingsPanel({
                   这一页是用户专门来「管理成员」的地方，藏起来会让人以为
                   没有这个功能（反馈原话就是「增加移出按钮」）。
                   最后一位成员的 × 禁用（空群发不出消息）。 */}
+          {/* C4 补：群级工作区。此前群聊头部刻意不放工作区徽标（怕谎报
+              「共同目录」），但 C4 起一个群确实绑定一个执行目录 + N 个
+              worktree 槽位，用户需要能选/新建/解绑。沿用单聊同一颗徽标，
+              不另造第二套对话框能力。 */}
+          <Section label={t('groupSettings.workspace')} />
+          <div className="px-4 pb-3" data-group-workspace-section>
+            <WorkspaceBadge cwd={cwd ?? ''} onChange={v => onWorkspaceChange?.(v)} />
+            <p className="tc-hint mt-2">{t('groupSettings.workspaceHint')}</p>
+          </div>
+
           <Section label={t('groupSettings.members')} count={members.length} />
           {/* G-3（ui-review）：成员改竖排列表 —— 横排格子里名字截成「Clau…」，
               看不出是谁。每行「头像 + 全名 + 状态」，头像悬停仍有名片，

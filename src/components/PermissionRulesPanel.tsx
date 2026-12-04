@@ -33,8 +33,7 @@ const DECISION_KEY: Record<PermissionRule['decision'], MessageKey> = {
 const EMPTY_ROW: PermissionRule = { tool: '', decision: 'deny', match: '', note: '' };
 
 export function PermissionRulesPanel() {
-  const { t, locale } = useTranslation();
-  const en = locale === 'en';
+  const { t } = useTranslation();
   const [rules, setRules] = useState<PermissionRule[]>([]);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
@@ -128,44 +127,83 @@ export function PermissionRulesPanel() {
         {rules.map((rule, i) => (
           <div
             key={i}
-            className="flex flex-wrap items-center gap-2 rounded-lg p-3"
+            className="tc-permission-rule rounded-lg p-3"
+            data-permission-rule={i}
             style={{ backgroundColor: 'var(--td-bg-color-container)' }}
           >
-            <Input
-              value={rule.tool}
-              onChange={v => patch(i, { tool: v })}
-              placeholder={t('settings.permission.toolPlaceholder')}
-              style={{ width: en ? 180 : 150 }}
-              tips={t('settings.permission.toolTips')}
-            />
-            <Input
-              value={rule.match ?? ''}
-              onChange={v => patch(i, { match: v })}
-              placeholder={t('settings.permission.matchPlaceholder')}
-              style={{ width: en ? 250 : 220 }}
-            />
-            <Select
-              value={rule.decision}
-              onChange={v => patch(i, { decision: v as PermissionRule['decision'] })}
-              style={{ width: en ? 110 : 100 }}
-            >
-              <Select.Option value="deny">{t(DECISION_KEY.deny)}</Select.Option>
-              <Select.Option value="allow">{t(DECISION_KEY.allow)}</Select.Option>
-            </Select>
-            <Input
-              value={rule.note ?? ''}
-              onChange={v => patch(i, { note: v })}
-              placeholder={t('settings.permission.notePlaceholder')}
-              style={{ flex: 1, minWidth: 140 }}
-            />
-            <Button
-              shape="circle"
-              theme="danger"
-              variant="text"
-              onClick={() => setRules(prev => prev.filter((_, idx) => idx !== i))}
-            >
-              <Trash2 size={14} />
-            </Button>
+            {/* 两行卡片：第一行「命中什么 + 删除」，第二行「怎么处理 + 理由」。
+                2026-12-05：原来四个控件 flex-wrap 挤在一行，窄面板必然把
+                删除键甩到第二行、理由框压到 140px。改成显式两行后，
+                每个字段都有标题，不再靠 placeholder 当标签。 */}
+            <div className="flex items-start gap-2">
+              <div className="grid min-w-0 flex-1 grid-cols-2 gap-2">
+                <label className="space-y-1" data-permission-field="tool">
+                  <span className="text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
+                    {t('settings.permission.labelTool')}
+                  </span>
+                  <Input
+                    value={rule.tool}
+                    onChange={v => patch(i, { tool: v })}
+                    placeholder={t('settings.permission.toolPlaceholder')}
+                    className="w-full"
+                    style={{ width: '100%' }}
+                  />
+                </label>
+                <label className="space-y-1" data-permission-field="match">
+                  <span className="text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
+                    {t('settings.permission.labelMatch')}
+                  </span>
+                  <Input
+                    value={rule.match ?? ''}
+                    onChange={v => patch(i, { match: v })}
+                    placeholder={t('settings.permission.matchPlaceholder')}
+                    className="w-full"
+                    style={{ width: '100%' }}
+                  />
+                </label>
+              </div>
+              <Button
+                shape="circle"
+                theme="danger"
+                variant="text"
+                className="tc-permission-rule-remove"
+                data-permission-rule-remove={i}
+                aria-label={t('settings.permission.removeRule')}
+                onClick={() => setRules(prev => prev.filter((_, idx) => idx !== i))}
+              >
+                <Trash2 size={14} />
+              </Button>
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <label className="space-y-1" data-permission-field="decision">
+                <span className="text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
+                  {t('settings.permission.labelDecision')}
+                </span>
+                <Select
+                  value={rule.decision}
+                  onChange={v => patch(i, { decision: v as PermissionRule['decision'] })}
+                  style={{ width: '100%' }}
+                >
+                  <Select.Option value="deny">{t(DECISION_KEY.deny)}</Select.Option>
+                  <Select.Option value="allow">{t(DECISION_KEY.allow)}</Select.Option>
+                </Select>
+              </label>
+              <label className="space-y-1" data-permission-field="note">
+                <span className="text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
+                  {t('settings.permission.labelNote')}
+                </span>
+                <Input
+                  value={rule.note ?? ''}
+                  onChange={v => patch(i, { note: v })}
+                  placeholder={t('settings.permission.notePlaceholder')}
+                  className="w-full"
+                  style={{ width: '100%' }}
+                />
+              </label>
+            </div>
+            <p className="mt-2 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              {t('settings.permission.toolTips')}
+            </p>
           </div>
         ))}
       </div>

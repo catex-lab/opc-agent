@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Dialog, Textarea, Button, MessagePlugin } from 'tdesign-react';
 import { Play, FileCode } from 'lucide-react';
 import { api } from '../api';
+import { DialogCloseButton } from './DialogCloseButton';
 
 /**
  * 动态工作流入口（A41）。
@@ -82,6 +83,7 @@ export function WorkflowDialog({
       header="动态工作流"
       visible={open}
       onClose={onClose}
+      closeBtn={<DialogCloseButton onClick={onClose} />}
       width={620}
       className="workflow-dialog"
       footer={

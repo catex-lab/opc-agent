@@ -41,6 +41,21 @@ function parseJsonColumn(raw: string | null | undefined): unknown {
 }
 
 /**
+ * 群头像字段校验（2026-12-05）。只认 undefined（这次没带）/ null、''（清回默认）
+ * / 短字符串（预设 id 或 /api/avatars/<file> URL）。非法值 400，不静默纠正 ——
+ * 否则前端以为写成功了，刷新后又变回默认，正是这次要修的假绿。
+ */
+function parseAvatarField(raw: unknown, field: string): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: null };
+  if (typeof raw !== 'string') return { ok: false, error: `${field} 必须是字符串或 null` };
+  if (raw.length > 512) return { ok: false, error: `${field} 过长` };
+  if (field === 'groupAvatarImage' && raw && !raw.startsWith('/api/avatars/')) {
+    return { ok: false, error: 'groupAvatarImage 必须是 /api/avatars/ 下的地址' };
+  }
+  return { ok: true, value: raw };
+}
+
+/**
  * A109：打开/新建会话时预热常驻 CLI 进程。
  *
  * 为什么值得单独做：冷启动实测 14.7s（spawn + V8 编译 24MB + 进程启动），
@@ -378,7 +393,7 @@ export function registerSessionRoutes(app: Express): void {
   app.patch("/api/sessions/:sessionId", (req, res) => {
     try {
       const { sessionId } = req.params;
-      const { title, model, orchestration, agentIds, cwd, reasoningEffort, scenarioId, systemPrompt, pinned, agentId, permissionMode, groupWorktree, autoMerge } = req.body;
+      const { title, model, orchestration, agentIds, cwd, reasoningEffort, scenarioId, systemPrompt, pinned, agentId, permissionMode, groupWorktree, autoMerge, groupAvatar, groupAvatarImage } = req.body;
       // A123：权限档位。非法值 400，不静默纠正 —— 见 permissionModeOf 的说明
       const modeCheck = permissionModeOf(permissionMode);
       if (modeCheck.error) return res.status(400).json({ error: modeCheck.error });
@@ -386,6 +401,10 @@ export function registerSessionRoutes(app: Express): void {
       if (!wtCheck.ok) return res.status(400).json({ error: wtCheck.error });
       const amCheck = parseNullableBool(autoMerge, 'autoMerge');
       if (!amCheck.ok) return res.status(400).json({ error: amCheck.error });
+      const avatarCheck = parseAvatarField(groupAvatar, 'groupAvatar');
+      if (!avatarCheck.ok) return res.status(400).json({ error: avatarCheck.error });
+      const avatarImageCheck = parseAvatarField(groupAvatarImage, 'groupAvatarImage');
+      if (!avatarImageCheck.ok) return res.status(400).json({ error: avatarImageCheck.error });
 
       const updates: Parameters<typeof db.updateSession>[1] = { title, model };
       /**
@@ -432,6 +451,9 @@ export function registerSessionRoutes(app: Express): void {
       // C4 期一：与权限档同构 —— undefined 不动、null 清回默认、布尔明确设置。
       if ('groupWorktree' in req.body) updates.group_worktree = nullableBoolToSql(wtCheck.value) ?? null;
       if ('autoMerge' in req.body) updates.auto_merge = nullableBoolToSql(amCheck.value) ?? null;
+      // 群头像：undefined 不动、null / '' 清回默认。校验同上，非法值 400。
+      if ('groupAvatar' in req.body) updates.group_avatar = avatarCheck.value;
+      if ('groupAvatarImage' in req.body) updates.group_avatar_image = avatarImageCheck.value;
       // 置顶开关（消息列表右键菜单）。只认布尔，避免 "false" 字符串被当成真
       if (typeof pinned === 'boolean') updates.pinned = pinned ? 1 : 0;
 

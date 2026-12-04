@@ -8,6 +8,7 @@ import {
   seedPlanFromMembers,
   type PlanItem,
 } from '../planCard';
+import { DialogCloseButton } from './DialogCloseButton';
 
 /**
  * 计划确认卡（期二）。
@@ -95,6 +96,7 @@ export function PlanConfirmDialog({
       header={t('chat.planConfirmTitle')}
       visible={open}
       onClose={onClose}
+      closeBtn={<DialogCloseButton label={t('dialog.close')} onClick={onClose} />}
       width={680}
       className="plan-confirm-dialog"
       data-plan-card

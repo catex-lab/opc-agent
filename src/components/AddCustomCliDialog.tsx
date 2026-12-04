@@ -206,7 +206,7 @@ export function AddCustomCliDialog({ open, editingId, onClose, onSaved }: AddCus
               {editingId ? t('addcli.titleEdit') : t('addcli.title')}
             </h3>
           </div>
-          <Button variant="text" shape="circle" icon={<X />} onClick={onClose} aria-label={t('addcli.cancel')} />
+          <Button variant="text" shape="circle" icon={<X />} onClick={onClose} aria-label={t('addcli.cancel')} data-dialog-close />
         </div>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">

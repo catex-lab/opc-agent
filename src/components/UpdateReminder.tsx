@@ -181,6 +181,7 @@ export function UpdateReminder({ open, onOpenChange, blocked }: UpdateReminderPr
             title={t('updateReminder.close')}
             onClick={close}
             data-update-reminder-close
+            data-dialog-close
           >
             <X size={16} strokeWidth={1.5} />
           </button>

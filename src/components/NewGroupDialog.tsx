@@ -563,7 +563,7 @@ export function NewGroupDialog({
             {groupsOpen ? <ChevronDown size={14} /> : <ArrowRight size={14} />}
           </button>
           <div className="ml-auto flex items-center gap-2.5">
-            <button type="button" onClick={onClose} className="tc-btn-secondary">
+            <button type="button" onClick={onClose} className="tc-btn-secondary" data-dialog-close>
               {t('newGroup.cancel')}
             </button>
             <button

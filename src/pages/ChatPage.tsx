@@ -79,6 +79,8 @@ function findComposerTextarea(root: Element | ShadowRoot | null): HTMLTextAreaEl
 
 interface ChatPageProps {
   currentSession: Session | undefined;
+  /** C4：群设置里的工作区徽标改目录用；单聊头部走 App 自己的那条链 */
+  onGroupWorkspaceChange?: (cwd: string) => void;
   models: Model[];
   /**
    * 模型清单的来源与可切换性（A151）。不传按「可选」处理 ——
@@ -208,6 +210,7 @@ const SCROLL_RESTICK_GAP = 8;
 
 export function ChatPage({
   currentSession,
+  onGroupWorkspaceChange,
   models,
   modelSource,
   configuredModels,
@@ -577,7 +580,7 @@ export function ChatPage({
   const groupTasks = useGroupTasks(isGroup ? currentSessionId : null, group.isLoading);
 
   /** 待审查变更（期四）：采纳/保留/丢弃，决策结果落一条 note 回群聊 */
-  const groupReview = useGroupReview(isGroup ? currentSessionId : null);
+  const groupReview = useGroupReview(isGroup ? currentSessionId : null, group.isLoading);
 
   /**
    * 期四：把「采纳/保留/丢弃」的结果落成一条群 note。
@@ -1358,6 +1361,8 @@ export function ChatPage({
             allAgents={allAgents}
             onMembersChange={onMembersChange}
             sessionId={currentSessionId}
+            cwd={currentSession.cwd}
+            onWorkspaceChange={onGroupWorkspaceChange}
             pinned={!!currentSession.pinned}
             onTogglePin={onTogglePin}
             onClearMessages={onClearMessages}

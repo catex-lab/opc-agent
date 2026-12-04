@@ -147,6 +147,7 @@ export function LoginTerminalDialog({ agent, onClose }: LoginTerminalDialogProps
               onClose();
             }}
             aria-label={t('login.terminal.close')}
+            data-dialog-close
           />
         </div>
 

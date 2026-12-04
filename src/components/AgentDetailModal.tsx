@@ -188,6 +188,7 @@ export function AgentDetailModal({
             onClick={onClose}
             title={t('agentDetail.close')}
             aria-label={t('agentDetail.close')}
+            data-dialog-close
             className="tc-icon-btn -mr-1 -mt-1 h-8 w-8 shrink-0"
             style={{ color: 'var(--td-text-color-secondary)' }}
           >

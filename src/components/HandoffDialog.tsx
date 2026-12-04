@@ -133,6 +133,7 @@ export function HandoffDialog({ open, currentAgentId, onClose, onHandoff }: Hand
             type="button"
             onClick={onClose}
             aria-label={t('handoff.cancel')}
+            data-dialog-close
             className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--tc-hover-chrome)]"
             style={{ color: 'var(--td-text-color-secondary)' }}
           >

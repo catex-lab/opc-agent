@@ -304,6 +304,12 @@ export interface Session {
    */
   autoMerge?: boolean;
   /**
+   * 群头像预设 id / 自定义图片 URL。与 sessions.group_avatar / group_avatar_image
+   * 一一对应；UI 的事实来源是这里，sessionFlags 里的同名键只作即时回显镜像。
+   */
+  groupAvatar?: string;
+  groupAvatarImage?: string;
+  /**
    * 置顶。钉住的会话排在消息列表最前，与最近活跃时间无关。
    * 由列表行的右键菜单切换，落库在 sessions.pinned。
    */

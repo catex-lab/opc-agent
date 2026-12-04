@@ -74,7 +74,7 @@ function normalizeSnapshot(raw: unknown, sessionId: string): ReviewSnapshot {
   };
 }
 
-export function useGroupReview(sessionId: string | null | undefined): {
+export function useGroupReview(sessionId: string | null | undefined, isStreaming = false): {
   snapshot: ReviewSnapshot | null;
   loading: boolean;
   refresh: () => void;
@@ -112,6 +112,15 @@ export function useGroupReview(sessionId: string | null | undefined): {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 2026-12-05：一轮群聊结束时必须重拉。此前只有「切会话」触发 load，
+  // 任务列表却在 isStreaming true→false 时刷新 —— 用户看到「待审查 2」，
+  // 下面审查区还停在开会话时的空快照，像点了没反应。两条链同一拍子。
+  const wasStreaming = useRef(isStreaming);
+  useEffect(() => {
+    if (wasStreaming.current && !isStreaming) void load();
+    wasStreaming.current = isStreaming;
+  }, [isStreaming, load]);
 
   const decide = useCallback(
     async (agentId: string, action: ReviewAction, confirm?: boolean): Promise<DecisionResult> => {

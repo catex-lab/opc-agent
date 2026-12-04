@@ -314,7 +314,10 @@ async function main() {
         budget: { used: 320, limit: 800 },
       });
     }
-    if (/\/api\/permission-rules/.test(url)) return send({ rules: [] });
+    // 2026-12-05：放一条真实规则，才能量到「两行卡片」而不是空面板。
+    if (/\/api\/permission-rules/.test(url)) {
+      return send({ rules: [{ tool: 'Bash', decision: 'deny', match: 'rm -rf', note: '会删文件' }] });
+    }
     if (/\/api\/sessions/.test(url)) return send({ sessions: [] });
     if (/\/api\/models/.test(url)) return send({ models: [] });
     /**
@@ -656,6 +659,45 @@ async function main() {
   groups.push(['⑤ 设置 · 权限门禁', await measureIn(page, '[data-settings-panel="permission"]', '权限门禁')]);
   await shot('05-settings-permission');
 
+  /** 2026-12-05：自定义规则从「四个控件 flex-wrap」改成两行带标题卡片。
+   *  delete 按钮原来会掉到第二行，理由框被压到 140px —— 用真实坐标钉住，
+   *  不靠 DOM 顺序猜，也不钉固定宽度字面量（改版后宽度本来就该跟着容器走）。 */
+  const ruleLayout = await page.evaluate(() => {
+    const card = document.querySelector('[data-permission-rule="0"]');
+    if (!card) return null;
+    const rect = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, right: r.right, bottom: r.bottom };
+    };
+    return {
+      card: rect(card),
+      remove: rect(card.querySelector('[data-permission-rule-remove]')),
+      decision: rect(card.querySelector('[data-permission-field="decision"]')),
+      labels: [...card.querySelectorAll('[data-permission-field]')].map(el => ({
+        key: el.getAttribute('data-permission-field'),
+        text: el.querySelector('span')?.textContent?.trim() ?? '',
+      })),
+    };
+  });
+  ok(!!ruleLayout, '自定义规则渲染出真实规则卡片');
+  if (ruleLayout) {
+    ok(
+      ruleLayout.labels.length === 4 && ruleLayout.labels.every(l => l.text.length > 0),
+      '四个字段都有可见标题，不再拿 placeholder 当标签',
+      JSON.stringify(ruleLayout.labels)
+    );
+    ok(
+      !!ruleLayout.remove && !!ruleLayout.decision && ruleLayout.remove.y < ruleLayout.decision.y,
+      '删除键留在第一行（没有掉到第二行）',
+      JSON.stringify({ remove: ruleLayout.remove, decision: ruleLayout.decision })
+    );
+    ok(
+      !!ruleLayout.remove && !!ruleLayout.card && ruleLayout.remove.right <= ruleLayout.card.right + 1,
+      '删除键不越出卡片右边界'
+    );
+  }
+
   /**
    * ⑥ 模型清单。A137 第三批把「刷新模型清单」从 24 升到 32（分区级动作）。
    * 这个面板此前**一次都没被打开过** —— 它一直挂着欠账却没人看见。
@@ -664,6 +706,21 @@ async function main() {
   await page.waitForTimeout(700);
   groups.push(['⑥ 设置 · 模型清单', await measureIn(page, '[data-settings-panel="models"]', '模型清单')]);
   await shot('07-settings-models');
+
+  // 2026-12-05：所有 TDesign Dialog 必须走共享关闭键（带锚点）。
+  // 这是源码不变量：渲染闸门只能覆盖夹具能打开的那几个弹窗，
+  // 漏一个文件就会变成「其余弹窗永远是假控件」。
+  const componentsDir = path.join(ROOT, 'src', 'components');
+  const dialogSources = fs.readdirSync(componentsDir).filter(f => f.endsWith('.tsx'));
+  const noCloseAnchor = dialogSources.filter(f => {
+    const src = fs.readFileSync(path.join(componentsDir, f), 'utf8');
+    return /<Dialog[\s>]/.test(src) && !src.includes('DialogCloseButton') && !src.includes('data-dialog-close');
+  });
+  ok(
+    noCloseAnchor.length === 0,
+    '所有 TDesign Dialog 都有 data-dialog-close 锚点（共享关闭键）',
+    noCloseAnchor.length ? noCloseAnchor.join('、') : 'clean'
+  );
 
   // ── 断言 / 汇总 ──
   const all = groups.flatMap(([, rows]) => rows);

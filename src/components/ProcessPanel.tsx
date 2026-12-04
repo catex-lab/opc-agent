@@ -238,6 +238,8 @@ export function ProcessPanel({
   const [dragHint, setDragHint] = useState<'right' | 'top' | 'floating' | null>(null);
   const [hintPos, setHintPos] = useState<{ x: number; y: number } | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
+  /** C4 期四补：待审查徽标点击后滚到面板底部的审查区 */
+  const reviewRef = useRef<HTMLDivElement | null>(null);
   const mainRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -626,9 +628,16 @@ export function ProcessPanel({
                     </span>
                   )}
                   {taskSummary.review > 0 && (
-                    <span className="pf-task-chip is-review">
+                    <button
+                      type="button"
+                      className="pf-task-chip is-review"
+                      data-review-jump
+                      aria-label={t('chat.review.jump')}
+                      title={t('chat.review.jump')}
+                      onClick={() => reviewRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })}
+                    >
                       {t('chat.flow.panel.stateReview')} {taskSummary.review}
-                    </span>
+                    </button>
                   )}
                   {taskSummary.done > 0 && (
                     <span className="pf-task-chip is-done">
@@ -680,7 +689,7 @@ export function ProcessPanel({
           {/* 期四：待审查变更。不放进 taskRows 的三元里 —— 任务已结案但槽位
               仍待审是常态（编排收尾落 pending_review），那时列表可能是空的。 */}
           {reviewPanel && (
-            <div className="pf-review-section" data-panel-review>
+            <div className="pf-review-section" data-panel-review ref={reviewRef}>
               <div className="pf-review-title">{t('chat.review.open')}</div>
               {reviewPanel}
             </div>

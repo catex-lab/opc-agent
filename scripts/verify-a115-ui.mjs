@@ -82,6 +82,11 @@ const GROUP = {
   id: GID, title: '三剑客', agent_id: null, model: '', kind: 'group',
   agent_ids: JSON.stringify(['a1', 'a2']), orchestration: 'dispatch',
   created_at: new Date(now - 60000).toISOString(),
+  // 2026-12-05：群头像的**事实来源**是 sessions 表，localStorage 只做即时镜像。
+  // useSessions 加载后会用这里的值 hydrate 镜像；夹具不给就会把下面注入的
+  // panda 冲成默认 collage —— 那测的是旧契约，不是产品现状。
+  group_avatar: 'panda',
+  group_avatar_image: '',
 };
 
 const failures = [];

@@ -11,6 +11,7 @@ import {
   MessagePlugin
 } from 'tdesign-react';
 import { CustomAgent } from '../types';
+import { DialogCloseButton } from './DialogCloseButton';
 import { PRESET_COLORS } from '../agentPalette';
 import { useTranslation, type MessageKey } from '../i18n';
 import { Bot, Sparkles, Code, FileText, Globe, Lightbulb, Plus, PencilLine, Trash2, Check } from 'lucide-react';
@@ -173,6 +174,7 @@ export function AgentConfigDialog({
     <Dialog
       visible={visible}
       onClose={() => { resetForm(); onClose(); }}
+      closeBtn={<DialogCloseButton label={t('dialog.close')} onClick={() => { resetForm(); onClose(); }} />}
       header={t('settings.agents.dialogTitle')}
       width={700}
       footer={null}

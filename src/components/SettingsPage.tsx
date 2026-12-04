@@ -630,11 +630,15 @@ export function SettingsPage({
                 //
                 // A116：标题栏压到 60px 后，上边距从 20px 变成 12px，原来
                 // 那 -8px 会把按钮顶到距弹窗顶 3px —— 直接骑在 16px 圆角的
-                // 弧线上。所以纵向位移改成 0，让按钮回到「距顶 11px」这个
-                // A114 实测过的位置；横向 9px 不变（那一维没动）。
-                transform: 'translate(9px, 0)',
+                // 弧线上。纵向位移归零后实测距顶 11px / 距右 15px，比基准
+                // (12, 16) 各差 1px（actionsAlign="title" 的 -1px 与 sm:px-6
+                // 的 24px 一起算进去就是 12/16）。2026-12-05 统一弹窗关闭键
+                // token 时把位移细调成 (8px, 1px)，与其余 Dialog 的
+                // --space-3 / --space-4 基准完全对齐。
+                transform: 'translate(8px, 1px)',
               }}
               aria-label={t('settings.close')}
+              data-dialog-close
               data-settings-close
             >
               <X size={16} />

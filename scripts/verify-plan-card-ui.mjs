@@ -130,6 +130,24 @@ await page.waitForTimeout(600);
 // ── [2] 卡片内容 ────────────────────────────────────────────────────
 console.log('\n[2] 计划卡内容');
 ok((await page.locator('[data-plan-card]').count()) === 1, '计划卡弹窗打开了');
+
+/** 2026-12-05：计划弹窗原来吃 TDesign 默认关闭键（更靠里、无锚点），
+ *  与设置弹窗不是一套 token。现在共用 DialogCloseButton，按 A124 基准量落点。 */
+const planClose = await page.evaluate(() => {
+  const dlg = document.querySelector('[data-plan-card]')
+    ?? [...document.querySelectorAll('.t-dialog')].find(d => d.getClientRects().length > 0);
+  const btn = dlg?.querySelector('[data-dialog-close]');
+  if (!dlg || !btn) return null;
+  const d = dlg.getBoundingClientRect();
+  const b = btn.getBoundingClientRect();
+  return { top: Math.round(b.y - d.y), right: Math.round(d.right - b.right) };
+});
+ok(
+  !!planClose && Math.abs(planClose.top - 12) <= 2 && Math.abs(planClose.right - 16) <= 2,
+  '计划弹窗关闭键与全局同基准（距顶 12 / 距右 16）',
+  planClose ? `${planClose.top}/${planClose.right}` : '没量到'
+);
+
 const itemCount = await page.locator('[data-plan-item]').count();
 ok(itemCount === 3, '列出三个成员各一条子任务', `${itemCount} 条`);
 ok(workflowRuns === 0, '打开/展示阶段没发执行请求', `${workflowRuns} 次`);

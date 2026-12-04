@@ -256,6 +256,33 @@ async function main() {
     eq(legacy?.blocks ?? null, null, 'blocks：老消息读出 NULL');
   }
 
+  // —— 8. 群头像两列：重装后仍能从库里还原（2026-12-05） ——
+  {
+    // 老结构的库没这两列，ensureColumn 迁移后必须是 NULL（= 用成员拼贴）
+    eq(db.getSession('new-1')?.group_avatar ?? null, null, '老会话 group_avatar 读出 NULL');
+    eq(db.getSession('new-1')?.group_avatar_image ?? null, null, '老会话 group_avatar_image 读出 NULL');
+
+    db.updateSession('new-1', { group_avatar: 'cat', group_avatar_image: '/api/avatars/abc.webp' });
+    eq(db.getSession('new-1')?.group_avatar, 'cat', '群头像预设落库');
+    eq(db.getSession('new-1')?.group_avatar_image, '/api/avatars/abc.webp', '群头像图片 URL 落库');
+    eq(db.getSession('new-1')?.title, '场景会话', '改头像不动会话标题');
+
+    // 清图片不能连带清预设（两个 setter 分开调用，彼此独立）
+    db.updateSession('new-1', { group_avatar_image: null });
+    eq(db.getSession('new-1')?.group_avatar, 'cat', '清图片不影响预设');
+    eq(db.getSession('new-1')?.group_avatar_image ?? null, null, 'group_avatar_image 可清空');
+
+    // undefined = 不动：只改标题时头像仍在
+    db.updateSession('new-1', { title: '只改标题' });
+    eq(db.getSession('new-1')?.group_avatar, 'cat', '不传头像字段时保持原值（undefined ≠ 清空）');
+
+    const listed = db.getAllSessions().find(s => s.id === 'new-1');
+    ok(
+      !!listed && 'group_avatar' in listed && 'group_avatar_image' in listed,
+      'getAllSessions 带出两列（漏带=刷新后头像又变回默认）'
+    );
+  }
+
   // 收尾：尽力删除临时目录（连接仍打开，Windows 上可能删不掉，忽略即可）
   try {
     fs.rmSync(tmpDir, { recursive: true, force: true });

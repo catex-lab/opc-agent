@@ -159,6 +159,27 @@ if (box) {
   await page.waitForTimeout(700);
 }
 ok((await page.locator('[data-panel-review]').count()) === 1, '审查区渲染出来了');
+
+/** 2026-12-05：「待审查 N」原来是不可点的 span，用户点它以为能打开审查区。
+ *  现在必须是真按钮，且鼠标中心命中自己；不做事件派发/force:true。 */
+const jump = page.locator('[data-review-jump]');
+ok((await jump.count()) === 1, '待审查徽标渲染为可点击入口');
+const jumpBox = await jump.boundingBox();
+ok(!!jumpBox && jumpBox.width > 0, '待审查入口有可见几何', JSON.stringify(jumpBox));
+if (jumpBox) {
+  const hit = await page.evaluate(([x, y]) => {
+    const el = document.elementFromPoint(x, y);
+    return el?.closest('[data-review-jump]') ? 'jump' : (el?.tagName || 'none');
+  }, [jumpBox.x + jumpBox.width / 2, jumpBox.y + jumpBox.height / 2]);
+  ok(hit === 'jump', '待审查入口中心点真的命中它自己（没有被浮层盖住）', hit);
+  await page.mouse.click(jumpBox.x + jumpBox.width / 2, jumpBox.y + jumpBox.height / 2);
+  const inView = await page.evaluate(() => {
+    const r = document.querySelector('[data-panel-review]')?.getBoundingClientRect();
+    return !!r && r.top < window.innerHeight && r.bottom > 0;
+  });
+  ok(inView, '点击后审查区在可视范围内（滚动跳转生效）');
+}
+
 const slotCount = await page.locator('[data-review-slot]').count();
 ok(slotCount === 2, '槽位行数 = 快照槽位数', `${slotCount} 行`);
 

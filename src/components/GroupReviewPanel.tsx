@@ -3,6 +3,7 @@ import { Button, MessagePlugin, Dialog } from 'tdesign-react';
 import { Check, Archive, Trash2, AlertTriangle } from 'lucide-react';
 import { useTranslation, type MessageKey } from '../i18n';
 import type { ReviewSnapshot, ReviewSlot, ReviewAction } from '../hooks/useGroupReview';
+import { DialogCloseButton } from './DialogCloseButton';
 
 /**
  * 待审查变更面板（C4 期四）。
@@ -61,7 +62,12 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
     return <div className="pf-review-empty" data-review-empty>{t('chat.review.loading')}</div>;
   }
   if (snapshot.slots.length === 0) {
-    return <div className="pf-review-empty" data-review-empty>{t('chat.review.none')}</div>;
+    return (
+      <div className="pf-review-empty" data-review-empty>
+        <div>{t('chat.review.none')}</div>
+        <div className="mt-1">{t('chat.review.noneDetail')}</div>
+      </div>
+    );
   }
 
   const run = async (slot: ReviewSlot, action: ReviewAction, confirm?: boolean) => {
@@ -174,6 +180,7 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
         visible={!!discardTarget}
         header={t('chat.review.discardTitle')}
         onClose={() => setDiscardTarget(null)}
+        closeBtn={<DialogCloseButton label={t('dialog.close')} onClick={() => setDiscardTarget(null)} />}
         footer={
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setDiscardTarget(null)} data-review-discard-cancel>

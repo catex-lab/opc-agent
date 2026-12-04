@@ -645,6 +645,34 @@ h4 {
  *
  * 遮罩本身也一起收在这里：`--tc-mask-soft` 是「还能看见背后」的那一档，
  * 配半透明底才有意义 —— 实色底加深遮罩只会让界面变黑一块。 */
+/* 统一弹窗关闭键（2026-12-05）。`data-dialog-close` 是唯一锚点，
+   位置取 --space-3/4 = 距顶 12 / 距右 16，与 A114/A116 定过的基准一致。
+   TDesign 自己给 .t-dialog__close 的定位更靠里，必须在弹窗作用域内覆盖。 */
+.tc-dialog-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--tc-radius-chip);
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.tc-dialog-close:hover {
+  background-color: var(--tc-hover-chrome);
+}
+
+.t-dialog .tc-dialog-close,
+.tc-dialog .tc-dialog-close {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-4);
+}
+
 .tc-dialog {
   background-color: var(--tc-glass-bg);
   border: 1px solid var(--tc-glass-border);

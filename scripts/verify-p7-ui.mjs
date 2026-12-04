@@ -212,6 +212,14 @@ ok((await panelWrap.count()) === 1, '点「⋯」后面板出现');
 ok((await panelWrap.getAttribute('data-open')) === 'true', '面板标记为打开');
 await shot('verify-p7-panel');
 
+/** 2026-12-05：群聊此前没有工作区入口（头部刻意不放徽标，怕谎报共同目录）。
+ *  C4 起群确实绑定一个执行目录，设置面板必须有同一颗原生徽标，
+ *  否则「并行隔离」按钮只会提示先绑定目录，却没有地方可绑。 */
+ok(
+  (await page.locator('[data-group-workspace-section]').count()) === 1,
+  '群设置有工作区分区（选/新建/解绑目录的入口）'
+);
+
 {
   // 位置与尺寸：贴右、上下同起同止（2026-10-20 用户反馈）。
   // G-1（ui-review 17 号图）：面板 236 → 260，比成员栏（236）宽一档 ——

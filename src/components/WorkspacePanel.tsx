@@ -493,6 +493,7 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
               title="收起工作区"
               aria-label="收起工作区"
               data-workspace-toggle="collapse"
+              data-dialog-close
               className="flex h-7 w-7 items-center justify-center rounded-md bg-transparent transition-colors hover:bg-[var(--tc-hover-chrome)]"
               style={{ color: 'var(--td-text-color-secondary)' }}
             >

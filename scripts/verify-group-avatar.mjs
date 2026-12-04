@@ -346,7 +346,16 @@ const AGENTS = [
 const MODELS = [{ modelId: 'm', name: 'Sonnet 4.5' }];
 
 /** 服务端状态：成员清单随场景翻转（「删掉一个成员自动重排」靠它） */
-const state = { memberIds: ['workbuddy', 'claude', 'gemini', 'cursor'], avatarPosts: [], groupDeletes: [] };
+const state = {
+  memberIds: ['workbuddy', 'claude', 'gemini', 'cursor'],
+  avatarPosts: [],
+  groupDeletes: [],
+  // 2026-12-05：群头像事实来源是 sessions 表；夹具必须把种子值放进
+  // GET /api/sessions 的回包，否则 useSessions 的 hydrate 会把 localStorage
+  // 里的头像冲成默认拼贴（那测的是旧契约）。
+  groupAvatar: null,
+  groupAvatarImage: null,
+};
 const groupSession = () => ({
   id: GID,
   title: '研发小组',
@@ -356,6 +365,8 @@ const groupSession = () => ({
   agent_ids: JSON.stringify(state.memberIds),
   orchestration: 'dispatch',
   created_at: new Date().toISOString(),
+  group_avatar: state.groupAvatar,
+  group_avatar_image: state.groupAvatarImage,
 });
 
 const server = createServer(async (req, res) => {
@@ -384,6 +395,11 @@ try {
 
 /** 起一页：夹具 + /api/** 拦截 + 可选的本地 flags 种子 */
 async function newPage({ flags = null } = {}) {
+  // localStorage 仍写（镜像要验），但同一份种子必须回进服务端会话行，
+  // 这样首屏 hydrate 才不会把它当成「库里没有头像」清掉。
+  const seeded = flags?.[GID] ?? {};
+  state.groupAvatar = seeded.avatar ?? null;
+  state.groupAvatarImage = seeded.avatarImage ?? null;
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
   await ctx.addInitScript(f => {
     try {

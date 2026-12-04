@@ -137,6 +137,7 @@ function UpdateNotesDialog({
             aria-label={t('settings.update.closeNotes')}
             onClick={onClose}
             data-update-notes-close
+            data-dialog-close
           >
             <X size={16} strokeWidth={1.5} />
           </button>
