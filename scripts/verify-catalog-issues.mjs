@@ -114,6 +114,33 @@ console.log('\n[1] 带失败项：行内、展开区、刷新 toast 都要说清
 {
   issuesOn = true;
   const { ctx, page, errors } = await openModelsSection();
+
+  // Agent 名不许被列宽截断。真读 scrollWidth/clientWidth，不钉 w-32 这类
+  // 实现字面量：以后改档位只要还放得下就照样绿（A246）。
+  const names = await page.evaluate(() =>
+    [...document.querySelectorAll('[data-catalog-agent]')].map(el => ({
+      id: el.getAttribute('data-catalog-agent'),
+      text: String(el.textContent || '').trim(),
+      title: el.getAttribute('title') || '',
+      clipped: el.scrollWidth > el.clientWidth + 1,
+    }))
+  );
+  ok(names.length >= 9, '每行 Agent 名都有可测钩子', `${names.length} 行`);
+  const clippedNames = names.filter(n => n.clipped).map(n => `${n.id}:${n.text}`);
+  ok(clippedNames.length === 0, '所有 Agent 名在模型清单里完整显示', clippedNames.join(' | '));
+  const dsh = names.find(n => n.id === 'deepseek-harness');
+  ok(dsh?.text === 'DeepSeek Harness' && dsh.title === 'DeepSeek Harness',
+    '最长内置名全文可见且有 title 兜底', JSON.stringify(dsh));
+  // 配套肯定式：收窄错误摘要后，失败行的条数列不能被挤没。
+  const qoderCountBox = await page.evaluate(() => {
+    const el = document.querySelector('[data-catalog-count="qoder"]');
+    return el
+      ? { w: el.clientWidth, sw: el.scrollWidth, text: String(el.textContent || '').trim() }
+      : null;
+  });
+  ok(!!qoderCountBox && qoderCountBox.w > 0 && qoderCountBox.sw <= qoderCountBox.w + 1,
+    '错误行的条数列仍有足够宽度且文字不裁切', JSON.stringify(qoderCountBox));
+
   const qoderIssue = await page.locator('[data-catalog-issue="qoder"]').first().textContent().catch(() => '');
   const piIssue = await page.locator('[data-catalog-issue="pi"]').first().textContent().catch(() => '');
   const opencodeIssues = await page.locator('[data-catalog-issue="opencode"]').count();

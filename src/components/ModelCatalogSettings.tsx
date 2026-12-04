@@ -352,7 +352,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
             }}
           >
             <span
-              className="w-24 shrink-0 text-caption"
+              className="w-32 shrink-0 text-caption"
               style={{ color: 'var(--td-text-color-secondary)' }}
             >
               {t('settings.models.colAgent')}
@@ -384,9 +384,13 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                   aria-expanded={isExpanded}
                   onClick={() => setExpanded(prev => (prev === row.id ? null : row.id))}
                 >
+                  {/* 列宽按最长的内置名（DeepSeek Harness 实测 106px）留足；
+                      万一将来加入更长的名字，悬停仍能看到全文。 */}
                   <span
-                    className="w-24 shrink-0 truncate text-body"
+                    className="w-32 shrink-0 truncate text-body"
                     style={{ color: 'var(--td-text-color-primary)' }}
+                    title={row.label}
+                    data-catalog-agent={row.id}
                   >
                     {row.label}
                   </span>
@@ -416,7 +420,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                   {row.issue && (
                     <span
                       className="min-w-0 truncate text-caption"
-                      style={{ color: 'var(--td-error-color)', maxWidth: 260 }}
+                      style={{ color: 'var(--td-error-color)', maxWidth: 224 }}
                       title={row.issue.reason}
                       data-catalog-issue={row.id}
                     >
