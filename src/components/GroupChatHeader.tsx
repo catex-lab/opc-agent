@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Check, Pencil, Menu, Workflow, GitBranch } from 'lucide-react';
+import { ChevronDown, Check, Pencil, Menu, Workflow, GitBranch, ListChecks } from 'lucide-react';
 import { GroupAvatar } from './UserAvatar';
 import { PanelHeader } from './PanelHeader';
 import { KbScopeChip } from './kb/KbScopeChip';
@@ -68,6 +68,8 @@ interface GroupChatHeaderProps {
   onBack?: () => void;
   /** A41：打开动态工作流弹窗（写脚本自己组合成员） */
   onOpenWorkflow: () => void;
+  /** C4 期二：打开计划确认卡（先看清分工再执行） */
+  onOpenPlan: () => void;
   /**
    * A115：群头像（头像预设 id）。用户在群设置里换的。
    * 2026-11-12 起是渲染链的一环（image > 预设 > 拼贴），不再单独决定
@@ -100,6 +102,7 @@ export function GroupChatHeader({
   onSettingsOpenChange,
   onBack,
   onOpenWorkflow,
+  onOpenPlan,
   groupAvatar,
   groupAvatarImage,
   sessionId,
@@ -258,6 +261,21 @@ export function GroupChatHeader({
         <>
           {/* 知识库入口：范围只在当前会话内生效，群聊同样给会话级开关 */}
           {sessionId && <KbScopeChip sessionId={sessionId} sessionTitle={title} />}
+          {/* C4 期二：计划确认卡。与工作流并列的第三种选择——先看清分工
+              再执行。同规格按钮，不引入新尺寸档位。 */}
+          <button
+            type="button"
+            onClick={onOpenPlan}
+            data-chat-plan
+            title="计划任务：先看清分工，改好再执行"
+            aria-label="计划任务"
+            className="flex h-8 items-center gap-1 rounded-lg bg-transparent px-2 text-xs transition-colors hover:bg-[var(--tc-fill-hover)]"
+            style={{ color: 'var(--td-text-color-secondary)' }}
+          >
+            <ListChecks size={14} />
+            计划
+          </button>
+
           {/* A41：动态工作流入口。放在模式切换旁边 —— 两者是同一层东西的
               两种选择：「固定模式一句话」与「写脚本自由编排」。 */}
           <button

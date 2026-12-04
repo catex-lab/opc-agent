@@ -156,6 +156,10 @@
     "verify:group-workspace-probe": {
       "category": "mutation-probe",
       "reason": "把 worktree 复用分支临时改成永不命中，证明两轮复用断言会精确变红；会临时改源码并恢复，故不进主链。"
+    },
+    "verify:plan-card-probe": {
+      "category": "mutation-probe",
+      "reason": "把 jsString 改成不转义的裸字符串，证明编译产物的引号/换行断言会精确变红；会临时改源码并恢复，故不进主链。"
     }
   }
 }

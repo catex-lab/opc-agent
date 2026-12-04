@@ -29,6 +29,7 @@ import { ProcessPanel } from '../components/ProcessPanel';
 import { AgentDetailModal } from '../components/AgentDetailModal';
 import { PermissionGapNotice } from '../components/PermissionGapNotice';
 import { WorkflowDialog } from '../components/WorkflowDialog';
+import { PlanConfirmDialog } from '../components/PlanConfirmDialog';
 import { DanglingNotice } from '../components/DanglingNotice';
 import { ResumeNotice } from '../components/ResumeNotice';
 import { useGroupChat } from '../hooks/useGroupChat';
@@ -573,6 +574,16 @@ export function ChatPage({
     setWorkflowOpen(true);
   }, [isGroup, t]);
 
+  /** C4 期二：计划确认卡。先看清分工再执行，取消不发请求。 */
+  const [planOpen, setPlanOpen] = useState(false);
+  const openPlan = useCallback(() => {
+    if (!isGroup) {
+      MessagePlugin.info(t('chat.workflowGroupOnly'));
+      return;
+    }
+    setPlanOpen(true);
+  }, [isGroup, t]);
+
   /**
    * 打开会话时「直接落在最后一条」，之后新消息才做平滑滚动。
    *
@@ -990,6 +1001,7 @@ export function ChatPage({
           onSettingsOpenChange={setSettingsOpen}
           onBack={onBack}
           onOpenWorkflow={openWorkflow}
+          onOpenPlan={openPlan}
           // A115：群头像。用户在群设置里换的，头部 leading 据此切成一整颗
           groupAvatar={groupAvatar}
           groupAvatarImage={groupAvatarImage}
@@ -1017,6 +1029,20 @@ export function ChatPage({
         running={group.isLoading}
         onRun={source => {
           setWorkflowOpen(false);
+          void group.runWorkflowScript(source);
+        }}
+      />
+
+      {/* C4 期二：计划确认卡。确认后编译成脚本，走与工作流同一条执行链。 */}
+      <PlanConfirmDialog
+        open={planOpen}
+        onClose={() => setPlanOpen(false)}
+        sessionId={currentSessionId}
+        memberIds={memberIds}
+        memberNames={groupMembers.map(m => m.name)}
+        task={groupTitle}
+        running={group.isLoading}
+        onConfirm={source => {
           void group.runWorkflowScript(source);
         }}
       />
