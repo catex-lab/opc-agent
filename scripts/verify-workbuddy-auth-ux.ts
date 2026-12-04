@@ -124,15 +124,43 @@ const json = async (res: Response) => {
   }
 };
 
-/** POST /api/chat 并把 SSE 帧解析成事件数组（流结束 = 本轮收尾） */
+/** POST /api/chat 并把 SSE 帧解析成事件数组（流结束 = 本轮收尾）。
+ *  必须有超时：服务端 SSE 流若不结束，res.text() 会永久挂住，整条 verify:ui
+ *  跟着卡死（曾实测 42 分钟零输出）。超时后明确抛错，走顶层 finally 收口。 */
+const SSE_TIMEOUT_MS = 45_000;
 async function postChatSSE(base: string, body: object): Promise<any[]> {
-  const res = await fetch(`${base}/api/chat`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`/api/chat HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  const text = await res.text();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SSE_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (e) {
+    clearTimeout(timer);
+    if ((e as Error)?.name === 'AbortError') {
+      throw new Error(`/api/chat 在 ${SSE_TIMEOUT_MS}ms 内没有响应（挂死防护）`);
+    }
+    throw e;
+  }
+  if (!res.ok) {
+    clearTimeout(timer);
+    throw new Error(`/api/chat HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  }
+  let text: string;
+  try {
+    text = await res.text();
+  } catch (e) {
+    clearTimeout(timer);
+    if ((e as Error)?.name === 'AbortError') {
+      throw new Error(`/api/chat SSE 流在 ${SSE_TIMEOUT_MS}ms 内没有结束（挂死防护）`);
+    }
+    throw e;
+  }
+  clearTimeout(timer);
   const events: any[] = [];
   for (const frame of text.split('\n\n')) {
     for (const line of frame.split('\n')) {
