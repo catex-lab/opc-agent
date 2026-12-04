@@ -312,6 +312,89 @@ export function summarizeAcpModelDiscovery(input: {
 }
 
 /**
+ * 校验 `session/set_config_option` 的回包是否确认了目标值。
+ *
+ * 为什么必须校验：Hermes 的 `session/set_model` 对**任意** modelId（包括
+ * `__nonsense_model__`）都返回 ok，既不校验也不生效。只凭「请求没抛错」就
+ * 更新界面，等于画一个假控件 —— 用户以为切到了，实际什么都没变。
+ *
+ * 三档结果：
+ *   - 回包带了这一项且 currentValue 不符 → `error`（真失败，必须回滚）
+ *   - 回包带了这一项且值相同 → `confirmed: true`
+ *   - 回包没带 configOptions / 没带这一项 → `confirmed: false` 但无 error
+ *     （协议没给确认信息，不能把「不可判定」当成「失败」；DSH 当前就是
+ *      按请求已送达处理的，这里不能把已有能力弄坏）
+ */
+export function verifyAcpConfigOptionResult(
+  response: Json,
+  configId: string,
+  requested: unknown
+): { confirmed: boolean; error?: string } {
+  if (!response || typeof response !== 'object') return { confirmed: false };
+  const options = (response.configOptions ?? response.configurationOptions) as
+    | readonly AcpConfigOptionLike[]
+    | null
+    | undefined;
+  if (!Array.isArray(options) || options.length === 0) return { confirmed: false };
+  const updated = options.find(o =>
+    !!o && (o.id === configId || o.category === configId)
+  );
+  if (!updated || !('currentValue' in updated)) return { confirmed: false };
+
+  const same = configValueEquals(updated.currentValue, requested);
+  if (same) return { confirmed: true };
+  return {
+    confirmed: false,
+    error:
+      `模型切换未被 Agent 确认：请求 ${configValueText(requested)}，` +
+      `回报 ${configValueText(updated.currentValue)}`,
+  };
+}
+
+/** 字符串形态的 JSON 先解成结构，ACP 实测同一份值两种写法都出现过。 */
+function normalizeConfigValue(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if (!trimmed || (trimmed[0] !== '[' && trimmed[0] !== '{')) return value;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return value;
+  }
+}
+
+/** 对象键序无关：递归排序后再序列化，否则 {a:1,b:2} 与 {b:2,a:1} 会假判不等。 */
+function canonicalConfigValue(value: unknown): string {
+  const sorted = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(sorted);
+    if (v && typeof v === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const key of Object.keys(v).sort()) {
+        out[key] = sorted((v as Record<string, unknown>)[key]);
+      }
+      return out;
+    }
+    return v;
+  };
+  const normalized = sorted(normalizeConfigValue(value));
+  // 带类型前缀：数字 42 不能和字符串 "42" 凑成等价。
+  return `${typeof normalized}:${JSON.stringify(normalized) ?? String(normalized)}`;
+}
+
+function configValueEquals(a: unknown, b: unknown): boolean {
+  return canonicalConfigValue(a) === canonicalConfigValue(b);
+}
+
+function configValueText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+/**
  * ACP `config_option_update` 里的模型配置更新。
  *
  * 协议类型是「完整 configOptions 集合」；这里只挑 model 那一项，绝不把
@@ -1593,6 +1676,58 @@ export class AcpAdapter implements AgentProvider {
       modelCount: this.models.length,
       ...(note ? { note } : {}),
     });
+  }
+
+  /**
+   * 在**已建立的** ACP 会话上切换模型配置项。
+   *
+   * 只接受当前适配器自己发现过的 configId —— 调用方拿不到别人的 configId
+   * 来乱写（配置 id 是会话级事实，不是全局常量）。
+   *
+   * 成功后同步 currentValue 与模型清单：回包若带 configOptions，那就和
+   * `config_option_update` 通知是同一份事实，必须走同一个消费口，不能
+   * 两处各写一遍导致菜单状态漂移。
+   */
+  async setModelOption(
+    sessionId: string,
+    configId: string,
+    value: unknown
+  ): Promise<void> {
+    const cfg = this.modelSwitchConfig;
+    if (!cfg) {
+      throw new Error('这个 Agent 没有可切换的模型配置项（只上报了 availableModels）');
+    }
+    if (cfg.configId !== configId) {
+      throw new Error(`模型配置项不匹配：当前是 ${cfg.configId}，收到 ${configId}`);
+    }
+    const acpSessionId = this.acpSessions.get(sessionId);
+    if (!acpSessionId) {
+      throw new Error('ACP 会话还没建立；先发一条消息，再切换模型');
+    }
+    const rpc = this.rpc;
+    if (!rpc || rpc.isClosed) {
+      throw new Error('ACP 连接已断开；重试即可，模型选择没有被改掉');
+    }
+
+    const response = (await rpc.request(
+      'session/set_config_option',
+      { sessionId: acpSessionId, configId, value },
+      this.requestTimeoutMs
+    )) as Json;
+    const verdict = verifyAcpConfigOptionResult(response, configId, value);
+    if (verdict.error) throw new Error(verdict.error);
+
+    this.modelCurrentValue = value;
+    const options = (response.configOptions ?? response.configurationOptions) as
+      | readonly AcpConfigOptionLike[]
+      | null
+      | undefined;
+    if (Array.isArray(options) && options.length > 0) {
+      this.applyModelConfigUpdate({
+        sessionUpdate: 'config_option_update',
+        configOptions: options,
+      });
+    }
   }
 
   /** 进程退出时清理，供 registry 在服务关闭时调用 */

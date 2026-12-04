@@ -991,11 +991,45 @@ function AppContent() {
 
   const updateCurrentSessionModel = useCallback(
     (modelId: string) => {
-      setSelectedModel(modelId);
-      // A135：用户亲手选过的模型成为下次启动的默认（原来只落在 localStorage，
-      // 打包态换端口就没了）。会话级那份仍由 updateSessionModel 管，两者不冲突。
-      pushPrefs({ defaultModel: modelId });
-      if (currentSessionId) updateSessionModel(currentSessionId, modelId);
+      /**
+       * 切模型统一走一条 API：后端按 Agent 能力分流 ——
+       * ACP 走 session/set_config_option 真下发，其它 Agent 只落库（`localOnly`）。
+       * 前端不需要知道什么是 ACP，也不该猜 Agent 类型。
+       *
+       * **先等结果再改本地 state**：失败时保持原值。乐观更新会让「Agent
+       * 没确认切换」也显示成切好了 —— 那就是一个假控件，用户以为换了，
+       * 下一条消息仍用旧模型。
+       */
+      void (async () => {
+        try {
+          if (currentSessionId) {
+            const res = await api.post(
+              `/api/sessions/${encodeURIComponent(currentSessionId)}/model-option`,
+              {
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ modelId }),
+              }
+            );
+            if (!res.ok && res.status !== 404) {
+              const body = await res.json().catch(() => ({} as { error?: string }));
+              throw new Error(body.error || httpErrorText(res.status));
+            }
+            // 404 = 老服务端（或 UI 夹具）还没有这条路由：退回「本地选择」
+            // 老行为。不该让一次升级把模型切换整个弄坏 —— 新链路是增强，
+            // 不是把旧路拆掉。
+          }
+          setSelectedModel(modelId);
+          // A135：用户亲手选过的模型成为下次启动的默认（原来只落在 localStorage，
+          // 打包态换端口就没了）。会话级那份仍由 updateSessionModel 管，两者不冲突。
+          pushPrefs({ defaultModel: modelId });
+          if (currentSessionId) updateSessionModel(currentSessionId, modelId);
+        } catch (err) {
+          // 明确报「没切成」，不悄悄保留旧值也不假装成功。
+          MessagePlugin.error(
+            `模型没切换成功：${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+      })();
     },
     [currentSessionId, updateSessionModel, setSelectedModel]
   );

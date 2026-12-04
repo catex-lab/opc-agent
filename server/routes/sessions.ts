@@ -22,6 +22,8 @@ import { resolveModelForAgent, SDK_DEFAULT_MODEL } from '../model-routing.js';
 import { AUTO_SESSION_TITLE } from '../../shared/session-title.js';
 import { PERMISSION_MODE_LABEL } from '../../shared/scenarios.js';
 import { validateDirectory } from '../workspaceDir.js';
+import { AcpAdapter } from '../agents/adapters/acp.js';
+import { parseModelRouteValue } from '../../shared/model-route.js';
 import { dismissedCount, dismiss, restoreAllDismissed } from '../dismissed-dirs.js';
 import { dataDirPath } from '../paths.js';
 import { FS_ERROR_TEXT, listDir, readFileInside, type FsErrorCode } from '../fs.js';
@@ -352,6 +354,61 @@ export function registerSessionRoutes(app: Express): void {
    * 这个端点**不校验目录是否还存在**：一个曾经用过、现在被删掉的目录出现在
    * 最近列表里是有信息量的（用户大概想找回它），点了再由前端的校验给反馈。
    */
+  /**
+   * 切换会话模型：ACP 走真正的 `session/set_config_option` 下发，其它 Agent 只落库。
+   *
+   * 为什么单独一条路由而不塞进 PATCH /api/sessions/:id：
+   * PATCH 是「本地选择」——写完 localStorage 与 DB 就结束。ACP 的切换有
+   * **服务端副作用**，可能失败、可能回包不确认。把两件失败语义完全不同的事
+   * 塞进同一个口子，前端就分不清「存好了」和「Agent 真的换了」。
+   *
+   * `localOnly: true` 是给前端的明确信号：这个 Agent 没有服务端切换通道，
+   * 照老路记本地即可 —— 前端不需要知道什么是 ACP、也不需要猜 Agent 类型。
+   */
+  app.post("/api/sessions/:sessionId/model-option", async (req, res) => {
+    try {
+      const { sessionId } = req.params;
+      const { modelId } = req.body ?? {};
+      if (typeof modelId !== 'string' || !modelId.trim()) {
+        return res.status(400).json({ error: 'modelId 必填' });
+      }
+      const session = db.getSession(sessionId);
+      if (!session) return res.status(404).json({ error: "会话不存在" });
+
+      const route = parseModelRouteValue(modelId);
+      if (!route) return res.status(400).json({ error: `无法识别的模型：${modelId}` });
+
+      const provider = session.agent_id ? registry.getProvider(session.agent_id) : undefined;
+      const acp = provider instanceof AcpAdapter ? provider : null;
+      const switchConfig = acp?.modelSwitchConfig ?? null;
+
+      // 没有服务端通道：照旧落库，明确告诉前端这是本地选择。
+      if (!acp || !switchConfig) {
+        db.updateSession(sessionId, { model: modelId });
+        return res.json({ ok: true, localOnly: true });
+      }
+
+      // ACP 的 configOption 值实测是 ["providerId","modelId"] 的 JSON 数组字符串；
+      // 裸模型名才直接传字符串。这里不信任前端传来的 configId，只认适配器自己
+      // 从 configOptions 发现的那个 —— 配置 id 是会话级事实，不是全局常量。
+      const value = route.providerId
+        ? JSON.stringify([route.providerId, route.modelId])
+        : route.modelId;
+      await acp.setModelOption(sessionId, switchConfig.configId, value);
+      db.updateSession(sessionId, { model: modelId });
+      return res.json({
+        ok: true,
+        localOnly: false,
+        configId: switchConfig.configId,
+        value,
+      });
+    } catch (error: any) {
+      // 切失败必须如实报：前端据此回滚选中值，绝不「失败也显示切好了」。
+      console.error('[Session] 切换模型失败:', error);
+      return res.status(500).json({ error: error?.message || '切换模型失败' });
+    }
+  });
+
   app.get("/api/recent-directories", (_req, res) => {
     try {
       const directories = db.getRecentDirectories();
