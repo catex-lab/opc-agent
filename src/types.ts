@@ -294,6 +294,16 @@ export interface Session {
   systemPrompt?: string;
   permissionMode?: PermissionMode;
   /**
+   * C4 期一：群聊并行隔离三态。undefined = 自动；true = 明确开；false = 明确关。
+   * 与后端 sessions.group_worktree 一一对应，刷新后必须还原。
+   */
+  groupWorktree?: boolean;
+  /**
+   * C4 期一：群聊编排结束是否自动汇合。缺键 = 新默认 false（进入待审查）。
+   * 与后端 sessions.auto_merge 一一对应。
+   */
+  autoMerge?: boolean;
+  /**
    * 置顶。钉住的会话排在消息列表最前，与最近活跃时间无关。
    * 由列表行的右键菜单切换，落库在 sessions.pinned。
    */

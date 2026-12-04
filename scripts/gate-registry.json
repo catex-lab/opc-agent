@@ -152,6 +152,10 @@
     "verify:agent-status-copy-probe": {
       "category": "mutation-probe",
       "reason": "真退回状态文案的坏版本再跑闸门，证明新断言不是假绿；会临时改源码并恢复，故不进主链。"
+    },
+    "verify:group-workspace-probe": {
+      "category": "mutation-probe",
+      "reason": "把 worktree 复用分支临时改成永不命中，证明两轮复用断言会精确变红；会临时改源码并恢复，故不进主链。"
     }
   }
 }

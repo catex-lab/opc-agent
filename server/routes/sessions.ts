@@ -27,6 +27,7 @@ import { parseModelRouteValue } from '../../shared/model-route.js';
 import { dismissedCount, dismiss, restoreAllDismissed } from '../dismissed-dirs.js';
 import { dataDirPath } from '../paths.js';
 import { FS_ERROR_TEXT, listDir, readFileInside, type FsErrorCode } from '../fs.js';
+import { nullableBoolToSql, parseNullableBool } from '../group-preferences.js';
 
 /** 见 index.ts 迁出前的注释：坏 JSON 列退化成 null，不让一条坏消息拖垮整个会话。 */
 function parseJsonColumn(raw: string | null | undefined): unknown {
@@ -109,6 +110,7 @@ function permissionModeOf(raw: unknown): { error?: string; value?: string | null
   }
   return { value: raw };
 }
+
 
 export function registerSessionRoutes(app: Express): void {
   // 获取所有会话（包含消息数量）
@@ -210,9 +212,16 @@ export function registerSessionRoutes(app: Express): void {
         // A123：会话级权限模式（可选）。新建时就选了要一起落库，
         // 否则「新建页选了全放行、第一条消息却按 default 弹窗问人」。
         permissionMode = null,
+        // C4 期一：群聊隔离与汇合偏好。null = 没设过（隔离自动 / 汇合默认暂停）
+        groupWorktree = null,
+        autoMerge = null,
       } = req.body;
       const modeCheck = permissionModeOf(permissionMode);
       if (modeCheck.error) return res.status(400).json({ error: modeCheck.error });
+      const wtCheck = parseNullableBool(groupWorktree, 'groupWorktree');
+      if (!wtCheck.ok) return res.status(400).json({ error: wtCheck.error });
+      const amCheck = parseNullableBool(autoMerge, 'autoMerge');
+      if (!amCheck.ok) return res.status(400).json({ error: amCheck.error });
       const now = new Date().toISOString();
 
       // A63：与 PATCH /api/sessions/:id 同一把尺子 —— 确定不存在的目录不落库。
@@ -255,6 +264,8 @@ export function registerSessionRoutes(app: Express): void {
         // A123：新建时就选了档位要随会话落库（`permissionModeOf` 已校验过合法性）
         permission_mode: modeCheck.value ?? null,
         project_id: project?.id ?? null,
+        group_worktree: nullableBoolToSql(wtCheck.value) ?? null,
+        auto_merge: nullableBoolToSql(amCheck.value) ?? null,
         created_at: now,
         updated_at: now
       });
@@ -281,10 +292,14 @@ export function registerSessionRoutes(app: Express): void {
   app.patch("/api/sessions/:sessionId", (req, res) => {
     try {
       const { sessionId } = req.params;
-      const { title, model, orchestration, agentIds, cwd, reasoningEffort, scenarioId, systemPrompt, pinned, agentId, permissionMode } = req.body;
+      const { title, model, orchestration, agentIds, cwd, reasoningEffort, scenarioId, systemPrompt, pinned, agentId, permissionMode, groupWorktree, autoMerge } = req.body;
       // A123：权限档位。非法值 400，不静默纠正 —— 见 permissionModeOf 的说明
       const modeCheck = permissionModeOf(permissionMode);
       if (modeCheck.error) return res.status(400).json({ error: modeCheck.error });
+      const wtCheck = parseNullableBool(groupWorktree, 'groupWorktree');
+      if (!wtCheck.ok) return res.status(400).json({ error: wtCheck.error });
+      const amCheck = parseNullableBool(autoMerge, 'autoMerge');
+      if (!amCheck.ok) return res.status(400).json({ error: amCheck.error });
 
       const updates: Parameters<typeof db.updateSession>[1] = { title, model };
       /**
@@ -328,6 +343,9 @@ export function registerSessionRoutes(app: Express): void {
       // A123：`undefined` = 这次没带这一项（不动）；`null` = 清空回「没选过」。
       // 用 `in req.body` 而不是真值判断，否则清空档位会被当成「没改」。
       if ('permissionMode' in req.body) updates.permission_mode = modeCheck.value ?? null;
+      // C4 期一：与权限档同构 —— undefined 不动、null 清回默认、布尔明确设置。
+      if ('groupWorktree' in req.body) updates.group_worktree = nullableBoolToSql(wtCheck.value) ?? null;
+      if ('autoMerge' in req.body) updates.auto_merge = nullableBoolToSql(amCheck.value) ?? null;
       // 置顶开关（消息列表右键菜单）。只认布尔，避免 "false" 字符串被当成真
       if (typeof pinned === 'boolean') updates.pinned = pinned ? 1 : 0;
 

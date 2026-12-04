@@ -215,6 +215,71 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_project_tasks_project
     ON project_tasks(project_id, created_at);
 
+  -- 群聊工作区（C4 期一）：工作区是长期容器，不是一条会话的工作目录。
+  --
+  -- projects 仍是「路径唯一」的项目记录；workspaces 在它上面挂一个可演化的
+  -- 工作区对象。一个项目当前只对应一个工作区（project_id UNIQUE），但把
+  -- 容器独立成表后，将来要放共享资料 / 项目指令 / 默认成员集合时不必再
+  -- 反复 ALTER projects，也不会把「目录」和「协作容器」混成一个概念。
+  CREATE TABLE IF NOT EXISTS workspaces (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    -- 最近一次写入时用的原始路径写法；归一化键由 projects.path 负责
+    cwd TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+  );
+
+  -- 群聊任务（C4 期一）：一轮群聊 = 一条任务台账。
+  --
+  -- 为什么独立于 runs：runs 是「某个 Agent 跑了一次」的审计台账，group_tasks
+  -- 是「用户交待的一件事」——它可能跨多个成员 run，也需要一个可供将来任务
+  -- 面板展示 / 停止 / 恢复的稳定 id。两者不是同一层。
+  CREATE TABLE IF NOT EXISTS group_tasks (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    orchestration TEXT,
+    member_ids TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('running', 'pending_review', 'completed', 'blocked', 'stopped')),
+    worktree_enabled INTEGER NOT NULL DEFAULT 0,
+    auto_merge INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_group_tasks_session
+    ON group_tasks(session_id, created_at);
+
+  -- 群聊成员的持久隔离槽位（C4 期一）。
+  --
+  -- 与「一轮用完即弃」的旧 worktree 批次不同：这里一行代表某成员在某群里的
+  -- 检出。active = 正在用；pending_review = 编排结束但用户还没决定汇合；
+  -- merged / conflict / failed / abandoned 都是终态，但只有 merged/clean 才清，
+  -- 其余保留现场（A244 不退化）。changes_json 存 git status 的文件清单，
+  -- 让「待审查」有东西可看，而不是只留一句「有改动」。
+  CREATE TABLE IF NOT EXISTS group_workspaces (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    task_id TEXT,
+    workspace_id TEXT,
+    agent_id TEXT NOT NULL,
+    dir TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('active', 'pending_review', 'merged', 'conflict', 'failed', 'abandoned')),
+    changes_json TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(session_id, agent_id),
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+    FOREIGN KEY (task_id) REFERENCES group_tasks(id) ON DELETE SET NULL,
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE SET NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_group_workspaces_session
+    ON group_workspaces(session_id, status, created_at);
+
   -- 过程能力档的观测结果（P2）。
   --
   -- 为什么要落库而不是只放内存：这份数据的用途是回答「清单说它有思考，
@@ -438,6 +503,20 @@ ensureColumn('sessions', 'handoff_context', 'handoff_context TEXT');
 // A229：项目任务的指派人（Agent id）。NULL = 未指派。
 // 刻意**不校验**名册：指给一个还没装的 Agent 是合法的排班，装好即生效。
 ensureColumn('project_tasks', 'assignee_agent_id', 'assignee_agent_id TEXT');
+/**
+ * C4 期一：群聊的两项运行偏好落库。
+ *
+ * 两者都可空，语义不同：
+ * - `group_worktree`：NULL = 用户没动过（服务端按并行模式 + git 自动判断），
+ *   1 = 明确开，0 = 明确关。与旧 localStorage 三态逐字对应。
+ * - `auto_merge`：NULL / 老库 = 采用新默认 false（暂停汇合、进待审查），
+ *   1 = 老行为（结束即合并）；0 = 明确要求暂停。
+ *
+ * 不写 `NOT NULL DEFAULT`，因为「没设过」与「显式关」在当前产品里不是一回事；
+ * 读取侧统一收敛，避免迁移值把历史用户的偏好悄悄改成另一种。
+ */
+ensureColumn('sessions', 'group_worktree', 'group_worktree INTEGER');
+ensureColumn('sessions', 'auto_merge', 'auto_merge INTEGER');
 // 群聊消息来源。老消息为 NULL，前端按「无作者」渲染成单气泡，行为不变。
 ensureColumn('messages', 'author_agent_id', 'author_agent_id TEXT');
 // P4-4：生图消息的图片块。老消息为 NULL（纯文本），语义正确。
@@ -550,6 +629,10 @@ export interface DbSession {
    * 存的是已经裁剪好的纯文本，读取侧不需要再碰消息表。
    */
   handoff_context?: string | null;
+  /** C4 期一：群聊并行隔离三态。NULL = 自动，1 = 明确开，0 = 明确关 */
+  group_worktree?: number | null;
+  /** C4 期一：编排结束是否自动汇合。NULL = 新默认 false，1 = 老行为 */
+  auto_merge?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -807,6 +890,281 @@ export function isProjectTaskStatus(v: unknown): v is ProjectTaskStatus {
   return v === 'todo' || v === 'doing' || v === 'done';
 }
 
+// ============= 群聊工作区 / 任务（C4 期一）=============
+
+export interface DbWorkspace {
+  id: string;
+  project_id: string;
+  name: string;
+  cwd: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * 按工作目录取或建工作区。
+ *
+ * 唯一键落在 `project_id` 而不是 cwd 原样字符串：大小写/斜杠差异由
+ * `projects.path` 的归一化收口，否则同一目录会出现多个工作区。
+ * 已存在时只刷新 cwd 的**原样写法**与时间戳，不覆盖 name —— 将来用户改过
+ * 工作区名，不该因为换了次路径写法就被抹回去。
+ */
+export function getOrCreateWorkspaceForCwd(cwd: string, name?: string): DbWorkspace | undefined {
+  const project = getOrCreateProject(cwd);
+  if (!project) return undefined;
+  const now = new Date().toISOString();
+  const displayName = (name ?? '').trim() || project.name;
+  db.prepare(
+    `INSERT INTO workspaces (id, project_id, name, cwd, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(project_id) DO UPDATE SET cwd = excluded.cwd, updated_at = excluded.updated_at`
+  ).run(crypto.randomUUID(), project.id, displayName, cwd, now, now);
+  return db.prepare('SELECT * FROM workspaces WHERE project_id = ?').get(project.id) as unknown as
+    | DbWorkspace
+    | undefined;
+}
+
+export type GroupTaskStatus = 'running' | 'pending_review' | 'completed' | 'blocked' | 'stopped';
+export const GROUP_TASK_STATUSES: readonly GroupTaskStatus[] = [
+  'running',
+  'pending_review',
+  'completed',
+  'blocked',
+  'stopped',
+];
+
+export function isGroupTaskStatus(v: unknown): v is GroupTaskStatus {
+  return typeof v === 'string' && (GROUP_TASK_STATUSES as readonly string[]).includes(v);
+}
+
+export interface DbGroupTask {
+  id: string;
+  session_id: string;
+  title: string;
+  orchestration: string | null;
+  member_ids: string;
+  status: GroupTaskStatus;
+  worktree_enabled: number;
+  auto_merge: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export function getGroupTask(id: string): DbGroupTask | undefined {
+  return db.prepare('SELECT * FROM group_tasks WHERE id = ?').get(id) as unknown as
+    | DbGroupTask
+    | undefined;
+}
+
+export function listGroupTasks(sessionId: string): DbGroupTask[] {
+  return db
+    .prepare('SELECT * FROM group_tasks WHERE session_id = ? ORDER BY created_at DESC')
+    .all(sessionId) as unknown as DbGroupTask[];
+}
+
+export function createGroupTask(input: {
+  sessionId: string;
+  title: string;
+  orchestration?: string | null;
+  memberIds: string[];
+  worktreeEnabled?: boolean;
+  autoMerge?: boolean;
+}): DbGroupTask {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO group_tasks
+       (id, session_id, title, orchestration, member_ids, status,
+        worktree_enabled, auto_merge, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)`
+  ).run(
+    id,
+    input.sessionId,
+    input.title,
+    input.orchestration ?? null,
+    JSON.stringify([...new Set(input.memberIds)]),
+    input.worktreeEnabled ? 1 : 0,
+    input.autoMerge ? 1 : 0,
+    now,
+    now
+  );
+  return getGroupTask(id)!;
+}
+
+/**
+ * 更新任务状态。非法值拒绝并返回 undefined —— 不静默纠正成 running，
+ * 否则一个写错的按钮会把「待审查」伪装成「还在跑」。
+ */
+export function updateGroupTaskStatus(id: string, status: GroupTaskStatus): DbGroupTask | undefined {
+  if (!isGroupTaskStatus(status)) return undefined;
+  const r = db
+    .prepare('UPDATE group_tasks SET status = ?, updated_at = ? WHERE id = ?')
+    .run(status, new Date().toISOString(), id);
+  if (toNumber(r.changes) === 0) return undefined;
+  return getGroupTask(id);
+}
+
+/** 建出检出后回填：任务台账不能一边写着「未隔离」一边真在隔离目录里跑 */
+export function setGroupTaskWorktreeEnabled(id: string, enabled: boolean): DbGroupTask | undefined {
+  const r = db
+    .prepare('UPDATE group_tasks SET worktree_enabled = ?, updated_at = ? WHERE id = ?')
+    .run(enabled ? 1 : 0, new Date().toISOString(), id);
+  if (toNumber(r.changes) === 0) return undefined;
+  return getGroupTask(id);
+}
+
+export type GroupWorkspaceStatus =
+  | 'active'
+  | 'pending_review'
+  | 'merged'
+  | 'conflict'
+  | 'failed'
+  | 'abandoned';
+
+export const GROUP_WORKSPACE_STATUSES: readonly GroupWorkspaceStatus[] = [
+  'active',
+  'pending_review',
+  'merged',
+  'conflict',
+  'failed',
+  'abandoned',
+];
+
+export function isGroupWorkspaceStatus(v: unknown): v is GroupWorkspaceStatus {
+  return typeof v === 'string' && (GROUP_WORKSPACE_STATUSES as readonly string[]).includes(v);
+}
+
+export interface DbGroupWorkspace {
+  id: string;
+  session_id: string;
+  task_id: string | null;
+  workspace_id: string | null;
+  agent_id: string;
+  dir: string;
+  branch: string;
+  status: GroupWorkspaceStatus;
+  /** git status 的文件清单 JSON 数组字符串；没有则为 NULL */
+  changes_json: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function listGroupWorkspaces(sessionId: string): DbGroupWorkspace[] {
+  return db
+    .prepare('SELECT * FROM group_workspaces WHERE session_id = ? ORDER BY created_at ASC')
+    .all(sessionId) as unknown as DbGroupWorkspace[];
+}
+
+export function getGroupWorkspace(sessionId: string, agentId: string): DbGroupWorkspace | undefined {
+  return db
+    .prepare('SELECT * FROM group_workspaces WHERE session_id = ? AND agent_id = ?')
+    .get(sessionId, agentId) as unknown as DbGroupWorkspace | undefined;
+}
+
+/**
+ * 写入/复用一个成员的隔离槽位。
+ *
+ * 同一 (session_id, agent_id) 只允许一行：第二次发消息必须回到同一个检出，
+ * 而不是再建一个分支——那正是期一要修的「一轮用完即弃」。
+ */
+export function upsertGroupWorkspaceSlot(input: {
+  sessionId: string;
+  agentId: string;
+  dir: string;
+  branch: string;
+  taskId?: string | null;
+  workspaceId?: string | null;
+  status?: GroupWorkspaceStatus;
+  changes?: string[] | null;
+}): DbGroupWorkspace {
+  const status = input.status ?? 'active';
+  if (!isGroupWorkspaceStatus(status)) throw new Error(`非法隔离槽位状态：${status}`);
+  const now = new Date().toISOString();
+  const changesJson = input.changes === undefined || input.changes === null
+    ? null
+    : JSON.stringify(input.changes);
+  const existing = getGroupWorkspace(input.sessionId, input.agentId);
+  if (existing) {
+    db.prepare(
+      `UPDATE group_workspaces
+         SET dir = ?, branch = ?, status = ?, changes_json = ?,
+             task_id = COALESCE(?, task_id), workspace_id = COALESCE(?, workspace_id),
+             updated_at = ?
+       WHERE id = ?`
+    ).run(
+      input.dir,
+      input.branch,
+      status,
+      changesJson,
+      input.taskId ?? null,
+      input.workspaceId ?? null,
+      now,
+      existing.id
+    );
+    return getGroupWorkspace(input.sessionId, input.agentId)!;
+  }
+  const id = crypto.randomUUID();
+  db.prepare(
+    `INSERT INTO group_workspaces
+       (id, session_id, task_id, workspace_id, agent_id, dir, branch, status,
+        changes_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    input.sessionId,
+    input.taskId ?? null,
+    input.workspaceId ?? null,
+    input.agentId,
+    input.dir,
+    input.branch,
+    status,
+    changesJson,
+    now,
+    now
+  );
+  return getGroupWorkspace(input.sessionId, input.agentId)!;
+}
+
+/** 只更新状态与改动清单；undefined = 不动，null = 清空清单 */
+export function updateGroupWorkspaceSlot(
+  sessionId: string,
+  agentId: string,
+  patch: {
+    status?: GroupWorkspaceStatus;
+    changes?: string[] | null;
+    taskId?: string | null;
+    workspaceId?: string | null;
+  }
+): DbGroupWorkspace | undefined {
+  const fields: string[] = [];
+  const values: Array<string | null> = [];
+  if (patch.status !== undefined) {
+    if (!isGroupWorkspaceStatus(patch.status)) return undefined;
+    fields.push('status = ?');
+    values.push(patch.status);
+  }
+  if (patch.changes !== undefined) {
+    fields.push('changes_json = ?');
+    values.push(patch.changes === null ? null : JSON.stringify(patch.changes));
+  }
+  if (patch.taskId !== undefined) {
+    fields.push('task_id = ?');
+    values.push(patch.taskId);
+  }
+  if (patch.workspaceId !== undefined) {
+    fields.push('workspace_id = ?');
+    values.push(patch.workspaceId);
+  }
+  if (fields.length === 0) return getGroupWorkspace(sessionId, agentId);
+  fields.push('updated_at = ?');
+  values.push(new Date().toISOString(), sessionId, agentId);
+  const r = db
+    .prepare(`UPDATE group_workspaces SET ${fields.join(', ')} WHERE session_id = ? AND agent_id = ?`)
+    .run(...values.map(bind));
+  if (toNumber(r.changes) === 0) return undefined;
+  return getGroupWorkspace(sessionId, agentId);
+}
+
 /**
  * 取会话所属项目。**容忍三种残缺**：没绑目录、project_id 为空、
  * project_id 指向已删除的项目。三种都返回 undefined，调用方退化成全局记忆。
@@ -930,9 +1288,10 @@ export function createSession(session: DbSession): DbSession {
       id, title, model, agent_id, sdk_session_id,
       kind, agent_ids, orchestration,
       cwd, reasoning_effort, scenario_id, system_prompt, permission_mode, pinned, project_id,
+      group_worktree, auto_merge,
       created_at, updated_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     bind(session.id),
@@ -950,6 +1309,8 @@ export function createSession(session: DbSession): DbSession {
     bind(session.permission_mode ?? null),
     bind(session.pinned ?? 0),
     bind(session.project_id),
+    bind(session.group_worktree),
+    bind(session.auto_merge),
     bind(session.created_at),
     bind(session.updated_at)
   );
@@ -978,6 +1339,8 @@ export function updateSession(
       | 'pinned'
       | 'project_id'
       | 'handoff_context'
+      | 'group_worktree'
+      | 'auto_merge'
     >
   >
 ): boolean {
@@ -1054,6 +1417,16 @@ export function updateSession(
   if (updates.project_id !== undefined) {
     fields.push('project_id = ?');
     values.push(updates.project_id);
+  }
+  // C4 期一：两项群聊偏好。null = 清回「没设过」（隔离回到自动档，
+  // 自动汇合回到新默认 false），undefined = 这一项不动。合法性由路由层校验。
+  if (updates.group_worktree !== undefined) {
+    fields.push('group_worktree = ?');
+    values.push(updates.group_worktree);
+  }
+  if (updates.auto_merge !== undefined) {
+    fields.push('auto_merge = ?');
+    values.push(updates.auto_merge);
   }
 
   if (fields.length === 0) return false;

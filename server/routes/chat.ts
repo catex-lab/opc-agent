@@ -60,6 +60,7 @@ import { runProfileOf } from '../agents/capability.js';
 import { maybeReprobeOnAuthError } from '../agents/auth-recovery.js';
 import { validateDirectory } from '../workspaceDir.js';
 import { projectIdForCwd } from '../project-ownership.js';
+import { resolveAutoMerge, resolveWorktreePreference } from '../group-preferences.js';
 import { redactSecret } from '../log-redact.js';
 import { assembleHistory, assembleGroupTranscript, HISTORY_TOKEN_BUDGET, historySummary } from '../history.js';
 import { buildKbInjection } from '../kb/inject.js';
@@ -69,7 +70,13 @@ import { scanSensitive } from '../extensions/safety.js';
 import { createTurnRunner } from '../turn-runner.js';
 import { runOrchestration, extractMentioned } from '../orchestrator.js';
 import { WORKFLOW_TEMPLATE, runWorkflow } from '../workflow.js';
-import { createWorktrees, cleanupWorktrees, isGitWorkTree, mergeWorktree } from '../worktree.js';
+import {
+  createOrReuseWorktrees,
+  cleanupWorktrees,
+  isGitWorkTree,
+  mergeWorktree,
+  worktreeChangedFiles,
+} from '../worktree.js';
 import { addGrant, listGrants, removeGrant } from '../permission-grants.js';
 import {
   NotifyChannelKind,
@@ -97,16 +104,21 @@ import {
   writeUserProfile,
 } from '../memory.js';
 import {
+  createGroupTask,
   createProjectTask,
   deleteProject,
   deleteProjectTask,
   getOrCreateProject,
+  getOrCreateWorkspaceForCwd,
   getProject,
   getProjectByPath,
   isProjectTaskStatus,
   listProjectTasks,
   listProjects,
   renameProject,
+  setGroupTaskWorktreeEnabled,
+  updateGroupTaskStatus,
+  updateGroupWorkspaceSlot,
   updateProjectTask,
 } from '../db.js';
 
@@ -2141,6 +2153,9 @@ app.post("/api/group-chat", async (req, res) => {
     //   undefined = 自动——并行模式（广播/带队/@多人）+ git 仓库 → 开，
     //   其余情况不开。前端未动过开关时不发这个字段，走自动。
     worktree,
+    // C4 期一：结束后的汇合策略。true = 老行为（立即 merge + cleanup）；
+    // false / undefined = 新默认（落 pending_review，保留检出等待用户决定）。
+    autoMerge,
     // A244：主控成员（dispatch 的路由者 / leader 的队长）。缺省 = 成员列表第一个
     controllerAgentId,
     // 群名。用户可能在建群后、发第一条消息之前就改过群名 ——
@@ -2153,6 +2168,14 @@ app.post("/api/group-chat", async (req, res) => {
 
   if (!message) {
     return res.status(400).json({ error: "消息不能为空" });
+  }
+  // C4 期一：非法值 400，不静默当 false —— 否则前端写错字段名会 silently
+  // 退回「待审查」，用户以为自己开了自动汇合却永远等不到合并。
+  if (autoMerge !== undefined && typeof autoMerge !== 'boolean') {
+    return res.status(400).json({ error: 'autoMerge 只能是布尔值' });
+  }
+  if (worktree !== undefined && typeof worktree !== 'boolean') {
+    return res.status(400).json({ error: 'worktree 只能是布尔值' });
   }
 
   // A244：成员去重。以前重复 id 会让同一 Agent 并发跑两次——两个子进程
@@ -2195,6 +2218,9 @@ app.post("/api/group-chat", async (req, res) => {
       reasoning_effort: reasoningEffort || null,
       scenario_id: scenarioId || null,
       system_prompt: systemPrompt || null,
+      // C4 期一：本地空壳群在首条消息落库时，把用户已点过的开关一起写进去
+      group_worktree: typeof worktree === 'boolean' ? (worktree ? 1 : 0) : null,
+      auto_merge: typeof autoMerge === 'boolean' ? (autoMerge ? 1 : 0) : null,
       created_at: now,
       updated_at: now,
     });
@@ -2202,6 +2228,26 @@ app.post("/api/group-chat", async (req, res) => {
     // 成员与模式以本次请求为准 —— 用户可能刚在群聊头部改过
     db.updateSession(session.id, { agent_ids: membersJson, orchestration });
     session = { ...session, agent_ids: membersJson, orchestration };
+  }
+
+  /**
+   * C4 期一：偏好优先级 = 本次请求 > 会话落库值 > 产品默认。
+   * 隔离保持三态：请求没带时读库；库里也是 NULL 才走自动策略。
+   * 汇合只有两态：请求/库都没设过 → false（暂停、待审查）。
+   */
+  const worktreePreference = resolveWorktreePreference(worktree, {
+    group_worktree: session.group_worktree,
+    auto_merge: session.auto_merge,
+  });
+  const autoMergeEnabled = resolveAutoMerge(autoMerge, {
+    group_worktree: session.group_worktree,
+    auto_merge: session.auto_merge,
+  });
+  if (typeof worktree === 'boolean' || typeof autoMerge === 'boolean') {
+    db.updateSession(session.id, {
+      ...(typeof worktree === 'boolean' ? { group_worktree: worktree ? 1 : 0 } : {}),
+      ...(typeof autoMerge === 'boolean' ? { auto_merge: autoMerge ? 1 : 0 } : {}),
+    });
   }
 
   // ── A244 群互斥锁：同一群上一轮还在执行时直接 409 ─────────────────
@@ -2213,6 +2259,9 @@ app.post("/api/group-chat", async (req, res) => {
     });
   }
   groupChatBusy.add(session.id);
+  /** C4 期一：本轮群聊任务台账。早退路径也要把状态收口，不能停在 running */
+  let groupTaskId: string | null = null;
+  let taskStatus: 'running' | 'pending_review' | 'completed' | 'blocked' | 'stopped' = 'running';
   try {
     // 落库用户消息（无作者）
     const userMessageId = uuidv4();
@@ -2242,6 +2291,35 @@ app.post("/api/group-chat", async (req, res) => {
       res.write(`data: ${JSON.stringify(payload)}\n\n`);
     };
 
+    // C4 期一：一轮群聊从开始就有任务 id。失败/中止也要收口状态，
+    // 否则任务面板将来会把「挂掉的轮次」永远显示成运行中。
+    try {
+      groupTaskId = createGroupTask({
+        sessionId: session.id,
+        title: message.slice(0, 80),
+        orchestration,
+        memberIds: members,
+        worktreeEnabled: false, // 真正建检出后再由 createOrReuseWorktrees 落槽位
+        autoMerge: autoMergeEnabled,
+      }).id;
+    } catch (e: any) {
+      console.warn('[GroupChat] 任务台账创建失败（不影响本轮执行）:', e?.message ?? e);
+    }
+    /** 槽位状态采集失败不能顶掉编排结果；磁盘现场仍在 DB 之外独立存在 */
+    const markSlot = (
+      agentId: string,
+      patch: Parameters<typeof updateGroupWorkspaceSlot>[2]
+    ): void => {
+      try {
+        updateGroupWorkspaceSlot(session.id, agentId, {
+          ...patch,
+          ...(groupTaskId ? { taskId: groupTaskId } : {}),
+        });
+      } catch (e: any) {
+        console.warn(`[GroupChat] 槽位 ${agentId} 状态更新失败:`, e?.message ?? e);
+      }
+    };
+
     /** 成员展示名（note 与交接物里都用人话；查不到就退回 id） */
     const displayNameOf = (id: string) => registry.get(id)?.name || id;
 
@@ -2267,7 +2345,7 @@ app.post("/api/group-chat", async (req, res) => {
      * 群聊路由只留下 SSE 与断开口。
      */
     // A225：worktree 批次。在下面按需创建；createTurnRunner 的 cwdFor 用闭包取值
-    let wtBatch: Awaited<ReturnType<typeof createWorktrees>> | null = null;
+    let wtBatch: Awaited<ReturnType<typeof createOrReuseWorktrees>> | null = null;
     const turn = createTurnRunner({
       session,
       model,
@@ -2345,19 +2423,18 @@ app.post("/api/group-chat", async (req, res) => {
     try {
       // ── A225/A244：worktree 隔离的创建 ────────────────────────────
       // 三态语义（见上文解构处注释）：
-      //   worktree === true   → 强制开（任何模式，只要绑定了 git 目录）；
-      //   worktree === false  → 强制关（用户明确不要隔离）；
-      //   undefined（前端没动过开关时不发这个字段）→ 自动：并行模式 +
-      //     git 仓库才开。并行 = 广播 / 带队 / @ 到多个成员；分派、接力、
-      //     辩论是串行的，不会同时写目录，不值得为它们建检出。
-      // 单成员的「群」没有并行互踩问题，同样跳过。
+      //   worktreePreference === true   → 强制开（任何模式，只要绑定了 git 目录）；
+      //   worktreePreference === false  → 强制关（用户明确不要隔离）；
+      //   undefined（没设过）→ 自动：并行模式 + git 仓库才开。
+      // 并行 = 广播 / 带队 / @ 到多个成员；分派、接力、辩论是串行的，
+      // 不会同时写目录，不值得为它们建检出。单成员的「群」同样跳过。
       const isParallelMode =
         orchestration === 'broadcast' ||
         orchestration === 'leader' ||
         (orchestration === 'mention' &&
           extractMentioned(message, members, displayNameOf).length > 1);
       const wantWorktree =
-        (worktree === true || (worktree === undefined && isParallelMode)) &&
+        (worktreePreference === true || (worktreePreference === undefined && isParallelMode)) &&
         members.length > 1 &&
         typeof session.cwd === 'string' &&
         !!session.cwd;
@@ -2374,19 +2451,34 @@ app.post("/api/group-chat", async (req, res) => {
               : `已开启并行隔离，但工作目录不是 git 仓库（${repoDir}），本轮退回共享目录执行`,
           });
         } else {
-          wtBatch = await createWorktrees(repoDir, members, session.id);
+          const workspace = getOrCreateWorkspaceForCwd(repoDir, session.title);
+          wtBatch = await createOrReuseWorktrees(session.id, members, repoDir, {
+            taskId: groupTaskId ?? undefined,
+            workspaceId: workspace?.id ?? null,
+          });
           for (const f of wtBatch.failures) {
             sse({ type: 'group_note', text: `${displayNameOf(f.agentId)} 的隔离检出创建失败（${f.reason}），退回共享目录` });
           }
-          if (wtBatch.hadLeftovers) {
+          for (const agentId of wtBatch.reused) {
+            sse({
+              type: 'group_note',
+              text: `复用 ${displayNameOf(agentId)} 上一轮的隔离检出（${wtBatch.slots.get(agentId)?.dir}），改动仍在原处`,
+            });
+          }
+          if (wtBatch.hadLeftovers && wtBatch.reused.length === 0) {
             sse({ type: 'group_note', text: `上次保留的隔离检出还在 ${wtBatch.root}（本轮用新检出，旧目录原样不动）` });
           }
           const made = wtBatch.slots.size;
+          if (made > 0 && groupTaskId) setGroupTaskWorktreeEnabled(groupTaskId, true);
           if (made > 0) {
-            sse({ type: 'group_note', text: `已开启并行隔离：${made} 位成员各在独立检出中执行，结束后逐个汇合（绝不自动 push）` });
+            sse({
+              type: 'group_note',
+              text: `已开启并行隔离：${made} 位成员各在独立检出中执行，` +
+                (autoMergeEnabled ? '结束后逐个汇合（绝不自动 push）' : '结束后保留检出，等待审查后再汇合（绝不自动 push）'),
+            });
           }
         }
-      } else if (worktree === false && isParallelMode && members.length > 1 && session.cwd) {
+      } else if (worktreePreference === false && isParallelMode && members.length > 1 && session.cwd) {
         // 用户明确关了隔离却要并行写目录：如实提醒一句（不是错误——
         // 用户可能就是要对比式问答，多数成员并不会写文件）
         sse({ type: 'group_note', text: '并行隔离已关闭：并行成员将在同一目录执行，写文件时可能互相覆盖' });
@@ -2422,28 +2514,34 @@ app.post("/api/group-chat", async (req, res) => {
         );
         orchestrationFinished = !ac.signal.aborted;
       } finally {
-        // A244 清理规则（反转后）：只有 merged / clean 的槽位被清（在
-        // mergeWorktree 内部完成）；failed / conflict 进 keep——分支与检出
-        // 原样保留。中止 / 异常路径一个槽位都不删。
+        taskStatus = orchestrationFinished
+          ? autoMergeEnabled
+            ? 'completed'
+            : 'pending_review'
+          : 'stopped';
+
         if (wtBatch) {
-          if (orchestrationFinished) {
+          // ── C4 期一：autoMerge=true 保持老行为，逐字保留 A244 的现场规则 ──
+          if (orchestrationFinished && autoMergeEnabled) {
             // 串行汇合：并发 merge 会互相踩主区的 index
             const keep = new Set<string>();
             for (const [agentId, slot] of wtBatch.slots) {
               const outcome = await mergeWorktree(wtBatch, slot, displayNameOf(agentId));
               switch (outcome.kind) {
                 case 'merged':
+                  markSlot(agentId, { status: 'merged', changes: null });
                   sse({
                     type: 'group_note',
                     text: `已汇合 ${displayNameOf(agentId)} 的改动（${outcome.files} 个文件）`,
                   });
                   break;
                 case 'clean':
+                  markSlot(agentId, { status: 'merged', changes: null });
                   sse({ type: 'group_note', text: `${displayNameOf(agentId)} 没有文件改动` });
                   break;
                 case 'conflict':
-                  // 冲突现场保留：分支与检出都留着，用户自己去解
                   keep.add(agentId);
+                  markSlot(agentId, { status: 'conflict', changes: outcome.files });
                   sse({
                     type: 'group_note',
                     text:
@@ -2456,6 +2554,7 @@ app.post("/api/group-chat", async (req, res) => {
                   // 分支与检出连成果一起删掉（提交身份缺失 / 钩子拒绝 / 主区脏
                   // 都会走到这里）。现在原样留下并告诉用户在哪。
                   keep.add(agentId);
+                  markSlot(agentId, { status: 'failed', changes: null });
                   sse({
                     type: 'group_note',
                     text: `汇合 ${displayNameOf(agentId)} 的改动失败：${outcome.reason}。` +
@@ -2465,22 +2564,55 @@ app.post("/api/group-chat", async (req, res) => {
               }
             }
             await cleanupWorktrees(wtBatch, keep);
+            if (keep.size > 0) taskStatus = 'blocked';
           } else {
-            // A244：被中止 / 编排抛异常——以前这里把所有检出连成果一起清掉。
-            // 现在一个都不删：现场原样保留，note 告诉用户去哪找。
+            // ── C4 期一：暂停汇合。一个槽位都不清，主工作区不碰 ──
+            // 成功但 autoMerge=false、以及中止/异常，都进待审查：中途的改动
+            // 也可能是用户要的现场，删掉才是不可逆的错误（A244 同一条纪律）。
+            let changedSlots = 0;
+            for (const [agentId, slot] of wtBatch.slots) {
+              const files = await worktreeChangedFiles(slot);
+              if (files.length > 0) changedSlots += 1;
+              markSlot(agentId, { status: 'pending_review', changes: files });
+            }
             if (wtBatch.slots.size > 0) {
+              const reason = orchestrationFinished
+                ? '本轮编排完成'
+                : ac.signal.aborted
+                  ? '本轮已中止'
+                  : '编排异常中断';
               sse({
                 type: 'group_note',
-                text: `${ac.signal.aborted ? '本轮已中止' : '编排异常中断'}：${wtBatch.slots.size} 个隔离检出与分支未合并、未删除，` +
-                  `原样保留在 ${wtBatch.root}，可自行取回或清理`,
+                text:
+                  `${reason}：${wtBatch.slots.size} 个隔离检出未合并、未删除，` +
+                  `${changedSlots} 个有待审查改动，原样保留在 ${wtBatch.root}；主工作区未被改动`,
               });
             }
           }
         }
       }
     } catch (err: any) {
+      taskStatus = 'blocked';
+      if (wtBatch) {
+        for (const agentId of wtBatch.slots.keys()) {
+          try {
+            const files = await worktreeChangedFiles(wtBatch.slots.get(agentId)!);
+            markSlot(agentId, { status: 'pending_review', changes: files });
+          } catch {
+            /* 现场保留优先，状态写不进去也不能再抛 */
+          }
+        }
+      }
       console.error(`[GroupChat] 编排失败:`, err);
       sse({ type: 'error', message: err?.message || '编排失败' });
+    }
+
+    if (groupTaskId) {
+      try {
+        updateGroupTaskStatus(groupTaskId, taskStatus);
+      } catch (e: any) {
+        console.warn('[GroupChat] 任务状态收口失败:', e?.message ?? e);
+      }
     }
 
     sse({ type: 'done' });

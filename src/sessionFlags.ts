@@ -4,6 +4,8 @@
  * ## 为什么不落库
  *
  * 这些都是「我这台机器上怎么显示」的偏好，不是会话本身的属性：
+ * **两个例外见下面的 `groupWorktree` / `groupAutoMerge`** —— 它们决定后端
+ * 用哪个目录、什么时候合并，不是显示偏好，必须落库。
  * 免打扰不影响后端怎么跑，标记未读更只是一个视觉提醒，群昵称/群备注
  * 只有本人看得见。落库要动 `sessions` 表（加列 + 迁移 + PATCH 接口），
  * 而收益只是「换台机器也记得」—— 这是个单机桌面应用，这个收益不存在。
@@ -28,6 +30,7 @@
  */
 
 import { useSyncExternalStore } from 'react';
+import { api } from './api';
 
 const KEY = 'opc:sessionFlags';
 
@@ -69,9 +72,15 @@ export interface SessionFlags {
    *   true = 明确开；false = 明确关（占位，不再被 patch 清掉）；
    *   undefined（字段不存在）= 用户没动过 → 请求里不发这个字段，
    *   服务端走自动策略（并行模式 + git 仓库 → 开）。
-   * 与同文件其他标记同理：「我这台机器上这个群怎么跑」的偏好，不落 sessions 表。
+   * C4 期一起改为**落库**：它决定后端用哪个检出，不是纯本地显示偏好。
+   * localStorage 只留作同一会话内即时回显的镜像，事实来源是 sessions.group_worktree。
    */
   groupWorktree?: boolean;
+  /**
+   * C4 期一：编排结束是否自动合并并清理隔离检出。false = 进入待审查。
+   * 缺省等同 false；与 sessions.auto_merge 一一对应，localStorage 是镜像。
+   */
+  groupAutoMerge?: boolean;
 }
 
 type FlagMap = Record<string, SessionFlags>;
@@ -99,6 +108,24 @@ function write(next: FlagMap): void {
   } catch {
     /* 存不下就算了：本次会话内仍然生效，只是重启后丢 */
   }
+}
+
+/**
+ * C4 期一：把真正影响后端行为的两个偏好同步落库。
+ *
+ * 本地空壳群还没落库时 PATCH 会 404 —— 忽略即可，首条消息会把本地值随
+ * /api/group-chat 一起带过去。失败也不回滚本地标记：用户刚点的开关应当
+ * 立刻生效；下次启动事实来源仍是库里的值。
+ */
+function persistSessionPreference(sessionId: string, body: Record<string, unknown>): void {
+  void api
+    .patch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    .catch(() => {
+      /* 详见上方：本地空壳 / 打靶夹具里失败属预期 */
+    });
 }
 
 /** 改一个会话的标记；空值字段会被顺手清掉，避免 localStorage 里堆积空壳 */
@@ -247,6 +274,18 @@ export function groupWorktreeState(sessionId: string | null | undefined): boolea
 /** A225：设置群并行隔离开关（A244 起为三态存储：true 开 / false 明确关） */
 export function setGroupWorktree(sessionId: string, on: boolean): void {
   patch(sessionId, { groupWorktree: on });
+  persistSessionPreference(sessionId, { groupWorktree: on });
+}
+
+/** C4 期一：自动汇合开关（目前无独立按钮，供设置入口 / 脚本调用） */
+export function setGroupAutoMerge(sessionId: string, on: boolean): void {
+  patch(sessionId, { groupAutoMerge: on });
+  persistSessionPreference(sessionId, { autoMerge: on });
+}
+
+/** C4 期一：读自动汇合偏好的即时镜像；缺省 undefined 交给服务端按 false 处理 */
+export function groupAutoMergeState(sessionId: string | null | undefined): boolean | undefined {
+  return sessionId ? snapshot[sessionId]?.groupAutoMerge : undefined;
 }
 
 /** A225：订群并行隔离开关（开关按钮用）。A244 起返回三态 */

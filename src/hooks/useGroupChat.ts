@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { Message, OrchestrationMode } from '../types';
-import { groupWorktreeState } from '../sessionFlags';
+import { groupAutoMergeState, groupWorktreeState } from '../sessionFlags';
 // A132：与单聊共用同一个待授权队列与唯一答复出口
 import { push as pushPermission, markSessionEnded } from '../permissions/permissionStore';
 import {
@@ -429,9 +429,11 @@ export function useGroupChat(options: UseGroupChatOptions) {
             title,
             kbScope: currentSessionId ? readSavedKbScope(currentSessionId) : undefined,
             // A225/A244：并行隔离开关（sessionFlags 三态）。没动过开关 → undefined
-            //（JSON.stringify 会丢弃该字段）→ 服务端走自动策略（并行模式 + git
-            // 仓库 → 开）；true/false 是用户的明确选择，服务端原样尊重。
+            //（JSON.stringify 会丢弃该字段）→ 服务端先查会话落库值，再走自动策略。
             worktree: groupWorktreeState(currentSessionId),
+            // C4 期一：自动汇合偏好。缺键时服务端读 sessions.auto_merge，
+            // 仍缺则按新默认 false（暂停汇合、进待审查）。
+            autoMerge: groupAutoMergeState(currentSessionId),
           }),
         });
 

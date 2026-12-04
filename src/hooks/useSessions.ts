@@ -97,6 +97,12 @@ export function useSessions() {
           // 而是芯片显示的值和发出去的值来自两个地方 —— 用户选了全放行、
           // 下一轮还在弹窗问授权，而且重启后看起来还是「全放行」。
           permissionMode: s.permission_mode ?? undefined,
+          // C4 期一：两项群聊偏好必须从库里还原。漏映射会让界面显示本地旧值、
+          // 后端却按另一个值跑——这正是「会话级设置四步」里最容易漏的一步。
+          groupWorktree: s.group_worktree === null || s.group_worktree === undefined
+            ? undefined
+            : !!s.group_worktree,
+          autoMerge: s.auto_merge === null || s.auto_merge === undefined ? false : !!s.auto_merge,
           scenarioId: s.scenario_id ?? undefined,
           systemPrompt: s.system_prompt ?? undefined,
           // 置顶是持久状态，刷新后必须还原，否则「钉住的会话」每次重开都掉下来

@@ -64,6 +64,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { promises as fsPromises } from 'node:fs';
 import { dataDirPath } from './paths.js';
+import * as db from './db.js';
 
 /** 单条 git 命令的预算。正常毫秒级；网络完全不参与（绝不 push/pull） */
 const GIT_TIMEOUT_MS = 30_000;
@@ -181,6 +182,47 @@ export interface WorktreeBatch {
   failures: Array<{ agentId: string; reason: string }>;
   /** 本次创建前根目录已存在（上次运行保留了现场）——note 提醒用户别忘清理 */
   hadLeftovers: boolean;
+  /** C4 期一：命中持久槽位、直接复用的成员（note 要说清「不是新检出」） */
+  reused: string[];
+}
+
+/** 建一个成员的检出。createWorktrees 与 createOrReuseWorktrees 共用这段原语 */
+async function createOneWorktree(
+  baseDir: string,
+  root: string,
+  agentId: string
+): Promise<{ slot?: WorktreeSlot; failure?: { agentId: string; reason: string } }> {
+  // 冲突的分支名是「成员名 + 随机」：同群同名成员重跑也不撞旧分支
+  const key = `${agentId}-${randomUUID().slice(0, 6)}`.replace(/[^a-zA-Z0-9-]/g, '');
+  const dir = path.join(root, key);
+  const branch = `opc/wt/${key}`;
+  const r = await git(['worktree', 'add', '-b', branch, dir, 'HEAD'], baseDir);
+  if (!r.ok) {
+    return {
+      failure: {
+        agentId,
+        reason: (r.stderr || r.stdout || 'worktree add 失败').trim().split('\n').pop() || '未知原因',
+      },
+    };
+  }
+  await hydrateWorktree(baseDir, dir);
+  return { slot: { agentId, dir, branch } };
+}
+
+/** DB 里的槽位是否仍然真能用：目录在、分支在、检出的 HEAD 仍指向它 */
+async function reusableSlotExists(
+  saved: db.DbGroupWorkspace,
+  baseDir: string,
+  root: string
+): Promise<boolean> {
+  if (saved.status !== 'active' && saved.status !== 'pending_review') return false;
+  const resolved = path.resolve(saved.dir);
+  if (!resolved.startsWith(path.resolve(root) + path.sep)) return false;
+  if (!(await pathExists(resolved))) return false;
+  const branch = await git(['rev-parse', '-q', '--verify', `refs/heads/${saved.branch}`], baseDir);
+  if (!branch.ok) return false;
+  const head = await git(['rev-parse', '--abbrev-ref', 'HEAD'], resolved);
+  return head.ok && head.stdout.trim() === saved.branch;
 }
 
 /**
@@ -203,25 +245,96 @@ export async function createWorktrees(
     slots: new Map(),
     failures: [],
     hadLeftovers,
+    reused: [],
   };
 
   for (const agentId of agentIds) {
-    // 冲突的分支名是「成员名 + 随机」：同群同名成员重跑也不撞旧分支
-    const key = `${agentId}-${randomUUID().slice(0, 6)}`.replace(/[^a-zA-Z0-9-]/g, '');
-    const dir = path.join(root, key);
-    const branch = `opc/wt/${key}`;
-    const r = await git(['worktree', 'add', '-b', branch, dir, 'HEAD'], baseDir);
-    if (r.ok) {
-      batch.slots.set(agentId, { agentId, dir, branch });
-      await hydrateWorktree(baseDir, dir);
-    } else {
-      batch.failures.push({
-        agentId,
-        reason: (r.stderr || r.stdout || 'worktree add 失败').trim().split('\n').pop() || '未知原因',
-      });
-    }
+    const r = await createOneWorktree(baseDir, root, agentId);
+    if (r.slot) batch.slots.set(agentId, r.slot);
+    if (r.failure) batch.failures.push(r.failure);
   }
   return batch;
+}
+
+/**
+ * C4 期一：按会话持久槽位创建或复用 worktree。
+ *
+ * 与 createWorktrees 的区别不是「多查一次库」，而是生命周期变了：上一轮的
+ * 检出和未提交改动是用户的工作现场，不能因为又发了一条消息就消失。命中
+ * active / pending_review 且目录与分支都还在时直接复用；槽位失效（目录被删、
+ * 分支被清、HEAD 漂移）则先把旧状态标成 abandoned，再由新槽位覆盖同一行，
+ * 避免把 Agent 派进不存在的路径。磁盘上的失效现场一律不删。
+ */
+export async function createOrReuseWorktrees(
+  sessionId: string,
+  agentIds: string[],
+  repoDir: string,
+  context: { taskId?: string; workspaceId?: string | null } = {}
+): Promise<WorktreeBatch> {
+  const root = worktreeRootOf(sessionId);
+  const hadLeftovers = await pathExists(root);
+  await fsPromises.mkdir(root, { recursive: true });
+
+  const batch: WorktreeBatch = {
+    sessionId,
+    baseDir: repoDir,
+    root,
+    slots: new Map(),
+    failures: [],
+    hadLeftovers,
+    reused: [],
+  };
+
+  for (const agentId of agentIds) {
+    const saved = db.getGroupWorkspace(sessionId, agentId);
+    if (saved && (await reusableSlotExists(saved, repoDir, root))) {
+      const slot: WorktreeSlot = { agentId, dir: saved.dir, branch: saved.branch };
+      batch.slots.set(agentId, slot);
+      batch.reused.push(agentId);
+      db.upsertGroupWorkspaceSlot({
+        sessionId,
+        agentId,
+        dir: slot.dir,
+        branch: slot.branch,
+        taskId: context.taskId ?? null,
+        workspaceId: context.workspaceId ?? null,
+        status: 'active',
+      });
+      continue;
+    }
+    if (saved) {
+      // 失效现场不删（不碰用户文件），只把 DB 状态标成废弃，等新槽位接管。
+      db.updateGroupWorkspaceSlot(sessionId, agentId, { status: 'abandoned' });
+    }
+    const r = await createOneWorktree(repoDir, root, agentId);
+    if (r.slot) {
+      batch.slots.set(agentId, r.slot);
+      db.upsertGroupWorkspaceSlot({
+        sessionId,
+        agentId,
+        dir: r.slot.dir,
+        branch: r.slot.branch,
+        taskId: context.taskId ?? null,
+        workspaceId: context.workspaceId ?? null,
+        status: 'active',
+      });
+    }
+    if (r.failure) batch.failures.push(r.failure);
+  }
+  return batch;
+}
+
+/**
+ * 成员的待审查改动清单。只看 git status，不解析 Agent 输出——
+ * 「有没有改动」是仓库事实，不是模型自述。
+ */
+export async function worktreeChangedFiles(slot: WorktreeSlot): Promise<string[]> {
+  const st = await git(['status', '--porcelain', '--', ...HYDRATE_EXCLUDES], slot.dir);
+  if (!st.ok) return [];
+  return st.stdout
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean);
 }
 
 export type MergeOutcome =
