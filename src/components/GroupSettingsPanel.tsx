@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MessagePlugin } from 'tdesign-react';
-import { ChevronDown, Check, Trash2, X, LogOut, UserPlus, UserMinus, Plus, CalendarClock } from 'lucide-react';
+import { ChevronDown, Check, Trash2, X, LogOut, UserPlus, UserMinus, Plus, CalendarClock, Workflow } from 'lucide-react';
 import { AgentAvatar } from './AgentAvatar';
 import { AgentHoverCard } from './AgentHoverCard';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -23,7 +23,6 @@ import {
   type NotifyMode,
 } from '../sessionFlags';
 import { GroupAvatar, AvatarPickerGrid, groupAvatarMembersOf } from './UserAvatar';
-import { WorkspaceBadge } from './WorkspaceBadge';
 import { useTranslation, type MessageKey } from '../i18n';
 import { agentStatusViewOf, availabilityLabelOf, type RegisteredAgent } from '../types';
 
@@ -132,9 +131,8 @@ interface GroupSettingsPanelProps {
   /** 成员变动（本地 + PATCH 持久化，与成员栏走同一个回调） */
   onMembersChange: (agentIds: string[]) => void;
   sessionId: string | null;
-  /** C4 补：群级工作区目录。单聊头部不放徽标（语义不清），改由这里收口 */
-  cwd?: string;
-  onWorkspaceChange?: (cwd: string) => void;
+  /** 自主编排入口：配置弹窗比 260px 侧栏大得多，从这一栏跳出去 */
+  onOpenOrchestration?: () => void;
   pinned: boolean;
   onTogglePin: (pinned: boolean) => void;
   /** 清空聊天记录；返回删除条数，-1 表示失败 */
@@ -151,8 +149,7 @@ export function GroupSettingsPanel({
   allAgents,
   onMembersChange,
   sessionId,
-  cwd,
-  onWorkspaceChange,
+  onOpenOrchestration,
   pinned,
   onTogglePin,
   onClearMessages,
@@ -608,14 +605,20 @@ export function GroupSettingsPanel({
                   这一页是用户专门来「管理成员」的地方，藏起来会让人以为
                   没有这个功能（反馈原话就是「增加移出按钮」）。
                   最后一位成员的 × 禁用（空群发不出消息）。 */}
-          {/* C4 补：群级工作区。此前群聊头部刻意不放工作区徽标（怕谎报
-              「共同目录」），但 C4 起一个群确实绑定一个执行目录 + N 个
-              worktree 槽位，用户需要能选/新建/解绑。沿用单聊同一颗徽标，
-              不另造第二套对话框能力。 */}
-          <Section label={t('groupSettings.workspace')} />
-          <div className="px-4 pb-3" data-group-workspace-section>
-            <WorkspaceBadge cwd={cwd ?? ''} onChange={v => onWorkspaceChange?.(v)} />
-            <p className="tc-hint mt-2">{t('groupSettings.workspaceHint')}</p>
+          {/* 自主编排：成员槽位 / 角色 / 专用模型 / 阶段流水线。
+              260px 侧栏放不下两栏配置面板，这里只放入口，实际配置走大弹窗。 */}
+          <Section label={t('orch.title')} />
+          <div className="px-4 pb-3">
+            <button
+              type="button"
+              data-group-orchestration-entry
+              onClick={onOpenOrchestration}
+              className="tc-btn-secondary w-full"
+            >
+              <Workflow size={15} />
+              {t('orch.settingsEntry')}
+            </button>
+            <p className="tc-hint mt-1.5">{t('orch.settingsHint')}</p>
           </div>
 
           <Section label={t('groupSettings.members')} count={members.length} />

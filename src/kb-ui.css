@@ -1009,3 +1009,53 @@
     max-width: 5em;
   }
 }
+
+/* 群聊头部新增三种「编排」入口后的降级顺序（2026-12-05）。
+ *
+ * 量的是这一行的宽度，不是窗口：右侧设置面板/成员栏一开，行就短了 260px。
+ * 优先级从高到低：群名 > 工作区目录 > 当前编排模式 > 任务 > 计划/工作流/
+ * 自定义编排/隔离 > 知识库。先丢低频动作的**文字**（按钮本体保留，title /
+ * aria-label 仍说明它是什么），再丢模式名，最后才把目录名收成纯图标。
+ * 全程不改字号、不折行 —— 52px 单行头部一折行就会破。
+ */
+@container chat-row (max-width: 1080px) {
+  .chat-row [data-chat-plan-label],
+  .chat-row [data-chat-workflow-label] {
+    display: none;
+  }
+}
+
+@container chat-row (max-width: 980px) {
+  .chat-row [data-chat-orchestration-label],
+  .chat-row [data-chat-worktree-label] {
+    display: none;
+  }
+}
+
+@container chat-row (max-width: 860px) {
+  .chat-row [data-chat-tasks-label] {
+    display: none;
+  }
+
+  .chat-row [data-workspace-badge] summary > span {
+    max-width: 4em;
+  }
+}
+
+@container chat-row (max-width: 760px) {
+  /* 模式名藏起来后 ModePicker 仍有图标 + 箭头，title 写「切换编排模式」。 */
+  .chat-row [data-orch-mode-label] {
+    display: none;
+  }
+}
+
+@container chat-row (max-width: 680px) {
+  /* 最后一档：目录名只剩文件夹图标，完整路径仍在 summary 的 title 上。 */
+  .chat-row [data-workspace-badge] summary > span {
+    display: none;
+  }
+
+  .chat-row [data-workspace-badge] summary {
+    padding: 0 8px;
+  }
+}

@@ -219,7 +219,7 @@ export function WorkspaceBadge({ cwd, onChange }: WorkspaceBadgeProps) {
           backgroundColor: open ? 'var(--tc-fill-selected)' : undefined,
           color: hasCwd ? 'var(--td-text-color-secondary)' : 'var(--td-text-color-placeholder)',
         }}
-        title={hasCwd ? t('workspace.cwdTitle', { path: cwd }) : t('workspace.cwdUnsetHint')}
+        title={hasCwd ? t('workspace.cwdTitle', { cwd }) : t('workspace.cwdUnsetHint')}
         aria-label={t('workspace.cwdTitleLabel')}
       >
         <FolderOpen size={14} />

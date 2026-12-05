@@ -1,0 +1,322 @@
+/**
+ * 群自主编排配置弹窗的 UI 闸门。
+ *
+ * 钉的是「用户能不能走通一条完整路径」：从头部入口打开弹窗 → 套模板得到
+ * 槽位与阶段 → 改角色/参与成员 → 保存的请求体形状正确 → 预览能推进阶段。
+ * 服务端校验由 verify-group-orchestration.ts 负责，这一层不重复判合法性。
+ *
+ * 另钉顶部动作区的响应式：量的是这一行的容器宽度，不是窗口；窄到一定程度
+ * 只留图标，文字退场但按钮本体与 title/aria-label 仍在。
+ *
+ * 运行：npm run verify:group-orchestration-ui（需先 npm run build）
+ */
+import { createServer } from 'node:http';
+import { readFile, access } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+import { chromium } from 'playwright-core';
+
+const ROOT = process.cwd();
+const { resolveChromePath } = await import('./lib/chrome.mjs');
+const CHROME = resolveChromePath();
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+};
+try {
+  await access(join(ROOT, 'dist', 'index.html'));
+} catch {
+  console.error('缺少 dist/index.html，先 npm run build');
+  process.exit(2);
+}
+
+const AGENTS = ['claude', 'codex', 'opencode', 'hermes', 'workbuddy'].map((id, i) => ({
+  id, name: id, vendor: 'F', kind: 'cli', icon: 'workbuddy', color: '#888',
+  description: 'fixture', capabilities: ['chat'],
+  status: { availability: 'ready', version: '1' },
+}));
+const GID = 'grp-orch-ui';
+const SESSION = {
+  id: GID, title: '编排 UI 夹具群', agent_id: null, kind: 'group',
+  agent_ids: JSON.stringify(['claude', 'codex', 'opencode']), orchestration: 'leader',
+  cwd: '/tmp/demo-workspace', model: '', created_at: new Date().toISOString(),
+};
+
+const server = createServer(async (req, res) => {
+  const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  const f = p === '/' ? 'index.html' : p;
+  let file = join(ROOT, 'dist', f), body;
+  try {
+    body = await readFile(file);
+  } catch {
+    file = join(ROOT, 'dist', 'index.html');
+    body = await readFile(file);
+  }
+  res.writeHead(200, { 'Content-Type': MIME[extname(file)] || 'application/octet-stream' });
+  res.end(body);
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
+const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+const puts = [];
+/** 发过几次群聊请求（证明阶段进度条不是凭空出现的） */
+let chatCalls = 0;
+let stored = { members: [], stages: [] };
+
+/**
+ * 二期：假的自定义编排事件流。
+ *
+ * 只发进度条需要的帧：group_init（带 pipeline 标记）+ 两条 orch_stage + done。
+ * 不发 run_start/block_* —— 这一段的判据是「阶段进度条」，气泡渲染
+ * 由 verify-groupchat 负责，两边各管一件事，不重复也不互相掩护。
+ *
+ * 第二条帧刻意给 state='stopped' 且 attempt=2：退回重试过的阶段与「一次通过」
+ * 的阶段在界面上必须看得出差别（否则重试这条能力等于没做）。
+ */
+const PIPELINE_SSE = [
+  { type: 'group_init', sessionId: 'grp-orch-ui', orchestration: 'leader',
+    members: ['claude', 'codex'], userMessageId: 'u-pipe', pipeline: true, stageCount: 2 },
+  { type: 'group_note', text: '按自定义编排执行：共 2 个阶段（需求拆解 → 实现）' },
+  { type: 'orch_stage', stageId: 'stg-1', name: '需求拆解', index: 0, total: 2, state: 'running', attempt: 1 },
+  { type: 'orch_stage', stageId: 'stg-1', name: '需求拆解', index: 0, total: 2, state: 'passed', attempt: 1 },
+  { type: 'orch_stage', stageId: 'stg-2', name: '实现', index: 1, total: 2, state: 'running', attempt: 1 },
+  { type: 'orch_stage', stageId: 'stg-2', name: '实现', index: 1, total: 2, state: 'retrying', attempt: 1, reason: 'CODEX 的判定为 FAIL' },
+  { type: 'orch_stage', stageId: 'stg-2', name: '实现', index: 1, total: 2, state: 'stopped', attempt: 2, reason: 'CODEX 没有完成' },
+  { type: 'done' },
+].map(o => `data: ${JSON.stringify(o)}\n\n`).join('');
+
+await ctx.route('**/api/**', async route => {
+  const url = route.request().url();
+  const method = route.request().method();
+  const json = o => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
+  if (/\/api\/group-chat$/.test(url) && method === 'POST') {
+    chatCalls += 1;
+    return route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream; charset=utf-8',
+      body: PIPELINE_SSE,
+    });
+  }
+  if (/\/orchestration-config$/.test(url)) {
+    if (method === 'PUT') {
+      const body = JSON.parse(route.request().postData() || '{}');
+      puts.push(body);
+      stored = body;
+      return json(body);
+    }
+    if (method === 'DELETE') { stored = { members: [], stages: [] }; return json({ success: true }); }
+    return json(stored);
+  }
+  if (/\/api\/models(\?|$)/.test(url)) {
+    return json({ models: [{ modelId: 'default-model', name: 'Auto' }], defaultModel: 'default-model' });
+  }
+  if (/\/api\/agents\/[^/]+\/models/.test(url)) {
+    return json({ models: [{ modelId: 'demo-model', name: 'Demo Model' }], selectable: true });
+  }
+  if (/\/api\/agents(\?|$)/.test(url)) return json({ agents: AGENTS });
+  if (/\/api\/sessions\/[^/]+$/.test(url)) {
+    if (method === 'PATCH') return json({ success: true });
+    return json({ session: SESSION, messages: [] });
+  }
+  if (/\/api\/sessions/.test(url)) return json({ sessions: [SESSION] });
+  if (/\/api\/group-tasks$/.test(url)) return json({ tasks: [], workspaces: [] });
+  if (/\/api\/runs\/active/.test(url)) return json({ active: [] });
+  return json({});
+});
+
+const page = await ctx.newPage();
+const errors = [];
+page.on('pageerror', e => errors.push(String(e)));
+
+let pass = 0, fail = 0;
+const ok = (cond, name, detail = '') => {
+  if (cond) { pass++; console.log(`  ✓ ${name}${detail ? ` — ${detail}` : ''}`); }
+  else { fail++; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ''}`); }
+};
+const displayOf = selector => page.locator(selector).first().evaluate(el => getComputedStyle(el).display);
+
+await page.goto(`${base}/chat/${GID}`, { waitUntil: 'networkidle' });
+await page.waitForTimeout(1800);
+
+console.log('\n[1] 工作区从群设置挪到头部');
+ok((await page.locator('[data-chat-page]').count()) === 1, '会话页打开了');
+ok((await page.locator('[data-chat-orchestration]').count()) === 1, '头部有自定义编排入口');
+// 肯定式对照：还没配编排时模式下拉必须在 —— 否则 [6] 的「没有下拉」可能只是因为整页没渲染
+ok((await page.locator('[data-orch-mode-picker]').count()) === 1, '未配置时头部有模式下拉');
+// 窄屏下两颗按钮都退成纯图标：必须靠图标本身区分「执行中进度」与「执行前方案」。
+const taskIcon = (await page.locator('[data-chat-tasks] svg').first().getAttribute('class')) ?? '';
+const planIcon = (await page.locator('[data-chat-plan] svg').first().getAttribute('class')) ?? '';
+ok(!!taskIcon && !!planIcon && taskIcon !== planIcon,
+  '任务与计划图标不同（窄屏纯图标态可区分）', `${taskIcon} / ${planIcon}`);
+ok(planIcon.includes('clipboard-list'), '计划用执行前方案单图标', planIcon);
+const wsHeader = page.locator('[data-chat-orchestration]').locator('xpath=../..').locator('[data-workspace-badge]');
+ok((await wsHeader.count()) === 1 || (await page.locator('[data-workspace-badge]').count()) >= 1,
+  '头部有工作区徽标', `${await page.locator('[data-workspace-badge]').count()} 个`);
+await page.locator('[data-chat-more]').click();
+await page.waitForTimeout(500);
+ok((await page.locator('[data-group-settings]').count()) === 1, '群设置面板能打开');
+ok((await page.locator('[data-group-workspace-section]').count()) === 0,
+  '群设置里不再有第二份工作区入口');
+ok((await page.locator('[data-group-orchestration-entry]').count()) === 1,
+  '群设置里保留编排入口');
+await page.locator('[data-chat-more]').click();
+await page.waitForTimeout(400);
+
+console.log('\n[2] 打开配置弹窗：槽位 / 阶段 / 关闭键锚点');
+const headerBtn = page.locator('[data-chat-orchestration]');
+const hb = await headerBtn.boundingBox();
+ok(!!hb && hb.width > 0, '头部编排入口有可见几何', JSON.stringify(hb));
+if (hb) {
+  const hit = await page.evaluate(([x, y]) => {
+    const el = document.elementFromPoint(x, y);
+    return el?.closest('[data-chat-orchestration]') ? 'orch' : (el?.tagName || 'none');
+  }, [hb.x + hb.width / 2, hb.y + hb.height / 2]);
+  ok(hit === 'orch', '头部入口中心点真的命中它自己（不是被浮层盖住）', hit);
+}
+await page.mouse.click(hb.x + hb.width / 2, hb.y + hb.height / 2);
+await page.waitForTimeout(500);
+ok((await page.locator('[data-orch-dialog]').count()) === 1, '配置弹窗打开');
+ok((await page.locator('[data-orch-dialog] [data-dialog-close]').count()) === 1,
+  '配置弹窗用共享关闭键（有 data-dialog-close 锚点）');
+const geo = await page.evaluate(() => {
+  const d = document.querySelector('[data-orch-dialog]');
+  const b = d?.querySelector('[data-dialog-close]');
+  if (!d || !b) return null;
+  const dr = d.getBoundingClientRect(), br = b.getBoundingClientRect();
+  return { top: Math.round(br.top - dr.top), right: Math.round(dr.right - br.right) };
+});
+// .tc-dialog 有 1px 玻璃描边，绝对定位从 padding box 起算，量到 border box 会多 1px。
+ok(!!geo && geo.top >= 11 && geo.top <= 13 && geo.right >= 15 && geo.right <= 17,
+  '关闭键距顶 12 / 距右 16（含 1px 描边容差）', JSON.stringify(geo));
+
+console.log('\n[3] 模板得到槽位与阶段，编辑后保存请求体正确');
+await page.locator('[data-orch-template="rd"]').click();
+await page.waitForTimeout(400);
+ok((await page.locator('[data-orch-member]').count()) === 3, '标准研发模板 = 3 个槽位');
+ok((await page.locator('[data-orch-stage]').count()) === 3, '标准研发模板 = 3 个阶段');
+ok((await page.locator('[data-orch-validation]').getAttribute('data-ok')) === 'true',
+  '模板配置通过校验');
+
+const firstRole = page.locator('[data-orch-member-role]').first();
+const firstId = await firstRole.getAttribute('data-orch-member-role');
+await firstRole.selectOption('reviewer');
+await page.waitForTimeout(300);
+const prompt = await page.locator(`[data-orch-member-prompt="${firstId}"]`).inputValue();
+ok(prompt.includes('审查'), '换角色会同步职责提示（不是留着旧文案）', prompt);
+
+await page.locator('[data-orch-add-stage]').click();
+await page.waitForTimeout(300);
+ok((await page.locator('[data-orch-stage]').count()) === 4, '「添加阶段」真的增加一行');
+
+// 选最后一个槽位（默认不在第一阶段里）：点它是「加人」，不会把阶段清空。
+const stagePill = page.locator('[data-orch-stage-member]').last();
+const beforePressed = await stagePill.getAttribute('aria-pressed');
+await stagePill.click();
+await page.waitForTimeout(250);
+const afterPressed = await stagePill.getAttribute('aria-pressed');
+ok(beforePressed !== afterPressed, '阶段参与成员可切换（aria-pressed 取反）', `${beforePressed} → ${afterPressed}`);
+
+await page.locator('[data-orch-save]').click();
+await page.waitForTimeout(600);
+ok(puts.length === 1, '保存发出一条 PUT 请求', `${puts.length} 条`);
+const put = puts[0];
+ok(put?.members?.length === 3, '请求体带 3 个槽位', JSON.stringify(put?.members?.length));
+ok(put?.stages?.length === 4, '请求体带 4 个阶段', JSON.stringify(put?.stages?.length));
+ok(put?.members?.some(m => m.role === 'reviewer'), '请求体带改后的角色');
+ok(put?.stages?.[1]?.memberIds?.length >= 0, '请求体阶段带槽位 id 引用');
+ok((await page.locator('[data-orch-dialog]').count()) === 0, '保存成功后弹窗关闭');
+
+console.log('\n[4] 运行态预览：阶段胶囊与消息流');
+await page.locator('[data-chat-orchestration]').click();
+await page.waitForTimeout(400);
+await page.locator('[data-orch-tab="preview"]').click();
+await page.waitForTimeout(400);
+ok((await page.locator('[data-orch-preview-stage]').count()) === 4, '预览显示 4 个阶段胶囊');
+ok((await page.locator('[data-orch-preview-message]').count()) >= 1, '预览首阶段有成员消息');
+const activeBefore = await page.locator('[data-orch-preview-stage="0"]').getAttribute('data-state');
+await page.locator('[data-orch-preview-advance]').click();
+await page.waitForTimeout(300);
+const activeAfter = await page.locator('[data-orch-preview-stage="0"]').getAttribute('data-state');
+ok(activeBefore === 'active' && activeAfter === 'done', '推进后首阶段从 active 变 done', `${activeBefore} → ${activeAfter}`);
+await page.locator('[data-orch-preview-note-input]').fill('下一步先看接口');
+await page.locator('[data-orch-preview-inject]').click();
+await page.waitForTimeout(250);
+const notes = await page.locator('[data-orch-preview-note]').allInnerTexts();
+ok(notes.some(x => x.includes('下一步先看接口')), '补充要求进入预览消息流');
+await page.locator('[data-orch-tab="config"]').click();
+await page.waitForTimeout(250);
+
+console.log('\n[5] 顶部动作区按行宽降级（不是按窗口）');
+await page.setViewportSize({ width: 1600, height: 900 });
+await page.waitForTimeout(300);
+ok((await displayOf('[data-chat-workflow-label]')) !== 'none', '宽行：工作流显示文字');
+await page.setViewportSize({ width: 900, height: 900 });
+await page.waitForTimeout(300);
+ok((await displayOf('[data-chat-workflow-label]')) === 'none', '窄行：工作流只留图标');
+ok((await page.locator('[data-chat-workflow]').count()) === 1, '窄行：按钮本体仍在（不是被删掉）');
+const wfTitle = await page.locator('[data-chat-workflow]').getAttribute('title');
+ok(!!wfTitle && wfTitle.length > 0, '窄行：title 仍说明按钮是什么', wfTitle ?? '');
+ok((await displayOf('[data-chat-orchestration-label]')) === 'none', '窄行：自定义编排也退为图标');
+await page.setViewportSize({ width: 700, height: 900 });
+await page.waitForTimeout(300);
+ok((await displayOf('[data-orch-mode-label]')) === 'none', '更窄：编排模式名退场');
+ok((await displayOf('[data-workspace-badge] summary > span')) === 'none',
+  '最窄：工作区目录名退为纯图标');
+const wsTitle = await page.locator('[data-workspace-badge] summary').getAttribute('title');
+ok(!!wsTitle && wsTitle.includes('/tmp/demo-workspace'),
+  '最窄：完整目录路径仍在 title 上（不是未替换的占位符）', wsTitle ?? '');
+
+console.log('\n[6] 保存过配置后：模式下拉让位给「自定义编排」徽标');
+// 上一段把弹窗留在打开状态：它的蒙层会吞掉后面所有的点击
+await page.locator('[data-orch-dialog] [data-dialog-close]').click().catch(() => {});
+await page.waitForTimeout(400);
+ok((await page.locator('[data-orch-dialog]').count()) === 0, '配置弹窗已关闭（否则蒙层会吞掉后续点击）');
+await page.setViewportSize({ width: 1600, height: 900 });
+await page.waitForTimeout(300);
+ok((await page.locator('[data-chat-pipeline-chip]').count()) === 1,
+  '配了编排 → 头部显示自定义编排徽标（不是模式下拉）');
+// 反向证据：模式下拉本体不在了（专用锚点，不是按 details 数 —— WorkspaceBadge 也是 details）
+ok((await page.locator('[data-orch-mode-picker]').count()) === 0,
+  '徽标旁边没有残留的模式下拉（点了也不会生效的控件不留在界面上）');
+const chipTitle = await page.locator('[data-chat-pipeline-chip]').getAttribute('title');
+ok(!!chipTitle && chipTitle.includes('模式下拉'), '徽标 title 说明模式本轮不参与', chipTitle ?? '');
+
+console.log('\n[7] 真实执行：阶段进度条按帧出现');
+const ta = page.locator('textarea').first();
+await ta.fill('把登录页做出来');
+await page.locator('t-chat-sender button, [class*="chat-input__actions"] button').last()
+  .click({ timeout: 5000 }).catch(e => ok(false, '点击发送', String(e).slice(0, 80)));
+await page.waitForFunction(
+  () => !!document.querySelector('[data-orch-stage-chip][data-state="stopped"]'),
+  { timeout: 8000 }
+).catch(() => {});
+ok(chatCalls === 1, '真的打了一次 /api/group-chat', `${chatCalls} 次`);
+ok((await page.locator('[data-orch-stage-strip]').count()) === 1, '阶段进度条出现');
+const chips = page.locator('[data-orch-stage-chip]');
+ok((await chips.count()) === 2, '两个阶段各一颗胶囊', `${await chips.count()} 颗`);
+// 按 stageId 归位，不按 index：退回重试会让 index 反复跳
+ok((await page.locator('[data-orch-stage-chip][data-stage-id="stg-1"]').getAttribute('data-state')) === 'passed',
+  '第一阶段是 passed（一次通过）');
+ok((await page.locator('[data-orch-stage-chip][data-stage-id="stg-2"]').getAttribute('data-state')) === 'stopped',
+  '第二阶段是 stopped（重试后仍未过）');
+const chip2Text = await page.locator('[data-orch-stage-chip][data-stage-id="stg-2"]').innerText();
+ok(chip2Text.includes('第 2 次'), '重试过的阶段标出「第 2 次」', chip2Text.replace(/\s+/g, ' '));
+ok(chip2Text.includes('已停下'), '状态文案是「已停下」而不是「通过」', chip2Text.replace(/\s+/g, ' '));
+const summary = await page.locator('[data-orch-stage-summary]').innerText().catch(() => '');
+ok(summary.includes('停在中途'), '右侧收尾文案是「停在中途」', summary);
+ok((await page.locator('[data-orch-stage-strip]').getAttribute('data-halted')) === 'true',
+  '进度条整体标记为 halted（供后续样式与断言用）');
+// 阶段名与序号都要能看到：只给颜色的话色弱用户分不出谁过了
+const chip1Text = await page.locator('[data-orch-stage-chip][data-stage-id="stg-1"]').innerText();
+ok(chip1Text.includes('需求拆解') && chip1Text.includes('1'),
+  '胶囊带阶段名与序号（不只靠颜色区分）', chip1Text.replace(/\s+/g, ' '));
+
+ok(errors.length === 0, '页面无运行时异常', errors.slice(0, 2).join(' / '));
+
+console.log(`\n结果：${pass}/${pass + fail}`);
+await browser.close();
+server.close();
+if (fail > 0) process.exitCode = 1;

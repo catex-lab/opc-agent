@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Check, Pencil, Menu, Workflow, GitBranch, ListChecks } from 'lucide-react';
+import { ChevronDown, Check, Pencil, Menu, Workflow, GitBranch, ListChecks, ClipboardList, SlidersHorizontal, Network } from 'lucide-react';
 import { GroupAvatar } from './UserAvatar';
 import { PanelHeader } from './PanelHeader';
 import { KbScopeChip } from './kb/KbScopeChip';
+import { WorkspaceBadge } from './WorkspaceBadge';
+import { useTranslation } from '../i18n';
 import { ORCHESTRATION_META, type OrchestrationMode, type RegisteredAgent } from '../types';
 import { useGroupWorktree, setGroupWorktree } from '../sessionFlags';
 
@@ -68,10 +70,23 @@ interface GroupChatHeaderProps {
   onBack?: () => void;
   /** A41：打开动态工作流弹窗（写脚本自己组合成员） */
   onOpenWorkflow: () => void;
+  /** 打开自定义编排弹窗（持久化的槽位 / 角色 / 模型 / 阶段配置） */
+  onOpenOrchestration: () => void;
+  /** 群工作目录。从群设置挪到头部：与单聊同一颗徽标、同一条持久化链路 */
+  cwd?: string;
+  onWorkspaceChange?: (cwd: string) => void;
   /** C4 期二：打开计划确认卡（先看清分工再执行） */
   onOpenPlan: () => void;
   /** C4 期三：切到任务面板（与成员栏互斥）。缺省不显示入口。 */
   onOpenTasks?: () => void;
+  /**
+   * 二期：这个群是否配了自定义编排（有阶段）。
+   *
+   * true 时把「模式下拉」换成一颗「自定义编排」徽标 —— 因为本轮的执行结构
+   * 完全由那张图决定，模式下拉选了也不生效。留一个能点、点了没用的控件
+   * 比不显示更糟（用户会以为配置没生效，然后反复切换模式）。
+   */
+  pipelineActive?: boolean;
   /** 当前是否停在任务分区（按钮高亮） */
   tasksOpen?: boolean;
   /**
@@ -106,8 +121,12 @@ export function GroupChatHeader({
   onSettingsOpenChange,
   onBack,
   onOpenWorkflow,
+  onOpenOrchestration,
+  cwd,
+  onWorkspaceChange,
   onOpenPlan,
   onOpenTasks,
+  pipelineActive = false,
   tasksOpen = false,
   groupAvatar,
   groupAvatarImage,
@@ -123,6 +142,7 @@ export function GroupChatHeader({
    * 触屏 / 不悬停的用户永远看不到。现在点一下就给一行原因 +「去绑定」入口。
    */
   const [isolateHintOpen, setIsolateHintOpen] = useState(false);
+  const { t } = useTranslation();
   const isolateHintRef = useRef<HTMLDivElement>(null);
   // A225/A244：并行隔离开关三态（true 明确开 / false 明确关 / undefined 自动）。
   // 显示口径：明确开、或（自动档 && 当前模式是并行模式）才亮——串行模式
@@ -265,6 +285,11 @@ export function GroupChatHeader({
       }
       actions={
         <>
+          {/* 工作区目录从群设置挪到这里：与一对一头部同一颗徽标、同一条
+              PATCH cwd 链路。这里的行宽降级沿用 kb-ui.css 的 `.chat-row`
+              容器查询，不再在 260px 侧栏里放第二份入口。 */}
+          {onWorkspaceChange && <WorkspaceBadge cwd={cwd} onChange={onWorkspaceChange} />}
+
           {/* 知识库入口：范围只在当前会话内生效，群聊同样给会话级开关 */}
           {sessionId && <KbScopeChip sessionId={sessionId} sessionTitle={title} />}
           {/* C4 期三：任务面板入口。与成员栏互斥，点一次切过去。 */}
@@ -280,12 +305,15 @@ export function GroupChatHeader({
               style={{ color: tasksOpen ? 'var(--td-brand-color)' : 'var(--td-text-color-secondary)' }}
             >
               <ListChecks size={14} />
-              任务
+              <span data-chat-tasks-label>任务</span>
             </button>
           )}
 
           {/* C4 期二：计划确认卡。与工作流并列的第三种选择——先看清分工
-              再执行。同规格按钮，不引入新尺寸档位。 */}
+              再执行。同规格按钮，不引入新尺寸档位。
+              2026-12-05：图标从 ListChecks 换成 ClipboardList —— 窄屏退成
+              纯图标后，「任务」和「计划」用同一颗勾选清单根本分不出来。
+              任务 = 执行中的进度清单；计划 = 执行前的方案单。 */}
           <button
             type="button"
             onClick={onOpenPlan}
@@ -295,8 +323,8 @@ export function GroupChatHeader({
             className="flex h-8 items-center gap-1 rounded-lg bg-transparent px-2 text-xs transition-colors hover:bg-[var(--tc-fill-hover)]"
             style={{ color: 'var(--td-text-color-secondary)' }}
           >
-            <ListChecks size={14} />
-            计划
+            <ClipboardList size={14} />
+            <span data-chat-plan-label>计划</span>
           </button>
 
           {/* A41：动态工作流入口。放在模式切换旁边 —— 两者是同一层东西的
@@ -311,7 +339,23 @@ export function GroupChatHeader({
             style={{ color: 'var(--td-text-color-secondary)' }}
           >
             <Workflow size={14} />
-            工作流
+            <span data-chat-workflow-label>工作流</span>
+          </button>
+
+          {/* 自定义编排：与「工作流」不是一回事 —— 工作流是一次性脚本，
+              这里是持久化的槽位 / 角色 / 专用模型 / 阶段配置。两者独立，
+              脚本显式指派成员时优先，配置只描述默认结构。 */}
+          <button
+            type="button"
+            onClick={onOpenOrchestration}
+            data-chat-orchestration
+            title={t('orch.headerHint')}
+            aria-label={t('orch.settingsEntry')}
+            className="flex h-8 items-center gap-1 rounded-lg bg-transparent px-2 text-xs transition-colors hover:bg-[var(--tc-fill-hover)]"
+            style={{ color: 'var(--td-text-color-secondary)' }}
+          >
+            <SlidersHorizontal size={14} />
+            <span data-chat-orchestration-label>{t('orch.settingsEntry')}</span>
           </button>
 
           {/* A225：并行隔离开关。与工作流按钮同规格；选中态与 ModePicker 同档
@@ -359,7 +403,7 @@ export function GroupChatHeader({
               }}
             >
               <GitBranch size={14} />
-              隔离
+              <span data-chat-worktree-label>隔离</span>
             </button>
             {isolateHintOpen && !worktreeAvailable && (
               /* 单行原因浮层：锚定在「隔离」下方。工作流 / 分派的首次使用
@@ -390,14 +434,35 @@ export function GroupChatHeader({
             )}
           </div>
 
-          {/* 编排模式切换：群聊的核心控制，放在头部操作区 */}
-          <div className="relative">
-            <ModePicker
-              value={orchestration}
-              onChange={onOrchestrationChange}
-              label={modeMeta.label}
-            />
-          </div>
+          {/* 编排模式切换：群聊的核心控制，放在头部操作区。
+              二期：配了自定义编排时换成徽标（模式本轮不生效，不放假控件）。 */}
+          {pipelineActive ? (
+            <button
+              type="button"
+              onClick={onOpenOrchestration}
+              data-chat-pipeline-chip
+              title={t('orch.headerActive')}
+              aria-label={t('orch.headerActive')}
+              className="flex h-8 items-center gap-1 rounded-lg px-2 text-xs transition-colors hover:bg-[var(--tc-fill-hover)]"
+              style={{
+                backgroundColor: 'var(--td-brand-color-light)',
+                color: 'var(--td-brand-color)',
+              }}
+            >
+              <Network size={14} aria-hidden="true" />
+              <span data-orch-mode-label className="font-medium">
+                {t('orch.title')}
+              </span>
+            </button>
+          ) : (
+            <div className="relative">
+              <ModePicker
+                value={orchestration}
+                onChange={onOrchestrationChange}
+                label={modeMeta.label}
+              />
+            </div>
+          )}
 
           {/* 「⋯」→ 群聊设置面板（右侧滑出）。不再是下拉菜单：
               群设置有七八项，下拉既塞不下也说不清。
@@ -473,13 +538,14 @@ function ModePicker({
   }, []);
 
   return (
-    <details ref={detailsRef} className="relative">
+    <details ref={detailsRef} data-orch-mode-picker className="relative">
       <summary
         className="flex cursor-pointer list-none items-center gap-1 rounded-lg bg-transparent px-2.5 py-1.5 text-secondary transition-colors hover:bg-[var(--tc-fill-hover)]"
         style={{ color: 'var(--td-text-color-secondary)' }}
         title="切换编排模式"
       >
-        <span className="font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+        <Network size={14} aria-hidden="true" />
+        <span data-orch-mode-label className="font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
           {label}
         </span>
         <ChevronDown size={13} />

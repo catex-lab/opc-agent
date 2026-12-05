@@ -280,6 +280,44 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_group_workspaces_session
     ON group_workspaces(session_id, status, created_at);
 
+  -- 群聊自主编排（2026-12-05，一期：配置 + 预览）。
+  --
+  -- 槽位与 Agent 不是一回事：同一个 Agent 可以以「主控 / 审查」两个身份进同一个群，
+  -- 各自的模型与职责都不同。所以身份主键是 member_id（槽位），不是 agent_id。
+  -- 现有 group_workspaces 仍以 agent_id 唯一 —— 一期不改运行时隔离，待二期把
+  -- 槽位身份接进编排引擎时再迁移；这里先把配置事实独立存好。
+  CREATE TABLE IF NOT EXISTS group_orchestration_members (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    model TEXT,
+    role_prompt TEXT,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_group_orch_members_session
+    ON group_orchestration_members(session_id, position);
+
+  CREATE TABLE IF NOT EXISTS group_orchestration_stages (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    execution TEXT NOT NULL DEFAULT 'sequential',
+    member_ids TEXT NOT NULL,
+    on_fail_target TEXT,
+    max_retries INTEGER NOT NULL DEFAULT 2,
+    failure_policy TEXT NOT NULL DEFAULT 'manual',
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_group_orch_stages_session
+    ON group_orchestration_stages(session_id, position);
+
   -- 过程能力档的观测结果（P2）。
   --
   -- 为什么要落库而不是只放内存：这份数据的用途是回答「清单说它有思考，
@@ -1081,6 +1119,122 @@ export function getGroupWorkspace(sessionId: string, agentId: string): DbGroupWo
  * 同一 (session_id, agent_id) 只允许一行：第二次发消息必须回到同一个检出，
  * 而不是再建一个分支——那正是期一要修的「一轮用完即弃」。
  */
+/** 群自主编排的槽位行。id 是槽位 id，永不复用 Agent id 当身份。 */
+export interface DbGroupOrchestrationMember {
+  id: string;
+  session_id: string;
+  agent_id: string;
+  role: string;
+  model: string | null;
+  role_prompt: string | null;
+  position: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 群自主编排的阶段行。member_ids 存槽位 id 的 JSON 数组。 */
+export interface DbGroupOrchestrationStage {
+  id: string;
+  session_id: string;
+  name: string;
+  execution: string;
+  member_ids: string;
+  on_fail_target: string | null;
+  max_retries: number;
+  failure_policy: string;
+  position: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GroupOrchestrationInput {
+  members: Array<{
+    id: string;
+    agentId: string;
+    role: string;
+    model?: string | null;
+    rolePrompt?: string | null;
+  }>;
+  stages: Array<{
+    id: string;
+    name: string;
+    execution: string;
+    memberIds: string[];
+    onFailTarget?: string | null;
+    maxRetries: number;
+    failurePolicy: string;
+  }>;
+}
+
+export function getGroupOrchestration(sessionId: string): {
+  members: DbGroupOrchestrationMember[];
+  stages: DbGroupOrchestrationStage[];
+} {
+  const members = db
+    .prepare('SELECT * FROM group_orchestration_members WHERE session_id = ? ORDER BY position ASC, created_at ASC')
+    .all(sessionId) as unknown as DbGroupOrchestrationMember[];
+  const stages = db
+    .prepare('SELECT * FROM group_orchestration_stages WHERE session_id = ? ORDER BY position ASC, created_at ASC')
+    .all(sessionId) as unknown as DbGroupOrchestrationStage[];
+  return { members, stages };
+}
+
+/**
+ * 整体替换一份编排配置。
+ *
+ * 整份换而不是逐行 patch：阶段与槽位是互相引用的图（阶段 member_ids、退回目标），
+ * 逐行更新必然出现「中间态引用了不存在的槽位」。合法性由路由层校验，这里只负责
+ * 原子落库 —— 不允许写一半。
+ */
+export function replaceGroupOrchestration(sessionId: string, input: GroupOrchestrationInput): void {
+  const now = new Date().toISOString();
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM group_orchestration_members WHERE session_id = ?').run(sessionId);
+    db.prepare('DELETE FROM group_orchestration_stages WHERE session_id = ?').run(sessionId);
+    const memberStmt = db.prepare(
+      `INSERT INTO group_orchestration_members
+        (id, session_id, agent_id, role, model, role_prompt, position, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    input.members.forEach((m, i) => {
+      memberStmt.run(
+        bind(m.id), bind(sessionId), bind(m.agentId), bind(m.role),
+        bind(m.model || null), bind(m.rolePrompt || null), bind(i), bind(now), bind(now)
+      );
+    });
+    const stageStmt = db.prepare(
+      `INSERT INTO group_orchestration_stages
+        (id, session_id, name, execution, member_ids, on_fail_target, max_retries,
+         failure_policy, position, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    input.stages.forEach((s, i) => {
+      stageStmt.run(
+        bind(s.id), bind(sessionId), bind(s.name), bind(s.execution),
+        bind(JSON.stringify(s.memberIds)), bind(s.onFailTarget || null),
+        bind(s.maxRetries), bind(s.failurePolicy), bind(i), bind(now), bind(now)
+      );
+    });
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+export function clearGroupOrchestration(sessionId: string): void {
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM group_orchestration_members WHERE session_id = ?').run(sessionId);
+    db.prepare('DELETE FROM group_orchestration_stages WHERE session_id = ?').run(sessionId);
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
 export function upsertGroupWorkspaceSlot(input: {
   sessionId: string;
   agentId: string;

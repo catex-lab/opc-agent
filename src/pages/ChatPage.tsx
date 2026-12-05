@@ -24,8 +24,10 @@ import { DEFAULT_IMAGE_MODEL, DEFAULT_IMAGE_SIZE } from '../imageOptions';
 import { ChatMessages } from '../components/ChatMessages';
 import { ChatInput } from '../components/ChatInput';
 import { GroupChatHeader } from '../components/GroupChatHeader';
+import { GroupStageStrip } from '../components/GroupStageStrip';
 import { GroupMemberPanel } from '../components/GroupMemberPanel';
 import { GroupSettingsPanel } from '../components/GroupSettingsPanel';
+import { GroupOrchestrationDialog } from '../components/GroupOrchestrationDialog';
 import { ProcessPanel, type PanelView } from '../components/ProcessPanel';
 import { useGroupTasks } from '../hooks/useGroupTasks';
 import { useGroupReview } from '../hooks/useGroupReview';
@@ -37,6 +39,7 @@ import { PlanConfirmDialog } from '../components/PlanConfirmDialog';
 import { DanglingNotice } from '../components/DanglingNotice';
 import { ResumeNotice } from '../components/ResumeNotice';
 import { useGroupChat } from '../hooks/useGroupChat';
+import { useGroupOrchestration } from '../hooks/useGroupOrchestration';
 import type { DanglingConfirmInfo } from '../hooks/useChat';
 // A115：群头像（群设置里换的，存在 sessionFlags）
 import { useGroupAvatar, useGroupAvatarImage } from '../sessionFlags';
@@ -507,6 +510,8 @@ export function ChatPage({
    * 2026-10-20 反馈：面板要跟成员栏一样大、并且把输入框一起挤窄。
    */
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** 自主编排：配置面板比 260px 侧栏大，单独一个大弹窗承载 */
+  const [orchOpen, setOrchOpen] = useState(false);
   // 切会话时收起：群设置讲的是「这个群」，换了群还开着会指错对象
   useEffect(() => {
     setSettingsOpen(false);
@@ -575,6 +580,13 @@ export function ChatPage({
     },
     onOrchestrationSync: mode => onOrchestrationChange(mode),
   });
+
+  /**
+   * 二期：自定义编排配置。**必须由页面持有**而不是弹窗自己取 ——
+   * 头部要在弹窗关着的时候就知道「这个群配过编排」，否则模式下拉会继续
+   * 显示一个本轮不生效的值。弹窗通过 `orch` prop 复用同一份状态。
+   */
+  const orch = useGroupOrchestration(isGroup ? currentSessionId : null);
 
   /** 群任务快照（期三）：只读，随一轮结束刷新（编排收尾会落 pending_review） */
   const groupTasks = useGroupTasks(isGroup ? currentSessionId : null, group.isLoading);
@@ -1060,6 +1072,10 @@ export function ChatPage({
           onSettingsOpenChange={setSettingsOpen}
           onBack={onBack}
           onOpenWorkflow={openWorkflow}
+          onOpenOrchestration={() => setOrchOpen(true)}
+          pipelineActive={isGroup && orch.config.stages.length > 0}
+          cwd={currentSession.cwd}
+          onWorkspaceChange={onGroupWorkspaceChange}
           onOpenPlan={openPlan}
           onOpenTasks={() => setPanelView(v => (v === 'tasks' ? 'process' : 'tasks'))}
           tasksOpen={panelView === 'tasks'}
@@ -1128,6 +1144,11 @@ export function ChatPage({
               `flex-col + min-h-0` 与原结构等价，滚动容器仍然是唯一的
               `data-chat-scroll`。 */}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          {/* 二期：自定义编排的阶段进度。只在真的走了自定义编排时出现
+              （固定六种模式永远不发 orch_stage 帧），所以既有路径的样子不变。 */}
+          {isGroup && group.stageProgress && group.stageProgress.length > 0 && (
+            <GroupStageStrip entries={group.stageProgress} running={group.isLoading} />
+          )}
           {/* 消息区域。`data-chat-scroll` 是给打靶脚本量的：
               切换会话时这个容器的 scrollTop 变了几次（换成平滑滚动会动
               几十次，见 useLayoutEffect 里的 pendingJump 说明）。
@@ -1361,12 +1382,21 @@ export function ChatPage({
             allAgents={allAgents}
             onMembersChange={onMembersChange}
             sessionId={currentSessionId}
-            cwd={currentSession.cwd}
-            onWorkspaceChange={onGroupWorkspaceChange}
+            onOpenOrchestration={() => setOrchOpen(true)}
             pinned={!!currentSession.pinned}
             onTogglePin={onTogglePin}
             onClearMessages={onClearMessages}
             onExitGroup={onDelete}
+          />
+        )}
+
+        {isGroup && (
+          <GroupOrchestrationDialog
+            open={orchOpen}
+            sessionId={currentSessionId}
+            agents={allAgents}
+            onClose={() => setOrchOpen(false)}
+            orch={orch}
           />
         )}
 

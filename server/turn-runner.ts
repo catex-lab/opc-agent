@@ -102,14 +102,36 @@ export interface TurnRunnerDeps {
 }
 
 export interface TurnRunner {
+  /**
+   * 让某个 Agent 就给定 prompt 发言。
+   *
+   * `slot`（二期）是可选的**槽位身份**：自定义编排里同一个 Agent 可以占两个槽位，
+   * 各有各的模型与职责。不传 = 老行为（按 Agent 解析模型）。
+   *
+   * 为什么用可选第五参而不是改成一上来就传对象：调用点有十来处
+   * （orchestrator 六种模式 + 工作流 + 单聊兜底），全部改签名会把这次改动
+   * 摊到与需求无关的文件里；而槽位只有自定义编排一条路径需要。
+   */
   runAgent(
     agentId: string,
     prompt: string,
     phase: TurnPhase,
-    round?: number
+    round?: number,
+    slot?: TurnSlot
   ): Promise<AgentTurnResult>;
   /** 正在跑的 runId。调用方（断开宽限逻辑）只读它 */
   readonly activeRuns: ReadonlySet<string>;
+}
+
+/**
+ * 槽位身份（二期）。
+ *
+ * `memberId` 是槽位 id，不是 Agent id —— 同一 Agent 两个槽位时，只有它能区分
+ * 「这一棒是谁在说话」。`model` 为空 = 跟随该 Agent 的默认模型。
+ */
+export interface TurnSlot {
+  memberId: string;
+  model?: string | null;
 }
 
 /**
@@ -168,7 +190,8 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     agentId: string,
     prompt: string,
     phase: TurnPhase,
-    round?: number
+    round?: number,
+    slot?: TurnSlot
   ): Promise<AgentTurnResult> => {
     const messageId = randomUUID();
     // 内部阶段（如 dispatch 的 route）只服务于编排决策：不建气泡、不落库。
@@ -176,10 +199,12 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     const internal = isInternalPhase(phase);
     // 旧会话可能存着已下线的模型名（如 `claude-sonnet-4`）。Tencent SDK 的
     // 失效名在这里回退 `undefined`，不传 `--model`，交给 SDK 自己的默认。
-    const resolvedModel = resolveStoredModelForAgent(
-      agentId,
-      deps.model || session.model || undefined
-    );
+    //
+    // 二期：槽位级模型优先。自定义编排里同一个 Agent 可以在「执行」槽位用快模型、
+    // 在「评审」槽位用强模型 —— 这是用户配这张图的理由之一，不能被会话级模型盖掉。
+    const wantedModel =
+      (slot?.model && slot.model.trim()) || deps.model || session.model || undefined;
+    const resolvedModel = resolveStoredModelForAgent(agentId, wantedModel);
 
     /**
      * 每一棒一个独立的 run（E1）。
@@ -306,11 +331,16 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
       emit([...early.closes, early.end]);
     } else {
       armIdleWatch();
-      // run_start 额外带上 phase/round：前端据此把「路由/执行/汇总」区分开
+      // run_start 额外带上 phase/round：前端据此把「路由/执行/汇总」区分开。
+      // 二期再带 memberId：同一 Agent 在两个槽位发言时，气泡标签要靠它区分。
       emit(
         projector
           .push({ type: 'init', sessionId: session.id, model: resolvedModel })
-          .map(e => (e.type === 'run_start' ? { ...e, phase, round } : e))
+          .map(e =>
+            e.type === 'run_start'
+              ? { ...e, phase, round, ...(slot ? { memberId: slot.memberId } : {}) }
+              : e
+          )
       );
       if (kbInjection) emit([projector.kbRefs(kbInjection.citations)]);
 
@@ -431,6 +461,8 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
         agentId,
         messageId,
         runId,
+        // 二期：槽位身份随 turn_done 一起下发，前端可据此给气泡打「执行/评审」标签
+        ...(slot ? { memberId: slot.memberId } : {}),
         duration: turnDone?.durationMs,
         cost: turnDone?.cost,
         tokens: turnDone?.tokens,
@@ -442,10 +474,10 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
 
   // 对外暴露的 runAgent：过并发信号量（A244 闸门①）。排队中的棒不计入
   // activeRuns——它还没开始跑，断线宽限与「停止」都不需要看见它。
-  const runAgent: TurnRunner['runAgent'] = async (agentId, prompt, phase, round) => {
+  const runAgent: TurnRunner['runAgent'] = async (agentId, prompt, phase, round, slot) => {
     await acquireSlot();
     try {
-      return await runAgentImpl(agentId, prompt, phase, round);
+      return await runAgentImpl(agentId, prompt, phase, round, slot);
     } finally {
       releaseSlot();
     }

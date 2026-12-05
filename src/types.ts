@@ -31,6 +31,43 @@ export type SessionKind = 'direct' | 'group';
  */
 export type OrchestrationMode = 'dispatch' | 'broadcast' | 'relay' | 'debate' | 'mention' | 'leader';
 
+/** 群自主编排：成员在一个群里的分工身份（与 Agent 身份正交，同一 Agent 可占多个槽位） */
+export type GroupMemberRole = 'controller' | 'executor' | 'tester' | 'reviewer' | 'custom';
+/** 阶段内执行方式：单人顺序 / 阶段内并发 */
+export type GroupStageExecution = 'sequential' | 'parallel';
+/**
+ * 失败判定：manual = 人工在待审查里判；auto = 解析成员输出里的 PASS/FAIL；off = 不判。
+ * 一期只存这个选择，自动判定与退回执行属二期；存档时先定好，二期不用再改数据形状。
+ */
+export type GroupFailurePolicy = 'manual' | 'auto' | 'off';
+
+export interface GroupOrchestrationSlot {
+  /** 槽位 id（不是 Agent id）。同一 Agent 可有多个槽位。 */
+  id: string;
+  agentId: string;
+  role: GroupMemberRole;
+  /** 空串 = 跟随 Agent 默认模型 */
+  model: string;
+  rolePrompt: string;
+}
+
+export interface GroupOrchestrationStage {
+  id: string;
+  name: string;
+  execution: GroupStageExecution;
+  /** 参与槽位 id 数组，不是 Agent id */
+  memberIds: string[];
+  /** 失败退回到的阶段 id；空串 = 不退回。必须早于当前阶段。 */
+  onFailTarget: string;
+  maxRetries: number;
+  failurePolicy: GroupFailurePolicy;
+}
+
+export interface GroupOrchestrationConfig {
+  members: GroupOrchestrationSlot[];
+  stages: GroupOrchestrationStage[];
+}
+
 /** 编排模式的中文名与一句话说明，供群聊头部的模式切换器使用 */
 export const ORCHESTRATION_META: Record<
   OrchestrationMode,

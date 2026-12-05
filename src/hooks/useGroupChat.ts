@@ -66,6 +66,22 @@ interface RunState {
 /** 六种编排模式。group_init 里的值必须落在这里面才算合法 */
 const KNOWN_MODES: OrchestrationMode[] = ['dispatch', 'broadcast', 'relay', 'debate', 'mention', 'leader'];
 
+/**
+ * 一个阶段在进度条上的样子（二期）。
+ *
+ * 只保留渲染需要的字段：`stageId` 是键（**不是 index** —— 退回重试会让 index
+ * 反复跳，按 index 归位会把「第 3 阶段重试」写成「第 1 阶段通过」）。
+ */
+export interface StageProgressEntry {
+  stageId: string;
+  name: string;
+  index: number;
+  total: number;
+  state: 'running' | 'passed' | 'ignored' | 'retrying' | 'stopped' | 'aborted';
+  attempt: number;
+  reason?: string;
+}
+
 interface UseGroupChatOptions {
   currentSessionId: string | null;
   agentIds: string[];
@@ -86,6 +102,8 @@ function createEventStreamSession(opts: {
   upsertMessage: (message: Message) => void;
   currentSessionId: string | null;
   onOrchestrationSync?: (mode: OrchestrationMode) => void;
+  /** 二期：阶段进度帧。只有自定义编排会发，其它路径永不触发 */
+  onStage?: (entry: StageProgressEntry) => void;
 }) {
   const { upsertMessage } = opts;
 
@@ -264,6 +282,22 @@ function createEventStreamSession(opts: {
         });
         break;
 
+      case 'orch_stage':
+        // 二期：自定义编排的阶段状态帧。它不进消息流 ——
+        // 阶段进度是「本轮跑到哪」的全局状态，塞进对话会刷屏且刷新后消失。
+        if (opts.onStage && data.stageId) {
+          opts.onStage({
+            stageId: String(data.stageId),
+            name: String(data.name ?? ''),
+            index: Number(data.index ?? 0),
+            total: Number(data.total ?? 0),
+            state: data.state as StageProgressEntry['state'],
+            attempt: Number(data.attempt ?? 1),
+            reason: data.reason ? String(data.reason) : undefined,
+          });
+        }
+        break;
+
       case 'permission_request':
         pushPermission(
           {
@@ -384,6 +418,14 @@ export function useGroupChat(options: UseGroupChatOptions) {
   } = options;
 
   const [isLoading, setIsLoading] = useState(false);
+  /**
+   * 二期：本轮自定义编排的阶段进度。`null` = 本轮没走自定义编排（不渲染进度条）。
+   *
+   * 为什么留在 hook 里而不是挂到某条消息上：阶段是**整轮**的状态，
+   * 不属于任何一个气泡；退回重试时同一个阶段会被多次进入，
+   * 挂在消息上就会出现「第 1 阶段通过」和「第 1 阶段重试」两条并存。
+   */
+  const [stageProgress, setStageProgress] = useState<StageProgressEntry[] | null>(null);
 
   /**
    * 当前这条流。群聊发言与工作流脚本共用一个槽位 —— 同一时刻只有一轮在发
@@ -397,6 +439,17 @@ export function useGroupChat(options: UseGroupChatOptions) {
       upsertMessage,
       currentSessionId,
       onOrchestrationSync,
+      onStage: entry => {
+        setStageProgress(prev => {
+          const next = prev ? [...prev] : [];
+          const at = next.findIndex(x => x.stageId === entry.stageId);
+          if (at >= 0) next[at] = entry;
+          else next.push(entry);
+          // 按 index 排序：退回重试会让帧的到达顺序与阶段顺序不一致
+          next.sort((a, b) => a.index - b.index);
+          return next;
+        });
+      },
     });
 
   const sendGroupMessage = useCallback(
@@ -412,6 +465,8 @@ export function useGroupChat(options: UseGroupChatOptions) {
       });
 
       setIsLoading(true);
+      // 上一轮的阶段进度属于上一轮：不清掉会在新一轮开局显示旧阶段
+      setStageProgress(null);
       const stream = newSession();
       streamRef.current = stream;
 
@@ -542,5 +597,7 @@ export function useGroupChat(options: UseGroupChatOptions) {
     sendGroupMessage,
     runWorkflowScript,
     stopRun,
+    /** 二期：本轮自定义编排的阶段进度；null = 本轮没走自定义编排 */
+    stageProgress,
   };
 }

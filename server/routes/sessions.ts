@@ -16,6 +16,7 @@ import * as db from '../db.js';
 import { getOrCreateProject, getSessionProject } from '../db.js';
 import { projectIdForCwd } from '../project-ownership.js';
 import { registry } from '../agents/registry.js';
+import { agentAcceptsModel } from '../agents/definitions.js';
 import type { PermissionMode } from '../agents/types.js';
 import { runHub } from '../run-hub.js';
 import * as groupReview from '../group-review.js';
@@ -53,6 +54,127 @@ function parseAvatarField(raw: unknown, field: string): { ok: true; value: strin
     return { ok: false, error: 'groupAvatarImage 必须是 /api/avatars/ 下的地址' };
   }
   return { ok: true, value: raw };
+}
+
+/** 群自主编排的角色 / 执行方式 / 失败判定策略。非法值一律 400，不静默纠正。 */
+const ORCH_ROLES = new Set(['controller', 'executor', 'tester', 'reviewer', 'custom']);
+const ORCH_EXECUTIONS = new Set(['sequential', 'parallel']);
+const ORCH_FAILURE_POLICIES = new Set(['manual', 'auto', 'off']);
+
+type OrchestrationParse =
+  | { ok: true; value: db.GroupOrchestrationInput; agentIds: string[] }
+  | { ok: false; error: string };
+
+/** 把库里的行还原成路由/前端共用的 camelCase 形状（坏 JSON 退化成空数组）。 */
+export function orchConfigFromDb(config: {
+  members: db.DbGroupOrchestrationMember[];
+  stages: db.DbGroupOrchestrationStage[];
+}) {
+  return {
+    members: config.members.map(m => ({
+      id: m.id,
+      agentId: m.agent_id,
+      role: m.role,
+      model: m.model ?? '',
+      rolePrompt: m.role_prompt ?? '',
+    })),
+    stages: config.stages.map(s => ({
+      id: s.id,
+      name: s.name,
+      execution: s.execution,
+      memberIds: (() => {
+        const raw = parseJsonColumn(s.member_ids);
+        return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
+      })(),
+      onFailTarget: s.on_fail_target ?? '',
+      maxRetries: s.max_retries,
+      failurePolicy: s.failure_policy,
+    })),
+  };
+}
+
+/**
+ * 校验一份完整的编排配置。
+ *
+ * 为什么要整份校验而不是逐字段 Trust：槽位 id 被阶段引用、退回目标指向更早的
+ * 阶段，这两条约束单看每个字段都合法，合起来才可能是一张坏图。坏图写进库，
+ * 二期接上真实引擎时会在运行时炸，而且界面上完全看不出来。
+ */
+function parseOrchestrationConfig(raw: unknown): OrchestrationParse {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: '编排配置必须是对象' };
+  const body = raw as Record<string, unknown>;
+  if (!Array.isArray(body.members)) return { ok: false, error: 'members 必须是数组' };
+  if (!Array.isArray(body.stages)) return { ok: false, error: 'stages 必须是数组' };
+  if (body.members.length < 1 || body.members.length > 32) return { ok: false, error: '成员槽位数必须在 1～32 之间' };
+  if (body.stages.length < 1 || body.stages.length > 32) return { ok: false, error: '阶段数必须在 1～32 之间' };
+
+  const members: db.GroupOrchestrationInput['members'] = [];
+  const memberIds = new Set<string>();
+  let controllers = 0;
+  for (const [i, item] of body.members.entries()) {
+    if (!item || typeof item !== 'object') return { ok: false, error: `第 ${i + 1} 个成员格式错误` };
+    const m = item as Record<string, unknown>;
+    const id = typeof m.id === 'string' ? m.id.trim() : '';
+    const agentId = typeof m.agentId === 'string' ? m.agentId.trim() : '';
+    if (!id || id.length > 64 || memberIds.has(id)) return { ok: false, error: `第 ${i + 1} 个成员槽位 id 非法或重复` };
+    if (!agentId || agentId.length > 64) return { ok: false, error: `第 ${i + 1} 个成员的 Agent 非法` };
+    const role = typeof m.role === 'string' ? m.role : '';
+    if (!ORCH_ROLES.has(role)) return { ok: false, error: `第 ${i + 1} 个成员的角色非法：${role}` };
+    if (role === 'controller') controllers += 1;
+    const model = m.model == null ? '' : String(m.model).trim();
+    if (model.length > 128) return { ok: false, error: `第 ${i + 1} 个成员的模型名过长` };
+    // WorkBuddy 走 SDK 的 session.setModel()，没有 --model 但确实能切；其余按
+    // buildArgs 的实测口径判定（见 agentAcceptsModel 的注释）。
+    if (model && agentId !== 'workbuddy' && !agentAcceptsModel(agentId)) {
+      return { ok: false, error: `${agentId} 不接受本应用指定模型，请选「跟随 Agent 默认」` };
+    }
+    const rolePrompt = m.rolePrompt == null ? '' : String(m.rolePrompt);
+    if (rolePrompt.length > 500) return { ok: false, error: `第 ${i + 1} 个成员职责说明过长（最多 500 字）` };
+    memberIds.add(id);
+    members.push({ id, agentId, role, model, rolePrompt });
+  }
+  if (controllers > 1) return { ok: false, error: '主控最多只能有一位' };
+
+  const stages: db.GroupOrchestrationInput['stages'] = [];
+  const stageIds = new Set<string>();
+  for (const [i, item] of body.stages.entries()) {
+    if (!item || typeof item !== 'object') return { ok: false, error: `第 ${i + 1} 个阶段格式错误` };
+    const s = item as Record<string, unknown>;
+    const id = typeof s.id === 'string' ? s.id.trim() : '';
+    const name = typeof s.name === 'string' ? s.name.trim() : '';
+    if (!id || id.length > 64 || stageIds.has(id)) return { ok: false, error: `第 ${i + 1} 个阶段 id 非法或重复` };
+    if (!name || name.length > 80) return { ok: false, error: `第 ${i + 1} 个阶段名称非法（最多 80 字）` };
+    const execution = typeof s.execution === 'string' ? s.execution : '';
+    if (!ORCH_EXECUTIONS.has(execution)) return { ok: false, error: `阶段「${name}」的执行方式非法` };
+    if (!Array.isArray(s.memberIds) || s.memberIds.length < 1) {
+      return { ok: false, error: `阶段「${name}」至少要选一位参与成员` };
+    }
+    const picked = new Set<string>();
+    for (const mid of s.memberIds) {
+      if (typeof mid !== 'string' || !memberIds.has(mid) || picked.has(mid)) {
+        return { ok: false, error: `阶段「${name}」引用了不存在或重复的成员槽位` };
+      }
+      picked.add(mid);
+    }
+    const onFailTarget = typeof s.onFailTarget === 'string' ? s.onFailTarget : '';
+    // 退回目标必须指向更早的阶段：允许环会把一轮执行变成死循环。
+    if (onFailTarget && !stageIds.has(onFailTarget)) {
+      return { ok: false, error: `阶段「${name}」的退回目标必须是一个更早的阶段` };
+    }
+    const maxRetries = Number(s.maxRetries);
+    if (!Number.isInteger(maxRetries) || maxRetries < 1 || maxRetries > 5) {
+      return { ok: false, error: `阶段「${name}」的重试次数必须在 1～5 之间` };
+    }
+    const failurePolicy = typeof s.failurePolicy === 'string' ? s.failurePolicy : '';
+    if (!ORCH_FAILURE_POLICIES.has(failurePolicy)) {
+      return { ok: false, error: `阶段「${name}」的失败判定策略非法` };
+    }
+    stageIds.add(id);
+    stages.push({ id, name, execution, memberIds: [...picked], onFailTarget, maxRetries, failurePolicy });
+  }
+
+  const agentIds = [...new Set(members.map(m => m.agentId))];
+  return { ok: true, value: { members, stages }, agentIds };
 }
 
 /**
@@ -389,6 +511,49 @@ export function registerSessionRoutes(app: Express): void {
    * 只对**确定不存在**的值说不，查不明白的放过。
    */
 
+  /**
+   * 群自主编排配置（一期：配置 + 预览）。
+   *
+   * 整份读写，不提供逐行 patch：槽位与阶段互相引用，逐行更新必然出现坏中间态。
+   * 读取侧老群返回空数组 —— 「没配过」不是错误，界面据此显示「尚未编排」。
+   */
+  app.get("/api/sessions/:sessionId/orchestration-config", (req, res) => {
+    try {
+      res.json(orchConfigFromDb(db.getGroupOrchestration(req.params.sessionId)));
+    } catch (error: any) {
+      console.error('[Orchestration] Read error:', error);
+      res.status(500).json({ error: error?.message || '读取编排配置失败' });
+    }
+  });
+
+  app.put("/api/sessions/:sessionId/orchestration-config", (req, res) => {
+    try {
+      const parsed = parseOrchestrationConfig(req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      const session = db.getSession(req.params.sessionId);
+      if (!session) return res.status(404).json({ error: '会话不存在' });
+      if (session.kind !== 'group') return res.status(400).json({ error: '只有群聊才有编排配置' });
+      db.replaceGroupOrchestration(req.params.sessionId, parsed.value);
+      // 同步 sessions.agent_ids：成员栏、群头像拼贴、发消息的成员池都读这一列，
+      // 只写新表会让界面出现「编排里有这个人、群里却没有」的分裂。
+      db.updateSession(req.params.sessionId, { agent_ids: JSON.stringify(parsed.agentIds) });
+      res.json({ ...orchConfigFromDb(db.getGroupOrchestration(req.params.sessionId)), agentIds: parsed.agentIds });
+    } catch (error: any) {
+      console.error('[Orchestration] Save error:', error);
+      res.status(500).json({ error: error?.message || '保存编排配置失败' });
+    }
+  });
+
+  app.delete("/api/sessions/:sessionId/orchestration-config", (req, res) => {
+    try {
+      db.clearGroupOrchestration(req.params.sessionId);
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error('[Orchestration] Clear error:', error);
+      res.status(500).json({ error: error?.message || '清除编排配置失败' });
+    }
+  });
+
   // 更新会话
   app.patch("/api/sessions/:sessionId", (req, res) => {
     try {
@@ -456,6 +621,28 @@ export function registerSessionRoutes(app: Express): void {
       if ('groupAvatarImage' in req.body) updates.group_avatar_image = avatarImageCheck.value;
       // 置顶开关（消息列表右键菜单）。只认布尔，避免 "false" 字符串被当成真
       if (typeof pinned === 'boolean') updates.pinned = pinned ? 1 : 0;
+
+      /**
+       * 群成员从「成员栏 / 群设置」改了 agentIds 时，同步修剪编排配置。
+       * 不这么做会出现两份事实：编排里还有这个人、群里已经没这个人了；
+       * 二期接上引擎后会对着不存在的成员派活。
+       * 只删不再属于群的槽位和因此空掉的阶段，不擅自重排或改名。
+       */
+      if (Array.isArray(agentIds)) {
+        const cfg = db.getGroupOrchestration(sessionId);
+        if (cfg.members.length > 0) {
+          const keep = new Set(
+            agentIds.filter((v: unknown): v is string => typeof v === 'string')
+          );
+          const current = orchConfigFromDb(cfg);
+          const keptMembers = current.members.filter(m => keep.has(m.agentId));
+          const keptIds = new Set(keptMembers.map(m => m.id));
+          const keptStages = current.stages
+            .map(s => ({ ...s, memberIds: s.memberIds.filter(id => keptIds.has(id)) }))
+            .filter(s => s.memberIds.length > 0);
+          db.replaceGroupOrchestration(sessionId, { members: keptMembers, stages: keptStages });
+        }
+      }
 
       const success = db.updateSession(sessionId, updates);
 

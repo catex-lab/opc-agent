@@ -69,6 +69,11 @@ import { normalizeSkillBody } from '../extensions/normalize.js';
 import { scanSensitive } from '../extensions/safety.js';
 import { createTurnRunner } from '../turn-runner.js';
 import { runOrchestration, extractMentioned } from '../orchestrator.js';
+// 二期：自定义编排的阶段流水线引擎。与 orchestrator 的分工见 pipeline.ts 头注释
+import { runPipeline, type PipelineConfig } from '../pipeline.js';
+// 库行 → 前端/引擎用的 camelCase 形状。与 PUT 配置的校验在同一个文件里，
+// 两边读的必须是同一份映射，否则「存进去的」和「跑起来的」会悄悄不一致。
+import { orchConfigFromDb } from './sessions.js';
 import { WORKFLOW_TEMPLATE, runWorkflow } from '../workflow.js';
 import {
   createOrReuseWorktrees,
@@ -2180,9 +2185,42 @@ app.post("/api/group-chat", async (req, res) => {
 
   // A244：成员去重。以前重复 id 会让同一 Agent 并发跑两次——两个子进程
   // 写同一个检出（worktree 槽位还按 agentId 收敛成一个 Map，第二批覆盖第一批）。
-  const members: string[] = [...new Set(
+  let members: string[] = [...new Set(
     (Array.isArray(agentIds) ? agentIds : []).filter((v: unknown): v is string => typeof v === 'string')
   )];
+
+  /**
+   * 二期：读这份群的自定义编排。
+   *
+   * 有阶段就走阶段流水线，没有就走原来的固定模式 —— 这是**一个明确的分叉**，
+   * 不是「配置优先生效」那种隐式覆盖：用户配了图却看不到图在跑，是最难排查的一类问题。
+   *
+   * 读的是 `sessionId` 而不是 `session`：新群还没有 session 行，但也不可能有配置，
+   * 所以「sessionId 存在 → 读库」就够了，不需要等会话落库。
+   */
+  let pipelineConfig: PipelineConfig | null = null;
+  if (sessionId && typeof sessionId === 'string') {
+    try {
+      const raw = db.getGroupOrchestration(sessionId);
+      if (raw.stages.length > 0) pipelineConfig = orchConfigFromDb(raw);
+    } catch (e: any) {
+      // 配置读不出来不该让整轮发不出去：退化为固定模式，并在流里如实说一句
+      console.warn('[GroupChat] 读取自定义编排失败，本轮退回固定模式:', e?.message ?? e);
+    }
+  }
+
+  /**
+   * 走流水线时，真正的参与者是**配置里的槽位所属 Agent**。
+   *
+   * 前端同时会发 `agentIds`（它从会话里读），理论上两者一致（PUT 配置会同步
+   * `agent_ids`）；但配置是服务端唯一可信来源 —— 用户改了配置却没刷新页面时，
+   * 以配置为准才不会「配了三个人、只跑了一个」。
+   */
+  if (pipelineConfig) {
+    const fromConfig = [...new Set(pipelineConfig.members.map(m => m.agentId))];
+    if (fromConfig.length > 0) members = fromConfig;
+  }
+
   if (members.length === 0) {
     return res.status(400).json({ error: "群聊至少需要一个成员" });
   }
@@ -2391,6 +2429,9 @@ app.post("/api/group-chat", async (req, res) => {
       orchestration,
       members,
       userMessageId,
+      // 二期：本轮按自定义编排的图在跑。前端据此在头部标一句「自定义编排」，
+      // 否则模式下拉还显示「分派」，用户会以为配置没生效。
+      ...(pipelineConfig ? { pipeline: true, stageCount: pipelineConfig.stages.length } : {}),
     });
 
     // P1：先让前端拿到 group_init，再等探测。
@@ -2428,7 +2469,15 @@ app.post("/api/group-chat", async (req, res) => {
       //   undefined（没设过）→ 自动：并行模式 + git 仓库才开。
       // 并行 = 广播 / 带队 / @ 到多个成员；分派、接力、辩论是串行的，
       // 不会同时写目录，不值得为它们建检出。单成员的「群」同样跳过。
+      // 二期：自定义编排只要有任一阶段是「并行且多成员」，同样需要隔离 ——
+      // 阶段之间的串行不影响这个判断，同一阶段内并行就是会同时写目录。
+      const pipelineHasParallelStage =
+        !!pipelineConfig &&
+        pipelineConfig.stages.some(
+          s => s.execution === 'parallel' && s.memberIds.length > 1
+        );
       const isParallelMode =
+        pipelineHasParallelStage ||
         orchestration === 'broadcast' ||
         orchestration === 'leader' ||
         (orchestration === 'mention' &&
@@ -2487,38 +2536,68 @@ app.post("/api/group-chat", async (req, res) => {
       // 成员完成标记：汇合时只处理真的跑完编排的成员（中止/失败的不汇合——
       // 半途而废的改动也可能是有用的，但它没有走完编排，由用户自己在检出里看）
       let orchestrationFinished = false;
+      /**
+       * 二期：流水线的结局。它比 `orchestrationFinished` 多一档信息 ——
+       * 「停在中途」与「被用户中止」在收尾时处置不同（前者要留现场并标 blocked）。
+       */
+      let pipelineStatus: 'completed' | 'paused' | 'failed' | 'aborted' | null = null;
       try {
-        await runOrchestration(
-          {
-            mode: orchestration,
-            members,
-            prompt: messageForOrchestration,
-            // A244：主控可指定；不合法（不在成员列表）时编排层自行回落第一个成员
-            controllerAgentId:
-              typeof controllerAgentId === 'string' && controllerAgentId.trim()
-                ? controllerAgentId.trim()
-                : undefined,
-          },
-          {
-            runAgent,
+        if (pipelineConfig) {
+          // ── 二期：按用户画的那张图推进阶段 ────────────────────────
+          // 槽位级模型与身份通过 runAgent 的第五参下去；编排层只认槽位，不认 Agent。
+          const pipelineResult = await runPipeline(pipelineConfig, messageForOrchestration, {
+            runSlot: (slot, prompt, phase, round) =>
+              runAgent(slot.agentId, prompt, phase, round, {
+                memberId: slot.id,
+                model: slot.model || null,
+              }),
             note: text => sse({ type: 'group_note', text }),
+            onStage: ev => sse(ev as unknown as Record<string, unknown>),
             displayName: displayNameOf,
-            skillScore: id => {
-              const agent = registry.get(id);
-              return agent ? scoreAgentSkills(agent.skills ?? [], message) : 0;
-            },
-            // 只把真正可用的 Agent 纳入编排：把任务派给一个必然失败的人，
-            // 只会浪费一轮调用并给用户一个空结果
             isUsable: id => registry.get(id)?.status.availability === 'ready',
-          }
-        );
-        orchestrationFinished = !ac.signal.aborted;
+            signal: ac.signal,
+          });
+          pipelineStatus = pipelineResult.status;
+          // 只有整张图走完才算「编排完成」：停在中途的现场不能自动汇合，
+          // 否则用户还没看到的半成品会直接进主工作区。
+          orchestrationFinished = !ac.signal.aborted && pipelineResult.status === 'completed';
+        } else {
+          await runOrchestration(
+            {
+              mode: orchestration,
+              members,
+              prompt: messageForOrchestration,
+              // A244：主控可指定；不合法（不在成员列表）时编排层自行回落第一个成员
+              controllerAgentId:
+                typeof controllerAgentId === 'string' && controllerAgentId.trim()
+                  ? controllerAgentId.trim()
+                  : undefined,
+            },
+            {
+              runAgent,
+              note: text => sse({ type: 'group_note', text }),
+              displayName: displayNameOf,
+              skillScore: id => {
+                const agent = registry.get(id);
+                return agent ? scoreAgentSkills(agent.skills ?? [], message) : 0;
+              },
+              // 只把真正可用的 Agent 纳入编排：把任务派给一个必然失败的人，
+              // 只会浪费一轮调用并给用户一个空结果
+              isUsable: id => registry.get(id)?.status.availability === 'ready',
+            }
+          );
+          orchestrationFinished = !ac.signal.aborted;
+        }
       } finally {
         taskStatus = orchestrationFinished
           ? autoMergeEnabled
             ? 'completed'
             : 'pending_review'
-          : 'stopped';
+          : pipelineStatus === 'paused' || pipelineStatus === 'failed'
+            ? // 停在某个阶段：这不是「用户停了」，而是编排判定没过。任务面板必须
+              // 能和 stopped 区分开，否则用户会以为是自己手滑点了停止。
+              'blocked'
+            : 'stopped';
 
         if (wtBatch) {
           // ── C4 期一：autoMerge=true 保持老行为，逐字保留 A244 的现场规则 ──
@@ -2580,7 +2659,9 @@ app.post("/api/group-chat", async (req, res) => {
                 ? '本轮编排完成'
                 : ac.signal.aborted
                   ? '本轮已中止'
-                  : '编排异常中断';
+                  : pipelineStatus === 'paused' || pipelineStatus === 'failed'
+                    ? '编排停在中途（未判定通过）'
+                    : '编排异常中断';
               sse({
                 type: 'group_note',
                 text:

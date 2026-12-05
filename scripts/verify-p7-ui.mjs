@@ -212,12 +212,20 @@ ok((await panelWrap.count()) === 1, '点「⋯」后面板出现');
 ok((await panelWrap.getAttribute('data-open')) === 'true', '面板标记为打开');
 await shot('verify-p7-panel');
 
-/** 2026-12-05：群聊此前没有工作区入口（头部刻意不放徽标，怕谎报共同目录）。
- *  C4 起群确实绑定一个执行目录，设置面板必须有同一颗原生徽标，
- *  否则「并行隔离」按钮只会提示先绑定目录，却没有地方可绑。 */
+/** 2026-12-05：工作区入口已从群设置挪到会话头部（用户反馈：要和「知识库/
+ *  任务/计划/工作流」同一行，并按行宽降级）。这里钉两件事：头部确实有那一颗，
+ *  设置面板里不再留第二份 —— 同样的状态两处控件迟早漂移。 */
 ok(
-  (await page.locator('[data-group-workspace-section]').count()) === 1,
-  '群设置有工作区分区（选/新建/解绑目录的入口）'
+  (await page.locator('[data-workspace-badge]').count()) >= 1,
+  '头部有工作区徽标（选/新建/解绑目录的入口）'
+);
+ok(
+  (await page.locator('[data-group-workspace-section]').count()) === 0,
+  '群设置里没有第二份工作区入口'
+);
+ok(
+  (await page.locator('[data-group-orchestration-entry]').count()) === 1,
+  '群设置里有自主编排入口'
 );
 
 {

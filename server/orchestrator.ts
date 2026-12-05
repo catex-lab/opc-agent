@@ -39,7 +39,15 @@ export type TurnPhase =
   | 'relay'      // relay：第 N 棒
   | 'debate'     // debate：某一轮发言
   | 'converge'   // debate：最终收敛
-  | 'mention';   // mention：被 @ 唤醒
+  | 'mention'    // mention：被 @ 唤醒
+  /**
+   * 二期：自定义编排里的阶段发言。
+   *
+   * 与 `work` 分开是因为「阶段」有确定的位置（第几阶段 / 第几次尝试），
+   * 前端要按它把同一 Agent 在多个阶段的发言区分开；而 `work` 在
+   * dispatch/leader 里是「被主控选中的执行者」，没有阶段概念。
+   */
+  | 'stage';
 
 /**
  * 「内部阶段」——这些 turn 的输出是编排的决策管道，不是给用户看的对话内容。
