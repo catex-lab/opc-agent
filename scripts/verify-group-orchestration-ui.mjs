@@ -160,8 +160,10 @@ await page.waitForTimeout(500);
 ok((await page.locator('[data-group-settings]').count()) === 1, '群设置面板能打开');
 ok((await page.locator('[data-group-workspace-section]').count()) === 0,
   '群设置里不再有第二份工作区入口');
-ok((await page.locator('[data-group-orchestration-entry]').count()) === 1,
-  '群设置里保留编排入口');
+// 2026-12-05（用户反馈）：编排入口只留头部一个，群设置里那份删掉。
+// 否定式配肯定式 —— 上面两条已证明面板真的开着，「计数为 0」不是因为整块没渲染。
+ok((await page.locator('[data-group-orchestration-entry]').count()) === 0,
+  '群设置里不再有编排入口（只留头部那一个）');
 await page.locator('[data-chat-more]').click();
 await page.waitForTimeout(400);
 
@@ -191,6 +193,36 @@ const geo = await page.evaluate(() => {
 // .tc-dialog 有 1px 玻璃描边，绝对定位从 padding box 起算，量到 border box 会多 1px。
 ok(!!geo && geo.top >= 11 && geo.top <= 13 && geo.right >= 15 && geo.right <= 17,
   '关闭键距顶 12 / 距右 16（含 1px 描边容差）', JSON.stringify(geo));
+
+// 2026-12-05（用户截图）：关闭键压住了「运行态预览」Tab。关闭键是绝对定位的，
+// 头部右侧必须给它留位（.tc-dialog-head）。量真实矩形是否相交，不看 class 有没有挂。
+const tabOverlap = await page.evaluate(() => {
+  const d = document.querySelector('[data-orch-dialog]');
+  const b = d?.querySelector('[data-dialog-close]');
+  if (!d || !b) return null;
+  const br = b.getBoundingClientRect();
+  const hits = [];
+  for (const el of d.querySelectorAll('[data-orch-tab]')) {
+    const r = el.getBoundingClientRect();
+    const ox = Math.min(br.right, r.right) - Math.max(br.left, r.left);
+    const oy = Math.min(br.bottom, r.bottom) - Math.max(br.top, r.top);
+    if (ox > 0.5 && oy > 0.5) hits.push(`${el.getAttribute('data-orch-tab')} ${Math.round(ox)}×${Math.round(oy)}`);
+  }
+  return hits;
+});
+ok(Array.isArray(tabOverlap) && tabOverlap.length === 0,
+  '关闭键没压住任何一个 Tab（头部给绝对定位的关闭键留了位）',
+  tabOverlap ? (tabOverlap.join(' / ') || '无相交') : '没量到弹窗或关闭键');
+// 用户视角的判据：Tab 的右缘点得到。关闭键没留位时，被盖住的正是这一段。
+const tabEdgeHit = await page.evaluate(() => {
+  const tab = document.querySelector('[data-orch-tab="preview"]');
+  if (!tab) return 'none';
+  const r = tab.getBoundingClientRect();
+  const el = document.elementFromPoint(r.right - 4, r.top + r.height / 2);
+  if (el?.closest('[data-dialog-close]')) return 'close';
+  return el?.closest('[data-orch-tab="preview"]') ? 'tab' : (el?.tagName ?? 'none');
+});
+ok(tabEdgeHit === 'tab', '「运行态预览」Tab 的右缘点得到（没被关闭键盖住）', tabEdgeHit);
 
 console.log('\n[3] 模板得到槽位与阶段，编辑后保存请求体正确');
 await page.locator('[data-orch-template="rd"]').click();
@@ -269,31 +301,92 @@ ok(notes.some(x => x.includes('下一步先看接口')), '补充要求进入预�
 await page.locator('[data-orch-tab="config"]').click();
 await page.waitForTimeout(250);
 
-console.log('\n[5] 顶部动作区按行宽降级（不是按窗口）');
-await page.setViewportSize({ width: 1600, height: 900 });
-await page.waitForTimeout(300);
-ok((await displayOf('[data-chat-workflow-label]')) !== 'none', '宽行：工作流显示文字');
-await page.setViewportSize({ width: 900, height: 900 });
-await page.waitForTimeout(300);
-ok((await displayOf('[data-chat-workflow-label]')) === 'none', '窄行：工作流只留图标');
-ok((await page.locator('[data-chat-workflow]').count()) === 1, '窄行：按钮本体仍在（不是被删掉）');
-const wfTitle = await page.locator('[data-chat-workflow]').getAttribute('title');
-ok(!!wfTitle && wfTitle.length > 0, '窄行：title 仍说明按钮是什么', wfTitle ?? '');
-ok((await displayOf('[data-chat-orchestration-label]')) === 'none', '窄行：自定义编排也退为图标');
-await page.setViewportSize({ width: 700, height: 900 });
-await page.waitForTimeout(300);
-ok((await displayOf('[data-orch-mode-label]')) === 'none', '更窄：编排模式名退场');
-ok((await displayOf('[data-workspace-badge] summary > span')) === 'none',
-  '最窄：工作区目录名退为纯图标');
-const wsTitle = await page.locator('[data-workspace-badge] summary').getAttribute('title');
-ok(!!wsTitle && wsTitle.includes('/tmp/demo-workspace'),
-  '最窄：完整目录路径仍在 title 上（不是未替换的占位符）', wsTitle ?? '');
-
-console.log('\n[6] 保存过配置后：模式下拉让位给「自定义编排」徽标');
-// 上一段把弹窗留在打开状态：它的蒙层会吞掉后面所有的点击
+console.log('\n[5] 顶部动作区一律纯图标 + 悬停文字提示（2026-12-05 用户拍板）');
+// 上一段把弹窗留在打开状态：它的蒙层会吞掉后面所有的点击与悬停
 await page.locator('[data-orch-dialog] [data-dialog-close]').click().catch(() => {});
 await page.waitForTimeout(400);
-ok((await page.locator('[data-orch-dialog]').count()) === 0, '配置弹窗已关闭（否则蒙层会吞掉后续点击）');
+ok((await page.locator('[data-orch-dialog]').count()) === 0, '配置弹窗已关闭（否则蒙层会吞掉后续交互）');
+
+/** 量一颗纯图标动作位：几何、里面有没有可见文字、有没有可访问名称 */
+const iconAction = selector => page.locator(selector).first().evaluate(el => {
+  const r = el.getBoundingClientRect();
+  return {
+    w: Math.round(r.width),
+    h: Math.round(r.height),
+    text: (el.innerText || '').trim(),
+    name: (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim(),
+  };
+}).catch(() => null);
+
+await page.setViewportSize({ width: 1600, height: 900 });
+await page.waitForTimeout(300);
+// 当前模式位：配了编排之后是「自主编排」徽标，没配是模式下拉 —— 两者都是纯图标位
+const modeSel = (await page.locator('[data-chat-pipeline-chip]').count()) > 0
+  ? '[data-chat-pipeline-chip]'
+  : '[data-orch-mode-picker] summary';
+const ICON_ACTIONS = [
+  ['任务', '[data-chat-tasks]'],
+  ['计划', '[data-chat-plan]'],
+  ['工作流', '[data-chat-workflow]'],
+  ['编排配置', '[data-chat-orchestration]'],
+  ['并行隔离', '[data-chat-worktree]'],
+  ['当前模式', modeSel],
+  ['工作目录', '[data-workspace-badge] summary'],
+  ['知识库', '[data-kb-chip]'],
+];
+for (const [label, sel] of ICON_ACTIONS) {
+  const m = await iconAction(sel);
+  ok(!!m && m.w >= 31 && m.w <= 33 && m.h >= 31 && m.h <= 33,
+    `${label}：32×32 的纯图标位`, m ? `${m.w}×${m.h}` : '没量到');
+  ok(!!m && m.text === '', `${label}：里面没有可见文字`, m ? JSON.stringify(m.text) : '');
+  ok(!!m && m.name.length > 0, `${label}：有可访问名称（读屏与闸门都靠它）`, m?.name ?? '');
+}
+
+// 悬停提示用真实鼠标：事件派发绕不过「提示真的画出来了吗」这一问
+const hoverTip = async selector => {
+  const box = await page.locator(selector).first().boundingBox().catch(() => null);
+  if (!box) return '';
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+  await page.waitForTimeout(500);
+  const text = await page.locator('.t-tooltip:visible').first().innerText().catch(() => '');
+  await page.mouse.move(2, 2);
+  await page.waitForTimeout(250);
+  return text;
+};
+const wfTip = await hoverTip('[data-chat-workflow]');
+ok(wfTip.includes('工作流'), '悬停「工作流」出现含名称的文字提示', JSON.stringify(wfTip));
+const wsTip = await hoverTip('[data-workspace-badge] summary');
+ok(wsTip.includes('/tmp/demo-workspace'),
+  '悬停工作目录：完整路径在提示里（不是未替换的占位符）', JSON.stringify(wsTip));
+
+// 窄窗口下不再有「退化为图标」这回事 —— 任何宽度都是同一副图标，尺寸不变、不折行
+const NARROW = [
+  '[data-chat-tasks]', '[data-chat-plan]', '[data-chat-workflow]',
+  '[data-chat-orchestration]', '[data-chat-worktree]', '[data-workspace-badge] summary',
+];
+const countVisible = () => page.evaluate(sels => sels.filter(sel => {
+  const el = document.querySelector(sel);
+  return !!el && el.getBoundingClientRect().width > 0;
+}).length, NARROW);
+const baseCount = await countVisible();
+ok(baseCount === NARROW.length, '宽窗口：六个动作位都在', `${baseCount}/${NARROW.length}`);
+for (const width of [900, 700]) {
+  await page.setViewportSize({ width, height: 900 });
+  await page.waitForTimeout(300);
+  const geo = await page.evaluate(sels => sels.map(sel => {
+    const el = document.querySelector(sel);
+    if (!el) return { sel, missing: true };
+    const r = el.getBoundingClientRect();
+    return { sel, w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top) };
+  }), NARROW);
+  const present = geo.filter(g => !g.missing && g.w > 0);
+  ok(present.length === baseCount, `${width}px：动作位一个不少（窄窗口不藏入口）`, `${present.length}/${baseCount}`);
+  ok(present.every(g => g.w >= 31 && g.w <= 33 && g.h >= 31 && g.h <= 33),
+    `${width}px：仍是 32×32（形态不随宽度变）`, present.map(g => `${g.w}×${g.h}`).join(' '));
+  ok(new Set(present.map(g => g.top)).size <= 1, `${width}px：没有折行`, present.map(g => g.top).join(','));
+}
+
+console.log('\n[6] 保存过配置后：模式下拉让位给「自定义编排」徽标');
 await page.setViewportSize({ width: 1600, height: 900 });
 await page.waitForTimeout(300);
 ok((await page.locator('[data-chat-pipeline-chip]').count()) === 1,
