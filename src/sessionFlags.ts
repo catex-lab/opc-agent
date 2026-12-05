@@ -111,21 +111,64 @@ function write(next: FlagMap): void {
 }
 
 /**
- * C4 期一：把真正影响后端行为的两个偏好同步落库。
+ * 正在飞、还没落地的 PATCH：`sessionId → 字段名集合`。
+ *
+ * ## 为什么需要它（2026-12-05，「群头像上传后无更新」的真正根因之一）
+ *
+ * 写路径是「先写本地镜像（立刻可见）→ 再发 PATCH（异步落库）」。
+ * 而 `hydrateGroupAvatars()` 是「库是事实来源」的反向同步。两者会在
+ * **PATCH 还没提交**的那个窗口里撞车：hydrate 读到的是**旧**的库值（空），
+ * 于是按「库里没有」把刚写进去的镜像删掉 —— 用户看到头像闪一下又变回拼贴，
+ * 而且此后每次拉取都保持空，直到下一次成功上传。
+ *
+ * 修法不是把写变成 await（那样上传后要等一个来回才看见头像，且失败就没有
+ * 即时反馈），而是让 hydrate **知道哪个字段正在飞**、跳过它：
+ * 在飞的字段保留本地值，其余字段照常按库纠正。
+ */
+const pendingWrites = new Map<string, Set<string>>();
+
+function markPending(sessionId: string, fields: string[]): () => void {
+  let set = pendingWrites.get(sessionId);
+  if (!set) {
+    set = new Set();
+    pendingWrites.set(sessionId, set);
+  }
+  for (const f of fields) set.add(f);
+  const mine = set;
+  return () => {
+    for (const f of fields) mine.delete(f);
+    if (mine.size === 0) pendingWrites.delete(sessionId);
+  };
+}
+
+function isPending(sessionId: string, field: string): boolean {
+  return pendingWrites.get(sessionId)?.has(field) ?? false;
+}
+
+/**
+ * C4 期一：把真正影响后端行为的偏好同步落库。
  *
  * 本地空壳群还没落库时 PATCH 会 404 —— 忽略即可，首条消息会把本地值随
  * /api/group-chat 一起带过去。失败也不回滚本地标记：用户刚点的开关应当
  * 立刻生效；下次启动事实来源仍是库里的值。
+ *
+ * 返回 Promise 只为让调用方（测试/闸门）能等到「这次写结束了」；
+ * 业务代码继续 `void` 掉，不阻塞界面。
  */
-function persistSessionPreference(sessionId: string, body: Record<string, unknown>): void {
-  void api
+function persistSessionPreference(sessionId: string, body: Record<string, unknown>): Promise<void> {
+  const release = markPending(sessionId, Object.keys(body));
+  return api
     .patch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })
-    .catch(() => {
-      /* 详见上方：本地空壳 / 打靶夹具里失败属预期 */
-    });
+    .then(
+      () => undefined,
+      () => {
+        /* 详见上方：本地空壳 / 打靶夹具里失败属预期 */
+      }
+    )
+    .finally(release);
 }
 
 /** 改一个会话的标记；空值字段会被顺手清掉，避免 localStorage 里堆积空壳 */
@@ -176,9 +219,10 @@ export function hydrateGroupAvatars(
   const next: FlagMap = { ...snapshot };
   let changed = false;
   for (const s of sessions) {
-    const avatar = s.groupAvatar ?? '';
-    const image = s.groupAvatarImage ?? '';
     const prev = next[s.id] ?? {};
+    // 在飞的写优先：服务端还没提交，此刻读到的空值不代表用户的选择
+    const avatar = isPending(s.id, 'groupAvatar') ? (prev.avatar ?? '') : (s.groupAvatar ?? '');
+    const image = isPending(s.id, 'groupAvatarImage') ? (prev.avatarImage ?? '') : (s.groupAvatarImage ?? '');
     if ((prev.avatar ?? '') === avatar && (prev.avatarImage ?? '') === image) continue;
     const flags: SessionFlags = { ...prev };
     if (avatar) flags.avatar = avatar;

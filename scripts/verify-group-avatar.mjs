@@ -355,6 +355,11 @@ const state = {
   // 里的头像冲成默认拼贴（那测的是旧契约）。
   groupAvatar: null,
   groupAvatarImage: null,
+  /** 收到的 PATCH 体（证明写路径真的落库了） */
+  patches: [],
+  /** true = PATCH 延迟返回，用来制造「写在飞」的窗口 */
+  slowPatch: false,
+  patchDelayMs: 1200,
 };
 const groupSession = () => ({
   id: GID,
@@ -433,6 +438,15 @@ async function newPage({ flags = null } = {}) {
       return route.fulfill({ status: 200, contentType: 'image/png', body: PNG_BYTES });
     }
     if (/\/api\/avatars\//.test(url)) return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"头像不存在"}' });
+    // PATCH：真把头像写进夹具的「库」，并支持慢提交（见 [B8]）
+    if (method === 'PATCH' && /\/api\/sessions\/[^/]+$/.test(url)) {
+      const body = JSON.parse(route.request().postData() || '{}');
+      if (state.slowPatch) await new Promise(r => setTimeout(r, state.patchDelayMs));
+      if ('groupAvatar' in body) state.groupAvatar = body.groupAvatar ?? null;
+      if ('groupAvatarImage' in body) state.groupAvatarImage = body.groupAvatarImage ?? null;
+      state.patches.push(body);
+      return json({ success: true });
+    }
     if (/\/api\/sessions\/[^/]+$/.test(url)) {
       const id = url.split('/').pop().split('?')[0];
       const s = id === GID ? groupSession() : null;
@@ -722,6 +736,65 @@ console.log('\n[B7] 恢复默认（成员拼贴）：清 image + preset');
   ok(after.avatar === null && after.image === null, 'sessionFlags 里 avatar 与 avatarImage 一起清空', JSON.stringify(after));
   ok(after.rendered === 'collage', '界面回到成员拼贴', String(after.rendered));
   ok(state.groupDeletes.includes(GID), '图片引用同步解除（服务端可回收）');
+  await ctx.close();
+}
+
+// ── B8：写在飞时 hydrate 不能把镜像冲掉（2026-12-05 用户反馈的根因之一） ──
+console.log('\n[B8] 写在飞窗口里 hydrate 不能冲掉刚上传的头像');
+{
+  // 从「干净」开始：没有任何自定义头像
+  state.groupAvatar = null;
+  state.groupAvatarImage = null;
+  const { ctx, page, errors } = await newPage({ flags: {} });
+  await page.goto(base + '/', { waitUntil: 'networkidle' });
+  await page.waitForSelector(`[data-conversation-item="${GID}"]`, { timeout: 10000 });
+  await page.locator(`[data-conversation-item="${GID}"]`).click();
+  await page.locator('button[aria-label="群聊设置"]').click();
+  await page.waitForTimeout(600);
+
+  // 让 PATCH 慢 1.2 秒：上传返回后镜像已写，但库还没提交
+  state.slowPatch = true;
+  await page.locator('input[data-group-avatar-file]').setInputFiles({
+    name: 'late.png', mimeType: 'image/png', buffer: PNG_BYTES,
+  });
+  await page.waitForTimeout(500);
+  await page.locator('[data-avatar-crop-confirm]').click();
+  await page.waitForTimeout(500);
+
+  const beforeFlush = await page.evaluate(gid => {
+    const f = JSON.parse(localStorage.getItem('opc:sessionFlags') || '{}');
+    return f[gid]?.avatarImage ?? null;
+  }, GID);
+  ok(!!beforeFlush, '上传后镜像先写进去了（立刻可见）', String(beforeFlush));
+
+  // 在 PATCH 还没落地时强制重拉会话列表 —— 这就是线上那个撞车窗口
+  await page.evaluate(() => window.dispatchEvent(new Event('opc:sessions-changed')));
+  await page.waitForTimeout(500);
+
+  const duringFlight = await page.evaluate(gid => {
+    const f = JSON.parse(localStorage.getItem('opc:sessionFlags') || '{}');
+    const img = document.querySelector('[data-group-avatar-preview] img[src^="/api/avatars/"]');
+    return { mirror: f[gid]?.avatarImage ?? null, rendered: !!img };
+  }, GID);
+  ok(duringFlight.mirror === beforeFlush,
+    '库还没提交时重拉列表，镜像不被清空', JSON.stringify(duringFlight));
+  ok(duringFlight.rendered, '界面上仍是自定义图（没有闪回拼贴）');
+
+  // 等 PATCH 落地，再拉一次：这时库里已有值，两边应当一致
+  state.slowPatch = false;
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => window.dispatchEvent(new Event('opc:sessions-changed')));
+  await page.waitForTimeout(600);
+  const afterCommit = await page.evaluate(gid => {
+    const f = JSON.parse(localStorage.getItem('opc:sessionFlags') || '{}');
+    return f[gid]?.avatarImage ?? null;
+  }, GID);
+  ok(afterCommit === beforeFlush, 'PATCH 落地后再拉，镜像仍是同一个 url', String(afterCommit));
+  ok(state.patches.some(p => p.groupAvatarImage === beforeFlush), 'PATCH 真的带了 groupAvatarImage',
+    JSON.stringify(state.patches.at(-1) ?? null));
+
+  const realErrors = errors.filter(e => !/Failed to load resource|404/.test(e));
+  ok(realErrors.length === 0, '这一段无 JS 报错', realErrors.slice(0, 2).join(' | ') || 'clean');
   await ctx.close();
 }
 

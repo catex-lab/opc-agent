@@ -1457,9 +1457,10 @@ export function createSession(session: DbSession): DbSession {
       kind, agent_ids, orchestration,
       cwd, reasoning_effort, scenario_id, system_prompt, permission_mode, pinned, project_id,
       group_worktree, auto_merge,
+      group_avatar, group_avatar_image,
       created_at, updated_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     bind(session.id),
@@ -1479,6 +1480,12 @@ export function createSession(session: DbSession): DbSession {
     bind(session.project_id),
     bind(session.group_worktree),
     bind(session.auto_merge),
+    // 2026-12-05：群头像必须能随**首条消息**一起落库。从通讯录建的群是本地空壳，
+    // 上传头像时 PATCH 会 404（会话行还不存在），头像只活在 localStorage 镜像里；
+    // 首条消息建行时若不带这两个字段，下一次 hydrateGroupAvatars 就会按
+    // 「库里没有」把镜像清掉 —— 用户看到的就是「上传了但没生效」。
+    bind(session.group_avatar ?? null),
+    bind(session.group_avatar_image ?? null),
     bind(session.created_at),
     bind(session.updated_at)
   );

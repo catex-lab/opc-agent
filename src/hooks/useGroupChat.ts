@@ -19,6 +19,7 @@ import { readSavedKbScope } from '../components/kb/KnowledgeBasePanel';
 import { httpErrorText } from '../lib/http-error';
 // F0-02②：SSE 分帧/解析与单聊共用一份，不再各写一遍。
 import { readSseStream } from '../lib/sse-parse';
+import { groupAvatar, groupAvatarImage } from '../sessionFlags';
 
 /**
  * 群聊消息流 hook。
@@ -489,6 +490,18 @@ export function useGroupChat(options: UseGroupChatOptions) {
             // C4 期一：自动汇合偏好。缺键时服务端读 sessions.auto_merge，
             // 仍缺则按新默认 false（暂停汇合、进待审查）。
             autoMerge: groupAutoMergeState(currentSessionId),
+            /**
+             * 2026-12-05：群头像随首条消息一起落库。
+             *
+             * 从通讯录建的群是**本地空壳**，上传头像那一刻 PATCH 必然 404
+             * （会话行还不存在），头像只活在 localStorage 镜像里。首条消息建行
+             * 时不带上它，下一次 hydrateGroupAvatars 就会按「库里没有」清掉镜像 ——
+             * 用户看到的就是「上传了但没生效」。
+             * 会话已存在时这两个值也与库里一致（镜像由 hydrate 维护），
+             * 所以无条件带上不会覆盖出分叉。
+             */
+            groupAvatar: groupAvatar(currentSessionId),
+            groupAvatarImage: groupAvatarImage(currentSessionId),
           }),
         });
 

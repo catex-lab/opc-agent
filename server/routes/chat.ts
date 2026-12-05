@@ -2169,6 +2169,12 @@ app.post("/api/group-chat", async (req, res) => {
     title,
     // 知识库面板范围，透传首轮注入（与单聊同口径）
     kbScope,
+    // 2026-12-05：群头像。从通讯录建的群是**本地空壳**，上传头像那一刻
+    // PATCH /api/sessions/:id 必然 404（会话行还不存在），头像只写进了
+    // localStorage 镜像。首条消息建行时必须把它一起带上，否则下一次
+    // hydrateGroupAvatars 会按「库里没有」把镜像清掉 —— 表现为「上传了没生效」。
+    groupAvatar,
+    groupAvatarImage,
   } = req.body;
 
   if (!message) {
@@ -2181,6 +2187,27 @@ app.post("/api/group-chat", async (req, res) => {
   }
   if (worktree !== undefined && typeof worktree !== 'boolean') {
     return res.status(400).json({ error: 'worktree 只能是布尔值' });
+  }
+  // 群头像：与 PATCH /api/sessions 同一套判据（那边是 parseAvatarField）。
+  // 这里单独写一份而不是 import：路由模块之间互相引用会把「哪个文件先加载」
+  // 变成隐式契约。判据很短，重复的代价小于耦合的代价。
+  const avatarOf = (raw: unknown, field: string, mustBeUrl: boolean): string | null | undefined => {
+    if (raw === undefined) return undefined; // 没带 = 不动
+    if (raw === null || raw === '') return null;
+    if (typeof raw !== 'string') throw new Error(`${field} 必须是字符串或 null`);
+    if (raw.length > 512) throw new Error(`${field} 过长`);
+    if (mustBeUrl && !raw.startsWith('/api/avatars/')) {
+      throw new Error(`${field} 必须是 /api/avatars/ 下的地址`);
+    }
+    return raw;
+  };
+  let avatarPreset: string | null | undefined;
+  let avatarImage: string | null | undefined;
+  try {
+    avatarPreset = avatarOf(groupAvatar, 'groupAvatar', false);
+    avatarImage = avatarOf(groupAvatarImage, 'groupAvatarImage', true);
+  } catch (e: any) {
+    return res.status(400).json({ error: e?.message || '群头像参数非法' });
   }
 
   // A244：成员去重。以前重复 id 会让同一 Agent 并发跑两次——两个子进程
@@ -2259,6 +2286,9 @@ app.post("/api/group-chat", async (req, res) => {
       // C4 期一：本地空壳群在首条消息落库时，把用户已点过的开关一起写进去
       group_worktree: typeof worktree === 'boolean' ? (worktree ? 1 : 0) : null,
       auto_merge: typeof autoMerge === 'boolean' ? (autoMerge ? 1 : 0) : null,
+      // 同上：本地空壳群期间上传的头像也只在这里能落库
+      group_avatar: avatarPreset ?? null,
+      group_avatar_image: avatarImage ?? null,
       created_at: now,
       updated_at: now,
     });

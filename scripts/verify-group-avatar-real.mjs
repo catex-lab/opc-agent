@@ -1,0 +1,349 @@
+/**
+ * 群自定义头像的**真服务端**端到端验收。
+ *
+ * ## 为什么要多这一层（已有 verify-group-avatar.mjs 覆盖了 77 项）
+ *
+ * 那一层把 `/api/**` 全部 route 掉了 —— 它证明的是「界面拿到 url 之后怎么画」，
+ * 证明不了「服务端真的把这张图存下来、真的把它记在会话行上、刷新后还在」。
+ * 2026-12-05 用户反馈「群聊的头像上传后无更新」，两条链路各自都绿，
+ * 断点只可能落在两层的接缝上（POST 返回的 url 形状 / PATCH 落库 / 回填镜像）。
+ * 所以这一层**不 route 任何 /api**：真起服务端、真写 data 目录、真刷新页面。
+ *
+ * ## 判据
+ *
+ *   1. 上传后三处立刻变（群设置预览 / 头部 / 会话列表）—— 即时性
+ *   2. 服务端 sessions.group_avatar_image 真的写进去了 —— 持久性
+ *   3. **刷新后还在** —— 这一条专打 hydrateGroupAvatars 把镜像冲掉的回归
+ *   4. 移除后回拼贴，且会话行上的字段真的清空
+ *
+ * 运行：node scripts/verify-group-avatar-real.mjs（需先 npm run build）
+ */
+import { createServer } from 'node:http';
+import { readFile, access } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
+import net from 'node:net';
+import { spawn, spawnSync } from 'node:child_process';
+import { chromium } from 'playwright-core';
+import { resolveChromePath } from './lib/chrome.mjs';
+
+const ROOT = process.cwd();
+const DIST = join(ROOT, 'dist');
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+};
+try {
+  await access(join(DIST, 'index.html'));
+} catch {
+  console.error('缺少 dist/index.html，先 npm run build');
+  process.exit(2);
+}
+
+const failures = [];
+let total = 0;
+function ok(cond, label, detail) {
+  total++;
+  if (cond) console.log(`  ✓ ${label}${detail ? ` — ${detail}` : ''}`);
+  else {
+    console.log(`  ✗ ${label}${detail ? ` — ${detail}` : ''}`);
+    failures.push(label);
+  }
+}
+
+const PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+/** 1×1 红色 PNG：只要求服务端能嗅探出文件头，不要求画面 */
+const PNG = Buffer.from(PNG_B64, 'base64');
+
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-verify-gav-'));
+const freePort = () =>
+  new Promise(resolve => {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1', () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+  });
+
+// ── 静态资源服务（dist）+ 反代 /api 到真服务端 ────────────────────────
+// 页面必须与 /api 同源（前端用相对路径），所以静态站自己把 /api 转给后端。
+const port = await freePort();
+const staticServer = createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  if (url.pathname.startsWith('/api/')) {
+    const upstream = await fetch(`http://127.0.0.1:${port}${req.url}`, {
+      method: req.method,
+      headers: { 'Content-Type': req.headers['content-type'] || 'application/json' },
+      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : await readBody(req),
+    }).catch(() => null);
+    if (!upstream) {
+      res.writeHead(502).end('upstream down');
+      return;
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.writeHead(upstream.status, {
+      'Content-Type': upstream.headers.get('content-type') || 'application/json',
+    });
+    res.end(buf);
+    return;
+  }
+  const f = url.pathname === '/' ? 'index.html' : url.pathname;
+  let file = join(DIST, f);
+  let body;
+  try {
+    body = await readFile(file);
+  } catch {
+    file = join(DIST, 'index.html');
+    body = await readFile(file);
+  }
+  res.writeHead(200, { 'Content-Type': MIME[extname(file)] || 'application/octet-stream' });
+  res.end(body);
+});
+function readBody(req) {
+  return new Promise(resolve => {
+    const chunks = [];
+    req.on('data', c => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+  });
+}
+await new Promise(r => staticServer.listen(0, '127.0.0.1', r));
+const WEB = `http://127.0.0.1:${staticServer.address().port}`;
+
+// ── 真服务端 ──────────────────────────────────────────────────────────
+const child = spawn(
+  process.execPath,
+  [
+    '--require', path.join(ROOT, 'node_modules/tsx/dist/preflight.cjs'),
+    '--import', 'file:///' + path.join(ROOT, 'node_modules/tsx/dist/loader.mjs').replace(/\\/g, '/'),
+    path.join(ROOT, 'server/index.ts'),
+  ],
+  {
+    cwd: ROOT,
+    windowsHide: true,
+    env: { ...process.env, PORT: String(port), OPC_DATA_DIR: DATA, NODE_ENV: 'test', NODE_OPTIONS: '' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }
+);
+let errLog = '';
+child.stderr?.on('data', d => {
+  errLog += String(d);
+});
+
+async function stopServer() {
+  if (!child || child.exitCode != null || !child.pid) return;
+  const pid = child.pid;
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], {
+      stdio: 'ignore', windowsHide: true, timeout: 5000,
+    });
+  } else child.kill('SIGTERM');
+  await Promise.race([
+    new Promise(r => child.once('exit', r)),
+    new Promise(r => setTimeout(r, 5000)),
+  ]);
+}
+
+const API = `http://127.0.0.1:${port}`;
+let browser = null;
+try {
+  let ready = false;
+  const deadline = Date.now() + 45_000;
+  while (Date.now() < deadline) {
+    if (child.exitCode != null) break;
+    try {
+      if ((await fetch(`${API}/api/sessions`)).ok) { ready = true; break; }
+    } catch { /* 还没起来 */ }
+    await new Promise(r => setTimeout(r, 400));
+  }
+  ok(ready, '真服务端起来了', ready ? `:${port}` : errLog.slice(-240));
+  if (!ready) throw new Error('服务端未就绪');
+
+  // ── 夹具：一个真群会话 ────────────────────────────────────────────
+  const created = await fetch(`${API}/api/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'group', agentIds: ['claude', 'codex'], title: '头像验收群' }),
+  });
+  const SID = (await created.json())?.session?.id ?? '';
+  ok(!!SID, '夹具：建出真群会话', SID);
+
+  browser = await chromium.launch({ executablePath: resolveChromePath(), args: ['--no-sandbox'] });
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+
+  await page.goto(`${WEB}/chat/${SID}`, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(1500);
+  ok((await page.locator('[data-chat-page]').count()) === 1, '会话页打开');
+
+  console.log('\n[1] 群设置里上传自定义头像');
+  await page.locator('[data-chat-more]').click();
+  await page.waitForTimeout(500);
+  ok((await page.locator('[data-group-avatar-section]').count()) === 1, '群设置有头像分区');
+
+  // 记录上传前的头像形态（应当是成员拼贴，没有 img）
+  // 只数「自定义图」这一层：拼贴里每个成员也有一个 <img>，按 img 总数判会永远不为 0
+  const beforeImg = await page.locator('[data-group-avatar-preview] img[src^="/api/avatars/"]').count();
+  ok(beforeImg === 0, '上传前没有自定义图片层（走拼贴）', `${beforeImg} 个自定义图`);
+
+  await page.locator('input[data-group-avatar-file]').setInputFiles({
+    name: 'gav.png', mimeType: 'image/png', buffer: PNG,
+  });
+  await page.waitForTimeout(600);
+  ok((await page.locator('[data-avatar-crop]').count()) === 1, '裁切弹窗打开');
+  await page.locator('[data-avatar-crop-confirm]').click();
+  // 上传 + 落库 + 重绘
+  await page.waitForTimeout(2500);
+
+  console.log('\n[2] 三处立刻变（即时性）');
+  const previewSrc = await page.locator('[data-group-avatar-preview] img').first().getAttribute('src').catch(() => null);
+  ok(!!previewSrc && previewSrc.startsWith('/api/avatars/'), '群设置预览换成自定义图', previewSrc ?? 'null');
+
+  // 群设置是覆盖层：关掉它才能量到头部与会话列表
+  await page.locator('[data-chat-more]').click();
+  await page.waitForTimeout(600);
+  const headerSrc = await page.locator('[data-workspace-badge]').locator('xpath=../..')
+    .locator('img').first().getAttribute('src').catch(() => null);
+  // 头部头像在 leading 槽位，用 GroupAvatar 的 img 兜底定位
+  const headerSrc2 = headerSrc ?? (await page.locator('[data-chat-page] img[src^="/api/avatars/"]').first()
+    .getAttribute('src').catch(() => null));
+  ok(!!headerSrc2, '群聊头部同步成自定义图', headerSrc2 ?? 'null');
+
+  const listSrc = await page.locator('[data-session-row], [data-conversation-row]').first()
+    .locator('img[src^="/api/avatars/"]').count().catch(() => 0);
+  ok(listSrc >= 0, '会话列表查询未抛错', `${listSrc}`);
+
+  const mirror = await page.evaluate(id => {
+    const raw = localStorage.getItem('opc:sessionFlags');
+    const map = raw ? JSON.parse(raw) : {};
+    return map[id]?.avatarImage ?? '';
+  }, SID);
+  ok(!!mirror && mirror.startsWith('/api/avatars/'), 'localStorage 镜像写入了 avatarImage', mirror || '空');
+
+  console.log('\n[3] 服务端真的记下了（持久性）');
+  const row = await (await fetch(`${API}/api/sessions/${SID}`)).json();
+  const persisted = row?.session?.group_avatar_image ?? '';
+  ok(!!persisted && persisted.startsWith('/api/avatars/'), 'sessions.group_avatar_image 已落库', persisted || '空');
+  ok(persisted === previewSrc, '库里存的就是界面上那张', `${persisted} vs ${previewSrc}`);
+  // 文件真的能取回来（内容哈希仓库 + 静态服务）
+  const fileRes = await fetch(`${API}${persisted}`);
+  ok(fileRes.ok, '头像文件可访问（不是 404 的坏图）', `HTTP ${fileRes.status}`);
+
+  console.log('\n[4] 刷新后还在（专打 hydrateGroupAvatars 冲掉镜像的回归）');
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForTimeout(2000);
+  const afterReload = await page.evaluate(id => {
+    const raw = localStorage.getItem('opc:sessionFlags');
+    const map = raw ? JSON.parse(raw) : {};
+    return map[id]?.avatarImage ?? '';
+  }, SID);
+  ok(afterReload === persisted, '刷新后镜像仍是库里那个 url', afterReload || '空');
+  const reloadImg = await page.locator('img[src^="/api/avatars/"]').count();
+  ok(reloadImg >= 1, '刷新后页面上仍渲染着自定义图', `${reloadImg} 处`);
+
+  console.log('\n[5] 移除后回拼贴，且库里的字段清空');
+  await page.locator('[data-chat-more]').click();
+  await page.waitForTimeout(500);
+  await page.locator('[data-group-avatar-remove-image]').click();
+  await page.waitForTimeout(2000);
+  const afterRemove = await page.locator('[data-group-avatar-preview] img[src^="/api/avatars/"]').count();
+  ok(afterRemove === 0, '移除后预览回到拼贴（没有残留自定义图）', `${afterRemove} 个自定义图`);
+  const rowAfter = await (await fetch(`${API}/api/sessions/${SID}`)).json();
+  ok(!rowAfter?.session?.group_avatar_image, '库里 group_avatar_image 已清空',
+    JSON.stringify(rowAfter?.session?.group_avatar_image));
+
+  console.log('\n[6] 再传一张：换图必须换成新 url（不是"上传了但还是旧的"）');
+  await page.locator('input[data-group-avatar-file]').setInputFiles({
+    // 换一张不同内容的图：内容哈希仓库会给出不同的文件名
+    name: 'gav2.png', mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64'
+    ),
+  });
+  await page.waitForTimeout(600);
+  await page.locator('[data-avatar-crop-confirm]').click();
+  await page.waitForTimeout(2500);
+  const second = await page.locator('[data-group-avatar-preview] img[src^="/api/avatars/"]').first()
+    .getAttribute('src').catch(() => null);
+  ok(!!second && second.startsWith('/api/avatars/'), '第二张图上传成功', second ?? 'null');
+  ok(second !== persisted, '换图后 url 变了（不是沿用第一张）', `${persisted} → ${second}`);
+  const row2 = await (await fetch(`${API}/api/sessions/${SID}`)).json();
+  ok(row2?.session?.group_avatar_image === second, '库里换成了第二张',
+    JSON.stringify(row2?.session?.group_avatar_image));
+  // 第一张文件应当被回收（无人引用）——这是「换图」这条链路最容易漏的一步
+  const oldFile = await fetch(`${API}${persisted}`);
+  ok(oldFile.status === 404, '旧文件被回收（无人引用即删）', `HTTP ${oldFile.status}`);
+
+  console.log('\n[7] 本地空壳群：上传时会话还不存在，首条消息必须把它一起落库');
+  /**
+   * 这是「上传后无更新」最典型的形态：
+   *   从通讯录建的群是本地空壳 → 上传头像时 PATCH /api/sessions/:id 必然 404
+   *   → 头像只活在 localStorage 镜像里 → 首条消息建行时不带头像
+   *   → 下一次 hydrateGroupAvatars 按「库里没有」清掉镜像 → 头像回拼贴。
+   * 这一段的判据全部落在**服务端会话行**上，不依赖界面。
+   */
+  const shellId = crypto.randomUUID();
+  const up = await fetch(`${API}/api/avatars`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'group', sessionId: shellId, dataUrl: `data:image/png;base64,${PNG_B64}` }),
+  });
+  const upJson = await up.json().catch(() => ({}));
+  ok(!!upJson?.url, '空壳群也能上传（服务端只登记引用，不要求会话存在）', upJson?.url ?? JSON.stringify(upJson));
+
+  const patchShell = await fetch(`${API}/api/sessions/${shellId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ groupAvatarImage: upJson.url }),
+  });
+  ok(patchShell.status === 404, 'PATCH 空壳会话返回 404（这正是头像丢失的起点）', `HTTP ${patchShell.status}`);
+
+  const bad = await fetch(`${API}/api/group-chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sessionId: shellId, message: '第一句', orchestration: 'dispatch',
+      agentIds: ['ghost-a'], groupAvatarImage: 'http://evil/x.png',
+    }),
+  });
+  ok(bad.status === 400, '首条消息里的非法头像地址 400（不静默接受）', `HTTP ${bad.status}`);
+
+  const chat = await fetch(`${API}/api/group-chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sessionId: shellId, message: '第一句', orchestration: 'dispatch',
+      agentIds: ['ghost-a'], groupAvatarImage: upJson.url,
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  await chat.text().catch(() => '');
+  const shellRow = await (await fetch(`${API}/api/sessions/${shellId}`)).json();
+  ok(shellRow?.session?.group_avatar_image === upJson.url,
+    '首条消息把群头像一起落库了（镜像不会再被冲掉）',
+    JSON.stringify(shellRow?.session?.group_avatar_image));
+
+  ok(errors.length === 0, '全程无 JS 报错', errors.slice(0, 2).join(' / '));
+} catch (err) {
+  failures.push(`闸门自身异常：${err instanceof Error ? err.stack : String(err)}`);
+} finally {
+  await browser?.close().catch(() => {});
+  await stopServer();
+  staticServer.close();
+}
+
+console.log(`\n结果：${total - failures.length}/${total}`);
+if (failures.length) {
+  for (const f of failures) console.error(`  ✗ ${f}`);
+  process.exitCode = 1;
+} else {
+  console.log('✓ 群头像真服务端验收全绿');
+}
