@@ -1417,6 +1417,8 @@ export const zh = {
   'orch.removeStage': '移除阶段',
   'orch.moveUp': '上移',
   'orch.moveDown': '下移',
+  'orch.dragHandle': '长按拖动排序',
+  'orch.dragging': '拖动中，移到目标位置后松手',
   'orch.fieldAgent': 'Agent',
   'orch.fieldRole': '角色分工',
   'orch.fieldModel': '专用模型',

@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MessagePlugin } from 'tdesign-react';
-import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { useTranslation, type MessageKey } from '../i18n';
 import { useGroupOrchestration } from '../hooks/useGroupOrchestration';
+import { useHoldReorder } from '../hooks/useHoldReorder';
+import { EnumSelect, type EnumSelectOption } from './EnumSelect';
+import { StatusDot } from './StatusDot';
+import { AVAILABILITY_META, agentStatusViewOf } from '../types';
 import {
   ORCH_EXECUTIONS,
   ORCH_FAILURE_POLICIES,
@@ -83,7 +87,11 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
   const { t } = useTranslation();
   const { config, setConfig, load, save, clear } = orch;
   const [tab, setTab] = useState<'config' | 'preview'>('config');
-  const [addAgent, setAddAgent] = useState(agents[0]?.id ?? 'claude');
+  // 默认选中第一个「在线」的 Agent，而不是数组第一个：不可用的项在下拉里
+  // 是 disabled 的，若默认值恰好是它，用户没得选却又能点「添加」，等于假控件。
+  const [addAgent, setAddAgent] = useState(
+    agents.find(a => a.status.availability === 'ready')?.id ?? agents[0]?.id ?? 'claude'
+  );
   const [saving, setSaving] = useState(false);
   const [catalogs, setCatalogs] = useState<Record<string, Catalog>>({});
   const fetched = useRef(new Set<string>());
@@ -93,6 +101,30 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
   const agentById = useMemo(() => new Map(agents.map(a => [a.id, a])), [agents]);
   const agentName = useCallback((id: string) => agentById.get(id)?.name || id, [agentById]);
   const problem = useMemo(() => validateOrchestration(config), [config]);
+
+  /**
+   * 「添加成员」下拉的选项：列全部 Agent（用户明确取消「只列群成员」限制），
+   * 名后挂状态点，不可用的 disabled。状态口径与全应用一致 —— ready 实心、
+   * 其余空心，具体原因写进 hint（浏览器 title + 读屏器都能拿到）。
+   */
+  const agentOptions = useMemo<EnumSelectOption<string>[]>(() => agents.map(a => {
+    const online = a.status.availability === 'ready';
+    const view = agentStatusViewOf(a);
+    return {
+      value: a.id,
+      label: a.name,
+      hint: view.label,
+      disabled: !online,
+      dot: (
+        <StatusDot
+          color={online ? AVAILABILITY_META.ready.dot : 'var(--tc-status-muted)'}
+          shape={online ? 'solid' : 'hollow'}
+          size={7}
+          statusLabel={view.label}
+        />
+      ),
+    };
+  }), [agents]);
 
   useEffect(() => {
     if (!open || !sessionId) return;
@@ -178,6 +210,9 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
 
   const addMember = () => {
     if (!addAgent) return;
+    // 下拉里 disabled 的项选不到，但初始默认值或外部状态变化仍可能让
+    // addAgent 指向不可用 Agent；这里再挡一道，杜绝「假控件」漏进配置。
+    if (agentById.get(addAgent)?.status.availability !== 'ready') return;
     const slot = makeSlot(addAgent, 'executor', t(ROLE_PROMPT_KEY.executor));
     patch(d => { d.members.push(slot); });
   };
@@ -211,6 +246,31 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
         if (s.onFailTarget && (target === -1 || target >= i)) s.onFailTarget = '';
       });
     });
+
+  /**
+   * 成员槽位 / 阶段两套独立的长按拖拽；各自只重排自己的数组。
+   * 放在这里（patch / moveStage 之后）是因为回写必须走 patch 的深拷贝口径。
+   */
+  const memberReorder = useHoldReorder({
+    ids: config.members.map(m => m.id),
+    onReorder: (from, to) => patch(d => {
+      const [moved] = d.members.splice(from, 1);
+      if (moved) d.members.splice(to, 0, moved);
+    }),
+  });
+  const stageReorder = useHoldReorder({
+    ids: config.stages.map(s => s.id),
+    onReorder: (from, to) => patch(d => {
+      const [moved] = d.stages.splice(from, 1);
+      if (!moved) return;
+      d.stages.splice(to, 0, moved);
+      // 与 moveStage 同一条规则：退回目标不能指向自己或更后的阶段。
+      d.stages.forEach((s, i) => {
+        const target = d.stages.findIndex(x => x.id === s.onFailTarget);
+        if (s.onFailTarget && (target === -1 || target >= i)) s.onFailTarget = '';
+      });
+    }),
+  });
 
   const pushStageFeed = (feed: FeedItem[], index: number): FeedItem[] => {
     const stage = config.stages[index];
@@ -363,17 +423,18 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                 <div className="text-body font-medium" style={{ color: 'var(--td-text-color-primary)' }}>{t('orch.members')}</div>
                 <div className="tc-hint mb-2">{t('orch.membersHint')}</div>
                 <div className="flex gap-1.5">
-                  <select
-                    aria-label={t('orch.fieldAgent')}
-                    value={addAgent}
-                    onChange={e => setAddAgent(e.target.value)}
-                    className="min-w-0 flex-1 rounded-lg px-2 text-caption"
-                    style={{ backgroundColor: 'var(--tc-surface-raised)', color: 'var(--td-text-color-primary)', border: '1px solid var(--tc-edge-strong)' }}
-                  >
-                    {(agents.length ? agents.map(a => a.id) : [addAgent]).map(id => (
-                      <option key={id} value={id}>{agentName(id)}</option>
-                    ))}
-                  </select>
+                  <span id="orch-add-agent-label" className="sr-only">{t('orch.fieldAgent')}</span>
+                  <div className="orch-add-agent-select min-w-0 flex-1">
+                    <EnumSelect
+                      id="orch-add-agent"
+                      labelledBy="orch-add-agent-label"
+                      triggerAttrs={{ 'data-orch-add-agent': '' }}
+                      optionAttrs={value => ({ 'data-orch-add-agent-option': value, 'data-agent-id': value })}
+                      value={addAgent}
+                      options={agentOptions.length ? agentOptions : [{ value: addAgent, label: agentName(addAgent) }]}
+                      onChange={setAddAgent}
+                    />
+                  </div>
                   <button type="button" data-orch-add-member onClick={addMember} className="tc-btn-secondary shrink-0">
                     <Plus size={13} /> {t('orch.addMember')}
                   </button>
@@ -388,10 +449,19 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                     <div
                       key={m.id}
                       data-orch-member={m.id}
-                      className="rounded-lg p-2.5"
+                      {...memberReorder.itemProps(m.id)}
+                      className={`orch-reorder-item rounded-lg p-2.5${memberReorder.draggingId === m.id ? ' orch-reorder-dragging' : ''}`}
                       style={{ backgroundColor: 'var(--tc-surface-raised)', border: '1px solid var(--tc-edge)' }}
                     >
                       <div className="mb-2 flex items-center gap-2">
+                        <span
+                          className="orch-reorder-handle inline-flex shrink-0 cursor-grab items-center text-[var(--td-text-color-placeholder)] hover:text-[var(--td-text-color-primary)]"
+                          title={t('orch.dragHandle')}
+                          aria-label={t('orch.dragHandle')}
+                          {...memberReorder.handleProps(m.id)}
+                        >
+                          <GripVertical size={13} aria-hidden="true" />
+                        </span>
                         <span className="text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>#{i + 1}</span>
                         <span className="min-w-0 flex-1 truncate text-body font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
                           {agentName(m.agentId)}
@@ -500,10 +570,19 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                   <div
                     key={s.id}
                     data-orch-stage={s.id}
-                    className="rounded-lg p-2.5"
+                    {...stageReorder.itemProps(s.id)}
+                    className={`orch-reorder-item rounded-lg p-2.5${stageReorder.draggingId === s.id ? ' orch-reorder-dragging' : ''}`}
                     style={{ backgroundColor: 'var(--tc-surface-raised)', border: '1px solid var(--tc-edge)' }}
                   >
                     <div className="flex items-center gap-1.5">
+                      <span
+                        className="orch-reorder-handle inline-flex shrink-0 cursor-grab items-center text-[var(--td-text-color-placeholder)] hover:text-[var(--td-text-color-primary)]"
+                        title={t('orch.dragHandle')}
+                        aria-label={t('orch.dragHandle')}
+                        {...stageReorder.handleProps(s.id)}
+                      >
+                        <GripVertical size={13} aria-hidden="true" />
+                      </span>
                       <span className="text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>{i + 1}</span>
                       <input
                         data-orch-stage-name={s.id}

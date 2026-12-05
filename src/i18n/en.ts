@@ -1423,6 +1423,8 @@ export const en: Record<MessageKey, string> = {
   'orch.removeStage': 'Remove stage',
   'orch.moveUp': 'Move up',
   'orch.moveDown': 'Move down',
+  'orch.dragHandle': 'Hold to drag and reorder',
+  'orch.dragging': 'Dragging — drop at the target position',
   'orch.fieldAgent': 'Agent',
   'orch.fieldRole': 'Role',
   'orch.fieldModel': 'Model',

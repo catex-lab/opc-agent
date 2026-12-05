@@ -712,6 +712,40 @@ h4 {
   height: min(700px, 100%);
 }
 
+/* 阶段 D：编排弹窗里的 Agent 下拉与长按拖拽排序。
+ * 下拉在 38% 窄面板里要撑满，覆盖 EnumSelect 默认的 min-width / margin-left。
+ * 视觉仍走 --tc-select-* 令牌（阶段 C），这里只改布局不改配色。 */
+.orch-add-agent-select .opc-select {
+  width: 100%;
+  min-width: 0;
+  margin-left: 0;
+}
+
+/* 拖拽手柄：默认半透明，hover / 拖拽中显现，给「能拖」一个可见线索。 */
+.orch-reorder-handle {
+  opacity: 0.5;
+  touch-action: none; /* 让 pointermove 不被触屏滚动吞掉 */
+  user-select: none;
+}
+.orch-reorder-item:hover .orch-reorder-handle,
+.orch-reorder-handle:focus-visible {
+  opacity: 1;
+}
+
+/* 正在拖的项：压低存在感，让落点更清楚；手柄变抓握光标。 */
+.orch-reorder-dragging {
+  opacity: 0.45;
+}
+.orch-reorder-handle:active {
+  cursor: grabbing;
+}
+
+/* 落点提示：目标项顶边一条品牌色细线，指明「松手会插到这里」。
+ * 颜色走令牌，不写死 hex。 */
+.orch-reorder-item[data-reorder-over='1'] {
+  box-shadow: inset 0 2px 0 var(--td-brand-color);
+}
+
 .tc-dialog {
   background-color: var(--tc-glass-bg);
   border: 1px solid var(--tc-glass-border);

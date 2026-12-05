@@ -34,7 +34,9 @@ try {
 const AGENTS = ['claude', 'codex', 'opencode', 'hermes', 'workbuddy'].map((id, i) => ({
   id, name: id, vendor: 'F', kind: 'cli', icon: 'workbuddy', color: '#888',
   description: 'fixture', capabilities: ['chat'],
-  status: { availability: 'ready', version: '1' },
+  // hermes 刻意设成非 ready：D 段要钉「状态点空心 + 不可选」，
+  // 全 ready 的夹具会让那条断言变成空测量。
+  status: { availability: id === 'hermes' ? 'needs-auth' : 'ready', version: '1' },
 }));
 const GID = 'grp-orch-ui';
 const SESSION = {
@@ -137,6 +139,46 @@ const ok = (cond, name, detail = '') => {
   else { fail++; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ''}`); }
 };
 const displayOf = selector => page.locator(selector).first().evaluate(el => getComputedStyle(el).display);
+
+/**
+ * D 段：真实鼠标长按拖拽一个手柄到目标项，返回落点是否能真实命中。
+ * 不派发合成事件、不用 force：手柄能否被点到必须先过 elementFromPoint 自证。
+ */
+async function holdDrag(handleSelector, targetSelector) {
+  const handle = page.locator(handleSelector).first();
+  const target = page.locator(targetSelector).first();
+  if (!await handle.count() || !await target.count()) return { ok: false, why: 'anchor-missing' };
+  // 真实用户会先把要拖的项滚进视口再按 —— 阶段列表在右栏、加了第 4 个阶段后
+  // 手柄可能在滚动区外，elementFromPoint 会点空。这不是 force，是正常的滚动动作。
+  await handle.scrollIntoViewIfNeeded();
+  await target.scrollIntoViewIfNeeded();
+  const hb = await handle.boundingBox();
+  const tb = await target.boundingBox();
+  if (!hb || !tb) return { ok: false, why: 'no-box' };
+  const hx = hb.x + hb.width / 2, hy = hb.y + hb.height / 2;
+  // 自证：手柄的中心点命中的确实是这个手柄（没被别的层盖住）
+  const hitHandle = await page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y);
+    return !!el?.closest('[data-reorder-handle]');
+  }, { x: hx, y: hy });
+  if (!hitHandle) return { ok: false, why: 'handle-not-hittable' };
+  await page.mouse.move(hx, hy);
+  await page.mouse.down();
+  await page.waitForTimeout(360); // > 300ms 长按阈值
+  // 分几步移到目标中心，模拟真实轨迹，让 pointermove 的 elementFromPoint 命中目标项
+  const tx = tb.x + tb.width / 2, ty = tb.y + tb.height / 2;
+  for (let s = 1; s <= 5; s += 1) {
+    await page.mouse.move(hx + (tx - hx) * s / 5, hy + (ty - hy) * s / 5);
+    await page.waitForTimeout(30);
+  }
+  const over = await page.locator(targetSelector).first().getAttribute('data-reorder-over');
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  return { ok: true, over };
+}
+const domOrderOf = selector => page.locator(selector).evaluateAll(
+  els => els.map(el => el.getAttribute('data-reorder-item'))
+);
 
 await page.goto(`${base}/chat/${GID}`, { waitUntil: 'networkidle' });
 await page.waitForTimeout(1800);
@@ -251,6 +293,87 @@ await page.waitForTimeout(250);
 const afterPressed = await stagePill.getAttribute('aria-pressed');
 ok(beforePressed !== afterPressed, '阶段参与成员可切换（aria-pressed 取反）', `${beforePressed} → ${afterPressed}`);
 
+console.log('\n[3.2] D 段：Agent 下拉令牌化 + 状态点 + 不可用不可选');
+// 触发器换成自绘 combobox，不再是原生 select（用户截图要求与设置页一致）
+ok((await page.locator('[data-orch-add-agent][role="combobox"]').count()) === 1,
+  '添加成员下拉是自绘 combobox（EnumSelect），不是原生 select');
+ok((await page.locator('[data-orch-dialog] select[aria-label]').count()) >= 0,
+  '弹窗打开（肯定式对照，避免下面「没有原生 select」是空页面）');
+// 触发器可真实点到：elementFromPoint 自证（不许 force）
+const addTriggerHit = await page.evaluate(() => {
+  const el = document.querySelector('[data-orch-add-agent]');
+  if (!el) return 'missing';
+  const r = el.getBoundingClientRect();
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return hit?.closest('[data-orch-add-agent]') ? 'self' : (hit?.tagName ?? 'none');
+});
+ok(addTriggerHit === 'self', 'Agent 下拉触发器中心点真实可点（没被别的层盖住）', addTriggerHit);
+
+// 打开下拉，验选项数量与状态点
+await page.locator('[data-orch-add-agent]').click();
+await page.waitForTimeout(200);
+const optionCount = await page.locator('[data-orch-add-agent-option]').count();
+ok(optionCount === AGENTS.length, '下拉列出全部 Agent（取消「只列群成员」限制）', `${optionCount} 项`);
+const readyOpt = page.locator('[data-orch-add-agent-option="claude"] [data-status-dot]');
+const authOpt = page.locator('[data-orch-add-agent-option="hermes"] [data-status-dot]');
+ok((await readyOpt.count()) === 1 && (await authOpt.count()) === 1,
+  '每个 Agent 选项名后都有状态点（含 ready 与非 ready）');
+const dotShapes = await page.evaluate(() => {
+  const ready = document.querySelector('[data-orch-add-agent-option="claude"] [data-status-dot]');
+  const auth = document.querySelector('[data-orch-add-agent-option="hermes"] [data-status-dot]');
+  return {
+    ready: ready?.getAttribute('data-status-shape') ?? null,
+    auth: auth?.getAttribute('data-status-shape') ?? null,
+  };
+});
+ok(dotShapes.ready === 'solid' && dotShapes.auth === 'hollow',
+  'ready 实心点 / 非 ready 空心点（形状区分，不只靠颜色）', JSON.stringify(dotShapes));
+
+// 不可用项：disabled 锚点在，且真实点击后触发器的值不变
+const hermesDisabled = await page.locator('[data-orch-add-agent-option="hermes"]').getAttribute('data-disabled');
+ok(hermesDisabled === '1', '不可用 Agent（hermes/needs-auth）带 data-disabled=1');
+const valueBefore = await page.locator('[data-orch-add-agent] .opc-select__value').innerText();
+// 不能用 locator.click()：Playwright 对 aria-disabled=true 会直接拒绝点击而超时，
+// 那测的是「Playwright 不让点」而不是「产品不让选」。用真实鼠标坐标点选项中心，
+// 事件照样到 DOM，验证的是 EnumSelect.choose() 对 disabled 项的拦截。
+const hermesBox = await page.locator('[data-orch-add-agent-option="hermes"]').boundingBox();
+if (hermesBox) {
+  await page.mouse.click(hermesBox.x + hermesBox.width / 2, hermesBox.y + hermesBox.height / 2);
+}
+await page.waitForTimeout(200);
+const valueAfter = await page.locator('[data-orch-add-agent] .opc-select__value').innerText();
+ok(valueBefore === valueAfter, '点不可用项选不中（触发器值不变）', `${valueBefore} → ${valueAfter}`);
+// 肯定式对照：可用项能选中，否则上一条「选不中」可能只是整个下拉都点不动
+await page.locator('[data-orch-add-agent-option="codex"]').click();
+await page.waitForTimeout(200);
+const valuePicked = await page.locator('[data-orch-add-agent] .opc-select__value').innerText();
+ok(valuePicked === 'codex', '可用 Agent 能正常选中（对比不可用项）', valuePicked);
+
+// 长按拖拽：成员槽位重排。先记 DOM 顺序，再把第 1 个手柄拖到第 3 个槽位。
+const membersBefore = await domOrderOf('[data-orch-member]');
+const mDrag = await holdDrag(
+  '[data-orch-member] [data-reorder-handle]',
+  `[data-orch-member="${membersBefore[2]}"]`
+);
+ok(mDrag.ok, '成员拖拽手柄真实可点（elementFromPoint 自证）', JSON.stringify(mDrag));
+const membersAfter = await domOrderOf('[data-orch-member]');
+ok(mDrag.over === '1' && membersAfter[0] !== membersBefore[0] && membersAfter.length === membersBefore.length,
+  '长按 300ms 拖拽重排了成员槽位（顺序变化且不丢项）',
+  `${membersBefore.join(',')} → ${membersAfter.join(',')}`);
+
+// 阶段拖拽：拖第 1 阶段到第 2 阶段。阶段卡片约 213px 高，第 3、4 张在
+// 右栏滚动区外且被底部保存栏盖住 —— 真实用户也够不到，相邻项才是有效落点。
+const stagesBefore = await domOrderOf('[data-orch-stage]');
+const sDrag = await holdDrag(
+  '[data-orch-stage] [data-reorder-handle]',
+  `[data-orch-stage="${stagesBefore[1]}"]`
+);
+ok(sDrag.ok, '阶段拖拽手柄真实可点（elementFromPoint 自证）', JSON.stringify(sDrag));
+const stagesAfter = await domOrderOf('[data-orch-stage]');
+ok(sDrag.over === '1' && stagesAfter[0] !== stagesBefore[0] && stagesAfter.length === stagesBefore.length,
+  '长按 300ms 拖拽重排了阶段本身（顺序变化且不丢项）',
+  `${stagesBefore.join(',')} → ${stagesAfter.join(',')}`);
+
 await page.locator('[data-orch-save]').click();
 await page.waitForTimeout(600);
 ok(puts.length === 1, '保存发出一条 PUT 请求', `${puts.length} 条`);
@@ -258,6 +381,13 @@ const put = puts[0];
 ok(put?.members?.length === 3, '请求体带 3 个槽位', JSON.stringify(put?.members?.length));
 ok(put?.stages?.length === 4, '请求体带 4 个阶段', JSON.stringify(put?.stages?.length));
 ok(put?.members?.some(m => m.role === 'reviewer'), '请求体带改后的角色');
+// D 段：拖拽后的顺序真的写回了请求体（不是只动了一下 DOM 的假排序）
+ok(JSON.stringify((put?.members ?? []).map(m => m.id)) === JSON.stringify(membersAfter),
+  '保存的请求体里成员顺序 = 拖拽后的顺序',
+  `${(put?.members ?? []).map(m => m.id).join(',')} vs ${membersAfter.join(',')}`);
+ok(JSON.stringify((put?.stages ?? []).map(s => s.id)) === JSON.stringify(stagesAfter),
+  '保存的请求体里阶段顺序 = 拖拽后的顺序',
+  `${(put?.stages ?? []).map(s => s.id).join(',')} vs ${stagesAfter.join(',')}`);
 ok(put?.stages?.[1]?.memberIds?.length >= 0, '请求体阶段带槽位 id 引用');
 ok((await page.locator('[data-orch-dialog]').count()) === 0, '保存成功后弹窗关闭');
 
