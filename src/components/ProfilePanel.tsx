@@ -6,6 +6,7 @@ import { AvatarPickerGrid, UserAvatar } from './UserAvatar';
 import { InfoHint } from './InfoHint';
 import { AvatarCropDialog } from './AvatarCropDialog';
 import { useTranslation } from '../i18n';
+import { TcButton } from './TcButton';
 
 /**
  * 「我的资料」分区（A115）。
@@ -199,15 +200,13 @@ export function ProfilePanel() {
             {/* T1-2：上传入口归到预设网格下方（同一组）。图片是覆盖层，
                 移除后回到上面的预设。 */}
             <div className="mt-2 flex items-center gap-2">
-              <button
-                type="button"
-                className="tc-btn-secondary"
+              <TcButton
                 disabled={uploadingAvatar}
                 data-user-avatar-upload
                 onClick={() => fileInputRef.current?.click()}
               >
                 {uploadingAvatar ? t('settings.profile.uploading') : t('settings.profile.uploadImage')}
-              </button>
+              </TcButton>
               {profile.avatarImage && (
                 <button
                   type="button"

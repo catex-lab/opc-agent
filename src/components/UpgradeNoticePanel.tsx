@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom';
 import { Bell, CheckCheck, Trash2, X } from 'lucide-react';
 import { useTranslation } from '../i18n';
 import type { UpgradeNotice } from '../hooks/useUpgradeStatus';
+import { TcButton } from './TcButton';
 
 interface UpgradeNoticePanelProps {
   open: boolean;
@@ -130,14 +131,14 @@ export function UpgradeNoticePanel({
             className="flex shrink-0 items-center justify-end gap-2 px-5 py-3"
             style={{ borderTop: '1px solid var(--tc-divider)' }}
           >
-            <button type="button" className="tc-btn-secondary" onClick={onClearAll} data-upgrade-notice-clear>
+            <TcButton onClick={onClearAll} data-upgrade-notice-clear>
               <Trash2 size={14} className="mr-1 inline" />
               {t('upgrade.notice.clear')}
-            </button>
-            <button type="button" className="tc-btn-secondary" onClick={() => onMarkRead()} data-upgrade-notice-readall>
+            </TcButton>
+            <TcButton onClick={() => onMarkRead()} data-upgrade-notice-readall>
               <CheckCheck size={14} className="mr-1 inline" />
               {t('upgrade.notice.readAll')}
-            </button>
+            </TcButton>
           </div>
         )}
       </div>

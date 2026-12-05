@@ -1,4 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
+import { TcButton } from './TcButton';
 
 /**
  * 统一空状态组件（审查报告 §四共性 3 / S3-1、S4-1、S5-1、E-1/E-2）。
@@ -74,15 +75,15 @@ export function EmptyState({
         </p>
       )}
       {action && onAction && (
-        <button
-          type="button"
-          className="tc-btn-brand mt-4"
+        <TcButton
+          intent="primary"
+          className="mt-4"
           onClick={onAction}
           disabled={actionDisabled}
         >
           {ActionIcon && <ActionIcon size={16} aria-hidden="true" />}
           {action}
-        </button>
+        </TcButton>
       )}
     </div>
   );

@@ -26,6 +26,7 @@ import {
 import { GroupAvatar, AvatarPickerGrid, groupAvatarMembersOf } from './UserAvatar';
 import { useTranslation, type MessageKey } from '../i18n';
 import { agentStatusViewOf, availabilityLabelOf, type RegisteredAgent } from '../types';
+import { TcButton } from './TcButton';
 
 /**
  * 群聊设置面板 —— 群聊头部「⋯」的落点（P7）。
@@ -1048,15 +1049,14 @@ export function GroupSettingsPanel({
           style={{ borderTop: '1px solid var(--tc-divider)' }}
           data-group-schedule-section
         >
-          <button
-            type="button"
+          <TcButton
             onClick={() => setScheduleOpen(true)}
             data-group-schedule
-            className="tc-btn-secondary w-full"
+            className="w-full"
           >
             <CalendarClock size={15} />
             {t('chat.schedule')}
-          </button>
+          </TcButton>
         </div>
       </aside>
 

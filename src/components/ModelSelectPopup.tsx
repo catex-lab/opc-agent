@@ -42,6 +42,7 @@ import { Check, Info, Plus } from 'lucide-react';
 import { Tooltip } from 'tdesign-react';
 import type { Model, CliConfiguredModel } from '../types';
 import { modelTagKind } from '../../shared/model-tag';
+import { TcButton } from './TcButton';
 
 export interface ModelSelectPopupProps {
   models: Model[];
@@ -436,15 +437,15 @@ export function ModelSelectPopup({
                 color: 'var(--td-text-color-primary)',
               }}
             />
-            <button
-              type="button"
+            <TcButton
+              intent="primary"
               data-model-manual-confirm
               disabled={manualBusy || !manualValue.trim()}
               onClick={() => void confirmManual()}
-              className="tc-btn-brand shrink-0"
+              className="shrink-0"
             >
               {manualBusy ? '确认中…' : '确认'}
-            </button>
+            </TcButton>
           </div>
           {manualMsg && (
             <p

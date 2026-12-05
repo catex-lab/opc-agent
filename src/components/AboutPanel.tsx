@@ -75,6 +75,7 @@ import {
 import appIcon from '../assets/app-icon.png';
 import UpdateCard from './UpdateCard';
 import { useTranslation, type MessageKey } from '../i18n';
+import { TcButton } from './TcButton';
 
 const REPO_URL = 'https://github.com/catex-lab/opc-agent';
 const ISSUE_URL = `${REPO_URL}/issues`;
@@ -374,15 +375,14 @@ export default function AboutPanel() {
               {t('settings.about.licenseNote')}
             </p>
 
-            <button
-              type="button"
-              className="tc-btn-secondary tc-about-lic-open"
+            <TcButton
+              className="tc-about-lic-open"
               onClick={openLicense}
               data-about-license-open
             >
               <ExternalLink size={14} aria-hidden="true" />
               {t('settings.about.licenseOpen')}
-            </button>
+            </TcButton>
             <p className="tc-about-lic-hint">{t('settings.about.licenseOpenHint')}</p>
             {licenseError && (
               <p className="tc-about-lic-error" role="alert">

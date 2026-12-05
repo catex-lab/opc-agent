@@ -22,6 +22,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from '../i18n';
+import { TcButton } from './TcButton';
 
 /** 预览区边长（逻辑像素）。导出固定 320，与显示尺寸无关 */
 const VIEW = 280;
@@ -253,12 +254,11 @@ export function AvatarCropDialog({ file, title, onCancel, onConfirm }: AvatarCro
         )}
 
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" className="tc-btn-secondary" onClick={onCancel} data-avatar-crop-cancel>
+          <TcButton onClick={onCancel} data-avatar-crop-cancel>
             {t('settings.common.cancel')}
-          </button>
-          <button
-            type="button"
-            className="tc-btn-brand"
+          </TcButton>
+          <TcButton
+            intent="primary"
             disabled={!img || !!error}
             onClick={() => {
               try {
@@ -270,7 +270,7 @@ export function AvatarCropDialog({ file, title, onCancel, onConfirm }: AvatarCro
             data-avatar-crop-confirm
           >
             {t('chat.avatar.confirm')}
-          </button>
+          </TcButton>
         </div>
       </div>
     </div>,

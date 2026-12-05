@@ -35,6 +35,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DanglingConfirmInfo } from '../hooks/useChat';
 import { useTranslation, type Translate } from '../i18n';
+import { TcButton } from './TcButton';
 
 export interface ResumeNoticeProps {
   info: DanglingConfirmInfo;
@@ -96,26 +97,24 @@ function ResumeDialog({
 
   /** 推荐项用主按钮（品牌色实心），另一项是描边按钮 —— 两者都保留，不藏 */
   const freshButton = (
-    <button
-      type="button"
+    <TcButton
       key="fresh"
-      className={recommendedFresh ? 'tc-btn-brand' : 'tc-btn-secondary'}
+      intent={recommendedFresh ? 'primary' : 'secondary'}
       onClick={() => onChoose('fresh')}
     >
       {freshLabel}
       {recommendedFresh && t('chat.resume.recommended')}
-    </button>
+    </TcButton>
   );
   const continueButton = (
-    <button
-      type="button"
+    <TcButton
       key="continue"
-      className={recommendedFresh ? 'tc-btn-secondary' : 'tc-btn-brand'}
+      intent={recommendedFresh ? 'secondary' : 'primary'}
       onClick={() => onChoose('continue')}
     >
       {continueLabel}
       {!recommendedFresh && t('chat.resume.recommended')}
-    </button>
+    </TcButton>
   );
 
   return createPortal(

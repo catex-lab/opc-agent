@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, Loader2 } from 'lucide-react';
 import { api } from '../api';
 import { useTranslation } from '../i18n';
+import { TcButton } from './TcButton';
 
 interface VendorComponentStatus {
   id: 'codex' | 'claude';
@@ -138,18 +139,16 @@ export function VendorComponentRow({
           </div>
         </div>
         {component.state === 'downloading' ? (
-          <button
-            type="button"
-            className="tc-btn-secondary shrink-0"
+          <TcButton
+            className="shrink-0"
             onClick={cancel}
             data-vendor-component-cancel
           >
             {t('vendor.cancel')}
-          </button>
+          </TcButton>
         ) : (
-          <button
-            type="button"
-            className="tc-btn-secondary shrink-0"
+          <TcButton
+            className="shrink-0"
             onClick={start}
             disabled={starting}
             aria-busy={starting}
@@ -157,7 +156,7 @@ export function VendorComponentRow({
           >
             {starting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
             {component.state === 'failed' ? t('vendor.retry') : t('vendor.download')}
-          </button>
+          </TcButton>
         )}
       </div>
       {component.state === 'downloading' && (

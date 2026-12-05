@@ -12,6 +12,7 @@
  */
 import { useState } from 'react';
 import type { CapabilityBlock } from '../../shared/blocks';
+import { TcButton } from './TcButton';
 import { ConfirmDialog } from './ConfirmDialog';
 
 export function CheckpointStrip({
@@ -39,14 +40,12 @@ export function CheckpointStrip({
           >
             <span>{typeof b.data.label === 'string' ? b.data.label : '检查点'}</span>
             {supported && onRollback ? (
-              <button
-                type="button"
-                className="tc-btn-secondary"
+              <TcButton
                 data-checkpoint-rollback={String(b.data.ref)}
                 onClick={() => setPending(b)}
               >
                 回到这一步
-              </button>
+              </TcButton>
             ) : (
               <span
                 className="text-caption"

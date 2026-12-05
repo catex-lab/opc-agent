@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { TcButton } from './TcButton';
 
 interface RemarkDialogProps {
   open: boolean;
@@ -130,13 +131,9 @@ export function RemarkDialog({
         />
 
         <div className="mt-6 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="tc-btn-secondary"
-          >
+          <TcButton onClick={onCancel}>
             取消
-          </button>
+          </TcButton>
           <button
             type="button"
             onClick={submit}

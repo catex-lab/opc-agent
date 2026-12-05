@@ -25,6 +25,7 @@ import { InfoHint } from './InfoHint';
 import { parseUpdateNotes, type NotesInline } from '../utils/updateNotes';
 import { useUpdateState } from '../hooks/useUpdateState';
 import { useTranslation } from '../i18n';
+import { TcButton } from './TcButton';
 
 /** 行内片段：加粗 / 行内代码 / 纯文本 —— 只生成元素，不拼 HTML */
 function renderInlines(inlines: NotesInline[]): ReactNode[] {
@@ -244,26 +245,25 @@ export function UpdateCard() {
         {state.supported ? (
           <div className="tc-update-actions">
             {phase === 'ready' ? (
-              <button type="button" className="tc-btn-brand" onClick={install} disabled={busy}>
+              <TcButton intent="primary" onClick={install} disabled={busy}>
                 <RotateCcw size={14} />
                 {t('settings.update.restart')}
-              </button>
+              </TcButton>
             ) : phase === 'available' && release && !release.requiresFull ? (
-              <button type="button" className="tc-btn-brand" onClick={download}>
+              <TcButton intent="primary" onClick={download}>
                 <Download size={14} />
                 {t('settings.update.download')}
-              </button>
+              </TcButton>
             ) : (
-              <button
-                type="button"
-                className="tc-btn-brand"
+              <TcButton
+                intent="primary"
                 onClick={check}
                 disabled={checking || downloading}
                 data-update-check
               >
                 <RefreshCw size={14} className={checking ? 'tc-update-spin' : undefined} />
                 {checking ? t('settings.update.checking') : t('settings.update.check')}
-              </button>
+              </TcButton>
             )}
           </div>
         ) : null}

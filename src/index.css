@@ -1175,6 +1175,23 @@ html[data-opc-glass='1'] .tc-bubble-user {
   font-size: var(--tc-btn-font);
   line-height: 1;
   white-space: nowrap;
+  /**
+   * E 段批5：按钮必须跟随全站字体，不能被组件库的字体栈劫持。
+   *
+   * TDesign 的 `.t-button` 用 `font: var(--td-font-body-medium)`，它的字体栈
+   * 以 `PingFang SC` 打头；而本项目 `body` 是 `-apple-system, BlinkMacSystemFont,
+   * 'Segoe UI', 'PingFang SC', …`。两套栈在 Windows 上 fallback 到不同的拉丁字体
+   * （Segoe UI vs 其它），于是同一屏里「走 TcButton 的按钮」和「原生 button」
+   * 字宽、字重观感不一样 —— 这是 `verify-tc-button-parity` 量出来的，
+   * 不是推理出来的。`inherit` 让按钮永远跟正文一致，也顺带修掉批1–4
+   * 已迁的 87 处按钮被组件库换字体这个既有不一致。
+   *
+   * `font-weight` 必须一起继承：A83 的「深色主题字重自动降一档」是走
+   * `--tc-fw-body` 的（正文 350），而 `font:` 简写会把按钮钉死在 400。
+   * 浅色下两者都是 400 看不出来，深色下同一屏里按钮明显比正文重。
+   */
+  font-family: inherit;
+  font-weight: inherit;
 }
 
 .tc-btn-brand {
@@ -1183,6 +1200,19 @@ html[data-opc-glass='1'] .tc-bubble-user {
   justify-content: center;
   gap: 6px;
   border-radius: var(--td-radius-default);
+  /**
+   * E 段批5：显式 1px 透明边框，把盒模型与 `.tc-btn-secondary` 对齐。
+   *
+   * 原生 `<button class="tc-btn-brand">` 被 Tailwind preflight 清成 `border: 0`，
+   * 而 TDesign 的 `.t-button--variant-base` 自带 `1px` 边框 ⇒ 同一个「保存」按钮
+   * 换成 TcButton 后总宽从 58 变 60（`verify-tc-button-parity` 实测 Δ2）。
+   * 补一条透明边框后两边都是 1px，宽度、内容区、文字基线全部一致；
+   * 颜色透明，所以视觉上不会多出一条线。
+   *
+   * 代价：现存原生 `tc-btn-brand` 按钮宽 2px —— 但这批按钮正是批5 要迁走的，
+   * 迁移完成后全站 primary 统一为同一盒模型，不存在"两种宽度"。
+   */
+  border: 1px solid transparent;
   background-color: var(--td-brand-color);
   color: var(--tc-on-brand);
   transition:
@@ -1878,6 +1908,20 @@ button.tc-ver-badge--action:hover {
   background-color: var(--td-brand-color) !important;
   color: var(--tc-on-brand) !important;
   border-color: var(--td-brand-color) !important;
+}
+
+/* E 段批5：primary 的那 1px 边框只为对齐盒模型，不承载任何视觉 —— 统一透明。
+ *
+ * 上面这条把 border-color 设成品牌色（浅色下 rgb(31,31,31)），与实心底同色，
+ * 肉眼看不见；而原生 `<button class="tc-btn-brand">` 的边框是 `transparent`。
+ * 两者观感相同、值不同，`verify-tc-button-parity` 会把它算成常态差异。
+ *
+ * ⚠️ 必须带 `!important` 且**放在这里**：上面那条是 (0,2,0) + !important，
+ * 写在 `.tc-btn-brand` 附近（index.css 前段）的普通声明会被它压掉 ——
+ * 这是实测出来的（规则在产物里、元素也 matches，但 computed 仍是品牌色）。
+ * 只命中 TcButton（原生 button 没有 `.t-button` 类），不波及存量。 */
+.t-button--variant-base.t-button--theme-primary.tc-btn-brand {
+  border-color: transparent !important;
 }
 
 .t-button--variant-base.t-button--theme-primary:hover:not(:disabled) {

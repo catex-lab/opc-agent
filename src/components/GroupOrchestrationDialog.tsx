@@ -30,6 +30,7 @@ import type {
   GroupOrchestrationStage,
   RegisteredAgent,
 } from '../types';
+import { TcButton } from './TcButton';
 
 /**
  * 群自主编排配置弹窗（一期）。
@@ -435,9 +436,9 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                       onChange={setAddAgent}
                     />
                   </div>
-                  <button type="button" data-orch-add-member onClick={addMember} className="tc-btn-secondary shrink-0">
+                  <TcButton data-orch-add-member onClick={addMember} className="shrink-0">
                     <Plus size={13} /> {t('orch.addMember')}
-                  </button>
+                  </TcButton>
                 </div>
               </div>
               <div className="tc-scroll-fade min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
@@ -545,22 +546,20 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                     <div className="text-body font-medium" style={{ color: 'var(--td-text-color-primary)' }}>{t('orch.stages')}</div>
                     <div className="tc-hint">{t('orch.stagesHint')}</div>
                   </div>
-                  <button type="button" data-orch-add-stage onClick={addStage} className="tc-btn-secondary shrink-0">
+                  <TcButton data-orch-add-stage onClick={addStage} className="shrink-0">
                     <Plus size={13} /> {t('orch.addStage')}
-                  </button>
+                  </TcButton>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-1.5 border-b pb-2" style={{ borderColor: 'var(--tc-divider)' }}>
                   <span className="tc-hint">{t('orch.template')}</span>
                   {(['rd', 'review', 'full'] as TemplateId[]).map(id => (
-                    <button
+                    <TcButton
                       key={id}
-                      type="button"
                       data-orch-template={id}
                       onClick={() => setConfig(buildTemplate(id, t))}
-                      className="tc-btn-secondary"
                     >
                       {t(`orch.tpl${id.charAt(0).toUpperCase()}${id.slice(1)}` as MessageKey)}
-                    </button>
+                    </TcButton>
                   ))}
                 </div>
               </div>
@@ -718,9 +717,9 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                 })}
               </div>
               <div className="flex gap-1.5">
-                <button type="button" data-orch-preview-advance onClick={advance} className="tc-btn-brand">{t('orch.previewAdvance')}</button>
-                <button type="button" data-orch-preview-fail onClick={simulateFail} className="tc-btn-secondary">{t('orch.previewFail')}</button>
-                <button type="button" data-orch-preview-reset onClick={() => setPreview({ stageIdx: 0, retries: 0, feed: pushStageFeed([{ kind: 'note', text: t('orch.previewHint') }], 0) })} className="tc-btn-secondary">{t('orch.previewReset')}</button>
+                <TcButton intent="primary" data-orch-preview-advance onClick={advance}>{t('orch.previewAdvance')}</TcButton>
+                <TcButton data-orch-preview-fail onClick={simulateFail}>{t('orch.previewFail')}</TcButton>
+                <TcButton data-orch-preview-reset onClick={() => setPreview({ stageIdx: 0, retries: 0, feed: pushStageFeed([{ kind: 'note', text: t('orch.previewHint') }], 0) })}>{t('orch.previewReset')}</TcButton>
               </div>
             </div>
             <div className="flex min-h-0 flex-1">
@@ -766,10 +765,8 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                   className="min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-caption"
                   style={{ backgroundColor: 'var(--tc-surface-raised)', color: 'var(--td-text-color-primary)', border: '1px solid var(--tc-edge-strong)' }}
                 />
-                <button
-                  type="button"
+                <TcButton
                   data-orch-preview-inject
-                  className="tc-btn-secondary"
                   onClick={() => {
                     if (!note.trim()) return;
                     setPreview(prev => ({ ...prev, feed: [...prev.feed, { kind: 'note', text: note.trim() }] }));
@@ -777,7 +774,7 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                   }}
                 >
                   {t('orch.previewInject')}
-                </button>
+                </TcButton>
               </div>
             </div>
           </div>
@@ -796,8 +793,8 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                 {problem ?? t('orch.validationOk', { m: config.members.length, s: config.stages.length })}
               </span>
               <div className="flex gap-2">
-                <button type="button" data-orch-clear onClick={() => void doClear()} className="tc-btn-secondary">{t('orch.clear')}</button>
-                <button type="button" data-orch-save disabled={saving} onClick={() => void doSave()} className="tc-btn-brand">{saving ? t('orch.saving') : t('orch.save')}</button>
+                <TcButton data-orch-clear onClick={() => void doClear()}>{t('orch.clear')}</TcButton>
+                <TcButton intent="primary" data-orch-save disabled={saving} onClick={() => void doSave()}>{saving ? t('orch.saving') : t('orch.save')}</TcButton>
               </div>
             </>
           ) : (

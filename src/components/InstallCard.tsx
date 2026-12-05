@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, KeyRound, RefreshCw } from 'lucide-react';
 import type { RegisteredAgent } from '../types';
+import { TcButton } from './TcButton';
 
 /**
  * 「获取」卡片（A71）。
@@ -211,75 +212,67 @@ export function InstallCard({ agent, onReprobe, onOpenCredential, bare }: Instal
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {/* 主按钮按 method 走：npm 复制命令，script/installer 打开官网，key 填凭据 */}
           {canCopy && method === 'npm' && (
-            <button
-              type="button"
-              className="tc-btn-brand"
+            <TcButton
+              intent="primary"
               onClick={onCopy}
               data-install-copy
             >
               {copied ? <Check size={14} /> : <Copy size={14} />}
               {copied ? '已复制' : '复制命令'}
-            </button>
+            </TcButton>
           )}
 
           {canOpen && method !== 'npm' && (
-            <button
-              type="button"
-              className="tc-btn-brand"
+            <TcButton
+              intent="primary"
               onClick={() => open(install.url!)}
               data-install-open
             >
               <ExternalLink size={14} />
               {method === 'script' ? '打开安装页' : '打开下载页'}
-            </button>
+            </TcButton>
           )}
 
           {canCopy && method === 'script' && (
-            <button
-              type="button"
-              className="tc-btn-secondary"
+            <TcButton
               onClick={onCopy}
               data-install-copy
             >
               {copied ? <Check size={14} /> : <Copy size={14} />}
               {copied ? '已复制' : '复制命令'}
-            </button>
+            </TcButton>
           )}
 
           {canOpen && method === 'npm' && (
-            <button
-              type="button"
-              className="tc-btn-secondary"
+            <TcButton
               onClick={() => open(install.url!)}
               data-install-open
             >
               <ExternalLink size={14} />
               打开项目页
-            </button>
+            </TcButton>
           )}
 
           {canFillKey && (
-            <button
-              type="button"
-              className="tc-btn-brand"
+            <TcButton
+              intent="primary"
               onClick={() => onOpenCredential!(agent.id)}
               data-install-open-settings
             >
               <KeyRound size={14} />
               填写 API Key
-            </button>
+            </TcButton>
           )}
 
           {canReprobe && (
-            <button
-              type="button"
-              className="tc-btn-secondary ml-auto"
+            <TcButton
+              className="ml-auto"
               onClick={() => onReprobe?.(agent.id)}
               data-install-reprobe
             >
               <RefreshCw size={14} />
               重新检测
-            </button>
+            </TcButton>
           )}
         </div>
       )}

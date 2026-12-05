@@ -4,6 +4,7 @@ import { useTranslation } from '../i18n';
 import type { WorkbuddyProfileState } from '../types';
 import { api } from '../api';
 import { httpErrorText } from '../lib/http-error';
+import { TcButton } from './TcButton';
 
 /**
  * A211：「WorkBuddy 产品版本」设置区。
@@ -286,16 +287,14 @@ export function WorkbuddyProfileSettings({ onChanged }: WorkbuddyProfileSettings
                   {!p.detected && ` · ${t('settings.wbProfile.notDetected')}`}
                 </span>
               </span>
-              <button
-                type="button"
-                className="tc-btn-secondary"
+              <TcButton
                 data-wb-switch
                 data-switch-id={p.id}
                 disabled={busy !== null || active}
                 onClick={() => void run('/api/workbuddy-profiles/switch', { id: p.id }, p.id)}
               >
                 {t('settings.wbProfile.switchTo')}
-              </button>
+              </TcButton>
             </div>
           );
           })
@@ -303,18 +302,14 @@ export function WorkbuddyProfileSettings({ onChanged }: WorkbuddyProfileSettings
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className="tc-btn-secondary"
+        <TcButton
           data-wb-auto
           disabled={busy !== null || !state.pinned}
           onClick={() => void run('/api/workbuddy-profiles/switch', { id: null }, 'auto')}
         >
           {t('settings.wbProfile.auto')}
-        </button>
-        <button
-          type="button"
-          className="tc-btn-secondary"
+        </TcButton>
+        <TcButton
           data-wb-refresh
           disabled={busy !== null}
           onClick={() => void run('/api/workbuddy-profiles/refresh', undefined, 'refresh')}
@@ -323,7 +318,7 @@ export function WorkbuddyProfileSettings({ onChanged }: WorkbuddyProfileSettings
           {busy === 'refresh'
             ? t('settings.wbProfile.refreshing')
             : t('settings.wbProfile.refresh')}
-        </button>
+        </TcButton>
       </div>
 
       {/* T5-5：跟随说明移到「自动选择」一行的正下方，不再挤在按钮行里 ——

@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { TcButton } from './TcButton';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -105,14 +106,12 @@ export function ConfirmDialog({
         </div>
 
         <div className="mt-6 flex justify-end gap-2">
-          <button
+          <TcButton
             ref={cancelRef}
-            type="button"
             onClick={onCancel}
-            className="tc-btn-secondary"
           >
             {cancelText}
-          </button>
+          </TcButton>
           <button
             type="button"
             onClick={onConfirm}

@@ -62,6 +62,7 @@ import {
 import type { Message } from './types';
 import { api } from './api';
 import { httpErrorText } from './lib/http-error';
+import { TcButton } from './components/TcButton';
 
 /**
  * ChatPage 按需加载。
@@ -2592,15 +2593,15 @@ function MainEmptyState({
       <h3 className="text-title font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
         选择一个会话，或发起新会话
       </h3>
-      <button
-        type="button"
+      <TcButton
+        intent="primary"
         onClick={onGoContacts}
-        className="tc-btn-brand mt-5"
+        className="mt-5"
       >
         {/* A37：去掉行尾的「→」。按钮本身有底色和圆角，已经明确是「可点」，
             再挂一个箭头是重复的指示。 */}
         打开通讯录
-      </button>
+      </TcButton>
     </div>
   );
 }

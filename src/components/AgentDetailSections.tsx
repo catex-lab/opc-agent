@@ -29,6 +29,7 @@ import {
 } from '../types';
 import { api } from '../api';
 import { useTranslation } from '../i18n';
+import { TcButton } from './TcButton';
 
 /**
  * Agent 资料的信息区块 —— 资料页（AgentDetailPanel）与详情弹窗
@@ -285,9 +286,8 @@ export function AgentDetailSections({
         <div className="mb-2 flex items-center justify-between gap-3">
           <h3 className="tc-section-title">{t('agentDetail.section.basic')}</h3>
           {onReprobe && (
-            <button
-              type="button"
-              className="tc-btn-secondary shrink-0"
+            <TcButton
+              className="shrink-0"
               onClick={() => onReprobe(agent.id)}
               disabled={probing}
               aria-busy={probing}
@@ -300,7 +300,7 @@ export function AgentDetailSections({
                 <RefreshCw size={14} />
               )}
               {probing ? '探测中…' : '重新探测'}
-            </button>
+            </TcButton>
           )}
         </div>
         <div className={`tc-detail-rows overflow-hidden ${CARD}`} style={{ backgroundColor: 'var(--td-bg-color-container)' }}>
@@ -361,15 +361,14 @@ export function AgentDetailSections({
               系统浏览器打开（不在应用内开新窗口）。 */}
           {agent.status.availability === 'needs-auth' && agent.status.authUrl && (
             <div className={`${ROW_X} ${ROW_Y}`}>
-              <button
-                type="button"
-                className="tc-btn-brand"
+              <TcButton
+                intent="primary"
                 data-agent-login-btn
                 disabled={!login.canOpen}
                 onClick={login.openLogin}
               >
                 去登录 {agent.name}
-              </button>
+              </TcButton>
               {login.label && (
                 <div
                   className="mt-1 text-secondary"
@@ -1261,9 +1260,8 @@ function VersionValue({
       {base}
       {badge}
       {onCheckUpdate && update.verdict === 'check-failed' && (
-        <button
-          type="button"
-          className="tc-btn-secondary shrink-0"
+        <TcButton
+          className="shrink-0"
           style={{ marginLeft: 10 }}
           onClick={() => onCheckUpdate(agent.id)}
           disabled={checking}
@@ -1272,7 +1270,7 @@ function VersionValue({
         >
           {checking ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
           {checking ? t('agentDetail.ver.checking') : t('agentDetail.ver.recheck')}
-        </button>
+        </TcButton>
       )}
       {inline && (
         <span className="tc-ver-src" title={tooltip || undefined} data-version-update-source>

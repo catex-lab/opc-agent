@@ -6,6 +6,7 @@ import { useAgentRemarks } from '../agentRemarks';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTranslation } from '../i18n';
 import { agentStatusViewOf, availabilityLabelOf, type RegisteredAgent, type Session } from '../types';
+import { TcButton } from './TcButton';
 
 /**
  * 发起群聊弹窗（A45 反馈：会话栏的「+」要弹出「发起群聊 / 重新探测」，
@@ -588,11 +589,11 @@ export function NewGroupDialog({
             <span style={{ color: 'var(--td-text-color-secondary)' }}>{t('newGroup.orchestrationOpt')}</span>
           </label>
           <div className="ml-auto flex items-center gap-2.5">
-            <button type="button" onClick={onClose} className="tc-btn-secondary" data-dialog-close>
+            <TcButton onClick={onClose} data-dialog-close>
               {t('newGroup.cancel')}
-            </button>
-            <button
-              type="button"
+            </TcButton>
+            <TcButton
+              intent="primary"
               onClick={submit}
               disabled={selected.length === 0}
               /* A139：禁用态必须说明「为什么点不了」。原来只有一颗灰按钮 ——
@@ -601,10 +602,9 @@ export function NewGroupDialog({
                  窄屏已选条里。 */
               title={selected.length === 0 ? t('newGroup.submitHint') : undefined}
               data-new-group-submit
-              className="tc-btn-brand"
             >
               {t('newGroup.submit')}
-            </button>
+            </TcButton>
           </div>
         </div>
       </div>

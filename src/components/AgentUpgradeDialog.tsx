@@ -4,6 +4,7 @@ import { AlertTriangle, Loader2, X } from 'lucide-react';
 import { useTranslation } from '../i18n';
 import type { RegisteredAgent } from '../types';
 import { api } from '../api';
+import { TcButton } from './TcButton';
 
 /**
  * 静默升级确认框（2026-11-29，用户拍板「确认后弹窗消失、后台自动升级」）。
@@ -133,12 +134,11 @@ export function AgentUpgradeDialog({ agent, onClose, onStarted }: AgentUpgradeDi
             </p>
           )}
           <div className="mt-1 flex justify-end gap-2">
-            <button type="button" className="tc-btn-secondary" onClick={onClose} data-upgrade-skip>
+            <TcButton onClick={onClose} data-upgrade-skip>
               {t('upgrade.terminal.skip')}
-            </button>
-            <button
-              type="button"
-              className="tc-btn-brand"
+            </TcButton>
+            <TcButton
+              intent="primary"
               onClick={() => void begin()}
               disabled={starting}
               aria-busy={starting}
@@ -146,7 +146,7 @@ export function AgentUpgradeDialog({ agent, onClose, onStarted }: AgentUpgradeDi
             >
               {starting ? <Loader2 size={14} className="animate-spin" /> : null}
               {starting ? t('upgrade.terminal.starting') : t('upgrade.terminal.begin')}
-            </button>
+            </TcButton>
           </div>
         </div>
       </div>

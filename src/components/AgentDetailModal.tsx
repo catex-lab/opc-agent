@@ -6,6 +6,7 @@ import { StatusDot } from './StatusDot';
 import { AgentDetailSections } from './AgentDetailSections';
 import { agentStatusViewOf, availabilityLabelOf, type RegisteredAgent } from '../types';
 import { useTranslation } from '../i18n';
+import { TcButton } from './TcButton';
 
 interface AgentDetailModalProps {
   agent: RegisteredAgent | undefined;
@@ -223,27 +224,25 @@ export function AgentDetailModal({
               </button>
             )}
             {onVerify && (
-              <button
-                type="button"
+              <TcButton
                 onClick={() => onVerify(agent.id)}
-                className="tc-btn-secondary"
                 data-agent-detail-verify
               >
                 {t('canary.run')}
-              </button>
+              </TcButton>
             )}
             {onStartChat && (
-              <button
-                type="button"
+              <TcButton
+                intent="primary"
                 onClick={() => onStartChat(agent.id)}
                 disabled={!canChat}
                 title={canChat ? undefined : t('agentDetail.cannotChat')}
-                className="tc-btn-brand ml-auto"
+                className="ml-auto"
                 data-agent-detail-start-chat
               >
                 {/* 与资料页同一口径：不可对话时按钮文字直接说原因 */}
                 {canChat ? t('agentDetail.sendMessage') : t('agentDetail.cannotChat')}
-              </button>
+              </TcButton>
             )}
           </div>
         )}

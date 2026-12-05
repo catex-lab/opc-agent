@@ -4,6 +4,7 @@ import { RefreshCw, RotateCcw, X } from 'lucide-react';
 import { AgentAvatar } from './AgentAvatar';
 import { InstallCard } from './InstallCard';
 import { useOverflowY } from '../hooks/useOverflowY';
+import { TcButton } from './TcButton';
 import {
   agentStatusViewOf,
   availabilityLabelOf,
@@ -280,15 +281,14 @@ export function GetAgentsDialog({
                     {availabilityLabelOf(a)}
                   </span>
                   {onRestore && (
-                    <button
-                      type="button"
-                      className="tc-btn-secondary shrink-0"
+                    <TcButton
+                      className="shrink-0"
                       onClick={() => onRestore(a.id)}
                       data-get-agents-restore={a.id}
                     >
                       <RotateCcw size={12} />
                       重新添加
-                    </button>
+                    </TcButton>
                   )}
                 </div>
               ))}
@@ -463,15 +463,13 @@ export function GetAgentsDialog({
             装完点重新检测，状态立刻更新，不用重启应用
           </span>
           {onReprobe && (
-            <button
-              type="button"
-              className="tc-btn-secondary"
+            <TcButton
               onClick={onReprobe}
               data-get-agents-reprobe
             >
               <RefreshCw size={12} />
               重新检测
-            </button>
+            </TcButton>
           )}
         </div>
       </div>

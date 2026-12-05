@@ -20,6 +20,7 @@ import { isUpdateReminderPhase, UPDATE_RELEASES_PAGE, type UpdateState } from '.
 import { useUpdateState } from '../hooks/useUpdateState';
 import { UpdateNotes } from './UpdateCard';
 import { useTranslation } from '../i18n';
+import { TcButton } from './TcButton';
 
 interface UpdateReminderProps {
   open: boolean;
@@ -247,39 +248,35 @@ export function UpdateReminder({ open, onOpenChange, blocked }: UpdateReminderPr
               {t('settings.update.downloadFull')}
             </a>
           ) : phase === 'available' ? (
-            <button
-              type="button"
-              className="tc-btn-brand"
+            <TcButton
+              intent="primary"
               onClick={download}
               disabled={busy || !api}
               data-update-reminder-download
             >
               <Download size={14} />
               {t('settings.update.download')}
-            </button>
+            </TcButton>
           ) : null}
 
           {phase === 'ready' && (
-            <button
-              type="button"
-              className="tc-btn-brand"
+            <TcButton
+              intent="primary"
               onClick={install}
               disabled={busy || !api}
               data-update-reminder-install
             >
               <RotateCcw size={14} />
               {t('settings.update.restart')}
-            </button>
+            </TcButton>
           )}
 
-          <button
-            type="button"
-            className="tc-btn-secondary"
+          <TcButton
             onClick={closeForNow}
             data-update-reminder-later
           >
             {t('updateReminder.later')}
-          </button>
+          </TcButton>
         </div>
       </div>
     </div>,

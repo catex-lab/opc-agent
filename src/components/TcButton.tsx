@@ -1,3 +1,4 @@
+import { forwardRef, type Ref } from 'react';
 import { Button, type ButtonProps } from 'tdesign-react';
 
 /**
@@ -37,6 +38,25 @@ import { Button, type ButtonProps } from 'tdesign-react';
  *
  * 传了 `theme` / `variant` / `className` 时以调用方为准，组件只补**缺失**的部分。
  * 这样存量按钮可以先原样迁入（保证零视觉回归），再逐批去掉冗余的显式 props。
+ *
+ * ## type 默认 button
+ *
+ * TDesign 的 `Button` 把 `type` 直接透传（`Button.js` 的 `type: type`），
+ * 不写就是 `undefined` ⇒ 浏览器按 `submit` 处理。以前用原生 `<button>` 的
+ * 站点全都显式写了 `type="button"`，换成 TcButton 时如果不补默认值，
+ * 这层保护会静默消失——将来把按钮放进 `<form>` 就会变成提交键。
+ * 所以这里默认 `type="button"`；真要提交时显式传 `type="submit"`。
+ *
+ * ## ref 转发
+ *
+ * 必须转发，否则「迁移」会静默删掉功能：原生 `<button ref={r}>` 换成
+ * `<TcButton>` 后 `r.current` 变 null，靠 ref 做的 focus / 滚动定位全部失效，
+ * 而像素闸门量不到这种回归（元素还在、样式还对）。现有调用点是
+ * `ConfirmDialog` 的取消键（打开时把焦点移出危险按钮）。
+ *
+ * 对外暴露 `HTMLButtonElement`（调用方直觉正确：`.focus()` / `.click()` 都在），
+ * 内部断言成 TDesign 的 `HTMLElement` —— 它声明的 ref 类型比实际渲染的
+ * `<button>` 宽，不是真实差异。
  */
 export type TcButtonIntent = 'primary' | 'secondary' | 'text' | 'danger' | 'default';
 
@@ -56,7 +76,10 @@ const INTENT_DEFAULTS: Record<
   default: {},
 };
 
-export function TcButton({ intent = 'secondary', theme, variant, className, size, ...rest }: TcButtonProps) {
+export const TcButton = forwardRef<HTMLButtonElement, TcButtonProps>(function TcButton(
+  { intent = 'secondary', theme, variant, className, size, type = 'button', ...rest },
+  ref
+) {
   const preset = INTENT_DEFAULTS[intent];
   /**
    * size="small" 是字段级 24px 档（a124 明确豁免、[F] 棘轮刻意保留）。
@@ -67,6 +90,8 @@ export function TcButton({ intent = 'secondary', theme, variant, className, size
   const cls = size === 'small' ? undefined : preset.cls;
   return (
     <Button
+      ref={ref as unknown as Ref<HTMLElement>}
+      type={type}
       theme={theme ?? preset.theme}
       variant={variant ?? preset.variant}
       size={size}
@@ -74,4 +99,4 @@ export function TcButton({ intent = 'secondary', theme, variant, className, size
       {...rest}
     />
   );
-}
+});

@@ -13,6 +13,7 @@ import type { AgentProbeFeedback } from '../agentProbe';
 import { describeProbeFeedback } from '../agentProbe';
 import { useTranslation } from '../i18n';
 import { api } from '../api';
+import { TcButton } from './TcButton';
 
 interface AgentDetailPanelProps {
   agent: RegisteredAgent;
@@ -323,16 +324,15 @@ export function AgentDetailPanel({
                 视觉重量比整页任何资料块都大 —— 而这一页的主任务是「看资料」。
                 改成资料区下方的次级描边按钮；不可对话时保持禁用 + 原因句。
                 data-start-chat 锚点不变。 */}
-            <button
-              type="button"
+            <TcButton
               disabled={!canChat}
               onClick={() => onStartChat(agent.id)}
-              className="tc-btn-secondary mt-4"
+              className="mt-4"
               data-start-chat
             >
               <MessageSquarePlus size={16} />
               {canChat ? '发消息' : '当前不可对话'}
-            </button>
+            </TcButton>
             {!canChat && (
               <p
                 className="mt-2 max-w-[420px] text-center text-secondary"

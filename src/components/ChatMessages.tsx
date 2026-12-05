@@ -31,6 +31,7 @@ import { PermissionDock } from './PermissionDock';
 import { ParticleStatusOrb } from './ParticleStatusOrb';
 import { SubagentTrace } from './SubagentTrace';
 import { CheckpointStrip } from './CheckpointStrip';
+import { TcButton } from './TcButton';
 
 /* ── 消息呈现（A33）─────────────────────────────────────────────────────
  *
@@ -1296,20 +1297,17 @@ function AuthErrorActions({ agentId, authUrl }: { agentId?: string; authUrl?: st
     <div className="mt-2.5 flex flex-col gap-1.5" data-auth-error-actions={agentId ?? ''}>
       <div className="flex flex-wrap items-center gap-2">
         {agentId && authUrl && (
-          <button
-            type="button"
-            className="tc-btn-brand"
+          <TcButton
+            intent="primary"
             data-auth-login-btn
             disabled={!login.canOpen}
             onClick={login.openLogin}
           >
             {t('chat.error.goLogin')}
-          </button>
+          </TcButton>
         )}
         {agentId && (
-          <button
-            type="button"
-            className="tc-btn-secondary"
+          <TcButton
             data-auth-reprobe-btn
             onClick={reprobe}
             disabled={probing}
@@ -1317,7 +1315,7 @@ function AuthErrorActions({ agentId, authUrl }: { agentId?: string; authUrl?: st
           >
             {probing ? <Loading size="small" /> : <RefreshCw size={14} style={{ flexShrink: 0 }} />}
             {probing ? t('chat.error.reprobing') : t('chat.error.reprobe')}
-          </button>
+          </TcButton>
         )}
       </div>
       {login.label && (
@@ -2230,15 +2228,13 @@ export function ChatMessages({
           <div className="mt-2 flex flex-col gap-1.5" data-call-error-actions>
             <div className="flex flex-wrap items-center gap-2">
               {onRegenerate && (
-                <button
-                  type="button"
-                  className="tc-btn-secondary"
+                <TcButton
                   data-call-error-retry
                   onClick={() => onRegenerate(message)}
                 >
                   <RefreshCw size={14} style={{ flexShrink: 0 }} />
                   {t('chat.error.retry')}
-                </button>
+                </TcButton>
               )}
             </div>
             <div className="text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
