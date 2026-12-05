@@ -15,6 +15,12 @@
  *   2. 服务端 sessions.group_avatar_image 真的写进去了 —— 持久性
  *   3. **刷新后还在** —— 这一条专打 hydrateGroupAvatars 把镜像冲掉的回归
  *   4. 移除后回拼贴，且会话行上的字段真的清空
+ *   5. **与打包版同构的令牌模式**（2026-12-05 第二次「上传后无更新」的根因）
+ *      —— 打包版的服务端由 harness 拉起、带 `OPC_LOCAL_TOKEN`，所有 /api 请求
+ *      没有 `x-opc-token` 就 401；而 `<img>` 发不出自定义请求头。这道闸门此前
+ *      起的是**不带 token** 的服务端，于是「上传 / 落库 / 取文件」全绿，用户那头
+ *      图片却全被 401。现在服务端带 token 起、页面注入 getApiToken 桩（模拟
+ *      preload），并真的量图片的 naturalWidth —— 量的是解码后的像素，不是 src。
  *
  * 运行：node scripts/verify-group-avatar-real.mjs（需先 npm run build）
  */
@@ -61,6 +67,8 @@ const PNG_B64 =
 const PNG = Buffer.from(PNG_B64, 'base64');
 
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-verify-gav-'));
+/** 与打包版同构：harness 拉起服务端时会给它一个本机 token（electron/harness-manager.ts） */
+const TOKEN = 'gav-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 const freePort = () =>
   new Promise(resolve => {
     const s = net.createServer();
@@ -78,7 +86,12 @@ const staticServer = createServer(async (req, res) => {
   if (url.pathname.startsWith('/api/')) {
     const upstream = await fetch(`http://127.0.0.1:${port}${req.url}`, {
       method: req.method,
-      headers: { 'Content-Type': req.headers['content-type'] || 'application/json' },
+      // 只透传页面自己带的 token，不替它补 —— 图片请求本来就没有这个头，
+      // 补了等于替 <img> 作弊，量不到「发不出请求头」这件事本身。
+      headers: {
+        'Content-Type': req.headers['content-type'] || 'application/json',
+        ...(req.headers['x-opc-token'] ? { 'x-opc-token': req.headers['x-opc-token'] } : {}),
+      },
       body: req.method === 'GET' || req.method === 'HEAD' ? undefined : await readBody(req),
     }).catch(() => null);
     if (!upstream) {
@@ -125,7 +138,14 @@ const child = spawn(
   {
     cwd: ROOT,
     windowsHide: true,
-    env: { ...process.env, PORT: String(port), OPC_DATA_DIR: DATA, NODE_ENV: 'test', NODE_OPTIONS: '' },
+    env: {
+      ...process.env,
+      PORT: String(port),
+      OPC_DATA_DIR: DATA,
+      OPC_LOCAL_TOKEN: TOKEN,
+      NODE_ENV: 'test',
+      NODE_OPTIONS: '',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   }
 );
@@ -149,6 +169,12 @@ async function stopServer() {
 }
 
 const API = `http://127.0.0.1:${port}`;
+/** 带 token 的直连请求 —— 等价于页面里 `api.get/post/patch`（src/api.ts 的 M01） */
+const authed = (path, init = {}) =>
+  fetch(`${API}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', 'x-opc-token': TOKEN, ...(init.headers || {}) },
+  });
 let browser = null;
 try {
   let ready = false;
@@ -156,17 +182,23 @@ try {
   while (Date.now() < deadline) {
     if (child.exitCode != null) break;
     try {
-      if ((await fetch(`${API}/api/sessions`)).ok) { ready = true; break; }
+      // 探活走 health（唯一的无 token 豁免面）—— 带 token 的服务端上 /api/sessions 是 401
+      if ((await fetch(`${API}/api/health`)).ok) { ready = true; break; }
     } catch { /* 还没起来 */ }
     await new Promise(r => setTimeout(r, 400));
   }
   ok(ready, '真服务端起来了', ready ? `:${port}` : errLog.slice(-240));
   if (!ready) throw new Error('服务端未就绪');
 
+  console.log('\n[0] 闸门确实跑在令牌模式（否则下面全是「不带 token」的假绿）');
+  const nakedApi = await fetch(`${API}/api/sessions`).catch(() => null);
+  ok(nakedApi?.status === 401, '无 token 取 /api/sessions → 401', `HTTP ${nakedApi?.status}`);
+  const authedApi = await authed('/api/sessions').catch(() => null);
+  ok(authedApi?.status === 200, '带 token 取 /api/sessions → 200', `HTTP ${authedApi?.status}`);
+
   // ── 夹具：一个真群会话 ────────────────────────────────────────────
-  const created = await fetch(`${API}/api/sessions`, {
+  const created = await authed('/api/sessions', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ kind: 'group', agentIds: ['claude', 'codex'], title: '头像验收群' }),
   });
   const SID = (await created.json())?.session?.id ?? '';
@@ -174,14 +206,32 @@ try {
 
   browser = await chromium.launch({ executablePath: resolveChromePath(), args: ['--no-sandbox'] });
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  // 模拟 preload：页面里的 api.ts 靠 window.opc.getApiToken() 拿 token 并缓存。
+  // 只给与令牌有关的这一个成员，外加一个空的 setTheme —— useTheme 里是
+  // `window.opc?.setTheme(mode)`（只对对象判空、不对方法判空），给了 opc 却不给
+  // setTheme 会直接把页面渲染炸掉（实测：ErrorBoundary 接住 TypeError）。
+  // 其余桥接能力照旧缺席（与浏览器打靶基线一致）。
+  await ctx.addInitScript(token => {
+    window.opc = Object.assign(window.opc || {}, { getApiToken: async () => token, setTheme: () => {} });
+  }, TOKEN);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  // 记下每个 4xx/5xx：令牌模式下「页面打不开」十有八九是某个请求被 401，
+  // 而控制台只会给一句笼统的「Failed to load resource」，看不出是哪一个。
+  const badResponses = [];
+  page.on('response', r => {
+    if (r.status() >= 400) badResponses.push(`${r.status()} ${new URL(r.url()).pathname}`);
+  });
 
   await page.goto(`${WEB}/chat/${SID}`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(1500);
-  ok((await page.locator('[data-chat-page]').count()) === 1, '会话页打开');
+  const chatPageOpened = (await page.locator('[data-chat-page]').count()) === 1;
+  ok(chatPageOpened, '会话页打开',
+    chatPageOpened ? '' : [`请求失败：${badResponses.slice(0, 6).join(' | ') || '无'}`,
+      `控制台：${errors.slice(0, 3).join(' / ') || '无'}`].join('；'));
+  if (!chatPageOpened) throw new Error('会话页没打开，后面全是空断言');
 
   console.log('\n[1] 群设置里上传自定义头像');
   await page.locator('[data-chat-more]').click();
@@ -205,6 +255,12 @@ try {
   console.log('\n[2] 三处立刻变（即时性）');
   const previewSrc = await page.locator('[data-group-avatar-preview] img').first().getAttribute('src').catch(() => null);
   ok(!!previewSrc && previewSrc.startsWith('/api/avatars/'), '群设置预览换成自定义图', previewSrc ?? 'null');
+  // src 对不代表图出来了：被 401 的图也会先挂上 src，再 onError 回退拼贴。
+  // 量 naturalWidth —— 只有图片真的解码成功它才是正数。
+  const previewPx = await page.locator('[data-group-avatar-image]').first()
+    .evaluate(img => `${img.naturalWidth}×${img.naturalHeight}`)
+    .catch(() => '0×0');
+  ok(previewPx !== '0×0', '群设置预览的图真的解码出来了（不是 401 坏图）', previewPx);
 
   // 群设置是覆盖层：关掉它才能量到头部与会话列表
   await page.locator('[data-chat-more]').click();
@@ -215,6 +271,10 @@ try {
   const headerSrc2 = headerSrc ?? (await page.locator('[data-chat-page] img[src^="/api/avatars/"]').first()
     .getAttribute('src').catch(() => null));
   ok(!!headerSrc2, '群聊头部同步成自定义图', headerSrc2 ?? 'null');
+  const loadedPlaces = await page.locator('[data-group-avatar-image]')
+    .evaluateAll(imgs => imgs.filter(i => i.naturalWidth > 0 && i.naturalHeight > 0).length)
+    .catch(() => 0);
+  ok(loadedPlaces >= 2, '头部与会话列表的图也都真的解码出来了', `${loadedPlaces} 处`);
 
   const listSrc = await page.locator('[data-session-row], [data-conversation-row]').first()
     .locator('img[src^="/api/avatars/"]').count().catch(() => 0);
@@ -228,13 +288,16 @@ try {
   ok(!!mirror && mirror.startsWith('/api/avatars/'), 'localStorage 镜像写入了 avatarImage', mirror || '空');
 
   console.log('\n[3] 服务端真的记下了（持久性）');
-  const row = await (await fetch(`${API}/api/sessions/${SID}`)).json();
+  const row = await (await authed(`/api/sessions/${SID}`)).json();
   const persisted = row?.session?.group_avatar_image ?? '';
   ok(!!persisted && persisted.startsWith('/api/avatars/'), 'sessions.group_avatar_image 已落库', persisted || '空');
   ok(persisted === previewSrc, '库里存的就是界面上那张', `${persisted} vs ${previewSrc}`);
-  // 文件真的能取回来（内容哈希仓库 + 静态服务）
+  // 取文件**故意不带 token**：这正是页面里 <img> 发出的请求（它带不了自定义头）。
+  // 打包版自 M01 起这一下是 401 —— 用户看到的「上传后闪一下又变回默认」就在这里。
   const fileRes = await fetch(`${API}${persisted}`);
-  ok(fileRes.ok, '头像文件可访问（不是 404 的坏图）', `HTTP ${fileRes.status}`);
+  ok(fileRes.ok, '头像文件无 token 也取得到（不是 401 / 404 的坏图）', `HTTP ${fileRes.status}`);
+  ok((fileRes.headers.get('content-type') ?? '').startsWith('image/'), '取回来的是图片类型',
+    fileRes.headers.get('content-type') ?? '');
 
   console.log('\n[4] 刷新后还在（专打 hydrateGroupAvatars 冲掉镜像的回归）');
   await page.reload({ waitUntil: 'networkidle' });
@@ -255,7 +318,7 @@ try {
   await page.waitForTimeout(2000);
   const afterRemove = await page.locator('[data-group-avatar-preview] img[src^="/api/avatars/"]').count();
   ok(afterRemove === 0, '移除后预览回到拼贴（没有残留自定义图）', `${afterRemove} 个自定义图`);
-  const rowAfter = await (await fetch(`${API}/api/sessions/${SID}`)).json();
+  const rowAfter = await (await authed(`/api/sessions/${SID}`)).json();
   ok(!rowAfter?.session?.group_avatar_image, '库里 group_avatar_image 已清空',
     JSON.stringify(rowAfter?.session?.group_avatar_image));
 
@@ -275,10 +338,11 @@ try {
     .getAttribute('src').catch(() => null);
   ok(!!second && second.startsWith('/api/avatars/'), '第二张图上传成功', second ?? 'null');
   ok(second !== persisted, '换图后 url 变了（不是沿用第一张）', `${persisted} → ${second}`);
-  const row2 = await (await fetch(`${API}/api/sessions/${SID}`)).json();
+  const row2 = await (await authed(`/api/sessions/${SID}`)).json();
   ok(row2?.session?.group_avatar_image === second, '库里换成了第二张',
     JSON.stringify(row2?.session?.group_avatar_image));
-  // 第一张文件应当被回收（无人引用）——这是「换图」这条链路最容易漏的一步
+  // 第一张文件应当被回收（无人引用）——这是「换图」这条链路最容易漏的一步。
+  // 同样不带 token：文件没了必须是 404，不能被 token 层先拦成 401 冒充「已回收」。
   const oldFile = await fetch(`${API}${persisted}`);
   ok(oldFile.status === 404, '旧文件被回收（无人引用即删）', `HTTP ${oldFile.status}`);
 
@@ -291,24 +355,21 @@ try {
    * 这一段的判据全部落在**服务端会话行**上，不依赖界面。
    */
   const shellId = crypto.randomUUID();
-  const up = await fetch(`${API}/api/avatars`, {
+  const up = await authed('/api/avatars', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ kind: 'group', sessionId: shellId, dataUrl: `data:image/png;base64,${PNG_B64}` }),
   });
   const upJson = await up.json().catch(() => ({}));
   ok(!!upJson?.url, '空壳群也能上传（服务端只登记引用，不要求会话存在）', upJson?.url ?? JSON.stringify(upJson));
 
-  const patchShell = await fetch(`${API}/api/sessions/${shellId}`, {
+  const patchShell = await authed(`/api/sessions/${shellId}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ groupAvatarImage: upJson.url }),
   });
   ok(patchShell.status === 404, 'PATCH 空壳会话返回 404（这正是头像丢失的起点）', `HTTP ${patchShell.status}`);
 
-  const bad = await fetch(`${API}/api/group-chat`, {
+  const bad = await authed('/api/group-chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       sessionId: shellId, message: '第一句', orchestration: 'dispatch',
       agentIds: ['ghost-a'], groupAvatarImage: 'http://evil/x.png',
@@ -316,9 +377,8 @@ try {
   });
   ok(bad.status === 400, '首条消息里的非法头像地址 400（不静默接受）', `HTTP ${bad.status}`);
 
-  const chat = await fetch(`${API}/api/group-chat`, {
+  const chat = await authed('/api/group-chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       sessionId: shellId, message: '第一句', orchestration: 'dispatch',
       agentIds: ['ghost-a'], groupAvatarImage: upJson.url,
@@ -326,7 +386,7 @@ try {
     signal: AbortSignal.timeout(60_000),
   });
   await chat.text().catch(() => '');
-  const shellRow = await (await fetch(`${API}/api/sessions/${shellId}`)).json();
+  const shellRow = await (await authed(`/api/sessions/${shellId}`)).json();
   ok(shellRow?.session?.group_avatar_image === upJson.url,
     '首条消息把群头像一起落库了（镜像不会再被冲掉）',
     JSON.stringify(shellRow?.session?.group_avatar_image));

@@ -11,6 +11,8 @@ import crypto from "node:crypto";
 import * as db from "./db.js";
 // M01：本机 token 鉴权常量（§7.5）。shared 无副作用，四方共用。
 import { OPC_HEALTH_PATH, OPC_LOCAL_TOKEN_ENV, OPC_TOKEN_HEADER } from "../shared/harness-protocol.js";
+// M01 的第四个豁免面：`<img>` 发不出请求头，内容寻址的只读图片必须免 token。
+import { isHeaderlessAssetRequest } from "./public-assets.js";
 // A98：项目层。命名导入是为了让路由里读起来更直接（`db.` 前缀在
 // 这些一次性调用上只是噪音）；`import * as db` 仍然保留给既有调用点。
 import {
@@ -334,6 +336,9 @@ app.use(express.json());
 //     页面本身就是同一份信任边界，token 只护 API 数据面；
 //   · env 缺省（老路 / 浏览器 dev / 既有闸门）—— 完全不挂中间件，
 //     行为与改造前逐字节一致（flag 关闭回归的硬保证）。
+//   · **内容寻址的只读图片**（`/api/avatars/<hash>.<ext>`、`/api/images/<hash>.<ext>`，
+//     仅 GET / HEAD）—— `<img src>` 发不出自定义请求头，不豁免的话打包版里
+//     群头像 / 用户头像 / Agent Logo / 生成图全部 401。判据见 `public-assets.ts`。
 //
 // 比较用 sha256 后 timingSafeEqual：timingSafeEqual 要求等长输入，直接比
 // 会在长度不同时提前抛错泄漏长度信息；先哈希再比既等长又恒时。
@@ -342,6 +347,10 @@ if (localToken) {
   const expectedTokenHash = crypto.createHash('sha256').update(localToken).digest();
   app.use('/api', (req, res, next) => {
     if (req.path === OPC_HEALTH_PATH.slice('/api'.length)) return next();
+    // 挂在 /api 下，req.path 是去掉挂载前缀后的剩余路径；判据吃完整路径。
+    // 用原始的 req.path（不解码、不归一）：百分号编码的穿越不匹配文件名白名单，
+    // 自然落回「要 token」。
+    if (isHeaderlessAssetRequest(req.method, '/api' + req.path)) return next();
     const got = req.header(OPC_TOKEN_HEADER);
     if (got) {
       const gotHash = crypto.createHash('sha256').update(got).digest();

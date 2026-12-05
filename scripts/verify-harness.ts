@@ -4,6 +4,8 @@
  * 用真实子进程实测 harness 的对外契约（设计 §10.1 方案 A、§7.5）：
  *   · stdout 握手行（带前缀，裸 JSON 会被启动横幅淹没）
  *   · 本机 token 鉴权：无 token 401 / 带 token 200 / health 豁免
+ *   · `<img>` 豁免：内容寻址的只读图片无 token 也 200（浏览器发图片请求带不了
+ *     自定义头），写操作与非白名单路径仍 401
  *   · token 不出现在子进程 stdout（不进日志红线）
  *   · runs 台账启动清算：上一代 running → interrupted（不假装完成）
  *   · 父进程死亡（IPC 通道断开）→ harness 自行收口退出，不留孤儿
@@ -156,6 +158,85 @@ async function main() {
     headers: { 'x-opc-token': TOKEN + 'x' },
   }).catch(() => null);
   ok(badToken?.status === 401, '错误 token → 401（不误放）', String(badToken?.status));
+
+  // ── [6b] `<img>` 带不了请求头：内容寻址的只读图片必须免 token ───────────
+  //
+  // 打包版自 M01 起，群头像 / 用户头像 / Agent Logo / 生成图的 <img> 全被 401：
+  // 上传与落库都成功，只是浏览器发的图片请求没法带自定义头，界面回退成默认图。
+  // 这一段必须**真的先落一份文件再取** —— 文件不存在时路由回 404，与「被 token
+  // 拦下」的 401 区分不开，光看状态码会是假绿。
+  const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  const jsonWithToken = { 'x-opc-token': TOKEN, 'Content-Type': 'application/json' };
+  const avatarBody = JSON.stringify({
+    kind: 'group',
+    sessionId: 'sess-gate-1',
+    dataUrl: 'data:image/png;base64,' + PNG_1X1,
+  });
+
+  const upload = await fetch(`http://127.0.0.1:${PORT}/api/avatars`, {
+    method: 'POST',
+    headers: jsonWithToken,
+    body: avatarBody,
+  }).catch(() => null);
+  const uploaded = upload?.ok ? ((await upload.json().catch(() => null)) as { url?: string } | null) : null;
+  ok(upload?.status === 200 && !!uploaded?.url, '带 token 上传群头像 → 200 + url', String(upload?.status));
+
+  // 生成图走产品自己的落盘函数（命名白名单与目录都由它定），闸门不另拼路径
+  const storeUrl = 'file:///' + process.cwd().split('\\').join('/') + '/server/image-store.ts';
+  const rImg = runTsx(`
+    process.env.OPC_DATA_DIR = ${JSON.stringify(dataDir)};
+    const db = await import(${JSON.stringify(dbUrl)});
+    const { cacheImage } = await import(${JSON.stringify(storeUrl)});
+    const png = Buffer.from(${JSON.stringify(PNG_1X1)}, 'base64');
+    const cached = await cacheImage('https://example.invalid/x.png', db.imagesDir, async () =>
+      new Response(png, { headers: { 'content-type': 'image/png' } }));
+    console.log('IMG=' + (cached ? cached.file : 'null'));
+  `, {});
+  const imageFile = /IMG=(\S+)/.exec(rImg)?.[1] ?? '';
+  ok(!!imageFile, '生成图已落盘（cacheImage）', rImg.slice(0, 300));
+
+  // 肯定式：两种图片无 token 都取得到，且取到的确实是图片
+  const avatarNaked = uploaded?.url
+    ? await fetch(`http://127.0.0.1:${PORT}${uploaded.url}`).catch(() => null)
+    : null;
+  ok(avatarNaked?.status === 200, '无 token 取群头像图片 → 200', String(avatarNaked?.status));
+  ok(
+    (avatarNaked?.headers.get('content-type') ?? '').startsWith('image/'),
+    '头像响应是图片类型',
+    avatarNaked?.headers.get('content-type') ?? '',
+  );
+  const avatarHead = uploaded?.url
+    ? await fetch(`http://127.0.0.1:${PORT}${uploaded.url}`, { method: 'HEAD' }).catch(() => null)
+    : null;
+  ok(avatarHead?.status === 200, '无 token HEAD 群头像图片 → 200', String(avatarHead?.status));
+  const imageNaked = imageFile
+    ? await fetch(`http://127.0.0.1:${PORT}/api/images/${imageFile}`).catch(() => null)
+    : null;
+  ok(imageNaked?.status === 200, '无 token 取生成图 → 200', String(imageNaked?.status));
+
+  // 否定式：放行的只有「读 + 文件名形态合规」，其余照旧要 token
+  const postNaked = await fetch(`http://127.0.0.1:${PORT}/api/avatars`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: avatarBody,
+  }).catch(() => null);
+  ok(postNaked?.status === 401, '无 token 上传头像 → 401（写操作不放行）', String(postNaked?.status));
+  const deleteNaked = await fetch(`http://127.0.0.1:${PORT}/api/avatars/group/sess-gate-1`, {
+    method: 'DELETE',
+  }).catch(() => null);
+  ok(deleteNaked?.status === 401, '无 token 删除群头像 → 401', String(deleteNaked?.status));
+  const providersNaked = await fetch(`http://127.0.0.1:${PORT}/api/image/providers`).catch(() => null);
+  ok(providersNaked?.status === 401, '/api/image/providers 不在豁免面内 → 401', String(providersNaked?.status));
+  const notExempt: ReadonlyArray<readonly [string, string]> = [
+    ['百分号编码穿越', '/api/avatars/..%2F..%2Fserver%2Findex.ts'],
+    ['缺文件名', '/api/images/'],
+    ['不在白名单的扩展名', `/api/avatars/${'a'.repeat(40)}.svg`],
+    ['文件名太短', `/api/images/${'a'.repeat(8)}.png`],
+  ];
+  for (const [label, pathname] of notExempt) {
+    const r = await fetch(`http://127.0.0.1:${PORT}${pathname}`).catch(() => null);
+    ok(r?.status === 401, `无 token 取${label} → 401（不放行）`, String(r?.status));
+  }
 
   // ── [7] runs 台账启动清算：running → interrupted，finished 不动 ────────
   const r7 = runTsx(`
