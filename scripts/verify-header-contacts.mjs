@@ -416,9 +416,11 @@ ok((await gHeader.locator('img').count()) >= 2, '成员头像堆叠在位（群�
 // 编排模式选择器：当前模式标签（如「分派」）显示在头部操作区。
 // 注意：不要在全头部用 getByText('分派') —— 关闭的 ModePicker 下拉里也含
 // 当前模式的标签文字，会多匹配一次。改为定位 ModePicker 的 summary。
-const modePicker = gHeader.locator('[title="切换编排模式"]');
+// 阶段 4：mode picker 收成纯图标，当前模式名移到 aria-label / Tooltip。
+const modePicker = gHeader.locator('[data-orch-mode-picker] summary');
 ok((await modePicker.count()) === 1, '编排模式选择在位');
-ok((await modePicker.innerText()).includes('分派'), '编排模式显示当前模式：分派');
+const modeName = await modePicker.getAttribute('aria-label');
+ok(!!modeName && modeName.includes('分派'), '编排模式的可访问名称带当前模式：分派', modeName || '');
 ok((await page.locator('[data-chat-more]').count()) === 1, '群聊设置收进右上角「⋯」');
 await shot('verify-group-header');
 

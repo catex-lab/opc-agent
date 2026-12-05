@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Tooltip } from 'tdesign-react';
 import { MoreHorizontal, PanelRight, CalendarClock, ArrowLeftRight, IdCard, Trash2, GitCommitHorizontal } from 'lucide-react';
 import { PanelHeader } from './PanelHeader';
 import { StatusDot } from './StatusDot';
@@ -244,18 +245,18 @@ export function ChatHeader({
               就发生在徽标指的那个目录里；图标 + 文字与工作区开关同规格，
               窄宽下的退化交给 kb-ui.css 的容器查询。 */}
           {onCreateCheckpoint && (
-            <button
-              type="button"
-              onClick={onCreateCheckpoint}
-              title={t('chat.createCheckpoint')}
-              aria-label={t('chat.createCheckpoint')}
-              data-create-checkpoint
-              className="flex h-8 items-center gap-1 rounded-lg bg-transparent px-2 text-xs transition-colors hover:bg-[var(--tc-hover-chrome)]"
-              style={{ color: 'var(--td-text-color-secondary)' }}
-            >
-              <GitCommitHorizontal size={14} />
-              <span data-create-checkpoint-label>{t('chat.createCheckpoint')}</span>
-            </button>
+            <Tooltip content={t('chat.createCheckpoint')}>
+              <button
+                type="button"
+                onClick={onCreateCheckpoint}
+                aria-label={t('chat.createCheckpoint')}
+                data-create-checkpoint
+                className="tc-header-action transition-colors hover:bg-[var(--tc-hover-chrome)]"
+                style={{ color: 'var(--td-text-color-secondary)' }}
+              >
+                <GitCommitHorizontal size={14} />
+              </button>
+            </Tooltip>
           )}
           {/* 知识库入口：范围是会话级状态，和「在哪儿干活」一样需要随时看到 */}
           {sessionId && <KbScopeChip sessionId={sessionId} sessionTitle={sessionTitle} />}
@@ -273,22 +274,18 @@ export function ChatHeader({
               另外去掉它常驻的 --tc-active-chrome 底色：这个按钮从来不是
               「选中项」，只是一个开关，常驻底色会让人误读成已激活状态。 */}
           {onToggleWorkspace && !workspaceOpen && (
-            <button
-              type="button"
-              onClick={onToggleWorkspace}
-              title={t('chat.expandWorkspace')}
-              aria-label={t('chat.expandWorkspace')}
-              data-workspace-toggle="expand"
-              /* S1-1（审查报告）：这个开关原来只有一枚图标（含义全靠悬停
-                  title），新用户不知道它是干什么的。改成图标 + 文字（与群聊
-                  头部的「工作流」按钮同规格），一眼可读；窄宽下的退化交给
-                  kb-ui.css 的容器查询（<900px 隐藏文字）。 */
-              className="flex h-8 items-center gap-1 rounded-lg bg-transparent px-2 text-xs transition-colors hover:bg-[var(--tc-hover-chrome)]"
-              style={{ color: 'var(--td-text-color-secondary)' }}
-            >
-              <PanelRight size={14} />
-              <span data-workspace-toggle-label>{t('chat.workspaceLabel')}</span>
-            </button>
+            <Tooltip content={t('chat.expandWorkspace')}>
+              <button
+                type="button"
+                onClick={onToggleWorkspace}
+                aria-label={t('chat.expandWorkspace')}
+                data-workspace-toggle="expand"
+                className="tc-header-action transition-colors hover:bg-[var(--tc-hover-chrome)]"
+                style={{ color: 'var(--td-text-color-secondary)' }}
+              >
+                <PanelRight size={14} />
+              </button>
+            </Tooltip>
           )}
           <details ref={moreRef} className="relative" data-chat-more>
           <summary

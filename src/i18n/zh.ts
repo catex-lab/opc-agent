@@ -1492,6 +1492,17 @@ export const zh = {
   'orch.stripDone': '全部完成',
   'orch.stripPaused': '停在中途',
   'orch.headerActive': '自定义编排生效中，模式下拉本轮不参与',
+  // 会话头部纯图标动作位的悬停提示（阶段 4）
+  'header.tasksTip': '任务面板：看每个成员的任务与进度',
+  'header.planTip': '计划任务：先看清分工，改好再执行',
+  'header.workflowTip': '动态工作流：写一段脚本自己组合成员',
+  'header.modeTip': '切换编排模式',
+  'header.worktreeOnTip': '并行隔离已开：成员在独立检出中执行',
+  'header.worktreeOffTip': '并行隔离已关：成员在共享目录执行',
+  'header.worktreeAutoTip': '并行隔离为自动：并行且 git 仓库时开启',
+  'header.worktreeBlockedTip': '先绑定 git 目录才能开启并行隔离',
+  'header.worktreeHint': '先在群里绑定一个 git 仓库目录，才能开启并行隔离。',
+  'header.worktreeBind': '去绑定',
 } as const;
 
 export type MessageKey = keyof typeof zh;

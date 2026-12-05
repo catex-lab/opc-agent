@@ -682,6 +682,23 @@ h4 {
   padding-right: calc(var(--space-4) + 28px + var(--space-2));
 }
 
+/* 会话头部动作位：群聊与一对一共用同一颗 32×32 图标位。
+ * 阶段 4（2026-12-05）：所有头部动作不再带文字，名称/状态/路径一律走
+ * TDesign Tooltip；这里只收几何，颜色与 hover 反馈仍由调用方按状态决定。
+ * 尺寸取按钮令牌的一档，不在站点里另写 32px。 */
+.tc-header-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  width: var(--tc-btn-height);
+  height: var(--tc-btn-height);
+  padding: 0;
+  border-radius: var(--tc-radius-chip);
+  background: transparent;
+}
+
 .tc-dialog {
   background-color: var(--tc-glass-bg);
   border: 1px solid var(--tc-glass-border);

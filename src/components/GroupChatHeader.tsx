@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Check, Pencil, Menu, Workflow, GitBranch, ListChecks, ClipboardList, SlidersHorizontal, Network } from 'lucide-react';
+import { Tooltip } from 'tdesign-react';
+import { Check, Pencil, Menu, Workflow, GitBranch, ListChecks, ClipboardList, SlidersHorizontal, Network } from 'lucide-react';
 import { GroupAvatar } from './UserAvatar';
 import { PanelHeader } from './PanelHeader';
 import { KbScopeChip } from './kb/KbScopeChip';
@@ -152,6 +153,14 @@ export function GroupChatHeader({
   const worktreeOn =
     worktreeState === true ||
     (worktreeState === undefined && (orchestration === 'broadcast' || orchestration === 'leader' || orchestration === 'mention'));
+  // 纯图标后悬停提示是这颗按钮唯一的解释：状态与不可用原因都写在这里。
+  const worktreeTip = !worktreeAvailable
+    ? t('header.worktreeBlockedTip')
+    : worktreeState === false
+      ? t('header.worktreeOffTip')
+      : worktreeState === true
+        ? t('header.worktreeOnTip')
+        : t('header.worktreeAutoTip');
   /**
    * 一次编辑是否已经收尾。
    *
@@ -294,19 +303,19 @@ export function GroupChatHeader({
           {sessionId && <KbScopeChip sessionId={sessionId} sessionTitle={title} />}
           {/* C4 期三：任务面板入口。与成员栏互斥，点一次切过去。 */}
           {onOpenTasks && (
-            <button
-              type="button"
-              onClick={onOpenTasks}
-              data-chat-tasks
-              aria-pressed={tasksOpen}
-              title="任务面板：看每个成员的任务与进度"
-              aria-label="任务面板"
-              className="flex h-8 items-center gap-1 rounded-lg bg-transparent px-2 text-xs transition-colors hover:bg-[var(--tc-fill-hover)]"
-              style={{ color: tasksOpen ? 'var(--td-brand-color)' : 'var(--td-text-color-secondary)' }}
-            >
-              <ListChecks size={14} />
-              <span data-chat-tasks-label>任务</span>
-            </button>
+            <Tooltip content={t('header.tasksTip')}>
+              <button
+                type="button"
+                onClick={onOpenTasks}
+                data-chat-tasks
+                aria-pressed={tasksOpen}
+                aria-label={t('header.tasksTip')}
+                className="tc-header-action transition-colors hover:bg-[var(--tc-fill-hover)]"
+                style={{ color: tasksOpen ? 'var(--td-brand-color)' : 'var(--td-text-color-secondary)' }}
+              >
+                <ListChecks size={14} />
+              </button>
+            </Tooltip>
           )}
 
           {/* C4 期二：计划确认卡。与工作流并列的第三种选择——先看清分工
@@ -314,49 +323,49 @@ export function GroupChatHeader({
               2026-12-05：图标从 ListChecks 换成 ClipboardList —— 窄屏退成
               纯图标后，「任务」和「计划」用同一颗勾选清单根本分不出来。
               任务 = 执行中的进度清单；计划 = 执行前的方案单。 */}
-          <button
-            type="button"
-            onClick={onOpenPlan}
-            data-chat-plan
-            title="计划任务：先看清分工，改好再执行"
-            aria-label="计划任务"
-            className="flex h-8 items-center gap-1 rounded-lg bg-transparent px-2 text-xs transition-colors hover:bg-[var(--tc-fill-hover)]"
-            style={{ color: 'var(--td-text-color-secondary)' }}
-          >
-            <ClipboardList size={14} />
-            <span data-chat-plan-label>计划</span>
-          </button>
+          <Tooltip content={t('header.planTip')}>
+            <button
+              type="button"
+              onClick={onOpenPlan}
+              data-chat-plan
+              aria-label={t('header.planTip')}
+              className="tc-header-action transition-colors hover:bg-[var(--tc-fill-hover)]"
+              style={{ color: 'var(--td-text-color-secondary)' }}
+            >
+              <ClipboardList size={14} />
+            </button>
+          </Tooltip>
 
           {/* A41：动态工作流入口。放在模式切换旁边 —— 两者是同一层东西的
               两种选择：「固定模式一句话」与「写脚本自由编排」。 */}
-          <button
-            type="button"
-            onClick={onOpenWorkflow}
-            data-chat-workflow
-            title="动态工作流：写一段脚本自己组合成员"
-            aria-label="动态工作流"
-            className="flex h-8 items-center gap-1 rounded-lg bg-transparent px-2 text-xs transition-colors hover:bg-[var(--tc-fill-hover)]"
-            style={{ color: 'var(--td-text-color-secondary)' }}
-          >
-            <Workflow size={14} />
-            <span data-chat-workflow-label>工作流</span>
-          </button>
+          <Tooltip content={t('header.workflowTip')}>
+            <button
+              type="button"
+              onClick={onOpenWorkflow}
+              data-chat-workflow
+              aria-label={t('header.workflowTip')}
+              className="tc-header-action transition-colors hover:bg-[var(--tc-fill-hover)]"
+              style={{ color: 'var(--td-text-color-secondary)' }}
+            >
+              <Workflow size={14} />
+            </button>
+          </Tooltip>
 
           {/* 自定义编排：与「工作流」不是一回事 —— 工作流是一次性脚本，
               这里是持久化的槽位 / 角色 / 专用模型 / 阶段配置。两者独立，
               脚本显式指派成员时优先，配置只描述默认结构。 */}
-          <button
-            type="button"
-            onClick={onOpenOrchestration}
-            data-chat-orchestration
-            title={t('orch.headerHint')}
-            aria-label={t('orch.settingsEntry')}
-            className="flex h-8 items-center gap-1 rounded-lg bg-transparent px-2 text-xs transition-colors hover:bg-[var(--tc-fill-hover)]"
-            style={{ color: 'var(--td-text-color-secondary)' }}
-          >
-            <SlidersHorizontal size={14} />
-            <span data-chat-orchestration-label>{t('orch.settingsEntry')}</span>
-          </button>
+          <Tooltip content={t('orch.headerHint')}>
+            <button
+              type="button"
+              onClick={onOpenOrchestration}
+              data-chat-orchestration
+              aria-label={t('orch.settingsEntry')}
+              className="tc-header-action transition-colors hover:bg-[var(--tc-fill-hover)]"
+              style={{ color: 'var(--td-text-color-secondary)' }}
+            >
+              <SlidersHorizontal size={14} />
+            </button>
+          </Tooltip>
 
           {/* A225：并行隔离开关。与工作流按钮同规格；选中态与 ModePicker 同档
               （品牌色浅底）。开关状态在 sessionFlags（本机偏好），随请求下发。
@@ -365,46 +374,38 @@ export function GroupChatHeader({
               会弹出 1 行原因 +「去绑定」入口（下方浮层）。按钮本身保持可点
               （点=说明原因），用 aria-disabled 语义标记不可用。 */}
           <div className="relative" ref={isolateHintRef}>
-            <button
-              type="button"
-              onClick={() => {
-                if (sessionId && worktreeAvailable) {
-                  setIsolateHintOpen(false);
-                  // A244：点击在「明确开 / 明确关」之间切换。自动档（没动过）
-                  // 第一次点击 = 明确关（用户想退出自动策略）；关着再点 = 明确开。
-                  setGroupWorktree(sessionId, !(worktreeState !== false));
-                } else {
-                  setIsolateHintOpen(v => !v);
-                }
-              }}
-              aria-disabled={!worktreeAvailable}
-              aria-pressed={worktreeAvailable ? worktreeOn : undefined}
-              aria-expanded={!worktreeAvailable ? isolateHintOpen : undefined}
-              data-chat-worktree
-              data-chat-worktree-available={worktreeAvailable ? '1' : '0'}
-              title={
-                worktreeAvailable
-                  ? worktreeState === false
-                    ? '并行隔离已关：各成员在共享目录执行，并行写文件可能互相覆盖'
-                    : worktreeState === true
-                      ? '并行隔离已开：本轮每个成员在独立检出中执行，结束后汇合'
-                      : '并行隔离为自动：并行模式（广播/带队/@多人）+ git 仓库时开启；点击可明确开或关'
-                  : '先在群里绑定一个 git 仓库目录，才能开启并行隔离'
-              }
-              aria-label="并行隔离"
-              className="flex h-8 items-center gap-1 rounded-lg px-2 text-xs transition-colors hover:bg-[var(--tc-fill-hover)]"
-              style={{
-                backgroundColor: worktreeOn ? 'var(--td-brand-color-light)' : undefined,
-                color: worktreeOn
-                  ? 'var(--td-brand-color)'
-                  : 'var(--td-text-color-secondary)',
-                opacity: worktreeAvailable ? 1 : 0.45,
-                cursor: worktreeAvailable ? 'pointer' : 'not-allowed',
-              }}
-            >
-              <GitBranch size={14} />
-              <span data-chat-worktree-label>隔离</span>
-            </button>
+            <Tooltip content={worktreeTip}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (sessionId && worktreeAvailable) {
+                    setIsolateHintOpen(false);
+                    // A244：点击在「明确开 / 明确关」之间切换。自动档（没动过）
+                    // 第一次点击 = 明确关（用户想退出自动策略）；关着再点 = 明确开。
+                    setGroupWorktree(sessionId, !(worktreeState !== false));
+                  } else {
+                    setIsolateHintOpen(v => !v);
+                  }
+                }}
+                aria-disabled={!worktreeAvailable}
+                aria-pressed={worktreeAvailable ? worktreeOn : undefined}
+                aria-expanded={!worktreeAvailable ? isolateHintOpen : undefined}
+                data-chat-worktree
+                data-chat-worktree-available={worktreeAvailable ? '1' : '0'}
+                aria-label={worktreeTip}
+                className="tc-header-action transition-colors hover:bg-[var(--tc-fill-hover)]"
+                style={{
+                  backgroundColor: worktreeOn ? 'var(--td-brand-color-light)' : undefined,
+                  color: worktreeOn
+                    ? 'var(--td-brand-color)'
+                    : 'var(--td-text-color-secondary)',
+                  opacity: worktreeAvailable ? 1 : 0.45,
+                  cursor: worktreeAvailable ? 'pointer' : 'not-allowed',
+                }}
+              >
+                <GitBranch size={14} />
+              </button>
+            </Tooltip>
             {isolateHintOpen && !worktreeAvailable && (
               /* 单行原因浮层：锚定在「隔离」下方。工作流 / 分派的首次使用
                   副说明也走同一 pattern（静态引导，见效果图 02 的 NOTES）。 */
@@ -414,7 +415,7 @@ export function GroupChatHeader({
                 className="tc-glass tc-pop-in absolute right-0 top-full z-[60] mt-1 flex w-[300px] items-center gap-2 rounded-xl px-3 py-2 shadow-popup"
               >
                 <span className="min-w-0 flex-1 text-caption leading-4" style={{ color: 'var(--td-text-color-secondary)' }}>
-                  先在群里绑定一个 git 仓库目录，才能开启并行隔离。
+                  {t('header.worktreeHint')}
                 </span>
                 {onSettingsOpenChange && (
                   <button
@@ -427,7 +428,7 @@ export function GroupChatHeader({
                       onSettingsOpenChange(true);
                     }}
                   >
-                    去绑定
+                    {t('header.worktreeBind')}
                   </button>
                 )}
               </div>
@@ -437,23 +438,21 @@ export function GroupChatHeader({
           {/* 编排模式切换：群聊的核心控制，放在头部操作区。
               二期：配了自定义编排时换成徽标（模式本轮不生效，不放假控件）。 */}
           {pipelineActive ? (
-            <button
-              type="button"
-              onClick={onOpenOrchestration}
-              data-chat-pipeline-chip
-              title={t('orch.headerActive')}
-              aria-label={t('orch.headerActive')}
-              className="flex h-8 items-center gap-1 rounded-lg px-2 text-xs transition-colors hover:bg-[var(--tc-fill-hover)]"
-              style={{
-                backgroundColor: 'var(--td-brand-color-light)',
-                color: 'var(--td-brand-color)',
-              }}
-            >
-              <Network size={14} aria-hidden="true" />
-              <span data-orch-mode-label className="font-medium">
-                {t('orch.title')}
-              </span>
-            </button>
+            <Tooltip content={t('orch.headerActive')}>
+              <button
+                type="button"
+                onClick={onOpenOrchestration}
+                data-chat-pipeline-chip
+                aria-label={t('orch.headerActive')}
+                className="tc-header-action transition-colors hover:bg-[var(--tc-fill-hover)]"
+                style={{
+                  backgroundColor: 'var(--td-brand-color-light)',
+                  color: 'var(--td-brand-color)',
+                }}
+              >
+                <Network size={14} aria-hidden="true" />
+              </button>
+            </Tooltip>
           ) : (
             <div className="relative">
               <ModePicker
@@ -470,34 +469,30 @@ export function GroupChatHeader({
               这颗按钮是**开关**：点一次开、再点一次关。用户明确要求
               「再次点击群聊设置按钮即可消失，无需点击空白处」——
               以前它只会 `setSettingsOpen(true)`，关只能靠点蒙层或 X。 */}
-          <button
-            type="button"
-            onClick={() => onSettingsOpenChange(!settingsOpen)}
-            data-chat-more
-            title={settingsOpen ? '关闭群聊设置' : '群聊设置'}
-            aria-label={settingsOpen ? '关闭群聊设置' : '群聊设置'}
-            aria-expanded={settingsOpen}
-            className="flex h-8 w-8 items-center justify-center rounded-lg bg-transparent transition-colors hover:bg-[var(--tc-fill-hover)]"
-            style={{
-              /* A75：展开态 = 选中回显，走 selected 档（与导航、会话行、下拉
-                 选中同一档）。
-                 A84（需求）：关着的时候不再保留那层「常态浅底」。原来的
-                 理由是「它在一片白里是唯一入口，看不见就等于没有」—— 但图标
-                 本身（16px 的齿轮描边，secondary 色）在浅底上本来就看得见，
-                 垫一块灰只是让它看起来像已经被按下了。真正需要「显形」的是
-                 hover 那一刻，所以底色只在 hover / 展开时出现。 */
-              /* 非展开态留 undefined 而不是 'transparent'：内联 transparent 会压死
-                 类名里的 hover:bg-[...]（A75 在 NavRail 踩过同一个坑）。 */
-              backgroundColor: settingsOpen ? 'var(--tc-fill-selected)' : undefined,
-              color: settingsOpen
-                ? 'var(--td-text-color-primary)'
-                : 'var(--td-text-color-secondary)',
-            }}
-          >
-            {/* 三横线（Menu）：与左侧导航条的设置入口同一视觉语言。
-                原来是齿轮，但面板展开的是一列分区，汉堡菜单更贴切。 */}
-            <Menu size={16} />
-          </button>
+          <Tooltip content={settingsOpen ? t('groupSettings.closeAria') : t('groupSettings.panelAria')}>
+            <button
+              type="button"
+              onClick={() => onSettingsOpenChange(!settingsOpen)}
+              data-chat-more
+              aria-label={settingsOpen ? t('groupSettings.closeAria') : t('groupSettings.panelAria')}
+              aria-expanded={settingsOpen}
+              className="tc-header-action transition-colors hover:bg-[var(--tc-fill-hover)]"
+              style={{
+                /* A75：展开态 = 选中回显，走 selected 档（与导航、会话行、下拉
+                   选中同一档）。A84：常态不留底色，只在 hover / 展开时出现。
+                   非展开态留 undefined 而不是 transparent —— 内联 transparent
+                   会压死类名里的 hover 反馈。 */
+                backgroundColor: settingsOpen ? 'var(--tc-fill-selected)' : undefined,
+                color: settingsOpen
+                  ? 'var(--td-text-color-primary)'
+                  : 'var(--td-text-color-secondary)',
+              }}
+            >
+              {/* 三横线（Menu）：与左侧导航条的设置入口同一视觉语言。
+                  原来是齿轮，但面板展开的是一列分区，汉堡菜单更贴切。 */}
+              <Menu size={16} />
+            </button>
+          </Tooltip>
         </>
       }
     >
@@ -522,6 +517,7 @@ function ModePicker({
   label: string;
 }) {
   const detailsRef = useRef<HTMLDetailsElement>(null);
+  const { t } = useTranslation();
 
   useEffect(() => {
     // A118：用 pointerdown 而非 click —— 输入框（t-chat-sender 的 shadow）
@@ -539,17 +535,15 @@ function ModePicker({
 
   return (
     <details ref={detailsRef} data-orch-mode-picker className="relative">
-      <summary
-        className="flex cursor-pointer list-none items-center gap-1 rounded-lg bg-transparent px-2.5 py-1.5 text-secondary transition-colors hover:bg-[var(--tc-fill-hover)]"
-        style={{ color: 'var(--td-text-color-secondary)' }}
-        title="切换编排模式"
-      >
-        <Network size={14} aria-hidden="true" />
-        <span data-orch-mode-label className="font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
-          {label}
-        </span>
-        <ChevronDown size={13} />
-      </summary>
+      <Tooltip content={`${t('header.modeTip')}：${label}`}>
+        <summary
+          className="tc-header-action cursor-pointer list-none transition-colors hover:bg-[var(--tc-fill-hover)]"
+          style={{ color: 'var(--td-text-color-secondary)' }}
+          aria-label={`${t('header.modeTip')}：${label}`}
+        >
+          <Network size={14} aria-hidden="true" />
+        </summary>
+      </Tooltip>
 
       <div
         className="tc-glass absolute right-0 top-full z-[60] mt-1 w-[280px] overflow-hidden rounded-xl py-1 shadow-popup"

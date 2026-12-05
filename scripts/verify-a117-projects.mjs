@@ -393,8 +393,10 @@ console.log('\n[5] 新建会话：先选 Agent，建出的会话带 cwd 并跳�
   // 徽标显示的是 cwd 的**末段目录名**，所以从夹具路径现算，别写死字面量：
   // 写死时只要有人换掉夹具路径，这条就会静默失配（A146 整理本机路径时踩过）。
   const projectDirName = PROJECT_A.path.split(/[\\/]/).filter(Boolean).pop();
-  const badge = await page.locator('[data-workspace-badge] summary').first().textContent();
-  ok(!!badge && badge.includes(projectDirName), '工作区徽标显示的是项目目录（cwd 已带上）',
+  // 阶段 4：徽标收成纯图标，完整路径移到 aria-label + Tooltip。
+  // 这里读 aria-label（与悬停提示同一句话），不再读已不存在的文字节点。
+  const badge = await page.locator('[data-workspace-badge] summary').first().getAttribute('aria-label');
+  ok(!!badge && badge.includes(projectDirName), '工作区徽标的可访问名称带项目目录（cwd 已带上）',
     `${badge?.trim() || '未找到徽标'} / 期望含「${projectDirName}」`);
 
   // 再回项目视图确认新会话已归属：本地会话（尚未落库）也要立刻出现在

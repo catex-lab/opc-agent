@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, FolderOpen, ExternalLink, Folder, FolderPlus, RotateCcw, X } from 'lucide-react';
+import { Tooltip } from 'tdesign-react';
+import { FolderOpen, ExternalLink, Folder, FolderPlus, RotateCcw, X } from 'lucide-react';
 import { MENU_ITEM_CLASS } from './menuItem';
 import { pickDirectory, revealInFolder, dirName, hasNativeDialogs, createWorkspace } from '../workspace';
 import { useTranslation } from '../i18n';
@@ -44,8 +45,8 @@ interface WorkspaceBadgeProps {
  * ## 为什么用原生 details/summary
  *
  * 与会话头部「⋯」菜单、群聊编排模式选择同一手法：点外面自动收起，不用自己
- * 管 outside-click 的监听生命周期。details 自带的箭头标记用 `list-none` 去掉，
- * 箭头自己画（ChevronDown）—— summary 元素只承担点击热区。
+ * 管 outside-click 的监听生命周期。details 自带的箭头标记用 `list-none` 去掉；
+ * 阶段 4 起 summary 收成 32×32 纯图标位，目录名与完整路径移到 Tooltip。
  */
 export function WorkspaceBadge({ cwd, onChange }: WorkspaceBadgeProps) {
   const { t } = useTranslation();
@@ -68,7 +69,6 @@ export function WorkspaceBadge({ cwd, onChange }: WorkspaceBadgeProps) {
   const [dismissed, setDismissed] = useState(0);
 
   const hasCwd = !!cwd;
-  const label = hasCwd ? dirName(cwd!) : t('workspace.defaultDir');
 
   /** 拉一次最近目录。打开面板时拉、恢复之后也拉 —— 两处共用同一份口径 */
   const loadRecent = useCallback(async () => {
@@ -210,22 +210,21 @@ export function WorkspaceBadge({ cwd, onChange }: WorkspaceBadgeProps) {
           它是「当前工作目录」的状态徽标，不是一颗按下去会生效的按钮，
           常驻底色会让人误读成「这个已经开着」。现在只有**真的展开着**
           这个下拉时才给底色（选中回显态），其余时候靠 hover 浮现。 */}
-      <summary
-        className="flex h-8 cursor-pointer list-none items-center gap-1.5 rounded-lg bg-transparent px-2 transition-colors hover:bg-[var(--tc-fill-hover)]"
-        style={{
-          /* A75 的教训：非展开态**不能**写 `backgroundColor: 'transparent'` ——
-             内联样式优先级高于 Tailwind 的 hover:bg-[...]，会把上面那句悬停
-             反馈整个压死（实测：鼠标划过一点都不变色）。只有展开时才写内联值。 */
-          backgroundColor: open ? 'var(--tc-fill-selected)' : undefined,
-          color: hasCwd ? 'var(--td-text-color-secondary)' : 'var(--td-text-color-placeholder)',
-        }}
-        title={hasCwd ? t('workspace.cwdTitle', { cwd }) : t('workspace.cwdUnsetHint')}
-        aria-label={t('workspace.cwdTitleLabel')}
-      >
-        <FolderOpen size={14} />
-        <span className="max-w-[160px] truncate text-secondary">{label}</span>
-        <ChevronDown size={12} />
-      </summary>
+      <Tooltip content={hasCwd ? t('workspace.cwdTitle', { cwd }) : t('workspace.cwdUnsetHint')}>
+        <summary
+          className="tc-header-action cursor-pointer list-none transition-colors hover:bg-[var(--tc-fill-hover)]"
+          style={{
+            /* A75 的教训：非展开态**不能**写 `backgroundColor: 'transparent'` ——
+               内联样式优先级高于 Tailwind 的 hover:bg-[...]，会把上面那句悬停
+               反馈整个压死（实测：鼠标划过一点都不变色）。只有展开时才写内联值。 */
+            backgroundColor: open ? 'var(--tc-fill-selected)' : undefined,
+            color: hasCwd ? 'var(--td-text-color-secondary)' : 'var(--td-text-color-placeholder)',
+          }}
+          aria-label={hasCwd ? t('workspace.cwdTitle', { cwd }) : t('workspace.cwdUnsetHint')}
+        >
+          <FolderOpen size={14} />
+        </summary>
+      </Tooltip>
 
       {/* A86：这个面板会盖到右侧工作区上，而浏览器预览是**原生层、永远在
           DOM 之上**。不登记成浮层，下拉就会被一张网页糊住（点了没反应的

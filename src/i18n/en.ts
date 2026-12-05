@@ -1498,4 +1498,15 @@ export const en: Record<MessageKey, string> = {
   'orch.stripDone': 'All stages done',
   'orch.stripPaused': 'Stopped midway',
   'orch.headerActive': 'Custom orchestration drives this run; mode picker inactive',
+  // Hover tips for icon-only header actions (stage 4)
+  'header.tasksTip': 'Tasks: progress of every member',
+  'header.planTip': 'Plan: review the split before running',
+  'header.workflowTip': 'Workflow: write a script to combine members',
+  'header.modeTip': 'Switch orchestration mode',
+  'header.worktreeOnTip': 'Isolation on: separate checkout per member',
+  'header.worktreeOffTip': 'Isolation off: members share one directory',
+  'header.worktreeAutoTip': 'Isolation auto: on for parallel git runs',
+  'header.worktreeBlockedTip': 'Bind a git directory first to enable isolation',
+  'header.worktreeHint': 'Bind a git directory in this group to enable isolation.',
+  'header.worktreeBind': 'Bind now',
 };

@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { Tooltip } from 'tdesign-react';
 import { Database } from 'lucide-react';
 import { KnowledgeBasePanel, readSavedKbScope } from './KnowledgeBasePanel';
 import type { KbScope } from './types';
@@ -30,23 +31,21 @@ export function KbScopeChip({ sessionId, sessionTitle }: KbScopeChipProps) {
 
   return (
     <>
-      <button
-        type="button"
-        className="kb-chip"
-        data-kb-chip
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        // 窄宽下文字会被容器查询隐藏（见 kb-ui.css），入口只剩一个图标：
-        // 此时 aria-label / title 就是它唯一的自我说明，必须带上当前范围。
-        aria-label={t('kb.chipAria', { scope: scopeLabel })}
-        title={t('kb.chipTitle', { scope: scopeLabel })}
-        onClick={() => setOpen(true)}
-      >
-        <Database size={13} strokeWidth={1.5} aria-hidden="true" />
-        <span className="kb-chip-label" data-kb-chip-label>
-          {t('kb.chipLabel', { scope: scopeLabel })}
-        </span>
-      </button>
+      <Tooltip content={t('kb.chipTitle', { scope: scopeLabel })}>
+        <button
+          type="button"
+          className="kb-chip tc-header-action"
+          data-kb-chip
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          // 阶段 4 起恒为纯图标：名称与当前范围由 Tooltip 承担，
+          // aria-label 保留给读屏；不再随行宽换形态。
+          aria-label={t('kb.chipAria', { scope: scopeLabel })}
+          onClick={() => setOpen(true)}
+        >
+          <Database size={14} strokeWidth={1.5} aria-hidden="true" />
+        </button>
+      </Tooltip>
       <KnowledgeBasePanel
         open={open}
         sessionId={sessionId}

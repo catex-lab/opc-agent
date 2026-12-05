@@ -771,20 +771,17 @@ try {
       `${titleInfo.width.toFixed(0)}px / min ${titleInfo.minWidth}px`
     );
 
-    const kbLabelVisible = await page.locator('[data-kb-chip-label]').isVisible();
-    const chevronVisible = await page
-      .locator('[data-workspace-badge] summary svg')
-      .last()
-      .isVisible();
-    if (width <= 1024) {
-      ok(!kbLabelVisible, `${width}px：知识库入口退化为单色图标`);
-      ok(!chevronVisible, `${width}px：工作区 chip 去掉展开箭头`);
-      const ariaLabel = await page.locator('[data-kb-chip]').getAttribute('aria-label');
-      ok(!!ariaLabel && ariaLabel.includes('知识库'), `${width}px：图标按钮保留 aria-label`, ariaLabel || '');
-    } else {
-      ok(kbLabelVisible, `${width}px：知识库入口保留文字`);
-      ok(chevronVisible, `${width}px：工作区 chip 保留展开箭头`);
-    }
+    // 阶段 4：头部动作区在任何宽度都是同一副纯图标，不再有「宽行显示文字」
+    // 这一态。这里反过来钉住不变量：没有文字、尺寸恒定、读屏名称仍在。
+    const kbChipText = (await page.locator('[data-kb-chip]').innerText()).trim();
+    const kbBox = await page.locator('[data-kb-chip]').boundingBox();
+    const wsSvgCount = await page.locator('[data-workspace-badge] summary svg').count();
+    ok(kbChipText === '', `${width}px：知识库入口是纯图标（没有可见文字）`, JSON.stringify(kbChipText));
+    ok(!!kbBox && Math.round(kbBox.width) === 32 && Math.round(kbBox.height) === 32,
+      `${width}px：知识库入口 32×32`, kbBox ? `${kbBox.width}×${kbBox.height}` : 'missing');
+    ok(wsSvgCount === 1, `${width}px：工作区 chip 只留一枚图标（无展开箭头）`, `${wsSvgCount} 枚`);
+    const ariaLabel = await page.locator('[data-kb-chip]').getAttribute('aria-label');
+    ok(!!ariaLabel && ariaLabel.includes('知识库'), `${width}px：图标按钮保留 aria-label`, ariaLabel || '');
     ok((await page.locator('[data-chat-more]').count()) === 1, `${width}px：次要动作仍在「…」里`);
 
     await page.locator('[data-chat-more] summary').click();
@@ -863,14 +860,13 @@ try {
     const avatarCount = await page.locator('[data-member-avatar]').count();
     ok(avatarCount === 4, `群聊 ${width}px：成员头像堆叠保留 4 个`, `${avatarCount} 个`);
 
-    const kbLabelVisible = await page.locator('[data-kb-chip-label]').isVisible();
-    if (width <= 1024) {
-      ok(!kbLabelVisible, `群聊 ${width}px：知识库入口退化为单色图标`);
-      const ariaLabel = await page.locator('[data-kb-chip]').getAttribute('aria-label');
-      ok(!!ariaLabel && ariaLabel.includes('知识库'), `群聊 ${width}px：图标按钮保留 aria-label`, ariaLabel || '');
-    } else {
-      ok(kbLabelVisible, `群聊 ${width}px：知识库入口保留文字`);
-    }
+    const kbChipText = (await page.locator('[data-kb-chip]').innerText()).trim();
+    const kbBox = await page.locator('[data-kb-chip]').boundingBox();
+    ok(kbChipText === '', `群聊 ${width}px：知识库入口是纯图标（没有可见文字）`, JSON.stringify(kbChipText));
+    ok(!!kbBox && Math.round(kbBox.width) === 32 && Math.round(kbBox.height) === 32,
+      `群聊 ${width}px：知识库入口 32×32`, kbBox ? `${kbBox.width}×${kbBox.height}` : 'missing');
+    const ariaLabel = await page.locator('[data-kb-chip]').getAttribute('aria-label');
+    ok(!!ariaLabel && ariaLabel.includes('知识库'), `群聊 ${width}px：图标按钮保留 aria-label`, ariaLabel || '');
 
     await page.screenshot({ path: join(HEADER_SHOTS, `group-${width}-light.png`) });
     await page.evaluate(() => document.documentElement.classList.add('dark'));

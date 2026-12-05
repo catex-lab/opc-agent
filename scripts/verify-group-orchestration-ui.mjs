@@ -394,8 +394,12 @@ ok((await page.locator('[data-chat-pipeline-chip]').count()) === 1,
 // 反向证据：模式下拉本体不在了（专用锚点，不是按 details 数 —— WorkspaceBadge 也是 details）
 ok((await page.locator('[data-orch-mode-picker]').count()) === 0,
   '徽标旁边没有残留的模式下拉（点了也不会生效的控件不留在界面上）');
-const chipTitle = await page.locator('[data-chat-pipeline-chip]').getAttribute('title');
-ok(!!chipTitle && chipTitle.includes('模式下拉'), '徽标 title 说明模式本轮不参与', chipTitle ?? '');
+// 阶段 4 起所有动作位都用 TDesign Tooltip，去掉了原生 title（避免双提示）；
+// 同一句说明改挂在 aria-label 上，读屏与闸门仍读得到。
+const chipTitle = await page.locator('[data-chat-pipeline-chip]').getAttribute('aria-label');
+ok(!!chipTitle && chipTitle.includes('模式下拉'), '徽标可访问名称说明模式本轮不参与', chipTitle ?? '');
+const chipTip = await hoverTip('[data-chat-pipeline-chip]');
+ok(chipTip.includes('模式下拉'), '悬停徽标出现含模式说明的 Tooltip', JSON.stringify(chipTip));
 
 console.log('\n[7] 真实执行：阶段进度条按帧出现');
 const ta = page.locator('textarea').first();

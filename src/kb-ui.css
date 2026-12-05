@@ -905,10 +905,12 @@
 .kb-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 9px;
-  border-radius: 8px;
+  justify-content: center;
+  gap: 0;
+  width: var(--tc-btn-height);
+  height: var(--tc-btn-height);
+  padding: 0;
+  border-radius: var(--tc-radius-chip);
   background: transparent;
   color: var(--td-text-color-secondary);
   font-size: var(--text-caption);
@@ -935,26 +937,11 @@
   .kb-panel {
     max-height: calc(100vh - 24px);
   }
-
-  .kb-chip span {
-    display: none;
-  }
-
-  .kb-chip {
-    padding: 0 8px;
-  }
 }
 
-/* ---------- 会话头部：按「这一行」的宽度降级 ----------
- *
- * 这一行是「左边名字 + 右边一摞 chip/按钮」的固定结构。宽度不够时只能按
- * 优先级取舍，**不整体缩小字号**：
- *
- *   名字（≥6 个汉字） > 在线徽标（横排） > 工作区目录 > 知识库入口 > 装饰
- *
- * 断点量的是 `.chat-row` 自身的宽度（ChatHeader 通过 PanelHeader 的
- * rowClassName 挂上去），不是窗口：右侧工作区面板一展开，窗口宽度没变、
- * 这一行却窄了 300px —— 媒体查询对此一无所知，裁掉的会是名字。
+/* ---------- 会话头部：名字地板 ----------
+ * 右侧动作区已统一为纯图标，不再参与按宽度降级；这里只保留名字的
+ * 最小可读宽度。容器声明仍按 `.chat-row` 自身宽度（不是窗口）计算。
  */
 .chat-row {
   container-type: inline-size;
@@ -967,95 +954,7 @@
   min-width: 6em;
 }
 
-@container chat-row (max-width: 1024px) {
-  /* 知识库入口退化为单色图标按钮：文字藏起来，按钮宽度随之收紧，
-     aria-label / title 保留（见 KbScopeChip）。 */
-  .kb-chip > .kb-chip-label {
-    display: none;
-  }
-
-  .kb-chip {
-    padding: 0 8px;
-  }
-
-  /* S1-1 的反向配套：工作区开关在宽行下带「工作区」文字标签（见
-     ChatHeader），行宽不足 1024 时同样退化为纯图标（title / aria-label
-     保留）—— 与知识库入口同一条降级规则，两颗按钮的节奏一致。 */
-  .chat-row [data-workspace-toggle-label] {
-    display: none;
-  }
-
-  .chat-row [data-workspace-toggle='expand'] {
-    width: 32px;
-    padding: 0;
-  }
-
-  /* 工作区 chip 退化为「目录名 + 图标」：先让掉右侧的展开箭头。
-     目录名本身已经交代这是什么，箭头只是「能换目录」的装饰提示，
-     点 summary 依然能展开。 */
-  .chat-row [data-workspace-badge] summary > svg:last-child {
-    display: none;
-  }
-
-  .chat-row [data-workspace-badge] summary > span {
-    max-width: 6em;
-  }
-}
-
-@container chat-row (max-width: 900px) {
-  /* 再窄一档：目录名上限收到 5 个汉字。仍保留文字而不是只剩图标 ——
-     「哪个目录」是这一步里最后才该丢的信息。 */
-  .chat-row [data-workspace-badge] summary > span {
-    max-width: 5em;
-  }
-}
-
-/* 群聊头部新增三种「编排」入口后的降级顺序（2026-12-05）。
- *
- * 量的是这一行的宽度，不是窗口：右侧设置面板/成员栏一开，行就短了 260px。
- * 优先级从高到低：群名 > 工作区目录 > 当前编排模式 > 任务 > 计划/工作流/
- * 自定义编排/隔离 > 知识库。先丢低频动作的**文字**（按钮本体保留，title /
- * aria-label 仍说明它是什么），再丢模式名，最后才把目录名收成纯图标。
- * 全程不改字号、不折行 —— 52px 单行头部一折行就会破。
- */
-@container chat-row (max-width: 1080px) {
-  .chat-row [data-chat-plan-label],
-  .chat-row [data-chat-workflow-label] {
-    display: none;
-  }
-}
-
-@container chat-row (max-width: 980px) {
-  .chat-row [data-chat-orchestration-label],
-  .chat-row [data-chat-worktree-label] {
-    display: none;
-  }
-}
-
-@container chat-row (max-width: 860px) {
-  .chat-row [data-chat-tasks-label] {
-    display: none;
-  }
-
-  .chat-row [data-workspace-badge] summary > span {
-    max-width: 4em;
-  }
-}
-
-@container chat-row (max-width: 760px) {
-  /* 模式名藏起来后 ModePicker 仍有图标 + 箭头，title 写「切换编排模式」。 */
-  .chat-row [data-orch-mode-label] {
-    display: none;
-  }
-}
-
-@container chat-row (max-width: 680px) {
-  /* 最后一档：目录名只剩文件夹图标，完整路径仍在 summary 的 title 上。 */
-  .chat-row [data-workspace-badge] summary > span {
-    display: none;
-  }
-
-  .chat-row [data-workspace-badge] summary {
-    padding: 0 8px;
-  }
-}
+/* 阶段 4（2026-12-05）：头部动作区不再按行宽隐藏文字 —— 所有动作在任何
+ * 宽度下都是同一颗 32×32 纯图标位，名称 / 状态 / 路径走 Tooltip。
+ * 上面保留的只有与文字无关的容器声明与名字地板；原先 1024/900/1080/
+ * 980/860/760/680 七档「隐藏文字」规则整体移除，避免两种形态并存。 */
