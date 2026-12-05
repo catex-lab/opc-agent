@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Dialog, Button, Select, MessagePlugin } from 'tdesign-react';
+import { Dialog, Select, MessagePlugin } from 'tdesign-react';
+import { TcButton } from './TcButton';
 import { Play, Trash2, Plus } from 'lucide-react';
 import { useTranslation } from '../i18n';
 import {
@@ -106,12 +107,11 @@ export function PlanConfirmDialog({
             {t('chat.planItemCount', { n: normalizePlanItems(items, memberIds).length })}
           </span>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose} data-plan-cancel>
+            <TcButton onClick={onClose} data-plan-cancel>
               {t('chat.planCancel')}
-            </Button>
-            <Button
-              theme="primary"
-              className="tc-btn-brand"
+            </TcButton>
+            <TcButton
+              intent="primary"
               loading={running}
               disabled={!canConfirm}
               onClick={confirm}
@@ -119,7 +119,7 @@ export function PlanConfirmDialog({
             >
               <Play size={14} className="mr-1" aria-hidden="true" />
               {t('chat.planStart')}
-            </Button>
+            </TcButton>
           </div>
         </div>
       }
@@ -173,15 +173,15 @@ export function PlanConfirmDialog({
                     </p>
                   )}
                 </div>
-                <Button
+                <TcButton
+                  intent="danger"
                   variant="text"
-                  theme="danger"
                   onClick={() => remove(index)}
                   aria-label={t('chat.planRemove')}
                   data-plan-remove
                 >
                   <Trash2 size={15} />
-                </Button>
+                </TcButton>
               </div>
             </div>
           ))}
@@ -193,7 +193,8 @@ export function PlanConfirmDialog({
           </div>
         )}
 
-        <Button
+        <TcButton
+          intent="default"
           variant="dashed"
           block
           onClick={() => {
@@ -208,7 +209,7 @@ export function PlanConfirmDialog({
         >
           <Plus className="mr-1" />
           {t('chat.planAdd')}
-        </Button>
+        </TcButton>
       </div>
     </Dialog>
   );

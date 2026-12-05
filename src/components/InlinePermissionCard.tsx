@@ -1,4 +1,4 @@
-import { Button } from 'tdesign-react';
+import { TcButton } from './TcButton';
 import {
   Terminal,
   File,
@@ -206,7 +206,8 @@ export function InlinePermissionCard({ request, onResolve }: InlinePermissionCar
           const isPrimary = option.kind === 'allow_once';
           const isAlways = option.kind.endsWith('_always');
           return (
-            <Button
+            <TcButton
+              intent="default"
               key={option.id}
               className="tc-permission-option"
               /* A137：这一档**刻意**是 24/12px，不是欠账。
@@ -222,7 +223,7 @@ export function InlinePermissionCard({ request, onResolve }: InlinePermissionCar
               data-permission-kind={option.kind}
             >
               {option.label}
-            </Button>
+            </TcButton>
           );
         })}
       </div>

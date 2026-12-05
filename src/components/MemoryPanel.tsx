@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Textarea, MessagePlugin, Input, Select } from 'tdesign-react';
+import { Textarea, MessagePlugin, Input, Select } from 'tdesign-react';
+import { TcButton } from './TcButton';
 import { InfoHint } from './InfoHint';
 import { useTranslation } from '../i18n';
 import { api } from '../api';
@@ -361,9 +362,9 @@ export function MemoryPanel() {
         <div className="mt-1 flex items-center justify-between">
           {counter(estimate(core), isProject ? (projectStats?.coreBudget ?? 800) : (stats?.coreBudget ?? 800))}
           {/* T2-3：按钮文案带作用域（只改文案 —— 保存目标仍由 save() 里的 scope 参数决定） */}
-          <Button variant="outline" loading={saving === 'core'} onClick={() => void save('core')}>
+          <TcButton loading={saving === 'core'} onClick={() => void save('core')}>
             {isProject ? t('settings.memory.saveProject') : t('settings.memory.saveGlobal')}
-          </Button>
+          </TcButton>
         </div>
       </section>
 
@@ -393,9 +394,9 @@ export function MemoryPanel() {
         />
         <div className="mt-1 flex items-center justify-between">
           {counter(estimate(user), stats?.userBudget ?? 500)}
-          <Button variant="outline" loading={saving === 'user'} onClick={() => void save('user')}>
+          <TcButton loading={saving === 'user'} onClick={() => void save('user')}>
             {t('settings.memory.save')}
-          </Button>
+          </TcButton>
         </div>
       </section>
 
@@ -411,9 +412,9 @@ export function MemoryPanel() {
             placeholder={t('settings.memory.searchPlaceholder')}
             onEnter={() => void search()}
           />
-          <Button variant="outline" onClick={() => void search()}>
+          <TcButton onClick={() => void search()}>
             {t('settings.memory.search')}
-          </Button>
+          </TcButton>
         </div>
         {hits.length > 0 && (
           <ul className="mt-2 space-y-1">
@@ -472,12 +473,12 @@ export function MemoryPanel() {
                 <div className="flex shrink-0 items-center gap-1">
                   {/* A137：技能列表**行内**动作，留 24。下面的「取消/保存技能」
                       是编辑器提交档，走 32 —— 同一个文件里两档是故意的。 */}
-                  <Button size="small" variant="text" onClick={() => void openSkill(s.name)}>
+                  <TcButton intent="text" size="small" onClick={() => void openSkill(s.name)}>
                     {t('settings.memory.edit')}
-                  </Button>
-                  <Button size="small" variant="text" onClick={() => void removeSkill(s.name)}>
+                  </TcButton>
+                  <TcButton intent="text" size="small" onClick={() => void removeSkill(s.name)}>
                     {t('settings.memory.delete')}
-                  </Button>
+                  </TcButton>
                 </div>
               </li>
             ))}
@@ -494,12 +495,12 @@ export function MemoryPanel() {
               {/* A137：这是编辑器**提交**那一档，跟上面 32 的 Textarea 走；
                   列表行里那两颗「编辑/删除」（text 按钮、缩在行尾）才留 24。
                   两者的区别是「跟输入框」还是「跟列表行」，不是按钮大小偏好。 */}
-              <Button variant="text" onClick={() => setEditing(null)}>
+              <TcButton intent="text" onClick={() => setEditing(null)}>
                 {t('settings.common.cancel')}
-              </Button>
-              <Button variant="outline" onClick={() => void saveSkill()}>
+              </TcButton>
+              <TcButton onClick={() => void saveSkill()}>
                 {t('settings.memory.saveSkill')}
-              </Button>
+              </TcButton>
             </div>
           </div>
         )}

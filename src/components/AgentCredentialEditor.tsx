@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Input, MessagePlugin, Tag } from 'tdesign-react';
+import { Input, MessagePlugin, Tag } from 'tdesign-react';
+import { TcButton } from './TcButton';
 import { Check, KeyRound, Network, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import type { AgentAvailability } from '../types';
 import { useTranslation, type MessageKey } from '../i18n';
@@ -437,16 +438,16 @@ export function AgentCredentialEditor({ agentId, onSaved }: AgentCredentialEdito
               data-credential-key={agentId}
             />
           </div>
-          <Button
-            theme="primary"
-            className="tc-btn-brand shrink-0"
+          <TcButton
+            intent="primary"
+            className="shrink-0"
             loading={busy === 'save'}
             disabled={busy !== null && busy !== 'save'}
             onClick={() => void save()}
             data-credential-save={agentId}
           >
             {t('settings.credential.save')}
-          </Button>
+          </TcButton>
         </div>
       </div>
 
@@ -471,15 +472,15 @@ export function AgentCredentialEditor({ agentId, onSaved }: AgentCredentialEdito
       {/* 清除：保存已上移到输入框右侧，这里只在已配置时留一个低视觉权重的出口 */}
       {configured && (
         <div className="flex items-center">
-          <Button
+          <TcButton
+            intent="danger"
             variant="text"
-            theme="danger"
             disabled={busy !== null}
             onClick={() => void clear()}
           >
             <Trash2 size={14} />
             {t('settings.credential.clear')}
-          </Button>
+          </TcButton>
         </div>
       )}
 
@@ -502,7 +503,8 @@ export function AgentCredentialEditor({ agentId, onSaved }: AgentCredentialEdito
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {profiles.list.map(p => (
-              <Button
+              <TcButton
+                intent="default"
                 key={p.name}
                 variant={p.name === profiles.active ? 'base' : 'outline'}
                 theme={p.name === profiles.active ? 'primary' : 'default'}
@@ -512,7 +514,7 @@ export function AgentCredentialEditor({ agentId, onSaved }: AgentCredentialEdito
                 onClick={() => void switchTo(p.name)}
               >
                 {p.name}{p.masked ? ` · ${p.masked}` : ''}
-              </Button>
+              </TcButton>
             ))}
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -524,26 +526,25 @@ export function AgentCredentialEditor({ agentId, onSaved }: AgentCredentialEdito
                 data-credential-profile-name={agentId}
               />
             </div>
-            <Button
-              variant="outline"
+            <TcButton
               loading={profileBusy === 'add'}
               disabled={profileBusy !== null && profileBusy !== 'add'}
               onClick={() => void addAccount()}
             >
               <Plus size={14} />
               {t('settings.credential.addAccount')}
-            </Button>
+            </TcButton>
             {profiles.list.length > 1 && (
-              <Button
+              <TcButton
+                intent="danger"
                 variant="text"
-                theme="danger"
                 loading={profileBusy === 'delete'}
                 disabled={profileBusy !== null && profileBusy !== 'delete'}
                 onClick={() => void removeAccount()}
               >
                 <Trash2 size={14} />
                 {t('settings.credential.deleteAccount')}
-              </Button>
+              </TcButton>
             )}
           </div>
         </div>
@@ -552,18 +553,18 @@ export function AgentCredentialEditor({ agentId, onSaved }: AgentCredentialEdito
       {/* 已配置后才出现：检测连通性 / 获取模型 */}
       {canProbe && (
         <div className="flex flex-wrap items-center gap-2 border-t pt-2" style={{ borderColor: 'var(--tc-edge)' }}>
-          <Button variant="outline" loading={probe.loading} onClick={() => void testConnectivity()}>
+          <TcButton loading={probe.loading} onClick={() => void testConnectivity()}>
             <Network size={14} />
             {t('settings.credential.testConnectivity')}
-          </Button>
-          <Button variant="outline" loading={models.loading} onClick={() => void fetchModels()}>
+          </TcButton>
+          <TcButton loading={models.loading} onClick={() => void fetchModels()}>
             <RefreshCw size={14} />
             {t('settings.credential.fetchModels')}
-          </Button>
-          <Button variant="outline" loading={verification.loading} onClick={() => void verifyNow()}>
+          </TcButton>
+          <TcButton loading={verification.loading} onClick={() => void verifyNow()}>
             <ShieldCheck size={14} />
             {t('settings.credential.verify')}
-          </Button>
+          </TcButton>
         </div>
       )}
 

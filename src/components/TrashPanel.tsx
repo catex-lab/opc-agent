@@ -19,7 +19,8 @@
  * 否则改了 `OPC_TRASH_RETENTION_DAYS` 界面就会说谎。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Loading, MessagePlugin } from 'tdesign-react';
+import { Loading, MessagePlugin } from 'tdesign-react';
+import { TcButton } from './TcButton';
 import { Trash2, RotateCcw } from 'lucide-react';
 import { api } from '../api';
 import { httpErrorText } from '../lib/http-error';
@@ -150,7 +151,8 @@ export function TrashPanel() {
               {t('settings.trash.daysLeft').replace('{n}', String(daysLeft(item.expiresAt)))}
             </div>
           </div>
-          <Button
+          <TcButton
+            intent="default"
             size="small"
             variant="outline"
             loading={busy === item.id}
@@ -158,7 +160,7 @@ export function TrashPanel() {
           >
             <RotateCcw size={14} className="mr-1" aria-hidden />
             {t('settings.trash.restore')}
-          </Button>
+          </TcButton>
         </div>
       ))}
     </div>

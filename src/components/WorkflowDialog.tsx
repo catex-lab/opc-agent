@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Dialog, Textarea, Button, MessagePlugin } from 'tdesign-react';
+import { Dialog, Textarea, MessagePlugin } from 'tdesign-react';
+import { TcButton } from './TcButton';
 import { Play, FileCode } from 'lucide-react';
 import { api } from '../api';
 import { DialogCloseButton } from './DialogCloseButton';
@@ -92,18 +93,18 @@ export function WorkflowDialog({
             可用成员：{memberNames.length ? memberNames.join('、') : '（无）'}
           </span>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose}>
+            <TcButton onClick={onClose}>
               关闭
-            </Button>
-            <Button
-              theme="primary"
+            </TcButton>
+            <TcButton
+              intent="primary"
               loading={running}
               disabled={!sessionId || memberIds.length === 0}
               onClick={run}
             >
               <Play size={14} className="mr-1" aria-hidden="true" />
               运行
-            </Button>
+            </TcButton>
           </div>
         </div>
       }

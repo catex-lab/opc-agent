@@ -575,12 +575,15 @@ for (const file of files) {
   const lines = blankComments(fs.readFileSync(file, 'utf8')).split(/\r?\n/);
   lines.forEach((line, i) => {
     if (!/size="small"/.test(line)) return;
-    // 向上找最近的开标签：JSX 里 `size` 与组件名常常隔好几行
+    // 向上找最近的开标签：JSX 里 `size` 与组件名常常隔好几行。
+    // TcButton（E 段全站按钮唯一入口）是 Button 的包装，归到同一档 ——
+    // 不认它的话会往上误回溯到更远的 Input，把「添加模型」这类按钮
+    // 错算成第二个 small 输入框，让 Input 棘轮假红。
     let kind = null;
     for (let k = i; k >= Math.max(0, i - 8); k--) {
-      const m = lines[k].match(/<(Button|Input|Select|Tag|Loading|Link|Textarea)\b/);
+      const m = lines[k].match(/<(Button|Input|Select|Tag|Loading|Link|Textarea|TcButton)\b/);
       if (m) {
-        kind = m[1];
+        kind = m[1] === 'TcButton' ? 'Button' : m[1];
         break;
       }
     }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Input, MessagePlugin, Select, Tag } from 'tdesign-react';
+import { Input, MessagePlugin, Select, Tag } from 'tdesign-react';
+import { TcButton } from './TcButton';
 import { Plus } from 'lucide-react';
 import { useTranslation, type MessageKey } from '../i18n';
 import { api } from '../api';
@@ -336,39 +337,39 @@ export function ModelRouteSettings() {
                   {route.baseURL ? ` · ${route.baseURL}` : ''}
                 </div>
               </div>
-              <Button
-                variant="text"
+              <TcButton
+                intent="text"
                 disabled={busy !== null}
                 onClick={() => openEdit(route)}
                 data-model-route-edit={route.id}
               >
                 {t('settings.modelRoute.edit')}
-              </Button>
+              </TcButton>
               {confirmingDelete === route.id ? (
                 <>
-                  <Button
-                    theme="danger"
+                  <TcButton
+                    intent="danger"
                     variant="text"
                     loading={busy === route.id}
                     onClick={() => void remove(route.id, route.agentId)}
                     data-model-route-delete-confirm={route.id}
                   >
                     {t('settings.modelRoute.confirmDelete')}
-                  </Button>
-                  <Button variant="text" onClick={() => setConfirmingDelete(null)}>
+                  </TcButton>
+                  <TcButton intent="text" onClick={() => setConfirmingDelete(null)}>
                     {t('settings.common.cancel')}
-                  </Button>
+                  </TcButton>
                 </>
               ) : (
-                <Button
-                  theme="danger"
+                <TcButton
+                  intent="danger"
                   variant="text"
                   disabled={busy !== null}
                   onClick={() => setConfirmingDelete(route.id)}
                   data-model-route-delete={route.id}
                 >
                   {t('settings.modelRoute.delete')}
-                </Button>
+                </TcButton>
               )}
             </div>
           ))}
@@ -376,14 +377,13 @@ export function ModelRouteSettings() {
       )}
 
       {!draft && (
-        <Button
-          variant="outline"
+        <TcButton
           icon={<Plus size={14} />}
           onClick={openCreate}
           data-model-route-add
         >
           {t('settings.modelRoute.add')}
-        </Button>
+        </TcButton>
       )}
 
       {draft && (
@@ -399,9 +399,9 @@ export function ModelRouteSettings() {
             <span className="text-sm font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
               {draft.id ? t('settings.modelRoute.editTitle') : t('settings.modelRoute.addTitle')}
             </span>
-            <Button variant="text" onClick={closeEditor}>
+            <TcButton intent="text" onClick={closeEditor}>
               {t('settings.modelRoute.collapse')}
-            </Button>
+            </TcButton>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -525,17 +525,16 @@ export function ModelRouteSettings() {
           )}
 
           <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
+            <TcButton
               loading={busy === 'save'}
               onClick={() => void save()}
               data-model-route-save
             >
               {t('settings.modelRoute.save')}
-            </Button>
-            <Button variant="text" onClick={closeEditor}>
+            </TcButton>
+            <TcButton intent="text" onClick={closeEditor}>
               {t('settings.common.cancel')}
-            </Button>
+            </TcButton>
           </div>
         </div>
       )}

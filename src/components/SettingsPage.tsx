@@ -5,8 +5,7 @@ import { emitEnvChanged } from '../lib/credentialEvents';
 import { 
   Form, 
   Input, 
-  Textarea, 
-  Button, 
+  Textarea,
   Tooltip,
   Popconfirm,
   MessagePlugin,
@@ -18,6 +17,7 @@ import {
 } from 'tdesign-react';
 import { Bot, Sparkles, Code, FileText, Globe, Lightbulb, Monitor, Sun, Moon, KeyRound, X, Brain, ShieldAlert, Layers, Info, UserRound, Plus, PencilLine, Trash2, Check, CircleCheck, CircleX, RefreshCw, Power, Minimize2, HelpCircle } from 'lucide-react';
 import { EnumSelect } from './EnumSelect';
+import { TcButton } from './TcButton';
 import '../settings-select.css';
 import { PanelHeader } from './PanelHeader';
 import { InfoHint } from './InfoHint';
@@ -1017,22 +1017,22 @@ export function SettingsPage({
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Button
-                    theme="primary"
+                  <TcButton
+                    intent="primary"
                     onClick={saveEnvConfig}
                     loading={savingEnv}
                   >
                     {t('settings.login.save')}
-                  </Button>
-                  <Button
-                    variant="text"
+                  </TcButton>
+                  <TcButton
+                    intent="text"
                     onClick={() => {
                       setShowEnvConfig(false);
                       setEnvConfig({ apiKey: '', authToken: '', internetEnv: '', baseUrl: '' });
                     }}
                   >
                     {t('settings.common.cancel')}
-                  </Button>
+                  </TcButton>
                   <span
                     className="text-xs"
                     style={{ color: 'var(--td-text-color-placeholder)' }}
@@ -1042,12 +1042,11 @@ export function SettingsPage({
                 </div>
               </div>
             ) : (
-              <Button
-                variant="outline"
+              <TcButton
                 onClick={() => setShowEnvConfig(true)}
               >
                 {t('settings.login.configureEnv')}
-              </Button>
+              </TcButton>
             )}
           </div>
 
@@ -1212,7 +1211,7 @@ export function SettingsPage({
                       <h4 className="text-base font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
                         {editingAgent ? t('settings.agents.editTitle') : t('settings.agents.createTitle')}
                       </h4>
-                      <Button variant="text" onClick={resetForm}>{t('settings.common.cancel')}</Button>
+                      <TcButton intent="text" onClick={resetForm}>{t('settings.common.cancel')}</TcButton>
                     </div>
                     
                     <Form labelAlign="top">
@@ -1318,10 +1317,10 @@ export function SettingsPage({
                     </Form>
                     
                     <div className="flex justify-end gap-2 pt-2">
-                      <Button variant="outline" onClick={resetForm}>{t('settings.common.cancel')}</Button>
-                      <Button theme="primary" onClick={handleSave}>
+                      <TcButton onClick={resetForm}>{t('settings.common.cancel')}</TcButton>
+                      <TcButton intent="primary" onClick={handleSave}>
                         {editingAgent ? t('settings.agents.saveChanges') : t('settings.agents.create')}
-                      </Button>
+                      </TcButton>
                     </div>
                   </div>
                 </div>
@@ -1393,14 +1392,13 @@ export function SettingsPage({
                     {/* A137：分区级入口，与「配置环境变量」同档 —— A37 的注释里
                         就写明「改成和「配置环境变量」同规格的 outline 小按钮」，
                         所以这两颗必须一起动，不能只升一颗（那就破了 A37 的约定）。 */}
-                    <Button
+                    <TcButton
                       icon={<Plus />}
-                      variant="outline"
                       onClick={() => setIsCreating(true)}
                       data-create-agent
                     >
                       {t('settings.agents.create')}
-                    </Button>
+                    </TcButton>
                   </div>
 
                   {/* 已有的自定义 Agent */}
@@ -1437,9 +1435,9 @@ export function SettingsPage({
                                 </div>
                                 <div className="flex gap-1">
                                   <Tooltip content={t('settings.agents.editTooltip')}>
-                                    <Button 
-                                      variant="text" 
-                                      shape="circle" 
+                                    <TcButton
+                                      intent="text"
+                                      shape="circle"
                                       size="small"
                                       icon={<PencilLine />}
                                       onClick={() => handleEdit(agent)}
@@ -1450,9 +1448,9 @@ export function SettingsPage({
                                     onConfirm={() => handleDelete(agent.id)}
                                   >
                                     <Tooltip content={t('settings.agents.deleteTooltip')}>
-                                      <Button 
-                                        variant="text" 
-                                        shape="circle" 
+                                      <TcButton
+                                        intent="text"
+                                        shape="circle"
                                         size="small"
                                         icon={<Trash2 />}
                                       />
@@ -2445,9 +2443,9 @@ function PermissionGrantsSection() {
                     {/* 撤销 = 行内图标动作，与本分区权限规则行的删除按钮同一形态
                         （circle + danger + text，lucide 14px）—— 不走 size="small"
                         裸按钮，uiux-tokens 的 [F] 组棘轮管着这件事。 */}
-                    <Button
+                    <TcButton
+                      intent="danger"
                       shape="circle"
-                      theme="danger"
                       variant="text"
                       disabled={revoking === key}
                       onClick={() => void revoke(grant)}
@@ -2457,7 +2455,7 @@ function PermissionGrantsSection() {
                       data-permission-revoke-tool={grant.tool_name}
                     >
                       <Trash2 size={14} />
-                    </Button>
+                    </TcButton>
                   </td>
                 </tr>
               );
@@ -2610,14 +2608,13 @@ function RemoteApprovalSection() {
             >
               {urlTail || t('settings.remote.urlSaved')}
             </code>
-            <Button
+            <TcButton
               theme="default"
-              variant="outline"
               onClick={() => setEditingUrl(true)}
               data-remote-url-change
             >
               {t('settings.remote.changeUrl')}
-            </Button>
+            </TcButton>
           </div>
         ) : (
           <div className="flex items-center gap-2">
@@ -2631,14 +2628,13 @@ function RemoteApprovalSection() {
               style={{ backgroundColor: 'var(--td-bg-color-component)', color: 'var(--td-text-color-primary)' }}
             />
             {hasUrl && (
-              <Button
+              <TcButton
                 theme="default"
-                variant="outline"
                 onClick={() => { setEditingUrl(false); setUrl(''); }}
                 data-remote-url-cancel
               >
                 {t('settings.remote.cancelChange')}
-              </Button>
+              </TcButton>
             )}
           </div>
         )}
@@ -2673,18 +2669,16 @@ function RemoteApprovalSection() {
       </div>
 
       <div className="flex items-center gap-2">
-        <Button
-          variant="outline"
-          className="tc-btn-secondary"
+        <TcButton
           onClick={() => void save(!enabled).then(ok => ok && setEnabled(!enabled))}
           disabled={saving}
           data-remote-toggle
         >
           {enabled ? t('settings.remote.disable') : t('settings.remote.enable')}
-        </Button>
-        <Button variant="outline" className="tc-btn-secondary" onClick={test} disabled={testing} data-remote-test>
+        </TcButton>
+        <TcButton onClick={test} disabled={testing} data-remote-test>
           {t('settings.remote.test')}
-        </Button>
+        </TcButton>
         {enabled && (
           <span className="text-caption" style={{ color: 'var(--tc-status-success)' }} data-remote-state>
             {t('settings.remote.on')}

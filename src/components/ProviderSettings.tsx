@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Checkbox, Input, MessagePlugin, Select, Tag } from 'tdesign-react';
+import { Checkbox, Input, MessagePlugin, Select, Tag } from 'tdesign-react';
 import { Check, Plus, RefreshCw, X, Zap } from 'lucide-react';
+import { TcButton } from './TcButton';
 import {
   chatUrlOf,
   dialectLabel,
@@ -384,46 +385,46 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
                   {item.baseUrl}
                 </div>
               </div>
-              <Button
+              <TcButton
+                intent="text"
                 size="small"
-                variant="text"
                 disabled={busy !== null}
                 onClick={() => openEdit(item)}
                 data-provider-edit={item.id}
               >
                 {t('settings.provider.edit')}
-              </Button>
+              </TcButton>
               {confirmingDelete === item.id ? (
                 <>
-                  <Button
+                  <TcButton
+                    intent="danger"
                     size="small"
-                    theme="danger"
                     variant="text"
                     loading={busy === item.id}
                     onClick={() => void remove(item.id)}
                     data-provider-delete-confirm={item.id}
                   >
                     {t('settings.provider.confirmDelete')}
-                  </Button>
-                  <Button
+                  </TcButton>
+                  <TcButton
+                    intent="text"
                     size="small"
-                    variant="text"
                     onClick={() => setConfirmingDelete(null)}
                   >
                     {t('settings.common.cancel')}
-                  </Button>
+                  </TcButton>
                 </>
               ) : (
-                <Button
+                <TcButton
+                  intent="danger"
                   size="small"
-                  theme="danger"
                   variant="text"
                   disabled={busy !== null}
                   onClick={() => setConfirmingDelete(item.id)}
                   data-provider-delete={item.id}
                 >
                   {t('settings.provider.delete')}
-                </Button>
+                </TcButton>
               )}
             </div>
           ))}
@@ -434,14 +435,13 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
         /* A137：列表底部的主入口，不是列表行内动作 —— 走 32 档（A124 单档）。
            行内那颗「编辑/删除」仍是 24，两者不同档是**故意的层级区分**：
            进得来（主入口）要显眼，进来后的逐条操作要收着。 */
-        <Button
-          variant="outline"
+        <TcButton
           icon={<Plus size={14} />}
           onClick={openCreate}
           data-provider-add
         >
           {t('settings.provider.add')}
-        </Button>
+        </TcButton>
       )}
 
       {/* 编辑器 */}
@@ -458,15 +458,15 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
             <span className="text-sm font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
               {draft.id ? t('settings.provider.editTitle') : t('settings.provider.addTitle')}
             </span>
-            <Button size="small" variant="text" onClick={closeEditor}>
+            <TcButton intent="text" size="small" onClick={closeEditor}>
               {t('settings.provider.collapse')}
-            </Button>
+            </TcButton>
           </div>
 
           {!draft.id && (
             <div className="flex flex-wrap gap-1.5">
               {PRESETS.map(p => (
-                <Button
+                <TcButton
                   key={p.key}
                   size="small"
                   variant="outline"
@@ -487,7 +487,7 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
                   data-provider-preset={p.key}
                 >
                   {presetLabel(p)}
-                </Button>
+                </TcButton>
               ))}
             </div>
           )}
@@ -586,9 +586,9 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
                 {draft.models.length > 0 ? t('settings.provider.modelsSelected', { n: draft.models.length }) : ''}
               </label>
               <div className="flex items-center gap-1">
-                <Button
+                <TcButton
+                  intent="text"
                   size="small"
-                  variant="text"
                   loading={busy === 'fetch'}
                   disabled={!draft.baseUrl.trim() || busy === 'test' || busy === 'save'}
                   onClick={() => void fetchModels()}
@@ -596,23 +596,23 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
                 >
                   <RefreshCw size={12} className="mr-1" />
                   {t('settings.provider.fetchModels')}
-                </Button>
+                </TcButton>
                 {availableModels.length > 0 && (
                   <>
-                    <Button
+                    <TcButton
+                      intent="text"
                       size="small"
-                      variant="text"
                       onClick={() => setDraft({ ...draft, models: availableModels })}
                     >
                       {t('settings.provider.selectAll')}
-                    </Button>
-                    <Button
+                    </TcButton>
+                    <TcButton
+                      intent="text"
                       size="small"
-                      variant="text"
                       onClick={() => setDraft({ ...draft, models: [] })}
                     >
                       {t('settings.provider.clearModels')}
-                    </Button>
+                    </TcButton>
                   </>
                 )}
               </div>
@@ -671,9 +671,9 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
                 placeholder={t('settings.provider.manualModelPlaceholder')}
                 data-provider-field="model"
               />
-              <Button size="small" variant="outline" onClick={addManualModel}>
+              <TcButton size="small" variant="outline" onClick={addManualModel}>
                 {t('settings.provider.addModel')}
-              </Button>
+              </TcButton>
             </div>
           </div>
 
@@ -709,17 +709,16 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
                 自建厂商表单是 A129 才搬进设置页的，整块漏了这道规范。
                 这里只修**表单提交类**的两颗；同文件里其余 small 是字段级控件
                 （输入框、模型 chip、移除键），它们和 24px 的 Input 同高，不该升。 */}
-            <Button
-              theme="primary"
+            <TcButton
+              intent="primary"
               loading={busy === 'save'}
               disabled={busy === 'test' || busy === 'fetch'}
               onClick={() => void save()}
               data-provider-save
             >
               {t('settings.provider.save')}
-            </Button>
-            <Button
-              variant="outline"
+            </TcButton>
+            <TcButton
               loading={busy === 'test'}
               disabled={busy === 'save' || busy === 'fetch'}
               onClick={() => void runTest()}
@@ -731,7 +730,7 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
               icon={<Zap size={12} />}
             >
               {t('settings.provider.testConnection')}
-            </Button>
+            </TcButton>
           </div>
         </div>
       )}

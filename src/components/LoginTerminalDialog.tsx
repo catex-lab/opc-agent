@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { Button } from 'tdesign-react';
+import { TcButton } from './TcButton';
 import { useTranslation, type MessageKey } from '../i18n';
 import type { RegisteredAgent } from '../types';
 import { api } from '../api';
@@ -187,18 +188,17 @@ export function LoginTerminalDialog({ agent, onClose }: LoginTerminalDialogProps
             className="h-9 min-w-0 flex-1 rounded-lg px-3 font-mono text-body outline-none"
             style={{ backgroundColor: 'var(--td-bg-color-component)', color: 'var(--td-text-color-primary)' }}
           />
-          <Button variant="outline" onClick={send} disabled={!running} data-login-terminal-send>
+          <TcButton onClick={send} disabled={!running} data-login-terminal-send>
             {t('login.terminal.send')}
-          </Button>
-          <Button
-            variant="outline"
+          </TcButton>
+          <TcButton
             onClick={() => {
               closedRef.current = true;
               onClose();
             }}
           >
             {t('login.terminal.close')}
-          </Button>
+          </TcButton>
         </div>
       </div>
     </div>,

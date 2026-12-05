@@ -3,8 +3,7 @@ import {
   Dialog, 
   Form, 
   Input, 
-  Textarea, 
-  Button, 
+  Textarea,
   Card,
   Tooltip,
   Popconfirm,
@@ -12,6 +11,7 @@ import {
 } from 'tdesign-react';
 import { CustomAgent } from '../types';
 import { DialogCloseButton } from './DialogCloseButton';
+import { TcButton } from './TcButton';
 import { PRESET_COLORS } from '../agentPalette';
 import { useTranslation, type MessageKey } from '../i18n';
 import { Bot, Sparkles, Code, FileText, Globe, Lightbulb, Plus, PencilLine, Trash2, Check } from 'lucide-react';
@@ -189,7 +189,7 @@ export function AgentConfigDialog({
                 <h4 className="text-base font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
                   {editingAgent ? t('settings.agents.editTitle') : t('settings.agents.createTitle')}
                 </h4>
-                <Button variant="text" onClick={resetForm}>{t('settings.common.cancel')}</Button>
+                <TcButton intent="text" onClick={resetForm}>{t('settings.common.cancel')}</TcButton>
               </div>
               
               <Form labelAlign="top">
@@ -254,10 +254,10 @@ export function AgentConfigDialog({
               </Form>
               
               <div className="flex justify-end gap-2 pt-2">
-                <Button variant="outline" onClick={resetForm}>{t('settings.common.cancel')}</Button>
-                <Button theme="primary" onClick={handleSave}>
+                <TcButton onClick={resetForm}>{t('settings.common.cancel')}</TcButton>
+                <TcButton intent="primary" onClick={handleSave}>
                   {editingAgent ? t('settings.agents.saveChanges') : t('settings.agents.create')}
-                </Button>
+                </TcButton>
               </div>
             </div>
           </Card>
@@ -312,14 +312,15 @@ export function AgentConfigDialog({
             </div>
 
             {/* 自定义创建按钮 */}
-            <Button 
+            <TcButton
+              intent="default"
               icon={<Plus size={14} />}
-              variant="dashed" 
-              block 
+              variant="dashed"
+              block
               onClick={() => setIsCreating(true)}
             >
               {t('settings.agents.createFromScratch')}
-            </Button>
+            </TcButton>
 
             {/* 已有的自定义 Agent */}
             {customAgents.length > 0 && (
@@ -352,9 +353,9 @@ export function AgentConfigDialog({
                               {/* A137：这里的 24 指**按钮**的 size="small"，不是 lucide 图标。
                                   图标按 A141 定档给 14：按钮本身 24，图标别再占满整行。
                                   别因为"看着小"就把按钮升 32：行内动作比行高还高会撑开每一行。 */}
-                              <Button 
-                                variant="text" 
-                                shape="circle" 
+                              <TcButton
+                                intent="text"
+                                shape="circle"
                                 size="small"
                                 icon={<PencilLine size={14} />}
                                 onClick={() => handleEdit(agent)}
@@ -365,9 +366,9 @@ export function AgentConfigDialog({
                               onConfirm={() => handleDelete(agent.id)}
                             >
                               <Tooltip content={t('settings.agents.deleteTooltip')}>
-                                <Button 
-                                  variant="text" 
-                                  shape="circle" 
+                                <TcButton
+                                  intent="text"
+                                  shape="circle"
                                   size="small"
                                   icon={<Trash2 size={14} />}
                                 />

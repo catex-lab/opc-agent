@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Button, MessagePlugin, Dialog } from 'tdesign-react';
+import { MessagePlugin, Dialog } from 'tdesign-react';
+import { TcButton } from './TcButton';
 import { Check, Archive, Trash2, AlertTriangle } from 'lucide-react';
 import { useTranslation, type MessageKey } from '../i18n';
 import type { ReviewSnapshot, ReviewSlot, ReviewAction } from '../hooks/useGroupReview';
@@ -138,9 +139,8 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
               <div className="pf-review-actions">
                 {/* 走 .tc-btn-* 令牌套（32px/15px），不用裸 size="small"：
                     那是第三套几何，A137 的棘轮只许减不许增。 */}
-                <Button
-                  theme="primary"
-                  className="tc-btn-brand"
+                <TcButton
+                  intent="primary"
                   disabled={!slot.adoptable || busy}
                   loading={pending === `${slot.slotKey}:adopt`}
                   onClick={() => void run(slot, 'adopt')}
@@ -148,10 +148,8 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
                 >
                   <Check className="mr-1" size={13} />
                   {t(ACTION_LABEL.adopt)}
-                </Button>
-                <Button
-                  variant="outline"
-                  className="tc-btn-secondary"
+                </TcButton>
+                <TcButton
                   disabled={busy}
                   loading={pending === `${slot.slotKey}:keep`}
                   onClick={() => void run(slot, 'keep')}
@@ -159,17 +157,17 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
                 >
                   <Archive className="mr-1" size={13} />
                   {t(ACTION_LABEL.keep)}
-                </Button>
-                <Button
+                </TcButton>
+                <TcButton
+                  intent="danger"
                   variant="text"
-                  theme="danger"
                   disabled={busy}
                   onClick={() => setDiscardTarget(slot)}
                   data-review-discard={slot.slotKey}
                 >
                   <Trash2 className="mr-1" size={13} />
                   {t(ACTION_LABEL.discard)}
-                </Button>
+                </TcButton>
               </div>
             </div>
           );
@@ -188,11 +186,11 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
         closeBtn={<DialogCloseButton label={t('dialog.close')} onClick={() => setDiscardTarget(null)} />}
         footer={
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setDiscardTarget(null)} data-review-discard-cancel>
+            <TcButton onClick={() => setDiscardTarget(null)} data-review-discard-cancel>
               {t('chat.review.cancel')}
-            </Button>
-            <Button
-              theme="danger"
+            </TcButton>
+            <TcButton
+              intent="danger"
               data-review-discard-confirm
               onClick={() => {
                 const target = discardTarget;
@@ -201,7 +199,7 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
               }}
             >
               {t('chat.review.discardConfirm')}
-            </Button>
+            </TcButton>
           </div>
         }
       >

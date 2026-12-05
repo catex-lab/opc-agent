@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, MessagePlugin } from 'tdesign-react';
+import { MessagePlugin } from 'tdesign-react';
+import { TcButton } from './TcButton';
 import { ChevronDown, RefreshCw } from 'lucide-react';
 import { useTranslation, type MessageKey, type Translate } from '../i18n';
 import { api } from '../api';
@@ -512,8 +513,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
       <div className="flex items-center gap-3">
         {/* A137：分区级动作（整块模型清单的唯一操作），与「配置环境变量」
             「添加厂商」同档走 32。它原来 24，同屏下面就是 32 的输入框。 */}
-        <Button
-          variant="outline"
+        <TcButton
           loading={refreshing}
           onClick={() => void refresh()}
           data-model-catalog-refresh
@@ -522,7 +522,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
             {!refreshing && <RefreshCw size={13} />}
             {t('settings.models.refresh')}
           </span>
-        </Button>
+        </TcButton>
         <span className="text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
           {t('settings.models.lastFetched', { time: relTime(data?.fetchedAt ?? 0, t) })}
         </span>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarClock, Loader2, Plus, Trash2, X } from 'lucide-react';
 import { Button } from 'tdesign-react';
+import { TcButton } from './TcButton';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useTranslation, type MessageKey } from '../i18n';
 import { api } from '../api';
@@ -265,8 +266,8 @@ export function ScheduleDialog({ open, session, onClose }: ScheduleDialogProps) 
                       {t(`sched.status.${task.lastStatus}` as MessageKey)}
                     </span>
                   )}
-                  <Button
-                    variant="text"
+                  <TcButton
+                    intent="text"
                     shape="circle"
                     icon={<Trash2 />}
                     onClick={() => setRemoving(task)}
@@ -367,25 +368,24 @@ export function ScheduleDialog({ open, session, onClose }: ScheduleDialogProps) 
                 </p>
               )}
               <div className="flex justify-end gap-2">
-                <Button variant="outline" className="tc-btn-secondary" onClick={() => setCreating(false)}>
+                <TcButton onClick={() => setCreating(false)}>
                   {t('sched.cancel')}
-                </Button>
-                <Button
-                  theme="primary"
-                  className="tc-btn-brand"
+                </TcButton>
+                <TcButton
+                  intent="primary"
                   onClick={save}
                   disabled={saving || !prompt.trim() || !!cronError}
                   data-schedule-save
                 >
                   {t('sched.save')}
-                </Button>
+                </TcButton>
               </div>
             </div>
           ) : (
             <div className="flex justify-center pt-1">
-              <Button variant="outline" className="tc-btn-secondary" icon={<Plus />} onClick={() => setCreating(true)} data-schedule-create>
+              <TcButton icon={<Plus />} onClick={() => setCreating(true)} data-schedule-create>
                 {t('sched.new')}
-              </Button>
+              </TcButton>
             </div>
           )}
 

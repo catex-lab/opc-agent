@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Input, Select, MessagePlugin } from 'tdesign-react';
+import { Input, Select, MessagePlugin } from 'tdesign-react';
+import { TcButton } from './TcButton';
 import { Plus, Trash2 } from 'lucide-react';
 import { useTranslation, type MessageKey } from '../i18n';
 import { InfoHint } from './InfoHint';
@@ -162,9 +163,9 @@ export function PermissionRulesPanel() {
                   />
                 </label>
               </div>
-              <Button
+              <TcButton
+                intent="danger"
                 shape="circle"
-                theme="danger"
                 variant="text"
                 className="tc-permission-rule-remove"
                 data-permission-rule-remove={i}
@@ -172,7 +173,7 @@ export function PermissionRulesPanel() {
                 onClick={() => setRules(prev => prev.filter((_, idx) => idx !== i))}
               >
                 <Trash2 size={14} />
-              </Button>
+              </TcButton>
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2">
               <label className="space-y-1" data-permission-field="decision">
@@ -211,18 +212,17 @@ export function PermissionRulesPanel() {
       <div className="flex flex-wrap items-center gap-3">
         {/* A124：加号原来写成裸 svg + mr-1，落在文字基线上，实测比按钮中心高 3px。
             改走 TDesign 的 icon 插槽 —— 对齐由组件负责，不再靠手写 margin 猜。 */}
-        <Button
-          variant="outline"
+        <TcButton
           icon={<Plus size={14} />}
           onClick={() => setRules(prev => [...prev, { ...EMPTY_ROW }])}
         >
           {t('settings.permission.add')}
-        </Button>
+        </TcButton>
         {/* T3-4：保存是「提交改动」的动作，没改动时禁用 —— 与效果图一致，
             也避免用户在没改任何东西时误点一遍全量写盘。 */}
-        <Button theme="primary" loading={saving} disabled={!dirty} onClick={() => void save()}>
+        <TcButton intent="primary" loading={saving} disabled={!dirty} onClick={() => void save()}>
           {t('settings.permission.save')}
-        </Button>
+        </TcButton>
       </div>
     </div>
   );

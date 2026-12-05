@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button } from 'tdesign-react';
+import { TcButton } from './TcButton';
 import type { PermissionOption, PermissionRequest } from '../types';
 import type { PendingPermission } from '../permissions/permissionStore';
 import {
@@ -216,7 +216,8 @@ export function PermissionCard({ item, sessionLabel, onResolve }: PermissionCard
           const isAllow = option.kind.startsWith('allow');
           const isAlways = option.kind.endsWith('_always');
           return (
-            <Button
+            <TcButton
+              intent="default"
               key={option.id}
               className="tc-permission-option"
               /* 2026-11-18：不再用 small 档。四颗决策按钮是这张卡的提交级动作，
@@ -229,11 +230,12 @@ export function PermissionCard({ item, sessionLabel, onResolve }: PermissionCard
               data-permission-kind={option.kind}
             >
               {option.label}
-            </Button>
+            </TcButton>
           );
         })}
         {scopeSelectable && allowOnce && (
-          <Button
+          <TcButton
+            intent="default"
             className="tc-permission-option"
             variant="outline"
             onClick={() => onResolve(allowOnce)}
@@ -243,10 +245,11 @@ export function PermissionCard({ item, sessionLabel, onResolve }: PermissionCard
             data-permission-action="once"
           >
             {t('permission.action.once')}
-          </Button>
+          </TcButton>
         )}
         {scopeSelectable && allowAlways && (
-          <Button
+          <TcButton
+            intent="default"
             className="tc-permission-option"
             variant="outline"
             onClick={() => onResolve(allowAlways)}
@@ -256,10 +259,11 @@ export function PermissionCard({ item, sessionLabel, onResolve }: PermissionCard
             data-permission-action="session"
           >
             {t('permission.action.session')}
-          </Button>
+          </TcButton>
         )}
         {scopeSelectable && allowAlways && (
-          <Button
+          <TcButton
+            intent="default"
             className="tc-permission-option"
             /* 「永久允许」是一次点击里最重的一档：title 带持久化边界说明
                （可撤销 + 门禁仍在）。没有两步流程可展开说明，悬停就是唯一位置。 */
@@ -272,7 +276,7 @@ export function PermissionCard({ item, sessionLabel, onResolve }: PermissionCard
             data-permission-persist="1"
           >
             {t('permission.action.agent')}
-          </Button>
+          </TcButton>
         )}
       </div>
     </div>

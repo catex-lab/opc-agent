@@ -107,7 +107,7 @@ function resolveChrome() {
   return null;
 }
 
-function serve(port) {
+function serve() {
   const server = http.createServer((req, res) => {
     const url = decodeURIComponent((req.url || '/').split('?')[0]);
     const file = path.join(DIST, url === '/' ? 'index.html' : url);
@@ -120,7 +120,10 @@ function serve(port) {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end(fs.readFileSync(path.join(DIST, 'index.html')));
   });
-  return new Promise(r => server.listen(port, '127.0.0.1', () => r(server)));
+  // 让 OS 分配空闲端口：原来的 4300+(Date.now()%400) 会和已占用端口撞车
+  // （实测 QQ 占了 4310，暗模式直接 EADDRINUSE 起不来）。listen(0) 由内核挑，
+  // 永不撞车；真实端口从 server.address().port 取。
+  return new Promise(r => server.listen(0, '127.0.0.1', () => r(server)));
 }
 
 function mime(f) {
@@ -256,8 +259,8 @@ async function main() {
     console.log('\n  ⚠️ 找不到 Chrome/Chromium\n');
     process.exit(1);
   }
-  const port = 4300 + (Date.now() % 400);
-  const server = await serve(port);
+  const server = await serve();
+  const port = server.address().port;
   const base = `http://127.0.0.1:${port}`;
   const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox', '--disable-gpu-sandbox'] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

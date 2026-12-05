@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Loader2, Play, Terminal, X } from 'lucide-react';
 import { Button } from 'tdesign-react';
+import { TcButton } from './TcButton';
 import { useTranslation, type MessageKey } from '../i18n';
 import { api } from '../api';
 
@@ -242,10 +243,10 @@ export function AddCustomCliDialog({ open, editingId, onClose, onSaved }: AddCus
                 className="h-9 min-w-0 flex-1 rounded-lg px-3 font-mono text-body outline-none"
                 style={{ backgroundColor: 'var(--tc-fill-input, var(--td-bg-color-component))', color: 'var(--td-text-color-primary)' }}
               />
-              <Button variant="outline" className="tc-btn-secondary" onClick={runCheck} disabled={checkState.checking} data-add-cli-check>
+              <TcButton onClick={runCheck} disabled={checkState.checking} data-add-cli-check>
                 {checkState.checking ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
                 {t('addcli.check')}
-              </Button>
+              </TcButton>
             </div>
             {checkState.ok === true && checkState.path && (
               <p className="mt-1 truncate text-caption" style={{ color: 'var(--tc-status-success)' }} data-add-cli-check-ok>
@@ -359,10 +360,10 @@ export function AddCustomCliDialog({ open, editingId, onClose, onSaved }: AddCus
           {/* 试跑（可选）：一次真实调用。结果原样展示，成功失败都是结论 */}
           <div>
             <div className="flex items-center gap-2">
-              <Button variant="outline" className="tc-btn-secondary" onClick={runTrial} disabled={trial.running} data-add-cli-trial>
+              <TcButton onClick={runTrial} disabled={trial.running} data-add-cli-trial>
                 {trial.running ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
                 {t('addcli.trial')}
-              </Button>
+              </TcButton>
               <span className="text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
                 {t('addcli.trialHint')}
               </span>
@@ -395,12 +396,12 @@ export function AddCustomCliDialog({ open, editingId, onClose, onSaved }: AddCus
           className="flex h-[64px] shrink-0 items-center justify-end gap-2 px-5"
           style={{ borderTop: '1px solid var(--tc-divider)' }}
         >
-          <Button variant="outline" className="tc-btn-secondary" onClick={onClose}>
+          <TcButton onClick={onClose}>
             {t('addcli.cancel')}
-          </Button>
-          <Button theme="primary" className="tc-btn-brand" onClick={save} disabled={saving || !name.trim() || !command.trim()} data-add-cli-save>
+          </TcButton>
+          <TcButton intent="primary" onClick={save} disabled={saving || !name.trim() || !command.trim()} data-add-cli-save>
             {t('addcli.save')}
-          </Button>
+          </TcButton>
         </div>
       </div>
     </div>,
