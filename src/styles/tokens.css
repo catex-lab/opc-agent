@@ -1525,6 +1525,24 @@ html[data-opc-glass='1'].dark {
   --tc-btn-font: var(--text-body-lg);
 }
 
+/* ===== 自绘枚举下拉（EnumSelect）几何令牌 =====
+ * 阶段 C：设置页那套自绘下拉是全局下拉的视觉基准。数值来自参考图实测
+ * （触发器 36 高 / 选项 34 高 / 弹层间距 4），收敛到这里后其它下拉只需
+ * 换用同一个组件，不再各自写一套高度、内边距与圆角。 */
+:root {
+  --tc-select-height: 36px;
+  --tc-select-min-width: 168px;
+  --tc-select-pad-x: 12px;
+  --tc-select-gap: 8px;
+  --tc-select-icon: 15px;
+  --tc-select-option-height: 34px;
+  --tc-select-option-pad-x: 8px;
+  --tc-select-option-icon: 14px;
+  --tc-select-panel-pad: 4px;
+  --tc-select-panel-gap: 4px;
+  --tc-select-panel-max: 240px;
+}
+
 :root {
   --tc-warning-text: #8a4b00;
 }

@@ -5,8 +5,13 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from 'react';
 import { Check, ChevronDown, type LucideIcon } from 'lucide-react';
+
+/* 样式跟着组件走：任何位置用 EnumSelect 都自动拿到同一套令牌化外观，
+ * 不必由消费方再记一次 import（阶段 C 的「全局统一」前提）。 */
+import '../settings-select.css';
 
 /**
  * 设置页的枚举型自绘下拉。
@@ -32,7 +37,16 @@ export interface EnumSelectOption<T extends string> {
   label: string;
   hint?: string;
   Icon?: LucideIcon;
+  /**
+   * 不可用项：仍能看见、能被读屏器读到，但不能选定。
+   * 键盘移动、点击、type-ahead 都会跳过它（阶段 C 明确要求）。
+   */
   disabled?: boolean;
+  /**
+   * 选项名后的状态点插槽（阶段 C）：调用方塞 `StatusDot` 这类无文字节点。
+   * 只渲染在选项里，不塞进触发器，避免把「当前选择」和「是否可用」混在一处。
+   */
+  dot?: ReactNode;
 }
 
 interface EnumSelectProps<T extends string> {
@@ -52,13 +66,13 @@ interface EnumSelectProps<T extends string> {
   triggerAttrs?: Record<string, string>;
 }
 
-const PANEL_MAX = 240;
 /**
- * 单个选项的高度，必须与 settings-select.css 里 `.opc-select__option`
- * 的 min-height 一致：这里用来估「面板展开后要多高」，据此决定向上还是
- * 向下、以及钳制最大高度。参考图实测弹层 77px = 4×2 内边距 + 1×2 边框
- * + 2×34，故选项 34。
+ * 这三个数字是 `tokens.css` 里 `--tc-select-panel-max` /
+ * `--tc-select-option-height` / `--tc-select-panel-pad` 的 JS 镜像。
+ * 自绘面板要在打开**之前**算出向上还是向下，读不到 DOM 的 computed value，
+ * 所以只能留常量；改令牌时这三行必须同步改，否则展开方向会量错。
  */
+const PANEL_MAX = 240;
 const OPTION_HEIGHT = 34;
 /** 弹层上下内边距 4×2 + 描边 1×2 */
 const PANEL_CHROME = 10;
@@ -288,7 +302,7 @@ export function EnumSelect<T extends string>({
         onKeyDown={onListKeyDown}
       >
         {options.map((option, index) => {
-          const { value: optionValue, label, hint, Icon } = option;
+          const { value: optionValue, label, hint, Icon, dot, disabled } = option;
           const isSelected = optionValue === value;
           return (
             <div
@@ -296,16 +310,18 @@ export function EnumSelect<T extends string>({
               id={`${panelId}-${optionValue}`}
               role="option"
               aria-selected={isSelected}
-              aria-disabled={option.disabled || undefined}
+              aria-disabled={disabled || undefined}
+              data-disabled={disabled ? '1' : undefined}
               data-active={open && index === activeIndex ? 'true' : 'false'}
               className="opc-select__option"
               title={hint}
               onClick={() => choose(index)}
-              onMouseEnter={() => !option.disabled && setActiveIndex(index)}
+              onMouseEnter={() => !disabled && setActiveIndex(index)}
               {...(optionAttrs ? optionAttrs(optionValue) : {})}
             >
               {Icon && <Icon className="opc-select__option-icon" size={14} aria-hidden="true" />}
               <span className="opc-select__option-label">{label}</span>
+              {dot && <span className="opc-select__option-dot">{dot}</span>}
               {isSelected && <Check className="opc-select__option-check" size={14} aria-hidden="true" />}
             </div>
           );

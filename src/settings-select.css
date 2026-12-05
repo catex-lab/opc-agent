@@ -55,8 +55,8 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  /* 行高与控件同高时不撑高本行；控件 36 才是这一行的主高度 */
-  min-height: 36px;
+  /* 行高与控件同高时不撑高本行；控件高度走下拉令牌 */
+  min-height: var(--tc-select-height);
 }
 
 /* 左列只剩标签行（A222 把常驻说明收进 info 图标后）；行的 36px 由
@@ -110,8 +110,8 @@
   align-items: stretch;
   flex: 0 1 auto;
   width: auto;
-  min-width: 168px;
-  height: 36px;
+  min-width: var(--tc-select-min-width);
+  height: var(--tc-select-height);
   margin-left: auto;
   /* 填充式（参考图亮/暗两张都是浅灰底、看不到描边，圆角 6px）：
      亮色取 rgb(245,246,247)、深色取比内容底亮一档的灰 —— 正好是
@@ -143,12 +143,12 @@
 .opc-select__trigger {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tc-select-gap);
   flex: 1 1 auto;
   width: auto;
   height: 100%;
   /* 参考图控件文字左沿距控件左边 ≈12 */
-  padding: 0 12px;
+  padding: 0 var(--tc-select-pad-x);
   border: 0;
   outline: none;
   background: transparent;
@@ -176,6 +176,8 @@
 .opc-select__leading,
 .opc-select__chevron {
   flex: 0 0 auto;
+  width: var(--tc-select-icon);
+  height: var(--tc-select-icon);
   color: var(--td-text-color-secondary);
 }
 
@@ -187,7 +189,7 @@
   left: -1px;
   right: -1px;
   z-index: 30;
-  padding: 4px;
+  padding: var(--tc-select-panel-pad);
   /* 参考图两张的弹层描边都比触发器明显一点：亮 rgb(229)/白 ≈ 10% 黑，
      深 rgb(68)/底 rgb(44) ≈ +24 亮度。--tc-edge 只有 4.5%/5.5%，会淡到
      看不出边界，故这里用 --tc-edge-strong（7%/8.5%）。 */
@@ -202,11 +204,11 @@
 /* 与触发器视觉连续：间距 4px（参考图实测 6 原始像素 = 4 CSS），
    宽度与触发器一致（left/right:0） */
 .opc-select__panel--below {
-  top: calc(100% + 4px);
+  top: calc(100% + var(--tc-select-panel-gap));
 }
 
 .opc-select__panel--above {
-  bottom: calc(100% + 4px);
+  bottom: calc(100% + var(--tc-select-panel-gap));
 }
 
 /* 选项：高 34（参考图弹层 77 高 = 4×2 内边距 + 1×2 边框 + 2×34），
@@ -214,9 +216,9 @@
 .opc-select__option {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 34px;
-  padding: 0 8px;
+  gap: var(--tc-select-gap);
+  min-height: var(--tc-select-option-height);
+  padding: 0 var(--tc-select-option-pad-x);
   border-radius: var(--td-radius-default);
   font-size: var(--text-body-lg);
   line-height: 1.4;
@@ -243,7 +245,17 @@
 .opc-select__option-icon,
 .opc-select__option-check {
   flex: 0 0 auto;
+  width: var(--tc-select-option-icon);
+  height: var(--tc-select-option-icon);
   color: var(--td-text-color-secondary);
+}
+
+/* 选项名后的状态点插槽（阶段 C）：只负责占位与对齐，颜色/形状由传入的
+   StatusDot 自己决定；不可用项的灰化由 [aria-disabled] 那条统一处理。 */
+.opc-select__option-dot {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
 }
 
 .opc-select__option-label {

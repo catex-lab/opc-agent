@@ -161,6 +161,7 @@ logo 定位格必须读同一对宽度令牌；实测 Tailwind 只生成 compact
 | 图标按钮 | `.tc-icon-btn` / `.tc-icon-btn--filled` | 方/圆小按钮，hover 走 `--tc-fill-hover` |
 | 窗口按钮 | `.tc-caption-btn` | 标题栏最小化/最大化/关闭，`data-danger="1"` 走红 |
 | 输入框 | `.tc-input` | 常态 `--tc-edge`，聚焦只加 `--tc-focus-shadow`，**不加粗不变色**；高 **32**（表单字段）/ **24**（密集列表内联编辑，见下） |
+| 枚举下拉 | `EnumSelect`（自带 `settings-select.css`） | 全局唯一自绘下拉；几何走 `--tc-select-*`：触发器 36 / 选项 34 / 间距 4 / 弹层上限 240；`disabled` 只灰化不可选，选项名后可用 `dot` 插槽放状态点 |
 | 卡片 | `.tc-card` / `.tc-card--lg` / `.tc-card--interactive` | 8 / 12px 圆角；交互靠「抬起来」不靠描色 |
 | 列表行 | `.tc-list-item` + `.is-active` | hover `--tc-fill-hover`，选中 `--tc-fill-selected` |
 | 模态弹窗 | `.tc-dialog` | 玻璃底 + 双 inset 线；遮罩配 `--tc-mask-soft` |
