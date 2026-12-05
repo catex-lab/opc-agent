@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MessagePlugin } from 'tdesign-react';
-import { ChevronDown, Check, Trash2, X, LogOut, UserPlus, UserMinus, Plus, CalendarClock, Workflow } from 'lucide-react';
+import { ChevronDown, Check, Trash2, X, LogOut, UserPlus, UserMinus, Users, Plus, CalendarClock, Camera, Upload, Smile } from 'lucide-react';
 import { AgentAvatar } from './AgentAvatar';
 import { AgentHoverCard } from './AgentHoverCard';
 import { ConfirmDialog } from './ConfirmDialog';
 import { AvatarCropDialog } from './AvatarCropDialog';
 import { ScheduleDialog } from './ScheduleDialog';
+import { MENU_ITEM_SM_CLASS } from './menuItem';
 import { removeGroupAvatar, uploadGroupAvatar } from '../avatarApi';
 import { useAgentRemarks } from '../agentRemarks';
 import { useOverflowY } from '../hooks/useOverflowY';
@@ -131,8 +132,6 @@ interface GroupSettingsPanelProps {
   /** 成员变动（本地 + PATCH 持久化，与成员栏走同一个回调） */
   onMembersChange: (agentIds: string[]) => void;
   sessionId: string | null;
-  /** 自主编排入口：配置弹窗比 260px 侧栏大得多，从这一栏跳出去 */
-  onOpenOrchestration?: () => void;
   pinned: boolean;
   onTogglePin: (pinned: boolean) => void;
   /** 清空聊天记录；返回删除条数，-1 表示失败 */
@@ -149,7 +148,6 @@ export function GroupSettingsPanel({
   allAgents,
   onMembersChange,
   sessionId,
-  onOpenOrchestration,
   pinned,
   onTogglePin,
   onClearMessages,
@@ -221,7 +219,9 @@ export function GroupSettingsPanel({
   const groupAvatar = useGroupAvatar(sessionId);
   // 2026-11-12：自定义图片头像（覆盖层，优先于预设与拼贴）。同一套订阅口径。
   const groupAvatarImage = useGroupAvatarImage(sessionId);
-  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
+  // 2026-12-05：头像收成一行，动作在行下就地展开（见下方 JSX 的说明）
+  const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
+  const [presetOpen, setPresetOpen] = useState(false);
   const [notify, setNotifyState] = useState<NotifyMode>(() =>
     sessionId ? notifyModeOf(sessionId) : 'normal'
   );
@@ -442,15 +442,16 @@ export function GroupSettingsPanel({
           className="tc-scroll-fade flex min-h-0 flex-1 flex-col overflow-y-auto [&>*]:shrink-0"
           data-fade={contentOverflowing ? '1' : undefined}
         >
-          {/* ── 群头像（A115；2026-11-12 加自定义图片与成员拼贴；2026-11-14 重排）──
-              放在最前面：它是这个群的「脸」，比任何一项设置都更该被看见。
-              重排（用户反馈：解释文字冗余、上传后裁切弹层在窄栏里显示不全）：
-              · 解释文字全删——「当前是什么」头像本身就在眼前，「怎么换」hover
-                遮罩已经说了；格式与 2MB 约束收进头像的悬停 title，越权输入由
-                服务端校验 + 错误提示兜底（原有链路）。
-              · 居中 88px 大头像 + 双按钮横排；纠正动作收敛为一行小链接
-                （有自定义图 → 移除图片；只有预设 → 恢复默认拼贴）。
-              · 裁切弹层 portal 到 body（见 AvatarCropDialog 顶部说明）——
+          {/* ── 群头像（A115；2026-11-12 加自定义图片与成员拼贴；2026-12-05 改设置行式）──
+              放在最前面：它是这个群的「脸」。
+              2026-12-05 用户反馈：这一块太占空间（88px 大头像 + 两颗全宽按钮 +
+              链接行 ≈ 220px）。改成「头像即入口」的一行（飞书 / Discord / Notion 同此）：
+              · 一行「34px 缩略图 + 群头像」，与下方成员行同形，整行是开关；
+              · 上传 / 预设 / 纠正动作在行下**就地展开** —— 与本面板「邀请成员」的
+                展开同一手法。不做浮层：面板本身是滚动区，浮层要另行处理裁切与滚动；
+              · 展开态保持到用户再点一下行或关面板（做完一个动作不自动收起：
+                连着「换预设 → 再换一个」不该每次都重新点开）。
+              · 裁切弹层仍 portal 到 body（见 AvatarCropDialog 顶部说明）——
                 fixed 在玻璃拟态祖先里会被困住，这是显示不全的根因。 */}
           <Section label={t('groupSettings.avatar')} />
           <div className="px-4 pb-3" data-group-avatar-section>
@@ -487,79 +488,117 @@ export function GroupSettingsPanel({
                 if (f) setCropFile(f);
               }}
             />
-            <div className="flex flex-col">
-              {/* 头像：居中 88px。hover 整圆遮罩就是「怎么换」的全部说明 */}
-              <div className="flex justify-center">
-                <button
-                  type="button"
-                  onClick={() => imageInputRef.current?.click()}
-                  data-group-avatar-preview
-                  title={t('groupAvatar.uploadHint')}
-                  aria-label={t('groupAvatar.hoverChange')}
-                  className="group/av relative shrink-0 rounded-full"
-                  style={{ padding: 0, border: 'none', background: 'none', cursor: 'pointer' }}
-                >
-                  <GroupAvatar
-                    avatar={groupAvatar}
-                    image={groupAvatarImage}
-                    members={members.map(m => ({
-                      id: m.id,
-                      name: m.name,
-                      icon: m.icon,
-                      src: m.logoUrl,
-                      color: m.color,
-                    }))}
-                    size={88}
-                    title={title}
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-0 flex items-center justify-center rounded-full text-secondary opacity-0 transition-opacity group-hover/av:opacity-100"
-                    style={{ backgroundColor: 'var(--tc-mask-soft)', color: '#fff' }}
-                  >
-                    {t('groupAvatar.hoverChange')}
-                  </span>
-                </button>
-              </div>
-              {/* G-4（ui-review）：两个动作上下堆叠全宽 —— 236→260 加宽了，
-                  但横排在窄栏里仍然拥挤，竖排后每个按钮都有完整的可点宽度 */}
-              <div className="mt-3 flex flex-col gap-2">
+            {/* 设置行：34px 缩略图 + 「群头像」+ 尾部相机，整行是开关（见分区说明）。
+                · 展开态才显式给底色；收起时不写内联背景（A75 教训：内联
+                  transparent 会压住悬停底色）；
+                · 相机「常驻低对比、悬停变实」—— 与成员行的 × 同一手法：
+                  这一行看起来是普通信息行，得有个东西说明它能点。 */}
+            <button
+              type="button"
+              onClick={() => {
+                setAvatarMenuOpen(v => !v);
+                setPresetOpen(false);
+              }}
+              aria-haspopup="true"
+              aria-expanded={avatarMenuOpen}
+              title={t('groupAvatar.hoverChange')}
+              aria-label={t('groupAvatar.hoverChange')}
+              data-group-avatar-entry
+              data-group-avatar-preview
+              className="group/gav flex w-full items-center gap-2.5 rounded-lg px-1 py-1.5 text-left transition-colors hover:bg-[var(--tc-hover-chrome)]"
+              style={{
+                border: 'none',
+                cursor: 'pointer',
+                backgroundColor: avatarMenuOpen ? 'var(--tc-fill-selected)' : undefined,
+              }}
+            >
+              <GroupAvatar
+                avatar={groupAvatar}
+                image={groupAvatarImage}
+                members={members.map(m => ({
+                  id: m.id,
+                  name: m.name,
+                  icon: m.icon,
+                  src: m.logoUrl,
+                  color: m.color,
+                }))}
+                size={34}
+                title={title}
+              />
+              <span className="min-w-0 flex-1 truncate text-body">{t('groupSettings.avatar')}</span>
+              <Camera
+                size={14}
+                aria-hidden="true"
+                className="shrink-0 opacity-40 transition-opacity group-hover/gav:opacity-100"
+              />
+            </button>
+            {/* 动作清单：行下就地展开。与「邀请成员」的候选名单同一外形
+                （MENU_ITEM_SM_CLASS）—— 在这里它读起来是「这一行的下一级」，
+                而不是又一块设置。上传 / 预设 / 纠正的锚点与改版前逐一对应。 */}
+            {avatarMenuOpen && (
+              <div className="mt-1 flex flex-col" data-group-avatar-menu>
                 <button
                   type="button"
                   onClick={() => imageInputRef.current?.click()}
                   disabled={uploadingImage}
                   data-group-avatar-upload
-                  className="tc-btn-brand w-full"
+                  // 格式与 2MB 约束挂在这一行的悬停提示上；越权输入由服务端
+                  // 校验 + 错误提示兜底（原有链路）。
+                  title={t('groupAvatar.uploadHint')}
+                  className={`${MENU_ITEM_SM_CLASS} disabled:cursor-not-allowed disabled:opacity-50`}
                 >
+                  <Upload size={14} aria-hidden="true" />
                   {uploadingImage ? t('groupAvatar.uploading') : t('groupAvatar.upload')}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAvatarPickerOpen(v => !v)}
-                  aria-expanded={avatarPickerOpen}
+                  onClick={() => setPresetOpen(v => !v)}
+                  aria-expanded={presetOpen}
                   data-group-avatar-toggle
-                  className="tc-btn-secondary w-full"
+                  className={MENU_ITEM_SM_CLASS}
                 >
-                  {t('groupAvatar.usePreset')}
+                  <Smile size={14} aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate">{t('groupAvatar.usePreset')}</span>
+                  <ChevronDown
+                    size={13}
+                    aria-hidden="true"
+                    className={`shrink-0 opacity-50 transition-transform ${presetOpen ? 'rotate-180' : ''}`}
+                  />
                 </button>
-              </div>
-              {/* 纠正动作：一行居中小链接。
-                  · 有自定义图 → 「移除自定义」（覆盖层语义：图盖在预设上，先揭图）；
-                  · 有预设 → 「恢复默认（成员拼贴）」一键清空图片与预设（B7 契约）。
-                  两者都设时并存；都没有时不渲染——没有「撤销没做过的选择」的按钮。 */}
-              {(groupAvatarImage || groupAvatar) && (
-                <div className="mt-2 flex items-center justify-center gap-3">
-                  {groupAvatarImage && (
-                    <button
-                      type="button"
-                      onClick={() => sessionId && releaseImage(sessionId)}
-                      data-group-avatar-remove-image
-                      className="text-caption underline-offset-2 transition-opacity hover:opacity-80 hover:underline"
-                      style={{ color: 'var(--td-text-color-placeholder)' }}
-                    >
-                      {t('groupAvatar.remove')}
-                    </button>
-                  )}
+                {presetOpen && (
+                  // 左内边距 6px：格子的左缘与上面两行的图标对齐（4 + 6 + 14…）。
+                  // 右侧不留：5×36 + 4×8 = 212，再加右内边距就放不进 220px 的清单宽。
+                  <div className="mx-1 pl-1.5 py-1" data-group-avatar-presets>
+                    <AvatarPickerGrid
+                      value={groupAvatar}
+                      onChange={id => {
+                        if (!sessionId) return;
+                        setGroupAvatar(sessionId, id);
+                        // A160 同款覆盖层语义：改选预设 = 放弃自定义图片。
+                        // 只清标记的话，服务端的引用登记会留着一张永远无人显示的图。
+                        if (groupAvatarImage) releaseImage(sessionId);
+                      }}
+                      columns={5}
+                      size={36}
+                    />
+                  </div>
+                )}
+                {/* 纠正动作（出现条件与改版前一致，B7 契约不变）。
+                    · 有自定义图 → 「移除自定义」（覆盖层语义：图盖在预设上，先揭图）；
+                    · 有预设 → 「恢复默认（成员拼贴）」一键清空图片与预设。
+                    两者都设时并存；都没有时不渲染——没有「撤销没做过的选择」的按钮。 */}
+                {groupAvatarImage && (
+                  <button
+                    type="button"
+                    onClick={() => sessionId && releaseImage(sessionId)}
+                    data-group-avatar-remove-image
+                    className={MENU_ITEM_SM_CLASS}
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                    {t('groupAvatar.remove')}
+                  </button>
+                )}
+                {(groupAvatarImage || groupAvatar) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -568,26 +607,12 @@ export function GroupSettingsPanel({
                       setGroupAvatar(sessionId, '');
                     }}
                     data-group-avatar-reset
-                    className="text-caption underline-offset-2 transition-opacity hover:opacity-80 hover:underline"
-                    style={{ color: 'var(--td-text-color-placeholder)' }}
+                    className={MENU_ITEM_SM_CLASS}
                   >
+                    <Users size={14} aria-hidden="true" />
                     {t('groupAvatar.reset')}
                   </button>
-                </div>
-              )}
-            </div>
-            {avatarPickerOpen && (
-              <div className="mt-3">
-                <AvatarPickerGrid
-                  value={groupAvatar}
-                  onChange={id => {
-                    if (!sessionId) return;
-                    setGroupAvatar(sessionId, id);
-                    // A160 同款覆盖层语义：改选预设 = 放弃自定义图片。
-                    // 只清标记的话，服务端的引用登记会留着一张永远无人显示的图。
-                    if (groupAvatarImage) releaseImage(sessionId);
-                  }}
-                />
+                )}
               </div>
             )}
           </div>
@@ -605,22 +630,6 @@ export function GroupSettingsPanel({
                   这一页是用户专门来「管理成员」的地方，藏起来会让人以为
                   没有这个功能（反馈原话就是「增加移出按钮」）。
                   最后一位成员的 × 禁用（空群发不出消息）。 */}
-          {/* 自主编排：成员槽位 / 角色 / 专用模型 / 阶段流水线。
-              260px 侧栏放不下两栏配置面板，这里只放入口，实际配置走大弹窗。 */}
-          <Section label={t('orch.title')} />
-          <div className="px-4 pb-3">
-            <button
-              type="button"
-              data-group-orchestration-entry
-              onClick={onOpenOrchestration}
-              className="tc-btn-secondary w-full"
-            >
-              <Workflow size={15} />
-              {t('orch.settingsEntry')}
-            </button>
-            <p className="tc-hint mt-1.5">{t('orch.settingsHint')}</p>
-          </div>
-
           <Section label={t('groupSettings.members')} count={members.length} />
           {/* G-3（ui-review）：成员改竖排列表 —— 横排格子里名字截成「Clau…」，
               看不出是谁。每行「头像 + 全名 + 状态」，头像悬停仍有名片，

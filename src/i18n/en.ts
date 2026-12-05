@@ -1412,7 +1412,6 @@ export const en: Record<MessageKey, string> = {
   'orch.tabPreview': 'Runtime preview',
   'orch.subtitle': 'Pick a lead, roles, models and stages',
   'orch.settingsEntry': 'Orchestration',
-  'orch.settingsHint': 'Define slots, roles, models and stages',
   'orch.headerHint': 'Custom plan: saved lead, roles, models and stages',
   'orch.members': 'Members and dedicated models',
   'orch.membersHint': 'One agent can join twice in different roles',

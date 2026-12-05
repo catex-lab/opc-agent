@@ -517,12 +517,15 @@ console.log('\n[5] 群头像：会话列表 / 群聊头部 / 通讯录读同一�
     '通讯录群行显示同一颗头像', `${contactsAvatar.count} 行：${contactsAvatar.avatars.join(',')}`);
 
   // 换头像：群设置里点预设 → 写 sessionFlags → 三处一起变。
-  // ⚠️ 12 个预设的格子默认收起（236px 的面板里平铺会占掉半屏），
-  // 要先点「更换头像」展开，否则 [data-avatar-option] 不在 DOM 里。
+  // ⚠️ 12 个预设的格子默认收起（236px 的面板里平铺会占掉半屏）。
+  // 2026-12-05 起头像是一行设置项：先点整行展开动作清单，再点「使用预设」，
+  // 否则 [data-avatar-option] 不在 DOM 里。
   await page.locator('.tc-list-item').filter({ hasText: '三剑客' }).last().click();
   await page.waitForTimeout(900);
   await page.locator('button[aria-label="群聊设置"]').click();
   await page.waitForTimeout(500);
+  await page.locator('[data-group-avatar-entry]').click();
+  await page.waitForTimeout(300);
   await page.locator('[data-group-avatar-toggle]').click();
   await page.waitForTimeout(300);
   await page.locator('[data-avatar-option="rocket"]').click();

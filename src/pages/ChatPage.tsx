@@ -1401,7 +1401,6 @@ export function ChatPage({
             allAgents={allAgents}
             onMembersChange={onMembersChange}
             sessionId={currentSessionId}
-            onOpenOrchestration={() => setOrchOpen(true)}
             pinned={!!currentSession.pinned}
             onTogglePin={onTogglePin}
             onClearMessages={onClearMessages}

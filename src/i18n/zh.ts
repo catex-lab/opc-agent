@@ -1406,7 +1406,6 @@ export const zh = {
   'orch.tabPreview': '运行态预览',
   'orch.subtitle': '自定义主控、分工、专用模型与阶段流水线',
   'orch.settingsEntry': '编排配置',
-  'orch.settingsHint': '定义成员槽位、角色模型与执行阶段',
   'orch.headerHint': '自定义编排：持久化的主控、分工、模型与阶段配置',
   'orch.members': '成员分工与专用模型',
   'orch.membersHint': '同一 Agent 可用不同角色和模型多次加入',

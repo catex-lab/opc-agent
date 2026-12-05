@@ -223,9 +223,11 @@ ok(
   (await page.locator('[data-group-workspace-section]').count()) === 0,
   '群设置里没有第二份工作区入口'
 );
+// 2026-12-05（用户反馈）：编排入口只留头部一个。否定式配肯定式 ——
+// 上面「点「⋯」后面板出现」已证明面板开着，计数为 0 不是因为整块没渲染。
 ok(
-  (await page.locator('[data-group-orchestration-entry]').count()) === 1,
-  '群设置里有自主编排入口'
+  (await page.locator('[data-group-orchestration-entry]').count()) === 0,
+  '群设置里没有第二份编排入口（只留头部）'
 );
 
 {
@@ -279,7 +281,7 @@ ok(
 // 面板内容按截图的顺序一件不少。
 // G-2（ui-review）：「消息免打扰」开关删了 —— 与「群消息设置」下拉共用
 // notifyMode，是同一状态的两个控件；G-1：「定时任务」钉底固定栏也在面板里。
-for (const label of ['群聊成员', '我在本群的昵称', '群聊备注', '设为置顶', '群消息设置', '删除聊天记录', '退出群聊', '定时任务']) {
+for (const label of ['群头像', '群聊成员', '我在本群的昵称', '群聊备注', '设为置顶', '群消息设置', '删除聊天记录', '退出群聊', '定时任务']) {
   ok((await panel.getByText(label, { exact: true }).count()) >= 1, `面板含「${label}」`);
 }
 ok((await panel.locator('[data-group-nickname]').count()) === 1, '昵称是可点击的编辑项');

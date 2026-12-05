@@ -84,12 +84,24 @@ export function UserAvatar({
 export function AvatarPickerGrid({
   value,
   onChange,
+  columns = 6,
+  size = 40,
 }: {
   value: string;
   onChange: (id: string) => void;
+  /** 每行几枚。默认 6（个人资料的宽栏）；260px 的群设置栏放 5。 */
+  columns?: number;
+  /** 每枚直径 px。默认 40（与个人资料一致）；窄栏用 36。 */
+  size?: number;
 }) {
   return (
-    <div className="grid grid-cols-6 gap-2" data-avatar-picker>
+    <div
+      className="grid grid-cols-6 gap-2"
+      data-avatar-picker
+      // 默认档不写内联样式，DOM 与加这两个参数之前完全一致。
+      // 非 6 列用固定列宽：窄栏里「按比例分」会算出 35.2px 的列装 36px 的格子。
+      style={columns === 6 ? undefined : { gridTemplateColumns: `repeat(${columns}, ${size}px)` }}
+    >
       {AVATAR_PRESETS.map(p => {
         const active = p.id === value;
         return (
@@ -103,9 +115,9 @@ export function AvatarPickerGrid({
             onClick={() => onChange(p.id)}
             className="flex items-center justify-center rounded-full transition-transform hover:scale-105"
             style={{
-              width: 40,
-              height: 40,
-              fontSize: 21,
+              width: size,
+              height: size,
+              fontSize: Math.round(size * 0.52),
               lineHeight: 1,
               backgroundColor: p.color,
               border: active ? '2px solid var(--td-brand-color)' : '1px solid var(--tc-edge)',

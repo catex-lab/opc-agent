@@ -314,6 +314,9 @@ try {
   console.log('\n[5] 移除后回拼贴，且库里的字段清空');
   await page.locator('[data-chat-more]').click();
   await page.waitForTimeout(500);
+  // 2026-12-05：头像是设置行，「移除自定义」收在行下的动作清单里 —— 先点开那一行
+  await page.locator('[data-group-avatar-entry]').click();
+  await page.waitForTimeout(250);
   await page.locator('[data-group-avatar-remove-image]').click();
   await page.waitForTimeout(2000);
   const afterRemove = await page.locator('[data-group-avatar-preview] img[src^="/api/avatars/"]').count();

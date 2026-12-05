@@ -16,6 +16,9 @@
  *   [B] 浏览器 —— 夹具群会话（4/3/2/1 人）渲染拼贴并量真实坐标；
  *       上传 → 裁剪 → POST(kind=group) → 三处变 cover；移除 → DELETE → 回拼贴；
  *       坏图 URL 落回拼贴；「恢复默认」一次清空图片与预设。
+ *       2026-12-05 起群设置里的头像是一行设置项（data-group-avatar-entry），
+ *       上传 / 预设 / 纠正动作在行下就地展开（data-group-avatar-menu）：
+ *       B6 同时量「收起时一行 ≤ 48px、无常驻控件」与「展开后每个动作都在且生效」。
  *
  * 运行：node scripts/verify-group-avatar.mjs（需先 npm run build）
  */
@@ -636,8 +639,8 @@ state.memberIds = ['workbuddy', 'claude', 'gemini', 'cursor'];
   await c.ctx.close();
 }
 
-// ── B6：群设置上传流程（选文件 → 裁剪 → POST → 三处变 cover → 移除回拼贴）──
-console.log('\n[B6] 群设置：上传 → 三处生效 → 移除');
+// ── B6：群设置上传流程（展开动作 → 选文件 → 裁剪 → POST → 三处变 cover → 移除回拼贴）──
+console.log('\n[B6] 群设置：设置行展开 → 上传 → 三处生效 → 移除');
 {
   state.memberIds = ['workbuddy', 'claude', 'gemini', 'cursor'];
   state.avatarPosts.length = 0;
@@ -652,16 +655,88 @@ console.log('\n[B6] 群设置：上传 → 三处生效 → 移除');
   await page.locator('button[aria-label="群聊设置"]').click();
   await page.waitForTimeout(600);
 
-  ok(await page.locator('[data-group-avatar-preview]').count() === 1, '72px 预览在（点头像也能传）');
-  ok(await page.locator('[data-group-avatar-upload]').count() === 1, '「上传自定义头像」主按钮在');
-  ok(await page.locator('[data-group-avatar-upload]').evaluate(el => el.classList.contains('tc-btn-brand')), '上传按钮走 .tc-btn-brand（32 档主按钮）');
+  // 2026-12-05（用户反馈：头像版块太占空间）：收成一行设置项，动作在行下就地展开。
+  // 下面每一条否定式（「收起时没有某控件」）都配了肯定式（「展开后它在、且点了生效」），
+  // 否则「整块没渲染」也能让计数为 0 蒙混过关。
+  const entry = page.locator('[data-group-avatar-entry]');
+  ok(await entry.count() === 1, '「群头像」是一行设置项（整行即入口）');
+  ok((await entry.getAttribute('aria-expanded')) === 'false', '默认收起（aria-expanded=false）');
+  const collapsed = await page.evaluate(() => {
+    const row = document.querySelector('[data-group-avatar-entry]').getBoundingClientRect();
+    const section = document.querySelector('[data-group-avatar-section]').getBoundingClientRect();
+    const thumb = document.querySelector('[data-group-avatar-entry] [data-group-avatar]').getBoundingClientRect();
+    return { rowH: row.height, sectionH: section.height, thumb: thumb.width };
+  });
+  ok(collapsed.rowH > 0 && collapsed.rowH <= 48, '行高 ≤ 48px（与成员行同档）', `${collapsed.rowH.toFixed(1)}px`);
+  // 改版前这块是 88px 大头像 + 两颗全宽按钮 + 链接行，实测约 208px。
+  ok(collapsed.sectionH <= 64, '分区高度明显下降（改版前 ≈ 208px）', `${collapsed.sectionH.toFixed(1)}px`);
+  ok(Math.abs(collapsed.thumb - 34) <= 0.5, '缩略图 34px（与成员行头像同档）', `${collapsed.thumb.toFixed(1)}px`);
+  const standing = await page.evaluate(() => document.querySelectorAll(
+    '[data-group-avatar-section] [data-group-avatar-upload],' +
+    ' [data-group-avatar-section] [data-group-avatar-toggle],' +
+    ' [data-group-avatar-section] [data-group-avatar-remove-image],' +
+    ' [data-group-avatar-section] [data-group-avatar-reset],' +
+    ' [data-group-avatar-section] [data-avatar-picker]'
+  ).length);
+  ok(standing === 0, '收起时没有常驻的上传 / 预设 / 纠正控件', `${standing} 个`);
+  ok(await page.locator('[data-group-avatar-menu]').count() === 0, '动作清单不在 DOM 里（不是仅视觉隐藏）');
+  await page.screenshot({ path: join(OUT, 'group-avatar-settings-row.png') });
+
+  await entry.click();
+  await page.waitForTimeout(250);
+  ok((await entry.getAttribute('aria-expanded')) === 'true', '点一下整行 → 展开（aria-expanded=true）');
+  ok(await page.locator('[data-group-avatar-menu]').count() === 1, '动作清单就地出现在行下');
+  ok(await page.locator('[data-group-avatar-upload]').count() === 1, '「上传头像」在清单里');
+  ok(await page.locator('[data-group-avatar-toggle]').count() === 1, '「使用预设」在清单里');
   ok(await page.locator('[data-group-avatar-remove-image]').count() === 0, '没上传时不显示「移除自定义」');
   ok(await page.locator('[data-group-avatar-reset]').count() === 0, '没有任何自定义时不显示「恢复默认」');
+  const expanded = await page.evaluate(() => {
+    const row = document.querySelector('[data-group-avatar-entry]').getBoundingClientRect();
+    const menu = document.querySelector('[data-group-avatar-menu]').getBoundingClientRect();
+    const section = document.querySelector('[data-group-avatar-section]').getBoundingClientRect();
+    const upload = document.querySelector('[data-group-avatar-upload]').getBoundingClientRect();
+    return {
+      rowH: row.height, rowBottom: row.bottom, menuTop: menu.top, menuLeft: menu.left,
+      menuRight: menu.right, sectionLeft: section.left, sectionRight: section.right, uploadW: upload.width,
+    };
+  });
+  ok(Math.abs(expanded.rowH - collapsed.rowH) <= 0.5, '展开不改变这一行自己的高度', `${expanded.rowH.toFixed(1)}px`);
+  ok(expanded.menuTop >= expanded.rowBottom - 1, '清单在行的下方（就地展开，不盖住行）',
+    `row.bottom=${expanded.rowBottom.toFixed(1)} menu.top=${expanded.menuTop.toFixed(1)}`);
+  ok(expanded.menuLeft >= expanded.sectionLeft - 0.5 && expanded.menuRight <= expanded.sectionRight + 0.5,
+    '清单没有横向溢出面板',
+    `[${expanded.menuLeft.toFixed(1)}, ${expanded.menuRight.toFixed(1)}] ⊂ [${expanded.sectionLeft.toFixed(1)}, ${expanded.sectionRight.toFixed(1)}]`);
+  ok(expanded.uploadW >= 200, '动作行几乎占满清单宽（整行可点，不是只有文字可点）', `${expanded.uploadW.toFixed(1)}px`);
 
   // A115 兼容：「使用预设」展开 12 枚预设
   await page.locator('[data-group-avatar-toggle]').click();
   await page.waitForTimeout(300);
   ok(await page.locator('[data-avatar-option]').count() === 12, '「使用预设」展开 A115 的 12 枚预设');
+  const grid = await page.evaluate(() => {
+    const picker = document.querySelector('[data-group-avatar-section] [data-avatar-picker]');
+    const tiles = [...picker.querySelectorAll('[data-avatar-option]')].map(t => {
+      const r = t.getBoundingClientRect();
+      return { w: r.width, h: r.height, top: r.top, right: r.right, left: r.left };
+    });
+    const sr = document.querySelector('[data-group-avatar-section]').getBoundingClientRect();
+    const firstTop = Math.round(tiles[0].top);
+    return {
+      cols: getComputedStyle(picker).gridTemplateColumns.split(' ').length,
+      square: tiles.every(t => Math.abs(t.w - t.h) <= 0.5),
+      size: tiles[0].w,
+      perRow: tiles.filter(t => Math.round(t.top) === firstTop).length,
+      rows: new Set(tiles.map(t => Math.round(t.top))).size,
+      overflow: tiles.some(t => t.right > sr.right + 0.5),
+      left: tiles[0].left,
+    };
+  });
+  ok(grid.cols === 5 && grid.perRow === 5, '预设每行 5 枚（260px 窄栏放得下）', `${grid.cols} 列 / 首行 ${grid.perRow} 枚`);
+  ok(grid.square && Math.abs(grid.size - 36) <= 0.5, '每枚 36px 见方（比个人资料的 40 小一档）', `${grid.size.toFixed(1)}px`);
+  ok(grid.rows === 3, '12 枚排成 3 行', `${grid.rows} 行`);
+  ok(!grid.overflow, '预设格子没有横向溢出面板');
+  ok(Math.abs((grid.left - expanded.menuLeft) - 10) <= 1, '格子左缘与动作行的图标对齐（清单左 + 10px）',
+    `${(grid.left - expanded.menuLeft).toFixed(1)}px`);
+  await page.screenshot({ path: join(OUT, 'group-avatar-settings-menu.png') });
 
   // 选文件 → 裁剪 → 确认（A160 同款流程）
   await page.locator('[data-group-avatar-file]').setInputFiles(SAMPLE_PNG);
@@ -693,7 +768,19 @@ console.log('\n[B6] 群设置：上传 → 三处生效 → 移除');
     return img ? getComputedStyle(img).objectFit : null;
   });
   ok(fit === 'cover', '头部自定义图 cover 铺满（28px 小档）', String(fit));
+  // 展开态跨整个上传流程保持（做完一个动作不自动收起：连着换不该每次重新点开）
+  ok((await entry.getAttribute('aria-expanded')) === 'true', '上传全程清单保持展开');
   ok(await page.locator('[data-group-avatar-remove-image]').count() === 1, '上传后出现「移除自定义」');
+
+  // 再点一下整行：收起 —— 动作随之离开 DOM，不是只变透明
+  await entry.click();
+  await page.waitForTimeout(200);
+  ok((await entry.getAttribute('aria-expanded')) === 'false', '再点一下整行 → 收起');
+  ok(await page.locator('[data-group-avatar-menu]').count() === 0, '收起后动作清单卸载');
+  ok(await page.locator('[data-group-avatar-remove-image]').count() === 0, '收起后没有可点的纠正动作');
+  await entry.click();
+  await page.waitForTimeout(200);
+  ok(await page.locator('[data-group-avatar-remove-image]').count() === 1, '重新展开后「移除自定义」还在');
 
   await page.locator('[data-group-avatar-remove-image]').click();
   await page.waitForTimeout(700);
@@ -720,7 +807,14 @@ console.log('\n[B7] 恢复默认（成员拼贴）：清 image + preset');
   await page.locator(`[data-conversation-item="${GID}"]`).click();
   await page.locator('button[aria-label="群聊设置"]').click();
   await page.waitForTimeout(600);
-  ok(await page.locator('[data-group-avatar-reset]').count() === 1, '有预设/图片时出现「恢复默认（成员拼贴）」');
+  // 2026-12-05：纠正动作收在「群头像」行的动作清单里，先点开那一行
+  const entry = page.locator('[data-group-avatar-entry]');
+  ok(await entry.count() === 1 && (await entry.getAttribute('aria-expanded')) === 'false', '面板打开时头像行是收起的');
+  ok(await page.locator('[data-group-avatar-reset]').count() === 0, '收起时「恢复默认」不在 DOM 里');
+  await entry.click();
+  await page.waitForTimeout(250);
+  ok(await page.locator('[data-group-avatar-reset]').count() === 1, '展开后出现「恢复默认（成员拼贴）」（有预设/图片时）');
+  ok(await page.locator('[data-group-avatar-remove-image]').count() === 1, '有自定义图时「移除自定义」并存');
   await page.locator('[data-group-avatar-reset]').click();
   await page.waitForTimeout(700);
   const after = await page.evaluate(gid => {
@@ -736,6 +830,7 @@ console.log('\n[B7] 恢复默认（成员拼贴）：清 image + preset');
   ok(after.avatar === null && after.image === null, 'sessionFlags 里 avatar 与 avatarImage 一起清空', JSON.stringify(after));
   ok(after.rendered === 'collage', '界面回到成员拼贴', String(after.rendered));
   ok(state.groupDeletes.includes(GID), '图片引用同步解除（服务端可回收）');
+  ok(await page.locator('[data-group-avatar-reset]').count() === 0, '清空后「恢复默认」自己消失（清单仍展开，没有「撤销没做过的选择」）');
   await ctx.close();
 }
 
