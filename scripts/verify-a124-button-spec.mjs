@@ -208,6 +208,44 @@ async function closeBtnOffset(page, rootSel) {
   }, rootSel);
 }
 
+/**
+ * 关闭键有没有压住弹窗里的其它控件（2026-12-05）。
+ *
+ * 关闭键是绝对定位的，头部右侧的内容不知道它存在 —— 右侧那一排只要顶到右
+ * 内边距，两者就必然相交（自主编排弹窗的「运行态预览」Tab 就是这样被压住的）。
+ * 返回被压住的元素清单；`null` = 没量到（弹窗或关闭键不在），空数组 = 没有重叠。
+ * 判相交用真实矩形，容差 0.5px 是为了放过亚像素取整。
+ */
+async function closeOverlaps(page, rootSel) {
+  return page.evaluate(sel => {
+    const root = document.querySelector(sel);
+    if (!root) return null;
+    const isClose = el => el.matches('[data-dialog-close], [aria-label="关闭"]');
+    const btn = isClose(root) ? root : root.querySelector('[data-dialog-close], [aria-label="关闭"]');
+    if (!btn) return null;
+    const scope = btn.closest('[role="dialog"], .tc-dialog') || root;
+    const b = btn.getBoundingClientRect();
+    if (b.width === 0 || b.height === 0) return null;
+    const hits = [];
+    for (const el of scope.querySelectorAll(
+      'button, a[href], input, select, textarea, summary, [role="tab"], [tabindex]:not([tabindex="-1"])'
+    )) {
+      if (el === btn || btn.contains(el)) continue;
+      const style = getComputedStyle(el);
+      if (style.visibility === 'hidden' || style.display === 'none') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      const overlapX = Math.min(b.right, r.right) - Math.max(b.left, r.left);
+      const overlapY = Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top);
+      if (overlapX > 0.5 && overlapY > 0.5) {
+        const label = (el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 12);
+        hits.push(`${el.tagName.toLowerCase()}「${label}」${Math.round(overlapX)}×${Math.round(overlapY)}`);
+      }
+    }
+    return hits;
+  }, rootSel);
+}
+
 async function main() {
   if (!fs.existsSync(path.join(DIST, 'index.html'))) {
     console.log('\n  ⚠️ 没有 dist/index.html —— 先跑 npm run build\n');
@@ -442,6 +480,12 @@ async function main() {
   // 那个弹窗没了之后就没测过。挪到这个真实存在的弹窗上。
   const groupClose = await closeBtnOffset(page, '[data-new-group-dialog]');
   console.log(`\n  发起群聊关闭按钮落点：${JSON.stringify(groupClose)}`);
+  const groupOverlap = await closeOverlaps(page, '[data-new-group-dialog]');
+  ok(
+    Array.isArray(groupOverlap) && groupOverlap.length === 0,
+    '发起群聊弹窗：关闭键没压住任何控件',
+    groupOverlap ? (groupOverlap.join(' / ') || '无重叠') : '没量到弹窗或关闭键'
+  );
   await page.keyboard.press('Escape');
   await page.waitForTimeout(400);
 
@@ -451,6 +495,12 @@ async function main() {
   await page.getByText('获取 Agent', { exact: true }).first().click();
   await page.waitForTimeout(900);
   groups.push(['③ 获取 Agent 弹窗', await measureIn(page, '[data-get-agents-overlay] [role="dialog"], [data-get-agents-overlay] .tc-dialog', '获取 Agent')]);
+  const agentsOverlap = await closeOverlaps(page, '[data-get-agents-overlay]');
+  ok(
+    Array.isArray(agentsOverlap) && agentsOverlap.length === 0,
+    '获取 Agent 弹窗：关闭键没压住任何控件',
+    agentsOverlap ? (agentsOverlap.join(' / ') || '无重叠') : '没量到弹窗或关闭键'
+  );
 
   /**
    * A130（用户决定：弹窗固定在应用窗口内，不许移动）—— 反向探针。
@@ -565,6 +615,12 @@ async function main() {
     return { top: Math.round(b.y - d.y), right: Math.round(d.right - b.right) };
   });
   console.log(`\n  设置弹窗关闭键落点（基准）：${JSON.stringify(settingsClose)}`);
+  const settingsOverlap = await closeOverlaps(page, '[data-settings-close]');
+  ok(
+    Array.isArray(settingsOverlap) && settingsOverlap.length === 0,
+    '设置弹窗：关闭键没压住任何控件',
+    settingsOverlap ? (settingsOverlap.join(' / ') || '无重叠') : '没量到弹窗或关闭键'
+  );
 
   /**
    * A130：设置弹窗同样不许拖 —— 它正是用户截图里被窗口左边缘切成半截文字那一块。

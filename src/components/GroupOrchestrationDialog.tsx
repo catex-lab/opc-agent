@@ -317,9 +317,11 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
         data-orch-dialog
         className="tc-dialog flex h-[min(700px,100%)] w-[min(900px,100%)] flex-col overflow-hidden rounded-2xl"
       >
-        {/* 头部：标题 + 两个视图切换 + 共享关闭键 */}
+        {/* 头部：标题 + 两个视图切换；关闭键绝对定位在弹窗右上角（见下方）。
+            头部右侧有内容，所以挂 tc-dialog-head 给关闭键留位 —— 不留的话
+            「运行态预览」Tab 会被关闭键压住。 */}
         <div
-          className="flex shrink-0 items-start justify-between gap-3 px-5 py-3"
+          className="tc-dialog-head flex shrink-0 items-start justify-between gap-3 py-3 pl-5"
           style={{ borderBottom: '1px solid var(--tc-divider)' }}
         >
           <div className="min-w-0">
@@ -349,9 +351,9 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                 {t('orch.tabPreview')}
               </button>
             </div>
-            <DialogCloseButton label={t('dialog.close')} onClick={onClose} />
           </div>
         </div>
+        <DialogCloseButton label={t('dialog.close')} onClick={onClose} />
 
         {tab === 'config' ? (
           <div className="flex min-h-0 flex-1">

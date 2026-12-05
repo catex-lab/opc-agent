@@ -673,6 +673,15 @@ h4 {
   right: var(--space-4);
 }
 
+/* 关闭键是绝对定位的，头部右侧的内容不知道它存在 —— 右侧那一排只要顶到
+   右内边距，两者就必然相交（2026-12-05：自主编排弹窗的「运行态预览」Tab
+   被关闭键压住）。头部**右侧有内容**的弹窗挂这一个类：给关闭键留出
+   「距右 16 + 宽 28 + 间距 8」的位置，数字跟着 .tc-dialog-close 的几何走，
+   不在站点里另写一份。 */
+.tc-dialog-head {
+  padding-right: calc(var(--space-4) + 28px + var(--space-2));
+}
+
 .tc-dialog {
   background-color: var(--tc-glass-bg);
   border: 1px solid var(--tc-glass-border);
