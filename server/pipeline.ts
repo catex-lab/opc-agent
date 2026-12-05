@@ -82,6 +82,25 @@ export interface PipelineStage {
   onFailTarget: string;
   maxRetries: number;
   failurePolicy: string;
+  /** 二期：检查点补充（验收要点）。空串 = 没写 */
+  checklist: string;
+}
+
+/**
+ * 二期：纠偏上下文 —— 退回重试时注入 prompt 的「上次为什么没过」。
+ *
+ * 没有它，重试就是让同一个模型对着同样的输入再掷一次骰子：退回机制给了
+ * 第二次机会，模型却不知道第一次错在哪，产出大概率原样重复。纠偏不是
+ * 界面文案，是真实注入 —— 用户看到「已退回重试」却拿到一模一样的失败，
+ * 比不退回更糟。
+ */
+export interface StageCorrection {
+  /** 上一轮的失败原因（判定的原文，不是转述） */
+  reason: string;
+  /** 失败发生在哪个阶段（下游失败时，被退回的上游也要知道自己背了锅） */
+  fromStage: string;
+  /** true = 失败发生在本阶段自己；false = 失败发生在下游，本阶段是被退回的上游 */
+  own: boolean;
 }
 
 export interface PipelineConfig {
@@ -225,6 +244,10 @@ interface StagePromptInput {
   prev: { name: string; result: AgentTurnResult } | null;
   /** 是否是本阶段最后一位（只有最后一位的判定才代表阶段结论） */
   isLast: boolean;
+  /** 二期：第几次尝试（1 起）。> 1 时 prompt 会带纠偏说明 */
+  attempt: number;
+  /** 二期：纠偏上下文；只在重试时非空 */
+  correction?: StageCorrection;
 }
 
 function stagePrompt(o: StagePromptInput): string {
@@ -236,6 +259,26 @@ function stagePrompt(o: StagePromptInput): string {
   ].filter(v => v !== '');
 
   const parts = [...head];
+
+  /**
+   * 检查点补充：用户在阶段上写的验收要点，逐字注入。
+   *
+   * 放在任务之后、上游产出之前：它是「对这段产出的要求」，读的顺序应该是
+   * 先知道要什么、再看有什么 —— 与人审阅同一份产出的顺序一致。
+   */
+  const checklist = (o.stage.checklist || '').trim();
+  if (checklist) {
+    parts.push('', `本阶段的检查点（产出必须逐条满足）：`, checklist);
+  }
+
+  // 二期：纠偏。只注入事实（原因 + 来自哪个阶段），不替模型写「你应该怎么做」
+  // —— 措辞指挥越具体，模型越容易照抄上一轮的错误修正方向而不是重新想。
+  if (o.correction) {
+    const intro = o.correction.own
+      ? `这是本阶段第 ${o.attempt} 次执行。上一轮未通过，判定原因：${o.correction.reason}。`
+      : `上一轮本阶段的产出在后续阶段「${o.correction.fromStage}」未通过，原因：${o.correction.reason}。`;
+    parts.push('', `【纠偏】${intro}请针对这个原因调整产出，不要重复上一轮同样的内容。`);
+  }
 
   if (o.prev) {
     parts.push(
@@ -304,7 +347,10 @@ async function runStageMembers(
   task: string,
   index: number,
   total: number,
-  deps: PipelineDeps
+  deps: PipelineDeps,
+  /** 二期：第几次尝试与纠偏上下文。首轮 attempt=1、correction=undefined */
+  attempt = 1,
+  correction?: StageCorrection
 ): Promise<SlotRun[]> {
   const wantVerdict = stage.failurePolicy === 'auto';
   const execution: PipelineExecution = stage.execution === 'parallel' ? 'parallel' : 'sequential';
@@ -319,6 +365,7 @@ async function runStageMembers(
             stage, slot, task, index, total, wantVerdict,
             prev: null,
             isLast: k === members.length - 1,
+            attempt, correction,
           }),
           'stage',
           index
@@ -338,6 +385,7 @@ async function runStageMembers(
         stage, slot, task, index, total, wantVerdict,
         prev,
         isLast: k === members.length - 1,
+        attempt, correction,
       }),
       'stage',
       index
@@ -419,6 +467,11 @@ export async function runPipeline(
   const states: Record<string, PipelineStageState> = {};
   let lastPassedStageId: string | null = null;
   let stageRuns = 0;
+  /**
+   * 二期：纠偏上下文。失败时给「失败的阶段自己」和「被退回的上游」各记一条，
+   * 两者在下一次执行时消费掉 —— 消费即删除，第三次失败会用最新原因重新记。
+   */
+  const corrections = new Map<string, StageCorrection>();
 
   const result = (
     status: PipelineResult['status'],
@@ -494,7 +547,16 @@ export async function runPipeline(
       );
     }
 
-    const runs = await runStageMembers(stage, members, task, i, stages.length, deps);
+    const runs = await runStageMembers(
+      stage, members, task, i, stages.length, deps,
+      attempt,
+      // 上一轮失败留下的纠偏上下文；消费后删掉，别让它漏进下一轮
+      (() => {
+        const c = corrections.get(stage.id);
+        if (c) corrections.delete(stage.id);
+        return c;
+      })()
+    );
     const judgement = judgeStage(stage, runs, deps);
 
     if (judgement.ok) {
@@ -535,8 +597,21 @@ export async function runPipeline(
       deps.onStage({ ...base, state: 'retrying', reason: judgement.reason });
       deps.note(
         `阶段「${stage.name}」未通过（${judgement.reason}），` +
-          `第 ${attempt} 次退回阶段「${stages[targetIdx].name}」重试（上限 ${maxRetries} 次）。`
+          `第 ${attempt} 次退回阶段「${stages[targetIdx].name}」重试（上限 ${maxRetries} 次）。` +
+          '失败原因会注入重试的 prompt，成员能看到上次为什么没过。'
       );
+      // 两条纠偏：被退回的上游要知道「下游为什么把你打回来」；失败阶段自己
+      // 要知道「上次错在哪」。没有这两条，重试只是再掷一次骰子。
+      corrections.set(stages[targetIdx].id, {
+        reason: judgement.reason,
+        fromStage: stage.name,
+        own: false,
+      });
+      corrections.set(stage.id, {
+        reason: judgement.reason,
+        fromStage: stage.name,
+        own: true,
+      });
       i = targetIdx;
       continue;
     }

@@ -89,6 +89,7 @@ export function orchConfigFromDb(config: {
       onFailTarget: s.on_fail_target ?? '',
       maxRetries: s.max_retries,
       failurePolicy: s.failure_policy,
+      checklist: s.checklist ?? '',
     })),
   };
 }
@@ -169,8 +170,21 @@ function parseOrchestrationConfig(raw: unknown): OrchestrationParse {
     if (!ORCH_FAILURE_POLICIES.has(failurePolicy)) {
       return { ok: false, error: `阶段「${name}」的失败判定策略非法` };
     }
+    /**
+     * 二期：检查点补充。缺省 = 没写；写了就必须真的进入执行 prompt ——
+     * 这条链路是二期第 ④ 项的主体，校验只管形状，注入在 pipeline.ts。
+     * 非字符串 400 不静默纠正（数字会被 String() 偷偷变成"123"）。
+     */
+    const rawChecklist = s.checklist;
+    if (rawChecklist != null && typeof rawChecklist !== 'string') {
+      return { ok: false, error: `阶段「${name}」的检查点补充必须是字符串` };
+    }
+    const checklist = (typeof rawChecklist === 'string' ? rawChecklist : '').trim();
+    if (checklist.length > 1000) {
+      return { ok: false, error: `阶段「${name}」的检查点补充过长（最多 1000 字）` };
+    }
     stageIds.add(id);
-    stages.push({ id, name, execution, memberIds: [...picked], onFailTarget, maxRetries, failurePolicy });
+    stages.push({ id, name, execution, memberIds: [...picked], onFailTarget, maxRetries, failurePolicy, checklist });
   }
 
   const agentIds = [...new Set(members.map(m => m.agentId))];

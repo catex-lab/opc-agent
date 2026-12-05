@@ -315,6 +315,10 @@ db.exec(`
     on_fail_target TEXT,
     max_retries INTEGER NOT NULL DEFAULT 2,
     failure_policy TEXT NOT NULL DEFAULT 'manual',
+    -- 二期：本阶段的检查点补充（验收要点）。空串/NULL = 没写。
+    -- 真实执行时逐字注入该阶段每个成员的 prompt —— 用户写在这里的东西
+    -- 必须真的下去，否则又是一个「界面上配了、执行里没有」的假控件。
+    checklist TEXT,
     position INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -586,6 +590,8 @@ ensureColumn('messages', 'tokens', 'tokens INTEGER');
  * NULL，读取侧用 legacyToBlocks() 从旧字段还原，不需要数据迁移。
  */
 ensureColumn('messages', 'blocks', 'blocks TEXT');
+// 二期：阶段检查点补充。老库为 NULL = 没写过，语义正确。
+ensureColumn('group_orchestration_stages', 'checklist', 'checklist TEXT');
 
 /**
  * 二期：把隔离槽位的唯一键从「Agent」搬到「槽位」。
@@ -1264,6 +1270,8 @@ export interface DbGroupOrchestrationStage {
   on_fail_target: string | null;
   max_retries: number;
   failure_policy: string;
+  /** 二期：检查点补充（验收要点）。NULL = 没写过 */
+  checklist: string | null;
   position: number;
   created_at: string;
   updated_at: string;
@@ -1285,6 +1293,8 @@ export interface GroupOrchestrationInput {
     onFailTarget?: string | null;
     maxRetries: number;
     failurePolicy: string;
+    /** 二期：检查点补充；缺省 = 没写 */
+    checklist?: string | null;
   }>;
 }
 
@@ -1328,14 +1338,15 @@ export function replaceGroupOrchestration(sessionId: string, input: GroupOrchest
     const stageStmt = db.prepare(
       `INSERT INTO group_orchestration_stages
         (id, session_id, name, execution, member_ids, on_fail_target, max_retries,
-         failure_policy, position, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         failure_policy, checklist, position, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     input.stages.forEach((s, i) => {
       stageStmt.run(
         bind(s.id), bind(sessionId), bind(s.name), bind(s.execution),
         bind(JSON.stringify(s.memberIds)), bind(s.onFailTarget || null),
-        bind(s.maxRetries), bind(s.failurePolicy), bind(i), bind(now), bind(now)
+        bind(s.maxRetries), bind(s.failurePolicy), bind(s.checklist || null),
+        bind(i), bind(now), bind(now)
       );
     });
     db.exec('COMMIT');

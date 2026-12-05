@@ -46,11 +46,11 @@ const slot = (id: string, agentId: string, role: string, model = '') =>
   ({ id, agentId, role, model, rolePrompt: `${role} 的职责` });
 const stage = (id: string, memberIds: string[], extra: Record<string, unknown> = {}) => ({
   id, name: id, execution: 'sequential', memberIds, onFailTarget: '',
-  maxRetries: 2, failurePolicy: 'manual', ...extra,
+  maxRetries: 2, failurePolicy: 'manual', checklist: '', ...extra,
 });
-const valid = () => ({
+const valid = (stageExtra: Record<string, unknown> = {}) => ({
   members: [slot('m1', 'claude', 'controller'), slot('m2', 'codex', 'executor')],
-  stages: [stage('s1', ['m1']), stage('s2', ['m2'], { onFailTarget: 's1' })],
+  stages: [stage('s1', ['m1'], stageExtra), stage('s2', ['m2'], { onFailTarget: 's1' })],
 });
 
 let child: ReturnType<typeof spawn> | null = null;
@@ -118,16 +118,20 @@ try {
   const saved = await fetch(url, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(valid()),
+    body: JSON.stringify(valid({ checklist: '必须跑过全部单测' })),
   });
   eq(saved.status, 200, '合法配置 PUT 返回 200', (await saved.text()).slice(0, 200));
   const readBack = await (await fetch(url)).json() as {
     members: Array<{ id: string; agentId: string; role: string }>;
-    stages: Array<{ id: string; memberIds: string[]; onFailTarget: string }>;
+    stages: Array<{ id: string; memberIds: string[]; onFailTarget: string; checklist?: string }>;
   };
   eq(readBack.members.map(m => m.id), ['m1', 'm2'], '槽位顺序与 id 原样回读');
   eq(readBack.stages[1]?.onFailTarget, 's1', '退回目标回读');
   eq(readBack.stages[1]?.memberIds, ['m2'], '阶段引用槽位 id 回读');
+  // 二期④：检查点补充必须原样落库、原样回读 —— 它会被逐字注入执行 prompt，
+  // 落库环节丢一个字，执行环节就多一分跑偏。
+  eq(readBack.stages[0]?.checklist, '必须跑过全部单测', '检查点补充回读（s1 写了）');
+  eq(readBack.stages[1]?.checklist ?? '', '', '没写检查点的阶段回读为空串');
   const sessionRow = await (await fetch(`${base}/api/sessions/${sid}`)).json() as {
     session?: { agent_ids?: string };
   };
@@ -154,6 +158,8 @@ try {
     '重试次数 0 → 400');
   await bad({ ...valid(), stages: [stage('s1', ['m1'], { failurePolicy: 'guess' }), stage('s2', ['m2'])] },
     '未知失败判定策略 → 400');
+  await bad({ ...valid({ checklist: 'x'.repeat(1001) }) }, '检查点补充超长 → 400');
+  await bad({ ...valid({ checklist: 123 }) }, '检查点补充不是字符串 → 400');
   eq((await (await fetch(url)).json() as { members: unknown[] }).members.length, 2,
     '一连串非法请求后库里仍是原配置（没有写一半）');
 

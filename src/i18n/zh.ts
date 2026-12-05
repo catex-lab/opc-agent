@@ -1443,6 +1443,8 @@ export const zh = {
   'orch.failManual': '人工判定',
   'orch.failAuto': '解析 PASS/FAIL',
   'orch.failOff': '不判定',
+  'orch.stageChecklist': '检查点补充',
+  'orch.stageChecklistHint': '验收要点，执行时注入该阶段每个成员',
   'orch.failTarget': '失败退回至',
   'orch.noFallback': '不退回',
   'orch.retries': '最多重试',

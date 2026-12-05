@@ -65,6 +65,7 @@ export function makeStage(name: string, memberIds: string[]): GroupOrchestration
     onFailTarget: '',
     maxRetries: 2,
     failurePolicy: 'manual',
+    checklist: '',
   };
 }
 
@@ -105,6 +106,7 @@ export function validateOrchestration(config: GroupOrchestrationConfig): string 
     if (!Number.isInteger(s.maxRetries) || s.maxRetries < 1 || s.maxRetries > 5) {
       return `阶段「${s.name}」的重试次数要在 1～5 之间`;
     }
+    if ((s.checklist ?? '').length > 1000) return `阶段「${s.name}」的检查点补充最多 1000 字`;
     if (!ORCH_FAILURE_POLICIES.includes(s.failurePolicy)) return `阶段「${s.name}」的失败判定策略非法`;
     stageIds.add(s.id);
   }

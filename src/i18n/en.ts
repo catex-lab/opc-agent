@@ -1449,6 +1449,8 @@ export const en: Record<MessageKey, string> = {
   'orch.failManual': 'Manual',
   'orch.failAuto': 'Parse PASS/FAIL',
   'orch.failOff': 'None',
+  'orch.stageChecklist': 'Checklist',
+  'orch.stageChecklistHint': 'Acceptance points, injected into every member of this stage',
   'orch.failTarget': 'Roll back to',
   'orch.noFallback': 'No rollback',
   'orch.retries': 'Max retries',

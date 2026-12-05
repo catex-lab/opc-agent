@@ -28,7 +28,9 @@ export function useGroupOrchestration(sessionId: string | null | undefined) {
       const body = (await res.json()) as Partial<GroupOrchestrationConfig>;
       setConfig({
         members: Array.isArray(body.members) ? body.members : [],
-        stages: Array.isArray(body.stages) ? body.stages : [],
+        // checklist 是二期加的字段：老服务端（或坏数据）可能缺 —— 补上默认值，
+        // 不然弹窗里的受控输入会拿到 undefined。服务端给过值时以它为准。
+        stages: Array.isArray(body.stages) ? body.stages.map(s => ({ ...s, checklist: s.checklist ?? '' })) : [],
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

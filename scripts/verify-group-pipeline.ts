@@ -407,6 +407,88 @@ async function caseEmptyStages() {
   ok(f.notes.some(n => n.includes('还没有阶段')), '⑭ note 指向具体该做什么');
 }
 
+// ============= ⑮ 检查点补充：写入的验收要点必须真的进 prompt（二期④） =============
+
+async function caseChecklistInjected() {
+  const config: PipelineConfig = {
+    members: [slot('a', 'alpha'), slot('b', 'beta')],
+    stages: [
+      stage('t1', '实现', ['a'], { checklist: '1. 必须带单元测试\n2. 不许新增依赖' }),
+      stage('t2', '验收', ['b']),
+    ],
+  };
+  const f = makeDeps({ reply: () => '结论：PASS' });
+  await runPipeline(config, '任务', f.deps);
+
+  ok(
+    f.calls[0].prompt.includes('检查点'),
+    '⑮ 实现阶段 prompt 出现检查点标头',
+    f.calls[0].prompt
+  );
+  ok(
+    f.calls[0].prompt.includes('不许新增依赖'),
+    '⑮ 检查点内容逐字进入 prompt（不是摘要、不是丢弃）',
+    f.calls[0].prompt
+  );
+  ok(
+    !f.calls[1].prompt.includes('检查点'),
+    '⑮ 检查点只注入写了它的那个阶段，不漏给别的阶段',
+    f.calls[1].prompt
+  );
+
+  // 对照：没写检查点的阶段，prompt 里不出现空标头（不能有摆设）
+  const empty = makeDeps({ reply: () => 'ok' });
+  await runPipeline({ members: config.members, stages: [stage('t1', '实现', ['a'])] }, '任务', empty.deps);
+  ok(
+    !empty.calls[0].prompt.includes('检查点'),
+    '⑮ 没写检查点的阶段 prompt 干净（不出现空标头）',
+    empty.calls[0].prompt
+  );
+}
+
+// ============= ⑯ 纠偏注入：退回重试时 prompt 带上次失败原因（二期④） =============
+
+async function caseRetryCorrectionInjected() {
+  const config: PipelineConfig = {
+    members: [slot('a', 'alpha'), slot('b', 'beta')],
+    stages: [
+      stage('t1', '实现', ['a']),
+      stage('t2', '验收', ['b'], { failurePolicy: 'auto', onFailTarget: 't1', maxRetries: 2 }),
+    ],
+  };
+  // t2 第一次 FAIL（带可辨认的原因行），第二次 PASS
+  const f = makeDeps({
+    reply: (id, nth) =>
+      id === 'b' ? (nth === 1 ? '结论：FAIL' : '结论：PASS') : '实现完了',
+  });
+  const r = await runPipeline(config, '任务', f.deps);
+  eq(r.status, 'completed', '⑯ 退回后通过 → completed');
+
+  // 调用序列 a,b,a,b；第 3 次（索引 2）是退回后的实现阶段，第 4 次是重跑的验收
+  eq(f.calls.length, 4, '⑯ 调用序列长度 4');
+  ok(
+    f.calls[2].prompt.includes('未通过') && f.calls[2].prompt.includes('纠偏'),
+    '⑯ 被退回的上游 prompt 带纠偏：下游为什么把你打回来',
+    f.calls[2].prompt
+  );
+  ok(
+    f.calls[3].prompt.includes('纠偏') && f.calls[3].prompt.includes('第 2 次'),
+    '⑯ 重跑的失败阶段 prompt 带纠偏与尝试次数',
+    f.calls[3].prompt
+  );
+  ok(
+    !f.calls[0].prompt.includes('纠偏'),
+    '⑯ 首轮 prompt 干净（纠偏只在重试时出现，不是常驻段落）',
+    f.calls[0].prompt
+  );
+  // 消费即删：第二次 PASS 后如果再退回，用的必须是最新原因（这里重跑成功了，不会退）
+  ok(
+    f.calls[3].prompt.includes('FAIL') || f.calls[3].prompt.includes('未通过'),
+    '⑯ 纠偏里能读到上一轮的失败原因本身',
+    f.calls[3].prompt
+  );
+}
+
 // ============= 主流程 =============
 
 async function main() {
@@ -426,6 +508,8 @@ async function main() {
   await caseSameAgentTwoSlots();
   await caseNoUsableMember();
   await caseEmptyStages();
+  await caseChecklistInjected();
+  await caseRetryCorrectionInjected();
 
   console.log(`\n检查 ${checks.total} 项，失败 ${failures.length} 项`);
   if (failures.length > 0) {

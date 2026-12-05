@@ -549,6 +549,19 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                         })}
                       </div>
                     </div>
+                    <div className="mt-2">
+                      <span className="tc-hint block">{t('orch.stageChecklist')}</span>
+                      <input
+                        data-orch-stage-checklist={s.id}
+                        aria-label={t('orch.stageChecklist')}
+                        value={s.checklist ?? ''}
+                        maxLength={1000}
+                        placeholder={t('orch.stageChecklistHint')}
+                        onChange={e => updateStage(s.id, { checklist: e.target.value })}
+                        className="mt-1 w-full rounded-lg px-2 py-1 text-caption"
+                        style={{ backgroundColor: 'var(--tc-surface-content)', color: 'var(--td-text-color-primary)', border: '1px solid var(--tc-edge-strong)' }}
+                      />
+                    </div>
                     <div className="mt-2 flex flex-wrap items-center gap-2 border-t pt-2" style={{ borderColor: 'var(--tc-divider)' }}>
                       <span className="tc-hint">{t('orch.failPolicy')}</span>
                       <select

@@ -229,6 +229,26 @@ ok(put?.members?.some(m => m.role === 'reviewer'), '请求体带改后的角色'
 ok(put?.stages?.[1]?.memberIds?.length >= 0, '请求体阶段带槽位 id 引用');
 ok((await page.locator('[data-orch-dialog]').count()) === 0, '保存成功后弹窗关闭');
 
+console.log('\n[3.5] 检查点补充：填了会进保存请求体（二期④）');
+await page.locator('[data-chat-orchestration]').click();
+await page.waitForTimeout(400);
+const checklistInput = page.locator('[data-orch-stage-checklist]').first();
+const clId = await checklistInput.getAttribute('data-orch-stage-checklist');
+await checklistInput.fill('必须先跑 npm test');
+await page.waitForTimeout(250);
+await page.locator('[data-orch-save]').click();
+await page.waitForTimeout(600);
+const put2 = puts[puts.length - 1];
+ok(puts.length === 2, '第二次保存又发出一条 PUT', `${puts.length} 条`);
+const savedStage = put2?.stages?.find(s => s.id === clId);
+ok(savedStage?.checklist === '必须先跑 npm test',
+  '检查点补充进入保存请求体（会真的注入执行 prompt，不只是本地摆设）',
+  JSON.stringify(savedStage?.checklist));
+// 负向对照：别的阶段没填，字段在且为空串（不是 undefined 传染）
+ok(put2?.stages?.every(s => typeof s.checklist === 'string'),
+  '每个阶段都带 checklist 字段（受控输入不吃 undefined）',
+  JSON.stringify(put2?.stages?.map(s => s.checklist)));
+
 console.log('\n[4] 运行态预览：阶段胶囊与消息流');
 await page.locator('[data-chat-orchestration]').click();
 await page.waitForTimeout(400);

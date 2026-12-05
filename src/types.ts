@@ -61,6 +61,11 @@ export interface GroupOrchestrationStage {
   onFailTarget: string;
   maxRetries: number;
   failurePolicy: GroupFailurePolicy;
+  /**
+   * 检查点补充（验收要点）。空串 = 没写。
+   * 真实执行时逐字注入该阶段每个成员的 prompt —— 不是只给预览看的摆设。
+   */
+  checklist: string;
 }
 
 export interface GroupOrchestrationConfig {
