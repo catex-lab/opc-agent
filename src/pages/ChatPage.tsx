@@ -119,6 +119,13 @@ interface ChatPageProps {
   /** 当前会话 id（群聊 hook 需要） */
   currentSessionId: string | null;
   /**
+   * 二期⑤：建群勾了「直接进编排」时的开门信号。
+   *
+   * App 在建群后递增一次，这里看到变化就打开编排弹窗。用计数器而不是布尔，
+   * 连续建两个群都要弹 —— 布尔置回 false 的时序会吞掉第二次。
+   */
+  orchestrationAutoOpen?: number;
+  /**
    * 这个会话的消息是否已经拉过一轮。
    *
    * 用来区分「真的没有消息」和「消息还在路上」—— 前者该显示新建对话页，
@@ -224,6 +231,7 @@ export function ChatPage({
   getAgent,
   allAgents,
   currentSessionId,
+  orchestrationAutoOpen,
   messagesLoaded,
   upsertGroupMessage,
   isLoading,
@@ -512,6 +520,17 @@ export function ChatPage({
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** 自主编排：配置面板比 260px 侧栏大，单独一个大弹窗承载 */
   const [orchOpen, setOrchOpen] = useState(false);
+  // 二期⑤：建群勾了「直接进编排」→ App 递增计数器，这里看到变化即开门。
+  // ref 必须从 0 起算、**不能用 prop 初始化**：从通讯录建群时 ChatPage 是
+  // 全新挂载的，初始化值就是开门信号本身，效果会把它当成「没变化」吞掉。
+  const lastAutoOpen = useRef(0);
+  useEffect(() => {
+    const signal = orchestrationAutoOpen ?? 0;
+    if (signal !== lastAutoOpen.current) {
+      lastAutoOpen.current = signal;
+      if (signal > 0) setOrchOpen(true);
+    }
+  }, [orchestrationAutoOpen]);
   // 切会话时收起：群设置讲的是「这个群」，换了群还开着会指错对象
   useEffect(() => {
     setSettingsOpen(false);

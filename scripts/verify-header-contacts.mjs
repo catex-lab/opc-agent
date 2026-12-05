@@ -575,6 +575,29 @@ ok(
   '群聊目录始终没有「我的群聊」分类标题'
 );
 
+// ============= [3b+] 二期⑤：建群勾「直接进编排」→ 完成即打开编排弹窗 =============
+console.log('\n[3b+] 建群后直接进编排配置');
+await page.getByRole('button', { name: '添加', exact: true }).click();
+await page.waitForTimeout(200);
+await page.getByRole('button', { name: '发起群聊' }).click();
+await page.waitForTimeout(400);
+await page.locator('[data-new-group-agent]').first().click();
+await page.waitForTimeout(250);
+ok((await page.locator('[data-new-group-orchestration]').count()) === 1,
+  '建群弹窗底部有「配置自主编排」勾选项');
+// 肯定式对照：不勾时完成按钮照旧（这条新交互不许影响老路径）
+ok((await page.locator('[data-new-group-submit]').isDisabled()) === false,
+  '勾选人后「完成」可点（勾选项不挡老路径）');
+await page.locator('[data-new-group-orchestration]').check();
+await page.waitForTimeout(200);
+await page.locator('[data-new-group-submit]').click();
+await page.waitForTimeout(1500);
+ok((await page.locator('[data-orch-dialog]').count()) === 1,
+  '建群完成即打开编排弹窗（不需要先发一条消息落库）');
+await page.locator('[data-orch-dialog] [data-dialog-close]').click();
+await page.waitForTimeout(300);
+ok((await page.locator('[data-orch-dialog]').count()) === 0, '编排弹窗可以正常关掉');
+
 // ============= [3c] 产品族分组 + 区域角标 + 身份小节（A68）=============
 console.log('\n[3c] 同族分组 + 区域角标 + 身份小节');
 CURRENT_AGENTS = AGENTS_WITH_FAMILY;

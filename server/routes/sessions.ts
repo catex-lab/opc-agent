@@ -558,14 +558,55 @@ export function registerSessionRoutes(app: Express): void {
     try {
       const parsed = parseOrchestrationConfig(req.body);
       if (!parsed.ok) return res.status(400).json({ error: parsed.error });
-      const session = db.getSession(req.params.sessionId);
-      if (!session) return res.status(404).json({ error: '会话不存在' });
+      const sessionId = req.params.sessionId;
+      let session = db.getSession(sessionId);
+      let created = false;
+      if (!session) {
+        /**
+         * 二期⑤：新建群「直接进编排」的服务端一半。
+         *
+         * 从通讯录建出来的是本地空壳群（isLocal），后端要等首条消息才落库 ——
+         * 在那之前 PUT 配置必然 404，于是「配好编排再发第一条消息」根本不可达，
+         * 新群的第一条消息只能走固定模式。
+         *
+         * 配置本身已经通过了整份校验（槽位引用、退回目标、主控唯一），给这个
+         * 会话 id 落一行群壳是安全的：kind='group'、agent_ids 用配置里的成员，
+         * 首条消息到达时 /api/group-chat 会直接复用这一行。标题允许请求体带
+         * （前端建群时算好的那份），没带就落默认值 —— 让库里的行和界面上的
+         * 本地会话长得一样，刷新后不会突然改名。
+         */
+        const rawTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+        const title = (rawTitle || '未命名群聊').slice(0, 60);
+        const now = new Date().toISOString();
+        session = db.createSession({
+          id: sessionId,
+          title,
+          model: '',
+          agent_id: null,
+          sdk_session_id: null,
+          kind: 'group',
+          agent_ids: JSON.stringify(parsed.agentIds),
+          orchestration: 'dispatch',
+          cwd: null,
+          reasoning_effort: null,
+          scenario_id: null,
+          system_prompt: null,
+          created_at: now,
+          updated_at: now,
+        });
+        created = true;
+      }
       if (session.kind !== 'group') return res.status(400).json({ error: '只有群聊才有编排配置' });
-      db.replaceGroupOrchestration(req.params.sessionId, parsed.value);
+      db.replaceGroupOrchestration(sessionId, parsed.value);
       // 同步 sessions.agent_ids：成员栏、群头像拼贴、发消息的成员池都读这一列，
       // 只写新表会让界面出现「编排里有这个人、群里却没有」的分裂。
-      db.updateSession(req.params.sessionId, { agent_ids: JSON.stringify(parsed.agentIds) });
-      res.json({ ...orchConfigFromDb(db.getGroupOrchestration(req.params.sessionId)), agentIds: parsed.agentIds });
+      db.updateSession(sessionId, { agent_ids: JSON.stringify(parsed.agentIds) });
+      res.json({
+        ...orchConfigFromDb(db.getGroupOrchestration(sessionId)),
+        agentIds: parsed.agentIds,
+        // 告诉调用方「这次是给空壳群落的行」——前端据此知道首次配置已生效
+        ...(created ? { createdSession: true } : {}),
+      });
     } catch (error: any) {
       console.error('[Orchestration] Save error:', error);
       res.status(500).json({ error: error?.message || '保存编排配置失败' });

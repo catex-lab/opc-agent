@@ -51,6 +51,13 @@ export function NewGroupDialog({
   const [keyword, setKeyword] = useState('');
   /** 勾选顺序无关，但已选名单按勾选先后排 —— 用户刚点的人在最后，能立刻看到 */
   const [selected, setSelected] = useState<string[]>([]);
+  /**
+   * 二期⑤：建群后直接进编排配置。
+   *
+   * 放在底部操作条而不是右栏：右栏在窄屏会整栏收起，勾选框跟着消失；
+   * 「要不要配编排」是建群动作的一部分，跟着「完成」按钮走才两处都看得见。
+   */
+  const [withOrchestration, setWithOrchestration] = useState(false);
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [contactsOpen, setContactsOpen] = useState(true);
   /** C-1：视口 <1100px 时右栏收起，已选名单落到底部已选条 */
@@ -62,11 +69,12 @@ export function NewGroupDialog({
   /** 显示名：备注优先 —— 与会话列表、通讯录、聊天头部同一套口径 */
   const nameOf = (a: RegisteredAgent) => remarks[a.id] || a.name;
 
-  // 每次打开都从零开始：上次勾了谁、搜了什么，都不该带进这一次
+  // 每次打开都从零开始：上次勾了谁、搜了什么、要不要配编排，都不该带进这一次
   useEffect(() => {
     if (!open) return;
     setKeyword('');
     setSelected([]);
+    setWithOrchestration(false);
     setGroupsOpen(false);
     setContactsOpen(true);
   }, [open]);
@@ -143,7 +151,7 @@ export function NewGroupDialog({
 
   const submit = () => {
     if (selected.length === 0) return;
-    onCreate(selected);
+    onCreate(selected, { configureOrchestration: withOrchestration });
   };
 
   if (!open) return null;
@@ -562,6 +570,23 @@ export function NewGroupDialog({
             {t('newGroup.openExisting')}
             {groupsOpen ? <ChevronDown size={14} /> : <ArrowRight size={14} />}
           </button>
+          {/* 二期⑤：建群后直接进编排配置。勾上后点「完成」，群建好即打开编排弹窗，
+              配完发的第一条消息就按阶段流水线跑 —— 不再需要「先发一条消息落库、
+              再回来配编排、再发第二条」的绕路。 */}
+          <label
+            className="ml-4 inline-flex cursor-pointer items-center gap-1.5 text-caption"
+            data-new-group-orchestration-wrap
+          >
+            <input
+              type="checkbox"
+              checked={withOrchestration}
+              onChange={e => setWithOrchestration(e.target.checked)}
+              data-new-group-orchestration
+              className="h-3.5 w-3.5 shrink-0"
+              style={{ accentColor: 'var(--td-brand-color)' }}
+            />
+            <span style={{ color: 'var(--td-text-color-secondary)' }}>{t('newGroup.orchestrationOpt')}</span>
+          </label>
           <div className="ml-auto flex items-center gap-2.5">
             <button type="button" onClick={onClose} className="tc-btn-secondary" data-dialog-close>
               {t('newGroup.cancel')}
@@ -596,8 +621,8 @@ interface NewGroupDialogProps {
   groups: Session[];
   getAgent: (id: string | undefined) => RegisteredAgent | undefined;
   onClose: () => void;
-  /** 点「完成」：把勾选到的成员 id 交给上层建群 */
-  onCreate: (agentIds: string[]) => void;
+  /** 点「完成」：把勾选到的成员 id 交给上层建群；二期⑤ 可带「建群后配编排」 */
+  onCreate: (agentIds: string[], opts?: { configureOrchestration?: boolean }) => void;
   /** 点已有群：直接进那个群，关掉弹窗 */
   onOpenGroup: (sessionId: string) => void;
 }

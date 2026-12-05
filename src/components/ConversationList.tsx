@@ -101,8 +101,8 @@ interface ConversationListProps {
   agents: RegisteredAgent[];
   /** 「发起群聊」弹窗里「选择一个已有群」的数据源 */
   groups: Session[];
-  /** 建群：把勾选到的成员 id 交给上层（与通讯录建群同一条路径） */
-  onCreateGroup: (agentIds: string[]) => void;
+  /** 建群：把勾选到的成员 id 交给上层（与通讯录建群同一条路径）；二期⑤ 可带「建群后配编排」 */
+  onCreateGroup: (agentIds: string[], opts?: { configureOrchestration?: boolean }) => void;
   /** 建群弹窗里点已有群：直接进那个群 */
   onSelectGroup: (sessionId: string) => void;
 }
@@ -656,9 +656,9 @@ export function ConversationList({
         groups={groups}
         getAgent={getAgent}
         onClose={() => setGroupDialogOpen(false)}
-        onCreate={ids => {
+        onCreate={(ids, opts) => {
           setGroupDialogOpen(false);
-          onCreateGroup(ids);
+          onCreateGroup(ids, opts);
         }}
         onOpenGroup={id => {
           setGroupDialogOpen(false);

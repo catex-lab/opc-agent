@@ -260,6 +260,68 @@ try {
   const cleared = await (await fetch(url)).json() as { members: unknown[]; stages: unknown[] };
   eq(cleared.members, [], '清除后槽位为空');
   eq(cleared.stages, [], '清除后阶段为空');
+
+  group('二期⑤：空壳群先配编排，第一条消息就走流水线');
+  /**
+   * 从通讯录建出来的是本地空壳群：会话行不存在，此前 PUT 配置必然 404，
+   * 「配好编排再发第一条消息」根本不可达。这里对着一个**确实不存在**的
+   * 会话 id 走完整链路：PUT 落群壳 → 会话行真的在 → 首条消息直接进流水线。
+   */
+  const shellId = `shell-${Date.now().toString().slice(-8)}`;
+  const shellPut = await fetch(`${base}/api/sessions/${shellId}/orchestration-config`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: '建群时起的名字',
+      members: [
+        { id: 'k1', agentId: 'ghost-alpha', role: 'executor', model: '', rolePrompt: '执行' },
+        { id: 'k2', agentId: 'ghost-beta', role: 'tester', model: '', rolePrompt: '测试' },
+      ],
+      stages: [
+        { id: 'ks1', name: '实现', execution: 'sequential', memberIds: ['k1'], onFailTarget: '', maxRetries: 2, failurePolicy: 'manual' },
+      ],
+    }),
+  });
+  eq(shellPut.status, 200, '空壳群 PUT 配置返回 200（不再是 404）', (await shellPut.text()).slice(0, 160));
+  const shellBody = await (await fetch(`${base}/api/sessions/${shellId}/orchestration-config`)).json() as {
+    stages: Array<{ id: string }>;
+  };
+  eq(shellBody.stages.map(s => s.id), ['ks1'], '空壳群的配置落库并回读');
+  const shellRow = await (await fetch(`${base}/api/sessions/${shellId}`)).json() as {
+    session?: { id?: string; kind?: string; title?: string; agent_ids?: string };
+  };
+  eq(shellRow.session?.kind, 'group', '群壳行落库：kind 是 group');
+  eq(shellRow.session?.title, '建群时起的名字', '群壳行带上了建群时的标题（刷新后不会突然改名）');
+  eq(JSON.parse(shellRow.session?.agent_ids ?? '[]'), ['ghost-alpha', 'ghost-beta'],
+    '群壳行的 agent_ids 与配置成员一致');
+
+  // 首条消息直接走流水线：不经过「先发一条落库」的绕路
+  const shellChat = await fetch(`${base}/api/group-chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionId: shellId, message: '第一件事就按编排来', orchestration: 'dispatch' }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  eq(shellChat.status, 200, '空壳群首条消息返回 200');
+  const shellRaw = await shellChat.text();
+  const shellFrames: Array<Record<string, any>> = shellRaw
+    .split('\n\n')
+    .map(chunk => chunk.trim())
+    .filter(chunk => chunk.startsWith('data:'))
+    .map(chunk => {
+      try { return JSON.parse(chunk.slice(5).trim()); } catch { return null; }
+    })
+    .filter((v): v is Record<string, any> => !!v);
+  const shellInit = shellFrames.find(f => f.type === 'group_init');
+  ok(!!shellInit, '空壳群首条消息发出了 group_init');
+  eq(shellInit?.sessionId, shellId, '首条消息复用了群壳行（不是另建一个会话）');
+  eq(shellInit?.pipeline, true, '首条消息就走流水线（group_init.pipeline = true）');
+  eq(shellInit?.stageCount, 1, '首条消息带阶段数');
+  ok(
+    shellFrames.some(f => f.type === 'group_note' && String(f.text).includes('按自定义编排执行')),
+    '首条消息的叙述是「按自定义编排执行」',
+    shellFrames.filter(f => f.type === 'group_note').map(f => f.text).join(' | ').slice(0, 160)
+  );
 } catch (err) {
   failures.push(`闸门自身异常：${err instanceof Error ? err.stack : String(err)}`);
 } finally {

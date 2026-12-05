@@ -240,6 +240,7 @@ export const en: Record<MessageKey, string> = {
   // "clear search" reuses contacts.clearSearch; group-name fallback & member count reuse contacts.groupFallback / memberOne
   'newGroup.search': 'Search agents or chats',
   'newGroup.openExisting': 'Or open an existing group',
+  'newGroup.orchestrationOpt': 'Configure orchestration after creating',
   'newGroup.existingSection': 'Pick an existing group',
   'newGroup.noGroups': 'No groups yet',
   'newGroup.noMatchGroups': 'No matching groups',

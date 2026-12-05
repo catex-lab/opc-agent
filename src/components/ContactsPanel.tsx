@@ -61,8 +61,8 @@ interface ContactsPanelProps {
   onHideAgent?: (agentId: string) => void;
   /** 把已移除的内置 Agent 放回列表 */
   onShowAgent?: (agentId: string) => void;
-  /** 发起群聊：弹窗里勾到的成员 id 列表（与会话栏同一条建群路径） */
-  onCreateGroup?: (agentIds: string[]) => void;
+  /** 发起群聊：弹窗里勾到的成员 id 列表（与会话栏同一条建群路径）；二期⑤ 可带「建群后配编排」 */
+  onCreateGroup?: (agentIds: string[], opts?: { configureOrchestration?: boolean }) => void;
   /**
    * 查看某个 Agent 的详细资料。
    *
@@ -829,9 +829,9 @@ export function ContactsPanel({
           // 没传就就地按 id 在 agents 里找 —— 同一份数据，不必要求调用方补。
           getAgent={getAgent ?? (id => agents.find(a => a.id === id))}
           onClose={() => setGroupDialogOpen(false)}
-          onCreate={ids => {
+          onCreate={(ids, opts) => {
             setGroupDialogOpen(false);
-            onCreateGroup(ids);
+            onCreateGroup(ids, opts);
           }}
           onOpenGroup={id => {
             setGroupDialogOpen(false);

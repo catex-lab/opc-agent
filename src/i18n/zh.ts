@@ -237,6 +237,7 @@ export const zh = {
   // 「清除搜索」复用 contacts.clearSearch，群名兜底与人计数复用 contacts.groupFallback / memberOne
   'newGroup.search': '搜索 AGENT、群聊',
   'newGroup.openExisting': '或打开一个已有群',
+  'newGroup.orchestrationOpt': '建群后配置自主编排',
   'newGroup.existingSection': '选择一个已有群',
   'newGroup.noGroups': '还没有群聊',
   'newGroup.noMatchGroups': '没有匹配的群聊',

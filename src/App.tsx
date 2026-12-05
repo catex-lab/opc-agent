@@ -197,6 +197,11 @@ function AppContent() {
    * 会退到上一个 Agent 的资料页，而不是离开通讯录。
    */
   const [detailAgentId, setDetailAgentId] = useState<string | null>(null);
+  /**
+   * 二期⑤：建群勾了「直接进编排」时递增一次；ChatPage 看到变化就打开编排弹窗。
+   * 用计数器而不是布尔：连续建两个群都要弹，布尔置回 false 的时序会吞掉第二次。
+   */
+  const [orchestrationAutoOpen, setOrchestrationAutoOpen] = useState(0);
   // E-2 / 共性 3：通讯录搜索词与「无匹配」标记的真源上移到 App ——
   // 右侧空态（E-2）要能说「没有匹配的 Agent」并提供「清除搜索」出口，
   // 而搜索框在左栏的 ContactsPanel 里。词与标记都由 ContactsPanel 回传。
@@ -1819,7 +1824,7 @@ function AppContent() {
    * 对话」是同一套时序，靠 isLocal 标记避免那次无意义的请求。
    */
   const handleCreateGroup = useCallback(
-    (agentIds: string[]) => {
+    (agentIds: string[], opts?: { configureOrchestration?: boolean }) => {
       if (agentIds.length === 0) return;
       const names = agentIds.map(id => registry.getAgent(id)?.name || id);
       const newSession: Session = {
@@ -1843,6 +1848,9 @@ function AppContent() {
       setNav('chats');
       setCurrentSessionId(newSession.id);
       navigate(`/chat/${newSession.id}`);
+      // 二期⑤：勾了「建群后配置自主编排」→ 进群即打开编排弹窗。配完保存时
+      // 服务端会给这个空壳群 id 落行，第一条消息就能按流水线跑。
+      if (opts?.configureOrchestration) setOrchestrationAutoOpen(n => n + 1);
     },
     [registry, setSessions, setCurrentSessionId, navigate]
   );
@@ -2334,6 +2342,8 @@ function AppContent() {
                         // C4：群设置里的工作区徽标与单聊头部共用同一条 PATCH 链
                         onGroupWorkspaceChange={cwd => void setSessionCwd(currentSession.id, cwd)}
                         currentSessionId={currentSessionId}
+                        // 二期⑤：建群勾了「直接进编排」→ 计数器变化即打开编排弹窗
+                        orchestrationAutoOpen={orchestrationAutoOpen}
                         messagesLoaded={isMessagesLoaded(currentSession.id)}
                         models={activeModels}
                         modelSource={activeModelSource}
