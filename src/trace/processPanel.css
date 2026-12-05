@@ -766,6 +766,22 @@ body:has([data-settings-modal]) .pf-mode-menu {
   white-space: nowrap;
 }
 
+/* 槽位角色（主控 / 审查 …）。同一 Agent 两槽位时它是唯一能区分两行的字段，
+   所以不跟状态徽标同色——那是「进度」，这是「身份」。 */
+.pf-review-role {
+  flex-shrink: 0;
+  max-width: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--td-brand-color);
+  background-color: color-mix(in srgb, var(--td-brand-color) 12%, transparent);
+}
+
 .pf-review-badge {
   flex-shrink: 0;
   padding: 0 5px;

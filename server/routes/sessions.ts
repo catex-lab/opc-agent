@@ -394,10 +394,24 @@ export function registerSessionRoutes(app: Express): void {
   app.post("/api/group-workspaces/:sessionId/decide", async (req, res) => {
     try {
       const { sessionId } = req.params;
-      const { agentId, action, confirm } = req.body ?? {};
+      const { agentId, slotKey: rawSlotKey, action, confirm } = req.body ?? {};
       if (!db.getSession(sessionId)) return res.status(404).json({ error: "会话不存在" });
-      if (typeof agentId !== 'string' || !agentId.trim()) {
-        return res.status(400).json({ error: "缺 agentId" });
+      /**
+       * 定位槽位：`slotKey`（槽位 id，编排路径）优先，退回 `agentId`（期四的
+       * 老请求形状，非编排路径上两者恰好相等）。
+       *
+       * 两个都收不是宽容，是两种真实路径：编排路径下同一 Agent 可能有两个槽位，
+       * 只说 agentId 定位不到唯一一行；而非编排路径（老数据、非编排群）根本
+       * 没有槽位 id。缺了任何一个字段就 400，不猜。
+       */
+      const slotKey =
+        typeof rawSlotKey === 'string' && rawSlotKey.trim()
+          ? rawSlotKey.trim()
+          : typeof agentId === 'string' && agentId.trim()
+            ? agentId.trim()
+            : '';
+      if (!slotKey) {
+        return res.status(400).json({ error: "缺 slotKey 或 agentId" });
       }
       if (!groupReview.isReviewAction(action)) {
         return res.status(400).json({ error: `action 只能是 adopt / keep / discard，收到 ${JSON.stringify(action)}` });
@@ -405,7 +419,7 @@ export function registerSessionRoutes(app: Express): void {
       if (action === 'discard' && confirm !== true) {
         return res.status(400).json({ error: "丢弃需要二次确认（confirm: true）", needConfirm: true });
       }
-      const result = await groupReview.applyDecision(sessionId, agentId.trim(), action);
+      const result = await groupReview.applyDecision(sessionId, slotKey, action);
       if (!result.ok && result.error) {
         return res.status(409).json(result);
       }

@@ -226,7 +226,10 @@ const discardCall = decideCalls[decideCalls.length - 1];
 ok(decideCalls.length === before + 1, '确认后正好发出一条决策请求');
 ok(discardCall?.action === 'discard', '请求动作是 discard', JSON.stringify(discardCall));
 ok(discardCall?.confirm === true, '请求带 confirm:true（服务端那一半的前提）', JSON.stringify(discardCall));
-ok(discardCall?.agentId === 'alpha', '请求点名 alpha', JSON.stringify(discardCall));
+// 二期：请求的定位字段是 slotKey（编排路径下是槽位 id）。夹具里槽位与
+// Agent 同名，所以这里仍然期望 'alpha' —— 但它验的是「点哪一行就发哪一行」。
+ok(discardCall?.slotKey === 'alpha', '请求点名 alpha（按槽位键）', JSON.stringify(discardCall));
+ok(discardCall?.agentId === undefined, '请求不再带 agentId（定位只留一个字段，不双写）', JSON.stringify(discardCall));
 
 console.log('\n[5] 采纳：请求形状 + 结果回群聊');
 const beforeAdopt = decideCalls.length;
@@ -234,7 +237,7 @@ await page.locator('[data-review-adopt="alpha"]').click();
 await page.waitForTimeout(900);
 const adoptCall = decideCalls[decideCalls.length - 1];
 ok(decideCalls.length === beforeAdopt + 1, '采纳发出了一条请求');
-ok(adoptCall?.action === 'adopt' && adoptCall?.agentId === 'alpha', '请求形状正确', JSON.stringify(adoptCall));
+ok(adoptCall?.action === 'adopt' && adoptCall?.slotKey === 'alpha', '请求形状正确', JSON.stringify(adoptCall));
 
 const notes = await page.locator('[data-note]').evaluateAll(els => els.map(e => e.textContent || ''));
 ok(

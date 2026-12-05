@@ -44,10 +44,13 @@ export interface TurnRunnerDeps {
    * A225：按成员取工作目录（worktree 隔离用）。
    *
    * 群聊并行时每个成员要各在自己的检出里跑（否则并行改同一个目录必然互踩）。
-   * 与 `cwd` 的关系：`cwdFor(agentId)` 命中就用它，否则回落 `cwd`。
-   * 单聊不传这个字段，行为不变。
+   * 与 `cwd` 的关系：命中就用它，否则回落 `cwd`。单聊不传这个字段，行为不变。
+   *
+   * 二期加了第二个参数 `memberId`（槽位 id）：自定义编排里同一个 Agent 可以
+   * 占两个槽位，各有一份检出。只给 agentId 时命中哪一份是碰运气——两个槽位
+   * 都在跑时它们会写进同一个目录。实现方按「槽位优先、Agent 兜底」取。
    */
-  cwdFor?: (agentId: string) => string | undefined;
+  cwdFor?: (agentId: string, memberId?: string) => string | undefined;
   /**
    * A62：思考强度档位。缺省 = 不显式传，用 CLI 自己的默认。
    *
@@ -302,7 +305,8 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
       // 统一塞一个全局值必然把其中一部分成员直接打挂
       model: resolvedModel,
       // A225：群聊隔离时每个成员各用各的检出；未命中回落共享目录
-      cwd: deps.cwdFor?.(agentId) || deps.cwd || process.cwd(),
+      // 二期：先按槽位找（同一 Agent 两槽位各一份检出），再退回按 Agent 找
+      cwd: deps.cwdFor?.(agentId, slot?.memberId) || deps.cwd || process.cwd(),
       reasoningEffort: deps.reasoningEffort,
       permissionMode: deps.permissionMode || 'default',
       // 群聊/工作流同样受场景白名单约束：进了群不等于放开

@@ -21,7 +21,8 @@ import { DialogCloseButton } from './DialogCloseButton';
 interface GroupReviewPanelProps {
   snapshot: ReviewSnapshot | null;
   loading: boolean;
-  onDecide: (agentId: string, action: ReviewAction, confirm?: boolean) => Promise<{ ok: boolean; note?: string; error?: string }>;
+  /** slotKey：编排路径是槽位 id，非编排路径退化成 agentId */
+  onDecide: (slotKey: string, action: ReviewAction, confirm?: boolean) => Promise<{ ok: boolean; note?: string; error?: string }>;
   onRefresh: () => void;
   /** 决策结果回群聊（落一条 note，可追溯） */
   onNote?: (text: string) => void;
@@ -71,9 +72,9 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
   }
 
   const run = async (slot: ReviewSlot, action: ReviewAction, confirm?: boolean) => {
-    setPending(`${slot.agentId}:${action}`);
+    setPending(`${slot.slotKey}:${action}`);
     try {
-      const result = await onDecide(slot.agentId, action, confirm);
+      const result = await onDecide(slot.slotKey, action, confirm);
       if (result.note) onNote?.(result.note);
       if (!result.ok) {
         MessagePlugin.warning(result.error || t('chat.review.failed'));
@@ -100,11 +101,15 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
 
       <div className="pf-review-list">
         {snapshot.slots.map(slot => {
-          const busy = pending?.startsWith(`${slot.agentId}:`) ?? false;
+          const busy = pending?.startsWith(`${slot.slotKey}:`) ?? false;
           return (
-            <div className="pf-review-row" key={slot.agentId} data-review-slot={slot.agentId}>
+            <div className="pf-review-row" key={slot.slotKey} data-review-slot={slot.slotKey}>
               <div className="pf-review-head">
                 <span className="pf-review-agent">{slot.agentId}</span>
+                {/* 同一 Agent 占两个槽位时两行 agentId 一模一样，角色是唯一能区分它们的字段 */}
+                {slot.role && (
+                  <span className="pf-review-role" data-review-role={slot.role}>{slot.role}</span>
+                )}
                 <span className={`pf-review-badge is-${slot.status}`} data-review-status={slot.status}>
                   {t(STATUS_LABEL[slot.status] ?? 'chat.review.status.active')}
                 </span>
@@ -137,9 +142,9 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
                   theme="primary"
                   className="tc-btn-brand"
                   disabled={!slot.adoptable || busy}
-                  loading={pending === `${slot.agentId}:adopt`}
+                  loading={pending === `${slot.slotKey}:adopt`}
                   onClick={() => void run(slot, 'adopt')}
-                  data-review-adopt={slot.agentId}
+                  data-review-adopt={slot.slotKey}
                 >
                   <Check className="mr-1" size={13} />
                   {t(ACTION_LABEL.adopt)}
@@ -148,9 +153,9 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
                   variant="outline"
                   className="tc-btn-secondary"
                   disabled={busy}
-                  loading={pending === `${slot.agentId}:keep`}
+                  loading={pending === `${slot.slotKey}:keep`}
                   onClick={() => void run(slot, 'keep')}
-                  data-review-keep={slot.agentId}
+                  data-review-keep={slot.slotKey}
                 >
                   <Archive className="mr-1" size={13} />
                   {t(ACTION_LABEL.keep)}
@@ -160,7 +165,7 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
                   theme="danger"
                   disabled={busy}
                   onClick={() => setDiscardTarget(slot)}
-                  data-review-discard={slot.agentId}
+                  data-review-discard={slot.slotKey}
                 >
                   <Trash2 className="mr-1" size={13} />
                   {t(ACTION_LABEL.discard)}

@@ -266,17 +266,22 @@ db.exec(`
     task_id TEXT,
     workspace_id TEXT,
     agent_id TEXT NOT NULL,
+    -- 二期：槽位 id（group_orchestration_members.id）。NULL = 老行 / 非编排路径，
+    -- 那时「一个 Agent 一个检出」就是全部语义，用 agent_id 当键。
+    member_id TEXT,
     dir TEXT NOT NULL,
     branch TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('active', 'pending_review', 'merged', 'conflict', 'failed', 'abandoned')),
     changes_json TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    UNIQUE(session_id, agent_id),
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
     FOREIGN KEY (task_id) REFERENCES group_tasks(id) ON DELETE SET NULL,
     FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE SET NULL
   );
+  -- 唯一键**不能写在这里**：老库的这张表还没有 member_id 列，建表语句里的索引
+  -- 会当场报 no such column 把启动打挂。键的迁移与建立统一在
+  -- migrateGroupWorkspaceSlotKey() 里做（先补列、必要时重建表、最后建索引）。
   CREATE INDEX IF NOT EXISTS idx_group_workspaces_session
     ON group_workspaces(session_id, status, created_at);
 
@@ -284,8 +289,8 @@ db.exec(`
   --
   -- 槽位与 Agent 不是一回事：同一个 Agent 可以以「主控 / 审查」两个身份进同一个群，
   -- 各自的模型与职责都不同。所以身份主键是 member_id（槽位），不是 agent_id。
-  -- 现有 group_workspaces 仍以 agent_id 唯一 —— 一期不改运行时隔离，待二期把
-  -- 槽位身份接进编排引擎时再迁移；这里先把配置事实独立存好。
+  -- 二期起 group_workspaces 也按槽位建键（见 migrateGroupWorkspaceSlotKey），
+  -- 同一 Agent 的两个身份各拿一份检出。
   CREATE TABLE IF NOT EXISTS group_orchestration_members (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL,
@@ -581,6 +586,100 @@ ensureColumn('messages', 'tokens', 'tokens INTEGER');
  * NULL，读取侧用 legacyToBlocks() 从旧字段还原，不需要数据迁移。
  */
 ensureColumn('messages', 'blocks', 'blocks TEXT');
+
+/**
+ * 二期：把隔离槽位的唯一键从「Agent」搬到「槽位」。
+ *
+ * ## 为什么必须重建表
+ *
+ * 期一的 `group_workspaces` 带表级 `UNIQUE(session_id, agent_id)`，它挡着
+ * 「同一个 Agent 以主控 / 审查两个身份进同一个群」这件事——第二个槽位写进去
+ * 就把第一个的检出记录覆盖掉，两个槽位于是共用一个目录并行写，隔离等于没做。
+ * SQLite 不支持 ALTER 掉表级约束，只能新建表 → 搬数据 → 换名。
+ *
+ * ## 为什么键是表达式而不是两列
+ *
+ * 老行（非编排路径）只有 agent_id，新行才有 member_id。若写成
+ * `UNIQUE(session_id, member_id)`：SQLite 认为多个 NULL 互不相同，同一 Agent
+ * 的两条老行都能进去 —— 老路径反而丢了「一个 Agent 一份检出」这个不变量。
+ * `COALESCE(member_id, agent_id)` 用一条索引同时表达两种行，读侧也用同一个
+ * 表达式查，口径不会分叉。
+ *
+ * ## 安全边界
+ *
+ * 只有 `PRAGMA index_list` 里还存在 `origin='u'` 的唯一索引（即老表级约束）
+ * 时才重建；重建在事务里做，失败整体回滚，磁盘上的检出目录一个都不碰。
+ */
+function migrateGroupWorkspaceSlotKey(): void {
+  ensureColumn('group_workspaces', 'member_id', 'member_id TEXT');
+  let legacyUnique = false;
+  try {
+    const idx = db.prepare('PRAGMA index_list(group_workspaces)').all() as Array<{
+      name: string;
+      unique: number;
+      origin: string;
+    }>;
+    // origin='u' = 表级 UNIQUE 自动索引；'c' = CREATE INDEX 建的；'pk' = 主键
+    legacyUnique = idx.some(i => i.unique === 1 && i.origin === 'u');
+  } catch (err) {
+    console.warn('[DB] 迁移 group_workspaces 唯一键：读索引失败（已跳过）:', err);
+    return;
+  }
+  if (legacyUnique) {
+    // 外键在重建期间必须关掉：DROP 掉被引用的表名会让 SQLite 去检查子行。
+    // 这条 PRAGMA 在事务内无效，所以必须在 BEGIN 之前。
+    db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      db.exec('BEGIN');
+      db.exec(`CREATE TABLE group_workspaces_rebuild (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        task_id TEXT,
+        workspace_id TEXT,
+        agent_id TEXT NOT NULL,
+        member_id TEXT,
+        dir TEXT NOT NULL,
+        branch TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('active', 'pending_review', 'merged', 'conflict', 'failed', 'abandoned')),
+        changes_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+        FOREIGN KEY (task_id) REFERENCES group_tasks(id) ON DELETE SET NULL,
+        FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE SET NULL
+      )`);
+      db.exec(`INSERT INTO group_workspaces_rebuild
+        (id, session_id, task_id, workspace_id, agent_id, member_id, dir, branch, status,
+         changes_json, created_at, updated_at)
+        SELECT id, session_id, task_id, workspace_id, agent_id, member_id, dir, branch, status,
+               changes_json, created_at, updated_at
+        FROM group_workspaces`);
+      db.exec('DROP TABLE group_workspaces');
+      db.exec('ALTER TABLE group_workspaces_rebuild RENAME TO group_workspaces');
+      db.exec('COMMIT');
+      console.error('[DB] 迁移：group_workspaces 唯一键已从 agent 改为槽位');
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        /* 已经回滚过或没有活动事务 */
+      }
+      console.warn('[DB] 迁移 group_workspaces 唯一键失败（保留原表，槽位级隔离退化为 Agent 级）:', err);
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+  }
+  try {
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_group_workspaces_slot
+      ON group_workspaces(session_id, COALESCE(member_id, agent_id))`);
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_group_workspaces_session
+      ON group_workspaces(session_id, status, created_at)`);
+  } catch (err) {
+    console.warn('[DB] 迁移 group_workspaces 索引失败（已跳过）:', err);
+  }
+}
+
+migrateGroupWorkspaceSlotKey();
 
 /** node:sqlite 的 changes 在部分版本返回 BigInt，统一转成 number */
 function toNumber(value: number | bigint): number {
@@ -1092,6 +1191,8 @@ export interface DbGroupWorkspace {
   task_id: string | null;
   workspace_id: string | null;
   agent_id: string;
+  /** 二期：槽位 id；NULL = 非编排路径，键退化到 agent_id */
+  member_id: string | null;
   dir: string;
   branch: string;
   status: GroupWorkspaceStatus;
@@ -1101,23 +1202,44 @@ export interface DbGroupWorkspace {
   updated_at: string;
 }
 
+/**
+ * 槽位键：有 member_id 就是槽位，没有就退化成 Agent。
+ *
+ * 读、写、唯一索引三处必须用**同一个**表达式（SQL 里是
+ * `COALESCE(member_id, agent_id)`），否则会出现「写进去查不出来」或
+ * 「两行同名」这类只在老数据上复现的问题。
+ */
+export function groupWorkspaceKey(row: { agent_id: string; member_id?: string | null }): string {
+  return row.member_id || row.agent_id;
+}
+
 export function listGroupWorkspaces(sessionId: string): DbGroupWorkspace[] {
   return db
     .prepare('SELECT * FROM group_workspaces WHERE session_id = ? ORDER BY created_at ASC')
     .all(sessionId) as unknown as DbGroupWorkspace[];
 }
 
-export function getGroupWorkspace(sessionId: string, agentId: string): DbGroupWorkspace | undefined {
+/**
+ * 按槽位键取一行。`slotKey` 是 member_id（编排路径）或 agent_id（老路径）。
+ *
+ * 用 COALESCE 而不是「先按 member_id 查、查不到再按 agent_id 查」：后者在
+ * 「同一 Agent 既有老行又有新槽位行」时会命中错误的那条。
+ */
+export function getGroupWorkspace(sessionId: string, slotKey: string): DbGroupWorkspace | undefined {
   return db
-    .prepare('SELECT * FROM group_workspaces WHERE session_id = ? AND agent_id = ?')
-    .get(sessionId, agentId) as unknown as DbGroupWorkspace | undefined;
+    .prepare(
+      'SELECT * FROM group_workspaces WHERE session_id = ? AND COALESCE(member_id, agent_id) = ?'
+    )
+    .get(sessionId, slotKey) as unknown as DbGroupWorkspace | undefined;
 }
 
 /**
- * 写入/复用一个成员的隔离槽位。
+ * 写入/复用一个隔离槽位。
  *
- * 同一 (session_id, agent_id) 只允许一行：第二次发消息必须回到同一个检出，
- * 而不是再建一个分支——那正是期一要修的「一轮用完即弃」。
+ * 键是**槽位**：同一 (session_id, 槽位) 只允许一行，第二次发消息必须回到
+ * 同一个检出，而不是再建一个分支——那正是期一要修的「一轮用完即弃」。
+ * 二期把键从 agent_id 换成 member_id 之后，「同一 Agent 两槽位」才会各自
+ * 拿到独立的检出；不传 memberId 的调用点（非编排路径）行为与一期一致。
  */
 /** 群自主编排的槽位行。id 是槽位 id，永不复用 Agent id 当身份。 */
 export interface DbGroupOrchestrationMember {
@@ -1238,6 +1360,8 @@ export function clearGroupOrchestration(sessionId: string): void {
 export function upsertGroupWorkspaceSlot(input: {
   sessionId: string;
   agentId: string;
+  /** 二期：槽位 id。缺省 = 非编排路径，键退化到 agentId */
+  memberId?: string | null;
   dir: string;
   branch: string;
   taskId?: string | null;
@@ -1251,11 +1375,13 @@ export function upsertGroupWorkspaceSlot(input: {
   const changesJson = input.changes === undefined || input.changes === null
     ? null
     : JSON.stringify(input.changes);
-  const existing = getGroupWorkspace(input.sessionId, input.agentId);
+  const slotKey = input.memberId || input.agentId;
+  const existing = getGroupWorkspace(input.sessionId, slotKey);
   if (existing) {
     db.prepare(
       `UPDATE group_workspaces
          SET dir = ?, branch = ?, status = ?, changes_json = ?,
+             agent_id = ?, member_id = ?,
              task_id = COALESCE(?, task_id), workspace_id = COALESCE(?, workspace_id),
              updated_at = ?
        WHERE id = ?`
@@ -1264,25 +1390,28 @@ export function upsertGroupWorkspaceSlot(input: {
       input.branch,
       status,
       changesJson,
+      input.agentId,
+      input.memberId ?? null,
       input.taskId ?? null,
       input.workspaceId ?? null,
       now,
       existing.id
     );
-    return getGroupWorkspace(input.sessionId, input.agentId)!;
+    return getGroupWorkspace(input.sessionId, slotKey)!;
   }
   const id = crypto.randomUUID();
   db.prepare(
     `INSERT INTO group_workspaces
-       (id, session_id, task_id, workspace_id, agent_id, dir, branch, status,
+       (id, session_id, task_id, workspace_id, agent_id, member_id, dir, branch, status,
         changes_json, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     input.sessionId,
     input.taskId ?? null,
     input.workspaceId ?? null,
     input.agentId,
+    input.memberId ?? null,
     input.dir,
     input.branch,
     status,
@@ -1290,13 +1419,13 @@ export function upsertGroupWorkspaceSlot(input: {
     now,
     now
   );
-  return getGroupWorkspace(input.sessionId, input.agentId)!;
+  return getGroupWorkspace(input.sessionId, slotKey)!;
 }
 
-/** 只更新状态与改动清单；undefined = 不动，null = 清空清单 */
+/** 只更新状态与改动清单；undefined = 不动，null = 清空清单。键同 upsert：槽位，退化到 Agent */
 export function updateGroupWorkspaceSlot(
   sessionId: string,
-  agentId: string,
+  slotKey: string,
   patch: {
     status?: GroupWorkspaceStatus;
     changes?: string[] | null;
@@ -1323,14 +1452,17 @@ export function updateGroupWorkspaceSlot(
     fields.push('workspace_id = ?');
     values.push(patch.workspaceId);
   }
-  if (fields.length === 0) return getGroupWorkspace(sessionId, agentId);
+  if (fields.length === 0) return getGroupWorkspace(sessionId, slotKey);
   fields.push('updated_at = ?');
-  values.push(new Date().toISOString(), sessionId, agentId);
+  values.push(new Date().toISOString(), sessionId, slotKey);
   const r = db
-    .prepare(`UPDATE group_workspaces SET ${fields.join(', ')} WHERE session_id = ? AND agent_id = ?`)
+    .prepare(
+      `UPDATE group_workspaces SET ${fields.join(', ')}
+        WHERE session_id = ? AND COALESCE(member_id, agent_id) = ?`
+    )
     .run(...values.map(bind));
   if (toNumber(r.changes) === 0) return undefined;
-  return getGroupWorkspace(sessionId, agentId);
+  return getGroupWorkspace(sessionId, slotKey);
 }
 
 /**

@@ -165,10 +165,35 @@ async function hydrateWorktree(baseDir: string, dir: string): Promise<void> {
 
 export interface WorktreeSlot {
   agentId: string;
+  /**
+   * 二期：槽位 id（`group_orchestration_members.id`）。
+   *
+   * 同一个 Agent 可以以「主控 / 审查」两个身份进同一个群，两个身份必须各有
+   * 一份检出——否则它们在同一个目录里并行写，隔离等于没做。为空 = 非编排
+   * 路径，一个 Agent 一份检出，与一期一致。
+   */
+  memberId?: string;
   /** 检出目录（data/worktrees/<群> 下） */
   dir: string;
   /** 专用分支名，汇合后删除；冲突/失败/中止时保留 */
   branch: string;
+}
+
+/**
+ * 建检出的输入：Agent id，或（编排路径）带槽位身份的成员。
+ *
+ * 收 `string` 是为了不让一期所有调用点都被迫改写成对象——那条路径上
+ * 「槽位」这个概念根本不存在。
+ */
+export type WorktreeMember = string | { agentId: string; memberId?: string };
+
+/** 槽位键：有槽位就是槽位，没有退化成 Agent。与 db.groupWorkspaceKey 同口径 */
+export function worktreeSlotKey(m: WorktreeMember): string {
+  return typeof m === 'string' ? m : m.memberId || m.agentId;
+}
+
+function normalizeMember(m: WorktreeMember): { agentId: string; memberId?: string } {
+  return typeof m === 'string' ? { agentId: m } : m;
 }
 
 export interface WorktreeBatch {
@@ -177,12 +202,13 @@ export interface WorktreeBatch {
   baseDir: string;
   /** 本批检出的根目录（note 要把保留现场的位置告诉用户） */
   root: string;
+  /** 键 = 槽位键（memberId，退化到 agentId）；turn-runner 的 cwdFor 按它取目录 */
   slots: Map<string, WorktreeSlot>;
   /** 创建失败的成员（含原因）——它们退回共享目录跑，note 要如实说明 */
-  failures: Array<{ agentId: string; reason: string }>;
+  failures: Array<{ agentId: string; memberId?: string; reason: string }>;
   /** 本次创建前根目录已存在（上次运行保留了现场）——note 提醒用户别忘清理 */
   hadLeftovers: boolean;
-  /** C4 期一：命中持久槽位、直接复用的成员（note 要说清「不是新检出」） */
+  /** C4 期一：命中持久槽位、直接复用的成员（note 要说清「不是新检出」）；存槽位键 */
   reused: string[];
 }
 
@@ -190,8 +216,9 @@ export interface WorktreeBatch {
 async function createOneWorktree(
   baseDir: string,
   root: string,
-  agentId: string
-): Promise<{ slot?: WorktreeSlot; failure?: { agentId: string; reason: string } }> {
+  agentId: string,
+  memberId?: string
+): Promise<{ slot?: WorktreeSlot; failure?: { agentId: string; memberId?: string; reason: string } }> {
   // 冲突的分支名是「成员名 + 随机」：同群同名成员重跑也不撞旧分支
   const key = `${agentId}-${randomUUID().slice(0, 6)}`.replace(/[^a-zA-Z0-9-]/g, '');
   const dir = path.join(root, key);
@@ -201,12 +228,13 @@ async function createOneWorktree(
     return {
       failure: {
         agentId,
+        ...(memberId ? { memberId } : {}),
         reason: (r.stderr || r.stdout || 'worktree add 失败').trim().split('\n').pop() || '未知原因',
       },
     };
   }
   await hydrateWorktree(baseDir, dir);
-  return { slot: { agentId, dir, branch } };
+  return { slot: { agentId, ...(memberId ? { memberId } : {}), dir, branch } };
 }
 
 /** DB 里的槽位是否仍然真能用：目录在、分支在、检出的 HEAD 仍指向它 */
@@ -264,10 +292,13 @@ export async function createWorktrees(
  * active / pending_review 且目录与分支都还在时直接复用；槽位失效（目录被删、
  * 分支被清、HEAD 漂移）则先把旧状态标成 abandoned，再由新槽位覆盖同一行，
  * 避免把 Agent 派进不存在的路径。磁盘上的失效现场一律不删。
+ *
+ * 二期：键从 Agent 换成**槽位**。同一 Agent 占两个槽位时各拿一份检出，
+ * 两行 DB 记录、两个分支；`cwdFor` 也按槽位取目录，不会互相串。
  */
 export async function createOrReuseWorktrees(
   sessionId: string,
-  agentIds: string[],
+  members: WorktreeMember[],
   repoDir: string,
   context: { taskId?: string; workspaceId?: string | null } = {}
 ): Promise<WorktreeBatch> {
@@ -285,15 +316,23 @@ export async function createOrReuseWorktrees(
     reused: [],
   };
 
-  for (const agentId of agentIds) {
-    const saved = db.getGroupWorkspace(sessionId, agentId);
+  for (const member of members) {
+    const { agentId, memberId } = normalizeMember(member);
+    const slotKey = worktreeSlotKey(member);
+    const saved = db.getGroupWorkspace(sessionId, slotKey);
     if (saved && (await reusableSlotExists(saved, repoDir, root))) {
-      const slot: WorktreeSlot = { agentId, dir: saved.dir, branch: saved.branch };
-      batch.slots.set(agentId, slot);
-      batch.reused.push(agentId);
+      const slot: WorktreeSlot = {
+        agentId,
+        ...(memberId ? { memberId } : {}),
+        dir: saved.dir,
+        branch: saved.branch,
+      };
+      batch.slots.set(slotKey, slot);
+      batch.reused.push(slotKey);
       db.upsertGroupWorkspaceSlot({
         sessionId,
         agentId,
+        memberId: memberId ?? null,
         dir: slot.dir,
         branch: slot.branch,
         taskId: context.taskId ?? null,
@@ -304,14 +343,15 @@ export async function createOrReuseWorktrees(
     }
     if (saved) {
       // 失效现场不删（不碰用户文件），只把 DB 状态标成废弃，等新槽位接管。
-      db.updateGroupWorkspaceSlot(sessionId, agentId, { status: 'abandoned' });
+      db.updateGroupWorkspaceSlot(sessionId, slotKey, { status: 'abandoned' });
     }
-    const r = await createOneWorktree(repoDir, root, agentId);
+    const r = await createOneWorktree(repoDir, root, agentId, memberId);
     if (r.slot) {
-      batch.slots.set(agentId, r.slot);
+      batch.slots.set(slotKey, r.slot);
       db.upsertGroupWorkspaceSlot({
         sessionId,
         agentId,
+        memberId: memberId ?? null,
         dir: r.slot.dir,
         branch: r.slot.branch,
         taskId: context.taskId ?? null,

@@ -122,34 +122,49 @@ group('2. findConflictFiles：多成员同文件才算冲突');
   eq(review.findConflictFiles([]), [], '冲突：空输入返回空');
   eq(
     review.findConflictFiles([
-      { agentId: 'alpha', files: ['a.ts', 'b.ts'] },
-      { agentId: 'beta', files: ['c.ts'] },
+      { slotKey: 'alpha', files: ['a.ts', 'b.ts'] },
+      { slotKey: 'beta', files: ['c.ts'] },
     ]),
     [],
     '冲突：各改各的文件不算冲突'
   );
   eq(
     review.findConflictFiles([
-      { agentId: 'alpha', files: ['a.ts', 'shared.ts'] },
-      { agentId: 'beta', files: ['shared.ts', 'z.ts'] },
+      { slotKey: 'alpha', files: ['a.ts', 'shared.ts'] },
+      { slotKey: 'beta', files: ['shared.ts', 'z.ts'] },
     ]),
     ['shared.ts'],
     '冲突：两人都改的文件被点名（且只点名这一个）'
   );
   eq(
     review.findConflictFiles([
-      { agentId: 'alpha', files: ['x.ts'] },
-      { agentId: 'beta', files: ['x.ts'] },
-      { agentId: 'gamma', files: ['x.ts'] },
+      { slotKey: 'alpha', files: ['x.ts'] },
+      { slotKey: 'beta', files: ['x.ts'] },
+      { slotKey: 'gamma', files: ['x.ts'] },
     ]),
     ['x.ts'],
     '冲突：三人同改也只是一条（不重复计数）'
   );
   // 同一个人重复列出同一文件（porcelain 里重命名会出两行）不该自冲突
   eq(
-    review.findConflictFiles([{ agentId: 'alpha', files: ['a.ts', 'a.ts'] }]),
+    review.findConflictFiles([{ slotKey: 'alpha', files: ['a.ts', 'a.ts'] }]),
     [],
     '冲突：同一成员重复列同一文件不算冲突'
+  );
+  /**
+   * 二期：归属按**槽位**算。
+   *
+   * 同一个 Agent 的主控槽位与审查槽位改了同一文件，是两处独立改动 —— 采纳
+   * 一边就覆盖另一边。若按 agentId 归属，这两行会被当成「自己和自己」，
+   * 永远不冲突，而 UI 会给两边都亮出「采纳」按钮。
+   */
+  eq(
+    review.findConflictFiles([
+      { slotKey: 'm-lead', files: ['x.ts'] },
+      { slotKey: 'm-review', files: ['x.ts'] },
+    ]),
+    ['x.ts'],
+    '冲突：同一 Agent 的两个槽位改同一文件也算冲突'
   );
 }
 

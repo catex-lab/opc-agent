@@ -11,7 +11,19 @@ import { api } from '../api';
 export type ReviewAction = 'adopt' | 'keep' | 'discard';
 
 export interface ReviewSlot {
+  /**
+   * 槽位键：编排路径是槽位 id，非编排路径退化成 agentId。
+   *
+   * 面板的行 key、按钮锚点、决策请求都按它走 —— 同一个 Agent 两个槽位时
+   * 两行 agentId 完全相同，拿 agentId 当 key 会让 React 只渲染出一行。
+   */
+  slotKey: string;
+  /** 槽位 id；null = 非编排路径 */
+  memberId: string | null;
+  /** 干活的 Agent（显示名 / 二次确认文案用） */
   agentId: string;
+  /** 槽位角色（主控 / 审查 …）；null = 没有编排配置 */
+  role: string | null;
   status: string;
   branch: string;
   dir: string;
@@ -32,6 +44,9 @@ export interface ReviewSnapshot {
 export interface DecisionResult {
   ok: boolean;
   action: ReviewAction;
+  /** 槽位键 */
+  slotKey: string;
+  /** 干活的 Agent（服务端回的，可能与 slotKey 不同） */
   agentId: string;
   note: string;
   error?: string;
@@ -53,7 +68,11 @@ function normalizeSnapshot(raw: unknown, sessionId: string): ReviewSnapshot {
     ? obj.slots
         .filter((s): s is ReviewSlot => !!s && typeof s === 'object' && typeof s.agentId === 'string')
         .map(s => ({
+          // slotKey 缺失（旧服务端）时退化成 agentId —— 与老行为等价，不是猜测
+          slotKey: typeof s.slotKey === 'string' && s.slotKey ? s.slotKey : s.agentId,
+          memberId: typeof s.memberId === 'string' && s.memberId ? s.memberId : null,
           agentId: s.agentId,
+          role: typeof s.role === 'string' && s.role ? s.role : null,
           status: typeof s.status === 'string' ? s.status : 'pending_review',
           branch: typeof s.branch === 'string' ? s.branch : '',
           dir: typeof s.dir === 'string' ? s.dir : '',
@@ -78,7 +97,7 @@ export function useGroupReview(sessionId: string | null | undefined, isStreaming
   snapshot: ReviewSnapshot | null;
   loading: boolean;
   refresh: () => void;
-  decide: (agentId: string, action: ReviewAction, confirm?: boolean) => Promise<DecisionResult>;
+  decide: (slotKey: string, action: ReviewAction, confirm?: boolean) => Promise<DecisionResult>;
 } {
   const [snapshot, setSnapshot] = useState<ReviewSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
@@ -123,14 +142,19 @@ export function useGroupReview(sessionId: string | null | undefined, isStreaming
   }, [isStreaming, load]);
 
   const decide = useCallback(
-    async (agentId: string, action: ReviewAction, confirm?: boolean): Promise<DecisionResult> => {
+    async (slotKey: string, action: ReviewAction, confirm?: boolean): Promise<DecisionResult> => {
       if (!sessionId) {
-        return { ok: false, action, agentId, note: '', error: '没有会话' };
+        return { ok: false, action, slotKey, agentId: slotKey, note: '', error: '没有会话' };
       }
       try {
+        /**
+         * 传 `slotKey` 而不是 `agentId`：服务端按
+         * `COALESCE(member_id, agent_id) = ?` 匹配，非编排路径下 slotKey 恰好
+         * 就是 agentId，同一条语句能命中两种行 —— 不需要在这里分支。
+         */
         const res = await api.post(`/api/group-workspaces/${sessionId}/decide`, {
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ agentId, action, confirm: confirm === true }),
+          body: JSON.stringify({ slotKey, action, confirm: confirm === true }),
         });
         const payload = (await res.json()) as Partial<DecisionResult>;
         // 无论成败都重拉：采纳成功要更新，冲突要刷新出新状态
@@ -138,13 +162,14 @@ export function useGroupReview(sessionId: string | null | undefined, isStreaming
         return {
           ok: payload.ok === true,
           action,
-          agentId,
+          slotKey,
+          agentId: typeof payload.agentId === 'string' ? payload.agentId : slotKey,
           note: typeof payload.note === 'string' ? payload.note : '',
           error: typeof payload.error === 'string' ? payload.error : undefined,
           needConfirm: payload.needConfirm === true,
         };
       } catch (e) {
-        return { ok: false, action, agentId, note: '', error: (e as Error)?.message || '决策失败' };
+        return { ok: false, action, slotKey, agentId: slotKey, note: '', error: (e as Error)?.message || '决策失败' };
       }
     },
     [sessionId, load]

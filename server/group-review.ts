@@ -27,7 +27,24 @@ import { mergeWorktree, worktreeChangedFiles, type WorktreeBatch, type WorktreeS
 export type ReviewAction = 'adopt' | 'keep' | 'discard';
 
 export interface ReviewSlot {
+  /**
+   * 槽位键（`member_id`，非编排路径退化成 `agent_id`）。
+   *
+   * 决策接口按它定位槽位。二期之前这里只有 agentId，于是「同一 Agent 两个
+   * 身份」在面板上是一行、点采纳只合并其中一个检出。
+   */
+  slotKey: string;
+  /** 槽位 id；NULL = 非编排路径（一个 Agent 一份检出） */
+  memberId: string | null;
+  /** 真正干活的 Agent —— 显示名、合并提交的署名都用它 */
   agentId: string;
+  /**
+   * 槽位在编排图里的角色（主控 / 审查 …）。非编排路径为 null。
+   *
+   * 同一个 Agent 两个槽位时，面板上两行只有 agentId 是**一模一样**的，
+   * 用户无从分辨哪一行是哪个身份 —— 角色是唯一能区分它们的字段。
+   */
+  role: string | null;
   status: db.GroupWorkspaceStatus;
   branch: string;
   dir: string;
@@ -64,18 +81,21 @@ export function porcelainPath(line: string): string {
  *
  * 这是「整体审查问题」的判据：这些文件无论采纳谁都会影响别人，
  * UI 必须提示，不能把「采纳某个」渲染成必然安全。
+ *
+ * 归属按**槽位**算，不按 Agent：同一个 Agent 的主控槽位与审查槽位改了同一
+ * 个文件，照样是两处独立改动，采纳一边就覆盖另一边。
  */
-export function findConflictFiles(slots: ReadonlyArray<{ agentId: string; files: string[] }>): string[] {
+export function findConflictFiles(slots: ReadonlyArray<{ slotKey: string; files: string[] }>): string[] {
   const owners = new Map<string, Set<string>>();
   for (const slot of slots) {
     for (const file of slot.files) {
       const set = owners.get(file) ?? new Set<string>();
-      set.add(slot.agentId);
+      set.add(slot.slotKey);
       owners.set(file, set);
     }
   }
   return [...owners.entries()]
-    .filter(([, agents]) => agents.size > 1)
+    .filter(([, owners]) => owners.size > 1)
     .map(([file]) => file)
     .sort();
 }
@@ -109,7 +129,13 @@ export function rebuildBatch(sessionId: string): WorktreeBatch | null {
   const root = worktreeRootOf(sessionId);
   const slots = new Map<string, WorktreeSlot>();
   for (const saved of db.listGroupWorkspaces(sessionId)) {
-    slots.set(saved.agent_id, { agentId: saved.agent_id, dir: saved.dir, branch: saved.branch });
+    // 键与 DB 唯一索引同口径：槽位优先，退化到 Agent
+    slots.set(db.groupWorkspaceKey(saved), {
+      agentId: saved.agent_id,
+      ...(saved.member_id ? { memberId: saved.member_id } : {}),
+      dir: saved.dir,
+      branch: saved.branch,
+    });
   }
   return {
     sessionId,
@@ -135,6 +161,16 @@ function worktreeRootOf(sessionId: string): string {
 export async function buildReviewSnapshot(sessionId: string): Promise<ReviewSnapshot> {
   const saved = db.listGroupWorkspaces(sessionId);
   const session = db.getSession(sessionId);
+  /**
+   * 槽位 id → 角色。只在编排路径上读得到；读库失败不该让整个面板打不开，
+   * 所以整段吞掉异常、退化成「没有角色」。
+   */
+  const roles = new Map<string, string>();
+  try {
+    for (const m of db.getGroupOrchestration(sessionId).members) roles.set(m.id, m.role);
+  } catch {
+    /* 没有编排配置（或表读不出来）：面板照常显示，只是不带角色 */
+  }
 
   const withFiles = await Promise.all(
     saved.map(async slot => {
@@ -153,7 +189,10 @@ export async function buildReviewSnapshot(sessionId: string): Promise<ReviewSnap
               .map(porcelainPath)
               .filter(Boolean);
       return {
+        slotKey: db.groupWorkspaceKey(slot),
+        memberId: slot.member_id,
         agentId: slot.agent_id,
+        role: slot.member_id ? (roles.get(slot.member_id) ?? null) : null,
         status: slot.status,
         branch: slot.branch,
         dir: slot.dir,
@@ -185,6 +224,9 @@ export async function buildReviewSnapshot(sessionId: string): Promise<ReviewSnap
 export interface DecisionResult {
   ok: boolean;
   action: ReviewAction;
+  /** 槽位键（决策的定位依据） */
+  slotKey: string;
+  /** 干活的 Agent（note 与合并署名用） */
   agentId: string;
   /** 给群聊 note 的一句话（可追溯） */
   note: string;
@@ -196,7 +238,10 @@ export interface DecisionResult {
 }
 
 /**
- * 执行一个成员的决策。
+ * 执行一个槽位的决策。
+ *
+ * `slotKey` 是槽位键（memberId，非编排路径退化成 agentId）——二期之前这里
+ * 收的是 agentId，同一 Agent 两个槽位时只能命中其中一行。
  *
  * adopt：走 mergeWorktree（内部 merge --no-ff，绝不 rebase）；成功后槽位转
  *        merged 并清掉检出/分支。
@@ -206,45 +251,50 @@ export interface DecisionResult {
  */
 export async function applyDecision(
   sessionId: string,
-  agentId: string,
+  slotKey: string,
   action: ReviewAction
 ): Promise<DecisionResult> {
-  const slot = db.getGroupWorkspace(sessionId, agentId);
+  const slot = db.getGroupWorkspace(sessionId, slotKey);
   if (!slot) {
-    return { ok: false, action, agentId, note: '', error: '该成员没有可审查的隔离槽位' };
+    return { ok: false, action, slotKey, agentId: slotKey, note: '', error: '该成员没有可审查的隔离槽位' };
   }
+  const agentId = slot.agent_id;
+  const who = slot.member_id && slot.member_id !== agentId ? `${agentId}（槽位 ${slot.member_id}）` : agentId;
 
   if (action === 'keep') {
-    db.updateGroupWorkspaceSlot(sessionId, agentId, { status: 'pending_review' });
+    db.updateGroupWorkspaceSlot(sessionId, slotKey, { status: 'pending_review' });
     return {
       ok: true,
       action,
+      slotKey,
       agentId,
       kept: { branch: slot.branch, dir: slot.dir },
-      note: `保留 ${agentId} 的改动：分支 ${slot.branch}，检出在 ${slot.dir}`,
+      note: `保留 ${who} 的改动：分支 ${slot.branch}，检出在 ${slot.dir}`,
     };
   }
 
   if (action === 'discard') {
-    db.updateGroupWorkspaceSlot(sessionId, agentId, { status: 'abandoned', changes: [] });
+    db.updateGroupWorkspaceSlot(sessionId, slotKey, { status: 'abandoned', changes: [] });
     return {
       ok: true,
       action,
+      slotKey,
       agentId,
-      note: `已丢弃 ${agentId} 的待审查改动（检出保留在 ${slot.dir}，未删除磁盘文件）`,
+      note: `已丢弃 ${who} 的待审查改动（检出保留在 ${slot.dir}，未删除磁盘文件）`,
     };
   }
 
   // adopt：先确认还能采纳（冲突/失败一律拒绝，不允许假装安全）
   const snapshot = await buildReviewSnapshot(sessionId);
-  const target = snapshot.slots.find(s => s.agentId === agentId);
+  const target = snapshot.slots.find(s => s.slotKey === slotKey);
   if (!target) {
-    return { ok: false, action, agentId, note: '', error: '槽位在快照里不存在' };
+    return { ok: false, action, slotKey, agentId, note: '', error: '槽位在快照里不存在' };
   }
   if (!target.adoptable) {
     return {
       ok: false,
       action,
+      slotKey,
       agentId,
       note: '',
       error: target.blockedReason ?? '该槽位当前不可采纳',
@@ -253,36 +303,42 @@ export async function applyDecision(
 
   const batch = rebuildBatch(sessionId);
   if (!batch) {
-    return { ok: false, action, agentId, note: '', error: '会话没有绑定工作目录，无法合并' };
+    return { ok: false, action, slotKey, agentId, note: '', error: '会话没有绑定工作目录，无法合并' };
   }
 
-  const outcome = await mergeWorktree(batch, { agentId, dir: slot.dir, branch: slot.branch }, agentId);
+  const outcome = await mergeWorktree(
+    batch,
+    { agentId, ...(slot.member_id ? { memberId: slot.member_id } : {}), dir: slot.dir, branch: slot.branch },
+    who
+  );
   if (outcome.kind === 'merged') {
-    db.updateGroupWorkspaceSlot(sessionId, agentId, { status: 'merged', changes: [] });
+    db.updateGroupWorkspaceSlot(sessionId, slotKey, { status: 'merged', changes: [] });
     return {
       ok: true,
       action,
+      slotKey,
       agentId,
       merged: { files: outcome.files },
-      note: `已采纳 ${agentId} 的改动：${outcome.files} 个文件进入主区`,
+      note: `已采纳 ${who} 的改动：${outcome.files} 个文件进入主区`,
     };
   }
   if (outcome.kind === 'clean') {
-    db.updateGroupWorkspaceSlot(sessionId, agentId, { status: 'merged', changes: [] });
-    return { ok: true, action, agentId, merged: { files: 0 }, note: `${agentId} 没有实际改动，已清空槽位` };
+    db.updateGroupWorkspaceSlot(sessionId, slotKey, { status: 'merged', changes: [] });
+    return { ok: true, action, slotKey, agentId, merged: { files: 0 }, note: `${who} 没有实际改动，已清空槽位` };
   }
   if (outcome.kind === 'conflict') {
     // 冲突：主区已 abort 恢复原状，现场保留
-    db.updateGroupWorkspaceSlot(sessionId, agentId, { status: 'conflict', changes: outcome.files });
+    db.updateGroupWorkspaceSlot(sessionId, slotKey, { status: 'conflict', changes: outcome.files });
     return {
       ok: false,
       action,
+      slotKey,
       agentId,
       kept: { branch: outcome.branch, dir: outcome.dir },
-      error: `合并 ${agentId} 时与主区冲突（${outcome.files.length} 个文件），已保留现场`,
-      note: `${agentId} 的改动与主区冲突：${outcome.files.join(', ')}（分支 ${outcome.branch} 已保留）`,
+      error: `合并 ${who} 时与主区冲突（${outcome.files.length} 个文件），已保留现场`,
+      note: `${who} 的改动与主区冲突：${outcome.files.join(', ')}（分支 ${outcome.branch} 已保留）`,
     };
   }
-  db.updateGroupWorkspaceSlot(sessionId, agentId, { status: 'failed' });
-  return { ok: false, action, agentId, note: '', error: `合并失败：${outcome.reason}` };
+  db.updateGroupWorkspaceSlot(sessionId, slotKey, { status: 'failed' });
+  return { ok: false, action, slotKey, agentId, note: '', error: `合并失败：${outcome.reason}` };
 }
