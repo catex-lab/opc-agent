@@ -117,7 +117,7 @@ export function PlanConfirmDialog({
               onClick={confirm}
               data-plan-confirm
             >
-              <Play className="mr-1" />
+              <Play size={14} className="mr-1" aria-hidden="true" />
               {t('chat.planStart')}
             </Button>
           </div>

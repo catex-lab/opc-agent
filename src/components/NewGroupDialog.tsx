@@ -224,7 +224,7 @@ export function NewGroupDialog({
            `--tc-mask-soft`（与另外四个弹窗同一套语言）。
            C-1：720 上限 + 视口四周 24px（高度同规则），小窗口不再近全屏；
            固定外框（A138：尺寸不许跟内容走），内容多了自己滚。 */
-        className="tc-dialog flex h-[min(600px,calc(100vh-48px))] w-[min(720px,calc(100vw-48px))] flex-col overflow-hidden rounded-2xl"
+        className="tc-dialog tc-dialog-large flex w-[min(720px,calc(100vw-48px))] flex-col overflow-hidden rounded-2xl"
       >
         {/* ── 中段：左栏（挑人）+ 宽屏右栏（已选）── */}
         <div className="flex min-h-0 flex-1">

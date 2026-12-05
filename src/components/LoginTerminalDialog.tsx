@@ -123,7 +123,7 @@ export function LoginTerminalDialog({ agent, onClose }: LoginTerminalDialogProps
         aria-modal="true"
         aria-label={t('login.terminal.title', { name: agent.name })}
         data-login-terminal
-        className="tc-dialog flex max-h-[min(640px,100%)] w-[min(640px,100%)] flex-col overflow-hidden rounded-2xl"
+        className="tc-dialog tc-dialog-large flex w-[min(640px,100%)] flex-col overflow-hidden rounded-2xl"
       >
         <div
           className="flex h-[64px] shrink-0 items-center justify-between px-5"

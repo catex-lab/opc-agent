@@ -101,7 +101,7 @@ export function WorkflowDialog({
               disabled={!sessionId || memberIds.length === 0}
               onClick={run}
             >
-              <Play className="mr-1" />
+              <Play size={14} className="mr-1" aria-hidden="true" />
               运行
             </Button>
           </div>

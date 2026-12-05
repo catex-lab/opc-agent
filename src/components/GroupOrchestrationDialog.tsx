@@ -315,7 +315,7 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
         aria-modal="true"
         aria-label={t('orch.title')}
         data-orch-dialog
-        className="tc-dialog flex h-[min(700px,100%)] w-[min(900px,100%)] flex-col overflow-hidden rounded-2xl"
+        className="tc-dialog tc-dialog-large flex w-[min(900px,100%)] flex-col overflow-hidden rounded-2xl"
       >
         {/* 头部：标题 + 两个视图切换；关闭键绝对定位在弹窗右上角（见下方）。
             头部右侧有内容，所以挂 tc-dialog-head 给关闭键留位 —— 不留的话

@@ -699,6 +699,19 @@ h4 {
   background: transparent;
 }
 
+/* 阶段 B：大内容弹窗统一高度。宽度各分区自己定，这里只收高度；
+ * 小确认框 / 裁剪框 / 吐司式面板不挂这个类，仍按内容自适应。 */
+.tc-dialog-large {
+  height: min(700px, 100%);
+}
+
+/* TDesign Dialog 的 className 挂在遮罩壳上，高度要落到内层 .t-dialog。
+ * 与上面同一数值，不另造第二档。 */
+.workflow-dialog .t-dialog,
+.plan-confirm-dialog .t-dialog {
+  height: min(700px, 100%);
+}
+
 .tc-dialog {
   background-color: var(--tc-glass-bg);
   border: 1px solid var(--tc-glass-border);

@@ -186,7 +186,7 @@ export function GetAgentsDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="tc-get-agents-title"
-        className="tc-dialog tc-pop-in flex max-h-full w-full max-w-[560px] flex-col overflow-hidden rounded-2xl"
+        className="tc-dialog tc-dialog-large tc-pop-in flex w-full max-w-[560px] flex-col overflow-hidden rounded-2xl"
         data-get-agents
       >
         <div

@@ -2485,7 +2485,7 @@ function AppContent() {
                  ⚠️ 别再改回 `h-auto`，那是这个问题的直接成因。
                  `100%` 相对的是 `absolute inset-0` 那一层（高度确定），
                  所以窗口矮时自动退成「铺满可用高度」，不会顶出视口。 */
-              className="tc-dialog relative flex h-[min(700px,100%)] w-[min(900px,100%)] overflow-hidden rounded-2xl [&_header]:select-none"
+              className="tc-dialog tc-dialog-large relative flex w-[min(900px,100%)] overflow-hidden rounded-2xl [&_header]:select-none"
               data-settings-panel
             >
               <SettingsPage

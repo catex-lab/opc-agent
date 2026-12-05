@@ -194,7 +194,7 @@ export function ScheduleDialog({ open, session, onClose }: ScheduleDialogProps) 
            一个按钮、一行脚注，600 宽大半是留白；新建表单（两个 32 高字段 +
            3 行 textarea）在 480 里也放得下，所以整弹窗统一 480，不按内容
            切换宽度（A138：尺寸不许跟内容走）。 */
-        className="tc-dialog flex max-h-[min(680px,100%)] w-[min(480px,100%)] flex-col overflow-hidden rounded-2xl"
+        className="tc-dialog tc-dialog-large flex w-[min(480px,100%)] flex-col overflow-hidden rounded-2xl"
       >
         <div
           className="flex h-[72px] shrink-0 items-center justify-between px-5"

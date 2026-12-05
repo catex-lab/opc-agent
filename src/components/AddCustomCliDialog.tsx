@@ -193,7 +193,7 @@ export function AddCustomCliDialog({ open, editingId, onClose, onSaved }: AddCus
         aria-modal="true"
         aria-label={t('addcli.title')}
         data-add-cli-dialog
-        className="tc-dialog flex max-h-[min(720px,100%)] w-[min(560px,100%)] flex-col overflow-hidden rounded-2xl"
+        className="tc-dialog tc-dialog-large flex w-[min(560px,100%)] flex-col overflow-hidden rounded-2xl"
       >
         {/* 头部：标题 + 关闭。与 NewGroupDialog 同一条 72px 头部规矩 */}
         <div
