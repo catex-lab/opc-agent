@@ -214,11 +214,11 @@ await page.waitForTimeout(900);
 {
   const picker = page.locator('[data-model-route-agent-picker]');
   ok(await picker.count() > 0, 'Agent 选择器存在');
-  // TDesign Select 的选项抽屉只有点开后才挂载（见 MEMORY：当前值读只读 input）。
+  // F 段第三批：agent-picker 迁 EnumSelect，角色锚点 role=combobox / role=option。
   // 用真实坐标点开，再读浮层选项；读完点页面空白处收起，别挡后续点击。
-  await picker.locator('.t-select').first().click();
+  await picker.locator('.opc-select__trigger').first().click();
   await page.waitForTimeout(250);
-  const options = await page.locator('.t-select-option').allInnerTexts().catch(() => []);
+  const options = await page.locator('[role="option"]').allInnerTexts().catch(() => []);
   const text = options.join(' | ');
   ok(/OpenCode/.test(text) && /Hermes/.test(text), '选择器列出已接入 Agent', text || '(未展开)');
   // 点表头这种中性元素收起下拉；Esc 会冒泡到设置弹窗的关闭处理器。

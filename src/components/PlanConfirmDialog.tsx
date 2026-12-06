@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Dialog, Select, MessagePlugin } from 'tdesign-react';
+import { Dialog, MessagePlugin } from 'tdesign-react';
 import { TcButton } from './TcButton';
+import { EnumSelect } from './EnumSelect';
 import { Play, Trash2, Plus } from 'lucide-react';
 import { useTranslation } from '../i18n';
 import {
@@ -147,16 +148,23 @@ export function PlanConfirmDialog({
                     data-plan-title
                   />
                   <div className="flex items-center gap-2">
-                    <Select
-                      value={item.agentId}
-                      onChange={v => patch(index, { agentId: String(v) })}
-                      data-plan-agent
-                      style={{ width: 200 }}
+                    <div data-plan-agent style={{ width: 200 }}>
+                      <EnumSelect
+                        id={`plan-agent-${index}`}
+                        labelledBy={`plan-agent-label-${index}`}
+                        value={item.agentId}
+                        options={memberIds.map((id, i) => ({
+                          value: id, label: memberNames[i] ?? id,
+                        }))}
+                        onChange={v => patch(index, { agentId: String(v) })}
+                      />
+                    </div>
+                    <span
+                      id={`plan-agent-label-${index}`}
+                      style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0, 0, 0, 0)' }}
                     >
-                      {memberIds.map((id, i) => (
-                        <Select.Option key={id} value={id} label={memberNames[i] ?? id} />
-                      ))}
-                    </Select>
+                      {t('settings.modelRoute.pickAgent')}
+                    </span>
                     {item.workDir && (
                       <span
                         className="truncate text-xs"

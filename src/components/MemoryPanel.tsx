@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Textarea, MessagePlugin, Input, Select } from 'tdesign-react';
+import { Textarea, MessagePlugin, Input } from 'tdesign-react';
 import { TcButton } from './TcButton';
+import { EnumSelect } from './EnumSelect';
 import { InfoHint } from './InfoHint';
 import { useTranslation } from '../i18n';
 import { api } from '../api';
@@ -317,16 +318,20 @@ export function MemoryPanel() {
         {/* A98：作用域切换 —— T2-3：移到核心记忆编辑器正上方，紧挨它实际控制的东西 */}
         <div className="mb-4">
           <div className="flex flex-wrap items-center gap-2">
+            {/* scope 下拉的无障碍名：原实现靠 TDesign 占位文字，EnumSelect 要显式 labelledby */}
+            <span
+              id="memory-scope-label"
+              style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0, 0, 0, 0)' }}
+            >
+              {t('settings.memory.scopePlaceholder')}
+            </span>
             {/* 英文的「Global (shared by all projects)」比中文长一半：给下拉多留 40px，
                 中文仍是 260px，不改变既有布局 */}
-            <div style={{ width: locale === 'en' ? 300 : 260 }}>
-              <Select
+            <div style={{ width: locale === 'en' ? 300 : 260 }} data-memory-field="scope">
+              <EnumSelect
+                id="memory-scope"
+                labelledBy="memory-scope-label"
                 value={projectPath}
-                onChange={v => {
-                  setProjectPath(String(v ?? ''));
-                  setEditing(null);
-                  setHits([]);
-                }}
                 options={[
                   { label: t('settings.memory.scopeGlobal'), value: '' },
                   ...projects.map(p => ({
@@ -335,6 +340,11 @@ export function MemoryPanel() {
                   })),
                 ]}
                 placeholder={t('settings.memory.scopePlaceholder')}
+                onChange={v => {
+                  setProjectPath(String(v ?? ''));
+                  setEditing(null);
+                  setHits([]);
+                }}
               />
             </div>
             {isProject && (

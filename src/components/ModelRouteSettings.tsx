@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Input, MessagePlugin, Select, Tag } from 'tdesign-react';
+import { Input, MessagePlugin, Tag } from 'tdesign-react';
 import { TcButton } from './TcButton';
 import { EnumSelect } from './EnumSelect';
 import { Plus } from 'lucide-react';
@@ -277,21 +277,22 @@ export function ModelRouteSettings() {
 
       {/* Agent 筛选：列表按它过滤，新增也默认归到它 */}
       <div className="flex items-center gap-2">
-        <span className="shrink-0 text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+        <span
+          id="model-route-agent-label"
+          className="shrink-0 text-xs"
+          style={{ color: 'var(--td-text-color-placeholder)' }}
+        >
           {t('settings.modelRoute.pickAgent')}
         </span>
         <div className="min-w-0 flex-1" data-model-route-agent-picker>
-          <Select
+          <EnumSelect
+            id="model-route-agent"
+            labelledBy="model-route-agent-label"
             value={selectedAgent}
-            onChange={v => setSelectedAgent(String(v ?? ''))}
+            options={agents.map(a => ({ value: a.id, label: `${a.name}（${a.id}）` }))}
             placeholder={t('settings.modelRoute.needAgent')}
-          >
-            {agents.map(a => (
-              <Select.Option key={a.id} value={a.id}>
-                {a.name}（{a.id}）
-              </Select.Option>
-            ))}
-          </Select>
+            onChange={v => setSelectedAgent(String(v ?? ''))}
+          />
         </div>
       </div>
 

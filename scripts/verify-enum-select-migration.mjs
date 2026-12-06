@@ -44,8 +44,44 @@ function ok(cond, label, detail) {
   }
 }
 
+/**
+ * 给「迁移前的 .t-select / 迁移后的 .opc-select」打一个闸门临时锚点。
+ * 这样测试先行阶段不依赖产品源码的新 data 属性：同一个控件两版都能定位，
+ * 红必须红在形态断言上，而不是红在「找不到选择器」。
+ */
+async function gateAnchor(page, how, arg) {
+  return page.evaluate(({ how, arg }) => {
+    let el = null;
+    if (how === 'first') {
+      el = document.querySelector('.t-select, .opc-select');
+    } else if (how === 'label') {
+      const lab = [...document.querySelectorAll('label')].find(l => l.textContent?.includes(arg));
+      el = lab?.parentElement?.querySelector('.t-select, .opc-select') ?? null;
+    } else if (how === 'within') {
+      const shell = document.querySelector(arg);
+      el = shell?.querySelector('.t-select, .opc-select') ?? null;
+    }
+    if (!el) return false;
+    // 锚点打在**父容器**：locator 的 .t-select/.opc-select__trigger 都是后代选择器，
+    // 打在控件自身会数不到自己（迁移前假绿）。
+    (el.parentElement ?? el).setAttribute('data-gate-anchor', '1');
+    return true;
+  }, { how, arg });
+}
+
 const RULES = [
   { tool: 'Bash', decision: 'deny', match: 'rm -rf', note: '会删文件' },
+];
+// 第三批夹具：memory 作用域的两个项目、agent-picker 的两个 Agent、环境变量保存回执。
+const PROJECTS = [
+  { id: 'p1', path: 'E:/proj/ProjA', name: 'ProjA', sessionCount: 2, created_at: '', last_opened_at: '', memory: null },
+  { id: 'p2', path: 'E:/proj/ProjB', name: 'ProjB', sessionCount: 1, created_at: '', last_opened_at: '', memory: null },
+];
+const AGENTS = [
+  { id: 'workbuddy', name: 'WorkBuddy', vendor: 'v', kind: 'sdk', icon: 'workbuddy',
+    color: '#0EC8A9', description: 'x', capabilities: ['chat'], status: { availability: 'ready', version: '1' } },
+  { id: 'opencode', name: 'OpenCode', vendor: 'v', kind: 'cli', icon: 'opencode',
+    color: '#10A37F', description: 'x', capabilities: ['chat'], status: { availability: 'ready', version: '1' } },
 ];
 
 const server = createServer(async (req, res) => {
@@ -64,6 +100,7 @@ for (const locale of ['zh', 'en']) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
   const puts = [];
+  const envSaves = [];
   await ctx.addInitScript(l => {
     // 应用的真实持久化键是 opc.interface-language（shared/interface-language.ts）。
     // 写错键会让 en 那一轮仍显示中文，闸门假红。
@@ -83,13 +120,21 @@ for (const locale of ['zh', 'en']) {
       if (method === 'GET') return json({ routes: [] });
       return json({ ok: true, route: {} });
     }
-    if (/\/api\/agents(\/probe)?(\?|$)/.test(url)) return json({
-      agents: [{ id: 'workbuddy', name: 'WorkBuddy', vendor: 'v', kind: 'sdk', icon: 'workbuddy',
-        color: '#0EC8A9', description: 'x', capabilities: ['chat'], status: { availability: 'ready', version: '1' } }],
-    });
+    if (/\/api\/agents(\/probe)?(\?|$)/.test(url)) return json({ agents: AGENTS });
     if (/\/api\/models/.test(url)) return json({ models: [] });
     if (/\/api\/sessions/.test(url)) return json({ sessions: [] });
-    if (/\/api\/projects$/.test(url)) return json({ projects: [] });
+    if (/\/api\/projects$/.test(url)) return json({ projects: PROJECTS });
+    if (/\/api\/memory(\?|$)/.test(url) && !url.includes('/search') && !url.includes('/skills')) {
+      return json({ core: '# 全局\n统一 2 空格', user: '# 画像\n偏好中文', skills: [],
+        stats: { coreTokens: 12, coreBudget: 800, userTokens: 6, userBudget: 500,
+          skillCount: 0, skillTokens: 0, indexedDocs: 0 }, project: null });
+    }
+    if (/\/api\/memory\/search/.test(url)) return json({ hits: [] });
+    if (/\/api\/memory\/skills/.test(url)) return json({ name: 'x', title: 'x', body: '# x', tokens: 1 });
+    if (/\/api\/save-env-config$/.test(url)) {
+      envSaves.push(JSON.parse(route.request().postData() || '{}'));
+      return json({ success: true, message: 'ok' });
+    }
     if (/\/api\/check-login/.test(url)) return json({ isLoggedIn: false, envConfigured: false, cliConfigured: false, envVars: {} });
     return json({});
   });
@@ -110,7 +155,6 @@ for (const locale of ['zh', 'en']) {
         el.classList.add('t-select');
       });
     });
-    console.log(`\n  ⚠️ --probe=legacy：触发器形态已退回 TDesign Select（${locale}），形态断言应当变红\n`);
   }
 
   const shell = page.locator('[data-permission-field="decision"]');
@@ -227,12 +271,219 @@ for (const locale of ['zh', 'en']) {
       ok(vOpts.length === 5, `[${locale}] delivery 五项都在（自动/acp/cli/sdk/http）`, JSON.stringify(vOpts));
     }
   }
+
+  // ── 第三批 A 类：memory scope（带 placeholder + 动态项目列表）────
+  await page.goto(base + '/settings?section=memory', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(900);
+  const banner = page.locator('[data-memory-injection-banner]');
+  ok(await banner.count() === 1, `[${locale}] 记忆分区确实打开了（否定式断言前提）`);
+  ok(await gateAnchor(page, 'first', ''), `[${locale}] 记忆分区找到作用域下拉`);
+  const mShell = page.locator('[data-gate-anchor="1"]');
+  if (PROBE) {
+    await mShell.locator('.opc-select__trigger').evaluate(el => {
+      el.removeAttribute('role'); el.classList.add('t-select');
+    });
+  }
+  ok(await mShell.locator('.opc-select__trigger').count() === 1,
+    `[${locale}] 作用域触发器走 EnumSelect`);
+  ok(await mShell.locator('.t-select').count() === 0, `[${locale}] 作用域不再有 .t-select`);
+  const mTrigger = mShell.locator('.opc-select__trigger');
+  if (await mTrigger.count() === 1) {
+    ok(await mTrigger.getAttribute('role') === 'combobox', `[${locale}] 作用域触发器是 combobox`);
+    // 空值占位：当前项目路径为空 → 显示「全局」，不能拿动态列表第一项顶替
+    const shown = (await mTrigger.innerText()).trim();
+    ok(shown === (locale === 'zh' ? '全局（所有项目共用）' : 'Global (shared by all projects)'),
+      `[${locale}] 作用域空值显示「全局」占位（不是被动态项顶掉）`, shown);
+    await mTrigger.scrollIntoViewIfNeeded();
+    const mb = await mTrigger.boundingBox();
+    const mhit = await page.evaluate(({ x, y }) =>
+      !!document.elementFromPoint(x, y)?.closest('.opc-select__trigger'),
+      { x: mb.x + mb.width / 2, y: mb.y + mb.height / 2 });
+    ok(mhit, `[${locale}] 作用域触发器真实可命中`);
+    await page.mouse.click(mb.x + mb.width / 2, mb.y + mb.height / 2);
+    await page.waitForTimeout(250);
+    const mOpts = await mShell.locator('[role="option"]').allInnerTexts();
+    // 全局 + ProjA + ProjB：动态项目列表完整，i18n 参数插值正确
+    ok(mOpts.length === 3 && mOpts[1].includes('ProjA') && mOpts[2].includes('ProjB'),
+      `[${locale}] 作用域三项都在（全局 + 两个动态项目）`, JSON.stringify(mOpts));
+    // 选一项，钉真的改了 UI（不只是渲染了列表）
+    await page.mouse.click(
+      (await mShell.locator('[role="option"]').nth(1).boundingBox()).x + 40,
+      (await mShell.locator('[role="option"]').nth(1).boundingBox()).y + 16);
+    await page.waitForTimeout(300);
+    ok((await mTrigger.innerText()).includes('ProjA'), `[${locale}] 选中 ProjA 后 UI 真的变了`);
+  }
+
+  // ── 第三批 A 类：agent-picker（带 placeholder + 动态 agents）────
+  await page.goto(base + '/settings?section=models', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(900);
+  ok(await gateAnchor(page, 'within', '[data-model-route-agent-picker]'),
+    `[${locale}] agent-picker 找到下拉`);
+  const aShell = page.locator('[data-gate-anchor="1"]');
+  if (PROBE) {
+    await aShell.locator('.opc-select__trigger').evaluate(el => {
+      el.removeAttribute('role'); el.classList.add('t-select');
+    });
+  }
+  ok(await aShell.locator('.opc-select__trigger').count() === 1,
+    `[${locale}] agent-picker 触发器走 EnumSelect`);
+  ok(await aShell.locator('.t-select').count() === 0, `[${locale}] agent-picker 不再有 .t-select`);
+  const aTrigger = aShell.locator('.opc-select__trigger');
+  if (await aTrigger.count() === 1) {
+    ok(await aTrigger.getAttribute('role') === 'combobox', `[${locale}] agent-picker 触发器是 combobox`);
+    // 默认选了第一个 Agent（ModelRouteSettings 的 setSelectedAgent 行为），占位不应顶替
+    const aShown = (await aTrigger.innerText()).trim();
+    ok(aShown.includes('WorkBuddy') || aShown.includes('OpenCode'),
+      `[${locale}] agent-picker 默认项可见（不是 placeholder 顶替）`, aShown);
+    await aTrigger.scrollIntoViewIfNeeded();
+    const ab = await aTrigger.boundingBox();
+    const ahit = await page.evaluate(({ x, y }) =>
+      !!document.elementFromPoint(x, y)?.closest('.opc-select__trigger'),
+      { x: ab.x + ab.width / 2, y: ab.y + ab.height / 2 });
+    ok(ahit, `[${locale}] agent-picker 触发器真实可命中`);
+    await page.mouse.click(ab.x + ab.width / 2, ab.y + ab.height / 2);
+    await page.waitForTimeout(250);
+    const aOpts = await aShell.locator('[role="option"]').allInnerTexts();
+    ok(aOpts.length === 2 && aOpts[0].includes('WorkBuddy') && aOpts[1].includes('OpenCode'),
+      `[${locale}] agent-picker 两项都在（动态 agents 顺序同接口）`, JSON.stringify(aOpts));
+  }
+
+  // ── 第三批 A 类：internetEnv（带 placeholder + clearable）────────
+  await page.goto(base + '/settings?section=login', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(900);
+  const cfgBtn = page.locator('button').filter({ hasText: locale === 'zh' ? '配置环境变量' : 'Set environment variables' }).first();
+  ok(await cfgBtn.count() === 1, `[${locale}] 环境变量配置按钮存在`);
+  if (await cfgBtn.count() === 1) {
+    await cfgBtn.click();
+    await page.waitForTimeout(250);
+    ok(await gateAnchor(page, 'label', 'CODEBUDDY_INTERNET_ENVIRONMENT'),
+      `[${locale}] internetEnv 找到下拉`);
+    const iShell = page.locator('[data-gate-anchor="1"]');
+    if (PROBE) {
+      await iShell.locator('.opc-select__trigger').evaluate(el => {
+        el.removeAttribute('role'); el.classList.add('t-select');
+      });
+    }
+    ok(await iShell.locator('.opc-select__trigger').count() === 1,
+      `[${locale}] internetEnv 触发器走 EnumSelect`);
+    ok(await iShell.locator('.t-select').count() === 0, `[${locale}] internetEnv 不再有 .t-select`);
+    const iTrigger = iShell.locator('.opc-select__trigger');
+    if (await iTrigger.count() === 1) {
+      ok(await iTrigger.getAttribute('role') === 'combobox', `[${locale}] internetEnv 触发器是 combobox`);
+      // 空值占位：'' 不在 options 里，必须显示 placeholder，不能拿 internal 顶替
+      const iShown = (await iTrigger.innerText()).trim();
+      ok(iShown === (locale === 'zh' ? '网络环境（可选）' : 'Network environment (optional)'),
+        `[${locale}] internetEnv 空值显示 placeholder（不是被 internal 顶掉）`, iShown);
+      await iTrigger.scrollIntoViewIfNeeded();
+      const ib = await iTrigger.boundingBox();
+      const ihit = await page.evaluate(({ x, y }) =>
+        !!document.elementFromPoint(x, y)?.closest('.opc-select__trigger'),
+        { x: ib.x + ib.width / 2, y: ib.y + ib.height / 2 });
+      ok(ihit, `[${locale}] internetEnv 触发器真实可命中`);
+      await page.mouse.click(ib.x + ib.width / 2, ib.y + ib.height / 2);
+      await page.waitForTimeout(250);
+      const iOpts = await iShell.locator('[role="option"]').allInnerTexts();
+      ok(iOpts.length === 2 && iOpts[0] === 'internal' && iOpts[1] === 'iOA',
+        `[${locale}] internetEnv 两项都在（internal/iOA）`, JSON.stringify(iOpts));
+      // 选 internal → 出现 clear 按钮 → 点它回到空值（clearable 语义）
+      await page.mouse.click(
+        (await iShell.locator('[role="option"]').nth(0).boundingBox()).x + 40,
+        (await iShell.locator('[role="option"]').nth(0).boundingBox()).y + 16);
+      await page.waitForTimeout(250);
+      ok((await iTrigger.innerText()).trim() === 'internal', `[${locale}] internetEnv 选中 internal 后 UI 变了`);
+      const clear = iShell.locator('[data-opc-select-clear]');
+      ok(await clear.count() === 1, `[${locale}] internetEnv 有 clearable 清空按钮`);
+      if (await clear.count() === 1) {
+        await clear.click();
+        await page.waitForTimeout(250);
+        ok((await iTrigger.innerText()).trim() === (locale === 'zh' ? '网络环境（可选）' : 'Network environment (optional)'),
+          `[${locale}] 点清空按钮回到 placeholder（clearable 真的清空）`);
+      }
+    }
+  }
+    await ctx.close();
+}
+
+// ── 第三批 B 类：PlanConfirmDialog agent（动态成员列表）────────────
+// 计划卡在群聊页，夹具与设置页不同：单独一个 ctx + 会话/成员/Agent 夹具。
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  const GID = 'grp-enum-plan';
+  const MEMBERS = ['alpha', 'beta', 'gamma'];
+  const AGENT_LIST = MEMBERS.map((id, i) => ({
+    id, name: `Member ${id.toUpperCase()}`, vendor: 'Fixture', kind: 'cli', icon: 'workbuddy',
+    color: '#888', description: 'x', capabilities: ['chat'], status: { availability: 'ready', version: '1' },
+  }));
+  const SESSION = {
+    id: GID, title: '计划卡', agent_id: null, kind: 'group',
+    agent_ids: JSON.stringify(MEMBERS), orchestration: 'dispatch', model: '',
+    created_at: new Date().toISOString(),
+  };
+  const MESSAGES = [{ id: 'u1', role: 'user', content: '拆分登录页', author_agent_id: null,
+    created_at: new Date().toISOString() }];
+  await ctx.route('**/api/**', async route => {
+    const url = route.request().url();
+    const json = o => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
+    if (url.includes('/api/workflow/run')) return route.fulfill({
+      status: 200, contentType: 'text/event-stream; charset=utf-8', body: 'data: {"type":"done"}\n\n',
+    });
+    if (/\/api\/agents\/[^/]+\/models/.test(url)) return json({ models: [] });
+    if (/\/api\/agents(\/probe)?(\?|$)/.test(url)) return json({ agents: AGENT_LIST });
+    if (/\/api\/models/.test(url)) return json({ models: [], defaultModel: null });
+    if (/\/api\/sessions\/[^/]+$/.test(url)) return json({ session: SESSION, messages: MESSAGES });
+    if (/\/api\/sessions/.test(url)) return json({ sessions: [SESSION] });
+    if (/\/api\/projects$/.test(url)) return json({ projects: [] });
+    if (/\/api\/check-login/.test(url)) return json({ isLoggedIn: false, envConfigured: false, cliConfigured: false, envVars: {} });
+    return json({});
+  });
+  await page.goto(base + `/chat/${GID}`, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(1200);
+  const planBtn = page.locator('[data-chat-plan]');
+  ok(await planBtn.count() === 1, '[plan] 群聊头部有「计划」按钮（否定式前提）');
+  if (await planBtn.count() === 1) {
+    await planBtn.click();
+    await page.waitForTimeout(500);
+    const items = page.locator('[data-plan-item]');
+    ok(await items.count() === 3, '[plan] 三个成员各一条子任务');
+    ok(await gateAnchor(page, 'within', '[data-plan-item]'), '[plan] 子任务里找到 agent 下拉');
+    const pShell = page.locator('[data-gate-anchor="1"]');
+    ok(await pShell.count() === 1, '[plan] 子任务里有 agent 选择锚点');
+    if (await pShell.count() === 1) {
+      if (PROBE) {
+        await pShell.locator('.opc-select__trigger').evaluate(el => {
+          el.removeAttribute('role'); el.classList.add('t-select');
+        });
+      }
+      ok(await pShell.locator('.opc-select__trigger').count() === 1,
+        '[plan] agent 触发器走 EnumSelect');
+      ok(await pShell.locator('.t-select').count() === 0, '[plan] agent 不再有 .t-select');
+      const pTrigger = pShell.locator('.opc-select__trigger');
+      if (await pTrigger.count() === 1) {
+        ok(await pTrigger.getAttribute('role') === 'combobox', '[plan] agent 触发器是 combobox');
+        await pTrigger.scrollIntoViewIfNeeded();
+        const pb = await pTrigger.boundingBox();
+        const phit = await page.evaluate(({ x, y }) =>
+          !!document.elementFromPoint(x, y)?.closest('.opc-select__trigger'),
+          { x: pb.x + pb.width / 2, y: pb.y + pb.height / 2 });
+        ok(phit, '[plan] agent 触发器真实可命中');
+        await page.mouse.click(pb.x + pb.width / 2, pb.y + pb.height / 2);
+        await page.waitForTimeout(250);
+        const pOpts = await pShell.locator('[role="option"]').allInnerTexts();
+        ok(pOpts.length === 3 && pOpts[1].includes('BETA'),
+          '[plan] 三个动态成员都在（顺序同 memberIds）', JSON.stringify(pOpts));
+      }
+    }
+  }
+  ok(errors.length === 0, '[plan] 页面无未捕获异常', errors.slice(0, 2).join(' | '));
   await ctx.close();
 }
 
 await browser.close();
 await new Promise(r => server.close(r));
-console.log(`\n${failures.length ? '✗' : '✓'} 枚举下拉迁移（权限规则 decision）：${total - failures.length}/${total} 通过`);
+console.log(`\n${failures.length ? '✗' : '✓'} 枚举下拉迁移（三批）：${total - failures.length}/${total} 通过`);
 if (failures.length) {
   console.log('失败项：\n' + failures.map(f => '  · ' + f).join('\n'));
 }

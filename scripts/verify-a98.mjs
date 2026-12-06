@@ -173,7 +173,7 @@ ok((await page.getByText('用户画像（全局）').count()) > 0, '用户画像
 
 // ── [2] 切到 ProjA ────────────────────────────────────────────────
 console.log('\n[2] 切到 ProjA');
-await page.locator('.t-select').first().click();
+await page.locator('[data-memory-field="scope"] .opc-select__trigger').first().click();
 await page.waitForTimeout(300);
 await page.getByText('ProjA（2 个会话）').first().click();
 await page.waitForTimeout(700);
@@ -196,7 +196,7 @@ await page.screenshot({ path: join(OUT, 'a98-memory-project.png') });
 
 // ── [4] 切到 ProjB ────────────────────────────────────────────────
 console.log('\n[4] 切到 ProjB（无记忆）');
-await page.locator('.t-select').first().click();
+await page.locator('[data-memory-field="scope"] .opc-select__trigger').first().click();
 await page.waitForTimeout(300);
 await page.getByText('ProjB（1 个会话）').first().click();
 await page.waitForTimeout(700);
@@ -206,7 +206,7 @@ ok((await page.getByText(/这个项目还没有自己的技能/).count()) > 0, '
 
 // ── [5] 切回全局 ──────────────────────────────────────────────────
 console.log('\n[5] 切回全局');
-await page.locator('.t-select').first().click();
+await page.locator('[data-memory-field="scope"] .opc-select__trigger').first().click();
 await page.waitForTimeout(300);
 await page.getByText('全局（所有项目共用）').first().click();
 await page.waitForTimeout(700);
@@ -216,7 +216,7 @@ ok(!(await coreValue()).includes('pnpm'), '不含刚才项目的改动（两层�
 
 // ── [6] 检索带 cwd ────────────────────────────────────────────────
 console.log('\n[6] 检索作用域');
-await page.locator('.t-select').first().click();
+await page.locator('[data-memory-field="scope"] .opc-select__trigger').first().click();
 await page.waitForTimeout(300);
 await page.getByText('ProjA（2 个会话）').first().click();
 await page.waitForTimeout(600);
@@ -229,7 +229,7 @@ ok(lastSearch.cwd === PA, '选项目时检索请求带 cwd', lastSearch.cwd);
 ok(lastSearch.query === 'pnpm', '查询词正确');
 
 // 全局作用域下不该带 cwd
-await page.locator('.t-select').first().click();
+await page.locator('[data-memory-field="scope"] .opc-select__trigger').first().click();
 await page.waitForTimeout(300);
 await page.getByText('全局（所有项目共用）').first().click();
 await page.waitForTimeout(600);

@@ -7,7 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
-import { Check, ChevronDown, type LucideIcon } from 'lucide-react';
+import { Check, ChevronDown, X, type LucideIcon } from 'lucide-react';
 
 /* 样式跟着组件走：任何位置用 EnumSelect 都自动拿到同一套令牌化外观，
  * 不必由消费方再记一次 import（阶段 C 的「全局统一」前提）。 */
@@ -58,6 +58,14 @@ interface EnumSelectProps<T extends string> {
   options: readonly EnumSelectOption<T>[];
   onChange: (next: T) => void;
   /**
+   * 空值占位（第三批 A 类）：当 value 不在 options 里（典型是 ''）时显示这段文字，
+   * 而不是拿 options[0] 顶替当前值 —— TDesign Select 的 placeholder 语义就是如此，
+   * 迁移必须等价，否则「请先选择 Agent」「网络环境（可选）」会静默消失。
+   */
+  placeholder?: string;
+  /** 有值时显示清空按钮，点它回传空串（T 需含 ''，调用方自己保证）。 */
+  clearable?: boolean;
+  /**
    * 选项节点上的 data 锚点。
    * 闸门（a154 / a174）按这些锚点定位与断言，形态变了锚点必须留着。
    */
@@ -83,6 +91,8 @@ export function EnumSelect<T extends string>({
   value,
   options,
   onChange,
+  placeholder,
+  clearable,
   optionAttrs,
   triggerAttrs,
 }: EnumSelectProps<T>) {
@@ -95,7 +105,11 @@ export function EnumSelect<T extends string>({
 
   const panelId = `${id}-panel`;
   const selectedIndex = options.findIndex(option => option.value === value);
-  const current = options[selectedIndex] ?? options[0];
+  // 空值占位语义：value 不在 options 里（典型是 ''）时**不拿 options[0] 顶替**，
+  // 改为显示 placeholder。已迁的三处 value 恒在 options，行为不变。
+  const current = selectedIndex >= 0 ? options[selectedIndex] : undefined;
+  const isPlaceholder = !current && !!placeholder;
+  const hasClear = !!clearable && !!current;
 
   /** 面板几何：按最近的滚动容器可视区决定向上/向下与最大高度。 */
   const measure = useCallback(() => {
@@ -283,7 +297,28 @@ export function EnumSelect<T extends string>({
         {...triggerAttrs}
       >
         {CurrentIcon && <CurrentIcon className="opc-select__leading" size={15} aria-hidden="true" />}
-        <span className="opc-select__value">{current?.label}</span>
+        <span
+          className={`opc-select__value${isPlaceholder ? ' opc-select__value--placeholder' : ''}`}
+        >
+          {isPlaceholder ? placeholder : current?.label}
+        </span>
+        {hasClear && (
+          <span
+            data-opc-select-clear
+            role="button"
+            aria-label="Clear"
+            tabIndex={-1}
+            className="opc-select__clear"
+            onPointerDown={e => e.stopPropagation()}
+            onClick={e => {
+              e.stopPropagation();
+              close(false);
+              onChange('' as T);
+            }}
+          >
+            <X size={15} aria-hidden="true" />
+          </span>
+        )}
         <ChevronDown className="opc-select__chevron" size={15} aria-hidden="true" />
       </div>
 

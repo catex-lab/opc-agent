@@ -986,20 +986,25 @@ export function SettingsPage({
                   </div>
                   <div>
                     <label
+                      id="env-internet-label"
                       className="text-xs block mb-1"
                       style={{ color: 'var(--td-text-color-placeholder)' }}
                     >
                       CODEBUDDY_INTERNET_ENVIRONMENT
                     </label>
-                    <Select
+                    <EnumSelect
+                      id="env-internet"
+                      labelledBy="env-internet-label"
                       value={envConfig.internetEnv}
-                      onChange={(v) => setEnvConfig(prev => ({ ...prev, internetEnv: v as any }))}
                       placeholder={t('settings.login.internetEnvPlaceholder')}
                       clearable
                       options={[
                         { label: 'internal', value: 'internal' },
                         { label: 'iOA', value: 'iOA' },
                       ]}
+                      onChange={v => setEnvConfig(prev => ({
+                        ...prev, internetEnv: v as '' | 'internal' | 'iOA',
+                      }))}
                     />
                   </div>
                   <div>

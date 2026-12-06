@@ -181,6 +181,23 @@
   color: var(--td-text-color-secondary);
 }
 
+/* 第三批 A 类：空值占位用 placeholder 色（不是 primary，避免被误读成已选值） */
+.opc-select__value--placeholder {
+  color: var(--td-text-color-placeholder);
+}
+
+/* clearable：清空按钮与图标同档，hover 才加重；不争触发器的焦点 */
+.opc-select__clear {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  color: var(--td-text-color-placeholder);
+  cursor: pointer;
+}
+.opc-select__clear:hover {
+  color: var(--td-text-color-primary);
+}
+
 /* 弹层：低对比描边 + 柔和阴影 + 圆角档位令牌。
    z-index 高于同一列里的说明文字，避免被下一行盖住。 */
 .opc-select__panel {
