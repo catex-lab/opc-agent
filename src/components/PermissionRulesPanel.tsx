@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Input, Select, MessagePlugin } from 'tdesign-react';
+import { Input, MessagePlugin } from 'tdesign-react';
 import { TcButton } from './TcButton';
+import { EnumSelect } from './EnumSelect';
 import { Plus, Trash2 } from 'lucide-react';
 import { useTranslation, type MessageKey } from '../i18n';
 import { InfoHint } from './InfoHint';
@@ -30,6 +31,8 @@ const DECISION_KEY: Record<PermissionRule['decision'], MessageKey> = {
   allow: 'settings.permission.allow',
   deny: 'settings.permission.deny',
 };
+/** 下拉里的顺序：先拒绝后允许，与原来两段 <Select.Option> 一致 */
+const DECISION_ORDER: PermissionRule['decision'][] = ['deny', 'allow'];
 
 const EMPTY_ROW: PermissionRule = { tool: '', decision: 'deny', match: '', note: '' };
 
@@ -177,17 +180,25 @@ export function PermissionRulesPanel() {
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2">
               <label className="space-y-1" data-permission-field="decision">
-                <span className="text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
+                <span
+                  id={`permission-decision-label-${i}`}
+                  className="text-caption"
+                  style={{ color: 'var(--td-text-color-secondary)' }}
+                >
                   {t('settings.permission.labelDecision')}
                 </span>
-                <Select
-                  value={rule.decision}
-                  onChange={v => patch(i, { decision: v as PermissionRule['decision'] })}
-                  style={{ width: '100%' }}
-                >
-                  <Select.Option value="deny">{t(DECISION_KEY.deny)}</Select.Option>
-                  <Select.Option value="allow">{t(DECISION_KEY.allow)}</Select.Option>
-                </Select>
+                {/* F 段：迁到全局唯一自绘下拉。外层 data-permission-field 锚点保留，
+                    role=combobox 由 EnumSelect 自带；style 宽度搬到这里（EnumSelect
+                    根容器是 div，不接 style，故包一层而非透传）。 */}
+                <div style={{ width: '100%' }}>
+                  <EnumSelect
+                    id={`permission-decision-${i}`}
+                    labelledBy={`permission-decision-label-${i}`}
+                    value={rule.decision}
+                    options={DECISION_ORDER.map(v => ({ value: v, label: t(DECISION_KEY[v]) }))}
+                    onChange={v => patch(i, { decision: v as PermissionRule['decision'] })}
+                  />
+                </div>
               </label>
               <label className="space-y-1" data-permission-field="note">
                 <span className="text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
