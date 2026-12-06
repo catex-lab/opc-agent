@@ -224,6 +224,27 @@ async function waitForActivePort(userData: string, timeoutMs = 25_000): Promise<
   return null;
 }
 
+/**
+ * 等描述符文件落地（默认 / 负面用例都要它）。
+ *
+ * 整链负载下本脚本会同时挂着 3 个 Electron 实例，实测第 2 个写到盘上要 10s、
+ * 第 3 个要 23s；原来 30×500ms（15s）的窗口会把「产品没写」和「还没轮到它启动」
+ * 混成一件事，红点于是在「默认」和「负面」之间随机漂移。这里只放宽**夹具等待**，
+ * `enabled=false` 的产品语义断言不变。
+ */
+async function waitForDescriptorFile(dataDir: string, timeoutMs = 60_000): Promise<{ enabled?: boolean } | null> {
+  const file = path.join(dataDir, 'cdp.json');
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8')) as { enabled?: boolean };
+    } catch {
+      await SLEEP(500);
+    }
+  }
+  return null;
+}
+
 /** 等 data/cdp.json 里的 target 解析到指定 URL。 */
 async function waitForDescriptorTarget(dataDir: string, url: string, timeoutMs = 20_000) {
   const file = path.join(dataDir, 'cdp.json');
@@ -478,14 +499,7 @@ async function runSmoke() {
     try {
       const defActive = await waitForActivePort(def.dataDir, 8000);
       ok(defActive === null, '默认：新装用户不写偏好时不写 DevToolsActivePort（端口默认关）');
-      let defDesc: { enabled?: boolean } | null = null;
-      for (let i = 0; i < 30 && !defDesc; i++) {
-        try {
-          defDesc = JSON.parse(fs.readFileSync(path.join(def.dataDir, 'cdp.json'), 'utf8'));
-        } catch {
-          await SLEEP(500);
-        }
-      }
+      const defDesc = await waitForDescriptorFile(def.dataDir);
       ok(defDesc !== null, '默认：描述符仍然落地（UI 能如实显示「关」）');
       ok(defDesc?.enabled === false, '默认：描述符标记 enabled=false');
     } finally {
@@ -504,14 +518,7 @@ async function runSmoke() {
       ok(offActive === null, '负面：OPC_CDP=0 时不写 DevToolsActivePort（端口没开）');
       // 描述符仍然要写（标记 enabled=false）：这样 UI 与服务端能如实说「关着」，
       // 而不是「查不到」。给它足够的启动时间 —— 应用要连库、注册 Agent 才建窗。
-      let offDesc: { enabled?: boolean } | null = null;
-      for (let i = 0; i < 30 && !offDesc; i++) {
-        try {
-          offDesc = JSON.parse(fs.readFileSync(path.join(off.dataDir, 'cdp.json'), 'utf8'));
-        } catch {
-          await SLEEP(500);
-        }
-      }
+      const offDesc = await waitForDescriptorFile(off.dataDir);
       ok(offDesc !== null, '负面：OPC_CDP=0 时描述符仍然落地（UI 能如实显示「关」）');
       ok(offDesc?.enabled === false, '负面：OPC_CDP=0 时描述符标记 enabled=false');
     } finally {
