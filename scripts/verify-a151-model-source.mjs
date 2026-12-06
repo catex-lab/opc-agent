@@ -145,7 +145,14 @@ async function waitForCount(page, selector, n = 1, timeout = 30000) {
   return last;
 }
 
-async function waitReady(base, child, timeoutMs = 90000) {
+/**
+ * 等服务端可连（`/api/sessions` 200）。
+ *
+ * 上限 180s 而非 90s：这个夹具要现起 `npx tsx server/index.ts`（tsx 编译 + 建库
+ * + 注册 Agent），整链负载下实测被拖过 90s——第 107 段因此红过一次，而该段其余
+ * 155 条断言全过、单跑 156/156 绿。放宽的只是**夹具等待**，接口断言一条不动。
+ */
+async function waitReady(base, child, timeoutMs = 180000) {
   const deadline = Date.now() + timeoutMs;
   let log = '';
   child.stdout?.on('data', d => (log += String(d)));
