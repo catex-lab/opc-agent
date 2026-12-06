@@ -24,6 +24,8 @@ export interface SortableListProps<T extends string> {
   emptyPlaceholder?: ReactNode;
   /** 手柄的无障碍名称，默认中文「拖拽排序」，调用方可传 i18n 文案。 */
   handleLabel?: string;
+  /** 给每个列表项追加 data 锚点（如 data-orch-member），便于既有闸门定位。 */
+  itemAttrs?: (id: T, index: number) => Record<string, string>;
   className?: string;
 }
 
@@ -35,6 +37,7 @@ export function SortableList<T extends string>({
   renderItem,
   emptyPlaceholder,
   handleLabel = '拖拽排序',
+  itemAttrs,
   className,
 }: SortableListProps<T>) {
   const sort = useSortable({ items, onChange, onCommit });
@@ -64,7 +67,7 @@ export function SortableList<T extends string>({
       className={['opc-sortable', orientation === 'horizontal' ? 'opc-sortable--horizontal' : '', className].filter(Boolean).join(' ')}
     >
       {items.map((id, i) => (
-        <div key={id} {...sort.itemProps(id)} role="listitem" className="opc-sortable__item">
+        <div key={id} {...sort.itemProps(id)} {...(itemAttrs?.(id, i) ?? {})} role="listitem" className="opc-sortable__item">
           <span
             {...sort.handleProps(id)}
             className="opc-sortable__handle"

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MessagePlugin } from 'tdesign-react';
-import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { useTranslation, type MessageKey } from '../i18n';
 import { useGroupOrchestration } from '../hooks/useGroupOrchestration';
-import { useHoldReorder } from '../hooks/useHoldReorder';
+import { SortableList } from './SortableList';
 import { EnumSelect, type EnumSelectOption } from './EnumSelect';
 import { StatusDot } from './StatusDot';
 import { AVAILABILITY_META, agentStatusViewOf } from '../types';
@@ -186,6 +186,19 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
     }
   }, [open, config.members]);
 
+  /**
+   * 实时拖拽 onCommit 在 pointerup 当场要读最新顺序，不能等 React 提交 state。
+   * patch 会同步写这个 ref，render 时也同步一次（覆盖 load / 模板等非 patch 更新）。
+   */
+  const configRef = useRef(config);
+  configRef.current = config;
+  const beforeDragRef = useRef<GroupOrchestrationConfig | null>(null);
+
+  /**
+   * 配置草稿更新。深拷贝后 fn(draft)。
+   * 同步写 configRef：拖拽 onCommit 在 pointerup 当场读它拿最新顺序，
+   * 不能等 React 提交 state（那一帧可能还没到）。
+   */
   const patch = useCallback((fn: (draft: GroupOrchestrationConfig) => void) => {
     setConfig(prev => {
       const draft: GroupOrchestrationConfig = {
@@ -193,6 +206,7 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
         stages: prev.stages.map(s => ({ ...s, memberIds: [...s.memberIds] })),
       };
       fn(draft);
+      configRef.current = draft;
       return draft;
     });
   }, [setConfig]);
@@ -249,29 +263,58 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
     });
 
   /**
-   * 成员槽位 / 阶段两套独立的长按拖拽；各自只重排自己的数组。
-   * 放在这里（patch / moveStage 之后）是因为回写必须走 patch 的深拷贝口径。
+   * 成员 / 阶段两套拖拽迁到通用 SortableList（实时让位）。
+   *
+   * onChange 只重排本地 draft（走 patch 的深拷贝口径）；onCommit 在松手时
+   * 校验 + 整份 PUT。三处不能省：
+   *  - 用 configRef 读最新 config：onCommit 的闭包会锁住旧 config，
+   *    而实时让位期间 onChange 已连改多次 state；
+   *  - 不能复用 doSave：那个成功后 onClose，拖拽会每拖一次关一次弹窗；
+   *  - 失败回滚到拖拽前快照：校验失败（如阶段没成员）或 PUT 失败时，
+   *    本地顺序必须退回，否则界面显示的顺序和库里不一致。
    */
-  const memberReorder = useHoldReorder({
-    ids: config.members.map(m => m.id),
-    onReorder: (from, to) => patch(d => {
-      const [moved] = d.members.splice(from, 1);
-      if (moved) d.members.splice(to, 0, moved);
-    }),
-  });
-  const stageReorder = useHoldReorder({
-    ids: config.stages.map(s => s.id),
-    onReorder: (from, to) => patch(d => {
-      const [moved] = d.stages.splice(from, 1);
-      if (!moved) return;
-      d.stages.splice(to, 0, moved);
-      // 与 moveStage 同一条规则：退回目标不能指向自己或更后的阶段。
-      d.stages.forEach((s, i) => {
-        const target = d.stages.findIndex(x => x.id === s.onFailTarget);
-        if (s.onFailTarget && (target === -1 || target >= i)) s.onFailTarget = '';
-      });
-    }),
-  });
+  const reorderDraft = useCallback((kind: 'members' | 'stages', nextIds: string[]) => {
+    if (!beforeDragRef.current) {
+      const cur = configRef.current;
+      beforeDragRef.current = {
+        members: cur.members.map(m => ({ ...m })),
+        stages: cur.stages.map(s => ({ ...s, memberIds: [...s.memberIds] })),
+      };
+    }
+    patch(d => {
+      const list = kind === 'members' ? d.members : d.stages;
+      const byId = new Map(list.map(x => [x.id, x]));
+      const reordered = nextIds.map(id => byId.get(id)).filter((x): x is NonNullable<typeof x> => !!x);
+      if (kind === 'members') d.members = reordered as typeof d.members;
+      else {
+        d.stages = reordered as typeof d.stages;
+        // 与 moveStage 同一条规则：退回目标不能指向自己或更后的阶段。
+        d.stages.forEach((s, i) => {
+          const target = d.stages.findIndex(x => x.id === s.onFailTarget);
+          if (s.onFailTarget && (target === -1 || target >= i)) s.onFailTarget = '';
+        });
+      }
+    });
+  }, [patch]);
+
+  const commitReorder = useCallback(async () => {
+    const snapshot = beforeDragRef.current;
+    beforeDragRef.current = null;
+    // 用 ref 取实时让位后的最新 config（闭包里的 config 是旧的）。
+    const candidate = configRef.current;
+    const problem = validateOrchestration(candidate);
+    if (problem) {
+      if (snapshot) setConfig(snapshot);
+      MessagePlugin.warning(problem);
+      return;
+    }
+    try {
+      await save(candidate);
+    } catch (err) {
+      if (snapshot) setConfig(snapshot);
+      MessagePlugin.error(err instanceof Error ? err.message : String(err));
+    }
+  }, [save]);
 
   const pushStageFeed = (feed: FeedItem[], index: number): FeedItem[] => {
     const stage = config.stages[index];
@@ -441,100 +484,95 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                   </TcButton>
                 </div>
               </div>
-              <div className="tc-scroll-fade min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
-                {config.members.map((m, i) => {
-                  const cat = catalogs[m.agentId];
-                  const options = [...(cat?.options ?? [])];
-                  if (m.model && !options.some(o => o.value === m.model)) options.push({ value: m.model, label: m.model });
-                  return (
-                    <div
-                      key={m.id}
-                      data-orch-member={m.id}
-                      {...memberReorder.itemProps(m.id)}
-                      className={`orch-reorder-item rounded-lg p-2.5${memberReorder.draggingId === m.id ? ' orch-reorder-dragging' : ''}`}
-                      style={{ backgroundColor: 'var(--tc-surface-raised)', border: '1px solid var(--tc-edge)' }}
-                    >
-                      <div className="mb-2 flex items-center gap-2">
-                        <span
-                          className="orch-reorder-handle inline-flex shrink-0 cursor-grab items-center text-[var(--td-text-color-placeholder)] hover:text-[var(--td-text-color-primary)]"
-                          title={t('orch.dragHandle')}
-                          aria-label={t('orch.dragHandle')}
-                          {...memberReorder.handleProps(m.id)}
-                        >
-                          <GripVertical size={13} aria-hidden="true" />
-                        </span>
-                        <span className="text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>#{i + 1}</span>
-                        <span className="min-w-0 flex-1 truncate text-body font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
-                          {agentName(m.agentId)}
-                        </span>
-                        <button
-                          type="button"
-                          data-orch-member-remove={m.id}
-                          title={t('orch.removeMember')}
-                          aria-label={t('orch.removeMember')}
-                          onClick={() => removeMember(m.id)}
-                          className="tc-icon-btn h-6 w-6"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <label className="block">
-                          <span className="tc-hint block">{t('orch.fieldRole')}</span>
-                          <select
-                            data-orch-member-role={m.id}
-                            value={m.role}
-                            onChange={e => {
-                              const role = e.target.value as GroupMemberRole;
-                              updateSlot(m.id, { role, rolePrompt: t(ROLE_PROMPT_KEY[role]) });
-                            }}
-                            className="mt-1 w-full rounded-lg px-2 py-1 text-caption"
-                            style={{ backgroundColor: 'var(--tc-surface-content)', color: 'var(--td-text-color-primary)', border: '1px solid var(--tc-edge-strong)' }}
+              <div className="tc-scroll-fade min-h-0 flex-1 overflow-y-auto p-3">
+                <SortableList
+                  items={config.members.map(m => m.id)}
+                  onChange={nextIds => reorderDraft('members', nextIds)}
+                  onCommit={() => void commitReorder()}
+                  handleLabel={t('orch.dragHandle')}
+                  itemAttrs={id => ({ 'data-orch-member': id })}
+                  emptyPlaceholder={<span className="tc-hint">{t('orch.empty')}</span>}
+                  renderItem={(id, i) => {
+                    const m = config.members.find(x => x.id === id)!;
+                    const cat = catalogs[m.agentId];
+                    const options = [...(cat?.options ?? [])];
+                    if (m.model && !options.some(o => o.value === m.model)) options.push({ value: m.model, label: m.model });
+                    return (
+                      <div className="min-w-0 flex-1">
+                        <div className="mb-2 flex items-center gap-2">
+                          <span className="text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>#{i + 1}</span>
+                          <span className="min-w-0 flex-1 truncate text-body font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+                            {agentName(m.agentId)}
+                          </span>
+                          <button
+                            type="button"
+                            data-orch-member-remove={m.id}
+                            title={t('orch.removeMember')}
+                            aria-label={t('orch.removeMember')}
+                            onClick={() => removeMember(m.id)}
+                            className="tc-icon-btn h-6 w-6"
                           >
-                            {ORCH_ROLES.map(r => <option key={r} value={r}>{t(ROLE_LABEL_KEY[r])}</option>)}
-                          </select>
-                        </label>
-                        <label className="block">
-                          <span className="tc-hint block">{t('orch.fieldModel')}</span>
-                          {cat?.manual ? (
-                            <input
-                              data-orch-member-model={m.id}
-                              value={m.model}
-                              onChange={e => updateSlot(m.id, { model: e.target.value })}
-                              placeholder={t('orch.followDefault')}
-                              className="mt-1 w-full rounded-lg px-2 py-1 text-caption"
-                              style={{ backgroundColor: 'var(--tc-surface-content)', color: 'var(--td-text-color-primary)', border: '1px solid var(--tc-edge-strong)' }}
-                            />
-                          ) : (
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="block">
+                            <span className="tc-hint block">{t('orch.fieldRole')}</span>
                             <select
-                              data-orch-member-model={m.id}
-                              data-model-readonly={cat && !cat.selectable ? 'true' : undefined}
-                              disabled={!!cat && !cat.selectable}
-                              value={m.model}
-                              onChange={e => updateSlot(m.id, { model: e.target.value })}
+                              data-orch-member-role={m.id}
+                              value={m.role}
+                              onChange={e => {
+                                const role = e.target.value as GroupMemberRole;
+                                updateSlot(m.id, { role, rolePrompt: t(ROLE_PROMPT_KEY[role]) });
+                              }}
                               className="mt-1 w-full rounded-lg px-2 py-1 text-caption"
                               style={{ backgroundColor: 'var(--tc-surface-content)', color: 'var(--td-text-color-primary)', border: '1px solid var(--tc-edge-strong)' }}
                             >
-                              <option value="">{t('orch.followDefault')}</option>
-                              {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                              {ORCH_ROLES.map(r => <option key={r} value={r}>{t(ROLE_LABEL_KEY[r])}</option>)}
                             </select>
-                          )}
+                          </label>
+                          <label className="block">
+                            <span className="tc-hint block">{t('orch.fieldModel')}</span>
+                            {cat?.manual ? (
+                              <input
+                                data-orch-member-model={m.id}
+                                value={m.model}
+                                onChange={e => updateSlot(m.id, { model: e.target.value })}
+                                placeholder={t('orch.followDefault')}
+                                className="mt-1 w-full rounded-lg px-2 py-1 text-caption"
+                                style={{ backgroundColor: 'var(--tc-surface-content)', color: 'var(--td-text-color-primary)', border: '1px solid var(--tc-edge-strong)' }}
+                              />
+                            ) : (
+                              <select
+                                data-orch-member-model={m.id}
+                                data-model-readonly={cat && !cat.selectable ? 'true' : undefined}
+                                disabled={!!cat && !cat.selectable}
+                                value={m.model}
+                                onChange={e => updateSlot(m.id, { model: e.target.value })}
+                                className="mt-1 w-full rounded-lg px-2 py-1 text-caption"
+                                style={{ backgroundColor: 'var(--tc-surface-content)', color: 'var(--td-text-color-primary)', border: '1px solid var(--tc-edge-strong)' }}
+                              >
+                                <option value="">{t('orch.followDefault')}</option>
+                                {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                              </select>
+                            )}
+                          </label>
+                        </div>
+                        <label className="mt-2 block">
+                          <span className="tc-hint block">{t('orch.fieldPrompt')}</span>
+                          <input
+                            data-orch-member-prompt={m.id}
+                            value={m.rolePrompt}
+                            maxLength={500}
+                            onChange={e => updateSlot(m.id, { rolePrompt: e.target.value })}
+                            className="mt-1 w-full rounded-lg px-2 py-1 text-caption"
+                            style={{ backgroundColor: 'var(--tc-surface-content)', color: 'var(--td-text-color-primary)', border: '1px solid var(--tc-edge-strong)' }}
+                          />
                         </label>
                       </div>
-                      <label className="mt-2 block">
-                        <span className="tc-hint block">{t('orch.fieldPrompt')}</span>
-                        <input
-                          data-orch-member-prompt={m.id}
-                          value={m.rolePrompt}
-                          maxLength={500}
-                          onChange={e => updateSlot(m.id, { rolePrompt: e.target.value })}
-                          className="mt-1 w-full rounded-lg px-2 py-1 text-caption"
-                          style={{ backgroundColor: 'var(--tc-surface-content)', color: 'var(--td-text-color-primary)', border: '1px solid var(--tc-edge-strong)' }}
-                        />
-                      </label>
-                    </div>
-                  );
-                })}
+                    );
+                  }}
+                />
               </div>
             </div>
 
@@ -563,25 +601,19 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                   ))}
                 </div>
               </div>
-              <div className="tc-scroll-fade min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
-                {config.stages.length === 0 && <div className="tc-hint">{t('orch.empty')}</div>}
-                {config.stages.map((s, i) => (
-                  <div
-                    key={s.id}
-                    data-orch-stage={s.id}
-                    {...stageReorder.itemProps(s.id)}
-                    className={`orch-reorder-item rounded-lg p-2.5${stageReorder.draggingId === s.id ? ' orch-reorder-dragging' : ''}`}
-                    style={{ backgroundColor: 'var(--tc-surface-raised)', border: '1px solid var(--tc-edge)' }}
-                  >
+              <div className="tc-scroll-fade min-h-0 flex-1 overflow-y-auto p-3">
+                <SortableList
+                  items={config.stages.map(s => s.id)}
+                  onChange={nextIds => reorderDraft('stages', nextIds)}
+                  onCommit={() => void commitReorder()}
+                  handleLabel={t('orch.dragHandle')}
+                  itemAttrs={id => ({ 'data-orch-stage': id })}
+                  emptyPlaceholder={<span className="tc-hint">{t('orch.empty')}</span>}
+                  renderItem={(id, i) => {
+                    const s = config.stages.find(x => x.id === id)!;
+                    return (
+                    <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span
-                        className="orch-reorder-handle inline-flex shrink-0 cursor-grab items-center text-[var(--td-text-color-placeholder)] hover:text-[var(--td-text-color-primary)]"
-                        title={t('orch.dragHandle')}
-                        aria-label={t('orch.dragHandle')}
-                        {...stageReorder.handleProps(s.id)}
-                      >
-                        <GripVertical size={13} aria-hidden="true" />
-                      </span>
                       <span className="text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>{i + 1}</span>
                       <input
                         data-orch-stage-name={s.id}
@@ -687,8 +719,10 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                         </>
                       )}
                     </div>
-                  </div>
-                ))}
+                    </div>
+                    );
+                  }}
+                />
               </div>
             </div>
           </div>

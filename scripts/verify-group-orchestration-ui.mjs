@@ -159,7 +159,7 @@ async function holdDrag(handleSelector, targetSelector) {
   // 自证：手柄的中心点命中的确实是这个手柄（没被别的层盖住）
   const hitHandle = await page.evaluate(({ x, y }) => {
     const el = document.elementFromPoint(x, y);
-    return !!el?.closest('[data-reorder-handle]');
+    return !!el?.closest('[data-sortable-handle]');
   }, { x: hx, y: hy });
   if (!hitHandle) return { ok: false, why: 'handle-not-hittable' };
   await page.mouse.move(hx, hy);
@@ -171,13 +171,13 @@ async function holdDrag(handleSelector, targetSelector) {
     await page.mouse.move(hx + (tx - hx) * s / 5, hy + (ty - hy) * s / 5);
     await page.waitForTimeout(30);
   }
-  const over = await page.locator(targetSelector).first().getAttribute('data-reorder-over');
+  const over = await page.locator(targetSelector).first().getAttribute('data-sortable-over');
   await page.mouse.up();
   await page.waitForTimeout(200);
   return { ok: true, over };
 }
 const domOrderOf = selector => page.locator(selector).evaluateAll(
-  els => els.map(el => el.getAttribute('data-reorder-item'))
+  els => els.map(el => el.getAttribute('data-sortable-item'))
 );
 
 await page.goto(`${base}/chat/${GID}`, { waitUntil: 'networkidle' });
@@ -352,7 +352,7 @@ ok(valuePicked === 'codex', '可用 Agent 能正常选中（对比不可用项�
 // 长按拖拽：成员槽位重排。先记 DOM 顺序，再把第 1 个手柄拖到第 3 个槽位。
 const membersBefore = await domOrderOf('[data-orch-member]');
 const mDrag = await holdDrag(
-  '[data-orch-member] [data-reorder-handle]',
+  '[data-orch-member] [data-sortable-handle]',
   `[data-orch-member="${membersBefore[2]}"]`
 );
 ok(mDrag.ok, '成员拖拽手柄真实可点（elementFromPoint 自证）', JSON.stringify(mDrag));
@@ -365,7 +365,7 @@ ok(mDrag.over === '1' && membersAfter[0] !== membersBefore[0] && membersAfter.le
 // 右栏滚动区外且被底部保存栏盖住 —— 真实用户也够不到，相邻项才是有效落点。
 const stagesBefore = await domOrderOf('[data-orch-stage]');
 const sDrag = await holdDrag(
-  '[data-orch-stage] [data-reorder-handle]',
+  '[data-orch-stage] [data-sortable-handle]',
   `[data-orch-stage="${stagesBefore[1]}"]`
 );
 ok(sDrag.ok, '阶段拖拽手柄真实可点（elementFromPoint 自证）', JSON.stringify(sDrag));
@@ -374,10 +374,14 @@ ok(sDrag.over === '1' && stagesAfter[0] !== stagesBefore[0] && stagesAfter.lengt
   '长按 300ms 拖拽重排了阶段本身（顺序变化且不丢项）',
   `${stagesBefore.join(',')} → ${stagesAfter.join(',')}`);
 
+// 迁移后：两次拖拽松手各自动 PUT 一次，这里点保存是第 3 次。
+// 老契约（只点保存才 PUT）由 verify-orchestration-autosave.mjs 另钉新口径。
+const putsBeforeSave = puts.length;
+ok(putsBeforeSave === 2, '两次拖拽松手各自动 PUT 一次（新契约）', `${putsBeforeSave} 条`);
 await page.locator('[data-orch-save]').click();
 await page.waitForTimeout(600);
-ok(puts.length === 1, '保存发出一条 PUT 请求', `${puts.length} 条`);
-const put = puts[0];
+ok(puts.length === putsBeforeSave + 1, '保存又发出一条 PUT 请求', `${putsBeforeSave} → ${puts.length}`);
+const put = puts[puts.length - 1];
 ok(put?.members?.length === 3, '请求体带 3 个槽位', JSON.stringify(put?.members?.length));
 ok(put?.stages?.length === 4, '请求体带 4 个阶段', JSON.stringify(put?.stages?.length));
 ok(put?.members?.some(m => m.role === 'reviewer'), '请求体带改后的角色');
@@ -398,10 +402,11 @@ const checklistInput = page.locator('[data-orch-stage-checklist]').first();
 const clId = await checklistInput.getAttribute('data-orch-stage-checklist');
 await checklistInput.fill('必须先跑 npm test');
 await page.waitForTimeout(250);
+const putsBeforeSave2 = puts.length;
 await page.locator('[data-orch-save]').click();
 await page.waitForTimeout(600);
 const put2 = puts[puts.length - 1];
-ok(puts.length === 2, '第二次保存又发出一条 PUT', `${puts.length} 条`);
+ok(puts.length === putsBeforeSave2 + 1, '第二次保存又发出一条 PUT', `${putsBeforeSave2} → ${puts.length}`);
 const savedStage = put2?.stages?.find(s => s.id === clId);
 ok(savedStage?.checklist === '必须先跑 npm test',
   '检查点补充进入保存请求体（会真的注入执行 prompt，不只是本地摆设）',
