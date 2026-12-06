@@ -1,0 +1,84 @@
+/*
+ * SortableList 的样式。颜色 / 间距 / 圆角 / 字号 / 阴影全部走令牌，
+ * 不写死色值与魔法数字（DESIGN-SYSTEM §6）。
+ * 过渡 200ms < 300ms 约束；prefers-reduced-motion 下关闭动画。
+ */
+
+.opc-sortable {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.opc-sortable--horizontal {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.opc-sortable__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  background-color: var(--tc-surface-raised);
+  border: 1px solid var(--tc-edge);
+  border-radius: var(--radius-md);
+  font-size: var(--text-body-lg);
+  line-height: var(--leading-loose);
+  color: var(--td-text-color-primary);
+  /* 上浮 + 让位都靠 transform：不触发 layout，过渡平滑。 */
+  transition: transform 200ms ease, box-shadow 200ms ease;
+}
+
+/* 正在拖的项：轻微上浮 + 浮起阴影，让落点更清楚。 */
+.opc-sortable__item[data-sortable-active='1'] {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-float);
+  z-index: 1;
+}
+
+/* 落点：目标项顶边一条品牌色细线，指明松手会插到这里。 */
+.opc-sortable__item[data-sortable-over='1'] {
+  box-shadow: inset 0 2px 0 var(--td-brand-color);
+}
+
+.opc-sortable__handle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  cursor: grab;
+  touch-action: none; /* pointermove 不被触屏滚动吞掉 */
+  user-select: none;
+  opacity: 0.5;
+  color: var(--td-text-color-placeholder);
+}
+
+.opc-sortable__item:hover .opc-sortable__handle,
+.opc-sortable__handle:focus-visible {
+  opacity: 1;
+}
+
+.opc-sortable__handle:active {
+  cursor: grabbing;
+}
+
+.opc-sortable__content {
+  min-width: 0;
+  flex: 1;
+}
+
+.opc-sortable__empty {
+  padding: var(--space-4);
+  text-align: center;
+  font-size: var(--text-caption);
+  color: var(--td-text-color-placeholder);
+  border: 1px dashed var(--tc-edge);
+  border-radius: var(--radius-md);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .opc-sortable__item {
+    transition: none;
+  }
+}
