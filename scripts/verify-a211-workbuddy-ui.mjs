@@ -104,10 +104,15 @@ async function killTree(child) {
 /**
  * 夹具清理要「退避重试 + 显式计入断言」：句柄释放有延迟，直接吞异常会把
  * 残留文件藏起来，直接抛异常又会让 33 条产品断言全绿却整段判红、看不出原因。
+ *
+ * 预算 8s → 30s：整链跑到本段时前面几十段刚释放进程，Windows 上 chat.db
+ * 句柄可能迟于 8s 才松开（2026-12-06 三次整链实测偶发一次，单跑 34/34 绿）。
+ * 只延长等待窗口，不改变「删不掉就判红并带出 EBUSY 原因」的诚实口径；
+ * --probe=no-cleanup 仍把预算钉到 400ms 验证这条断言真会红。
  */
 async function removeFixture(dir, onRetry) {
   const budget = Number(process.env.OPC_A211_CLEANUP_DEADLINE_MS) > 0
-    ? Number(process.env.OPC_A211_CLEANUP_DEADLINE_MS) : 8000;
+    ? Number(process.env.OPC_A211_CLEANUP_DEADLINE_MS) : 30000;
   const deadline = Date.now() + budget;
   let last = '';
   for (;;) {

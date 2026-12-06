@@ -194,7 +194,10 @@ try {
     define: { 'process.env.NODE_ENV': '"production"' },
     nodePaths: [join(ROOT, 'node_modules')],
     // agentLogos.ts 引入 svg / png 资源，沿用现有脚本的 dataurl loader。
-    loader: { '.svg': 'dataurl', '.png': 'dataurl', '.webp': 'dataurl' },
+    // E 段把 GetAgentsDialog 迁到 TcButton 后带进 TDesign 的 style/css.js；
+    // write:false 的 esbuild 没有 output path 处理 CSS import 会报 70 条错。
+    // 本闸门是组件级渲染、用兜底 CSS 变量、不依赖 index.css ⇒ CSS 当空模块。
+    loader: { '.svg': 'dataurl', '.png': 'dataurl', '.webp': 'dataurl', '.css': 'empty' },
     write: false,
     logLevel: 'silent',
   });

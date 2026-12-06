@@ -7,8 +7,8 @@
  * 无主次」、A136 的「正文 13px」、P0-2 的「令牌形同虚设」）。所以这一站
  * 先跑只读探针（`.tmp/probe-station5.mjs`），量出来的结论是：
  *
- *   已达标：弹窗固定（A139 时 880×600；C-1 收窄后 720×600，矮窗口退到
- *          100vh-48 且底部按钮仍完整可见）、
+ *   已达标：弹窗固定（A139 时 880×600；C-1 收窄后 720×600，B 段统一大弹窗
+ *          高度后 720×700，矮窗口退到 100vh-48 且底部按钮仍完整可见）、
  *          成员行 52px 整行可点、不可用成员带状态词、项目路径已用次级样式、
  *          任务空态有输入入口、移除确认说清了影响范围（不删目录/记忆）。
  *   真缺口：① 项目路径只能靠悬停看全、**没有任何复制入口**；
@@ -24,9 +24,9 @@
  *
  * ## 反向探针
  *
- * `--probe-old` 在运行时把三处改动**退回旧版**（删 title、删空态第二行、
- * 藏掉复制按钮与清除搜索），不重建 dist。断言必须变红，否则说明它们只是在
- * 数元素、并没有真正守住行为。
+ * `--probe-old` 在运行时把改动**退回旧版**（删 title 与 disabled 语义、删空态
+ * 第二行、藏掉复制按钮与清除搜索），不重建 dist。断言必须变红，否则说明它们
+ * 只是在数元素、并没有真正守住行为。
  *
  * 运行：node scripts/verify-a139-station5.mjs [--probe-old]（需先 npm run build）
  */
@@ -162,7 +162,13 @@ async function applyProbe(page) {
   if (!PROBE) return;
   await page.evaluate(() => {
     const revert = () => {
-      document.querySelectorAll('[data-new-group-submit]').forEach(el => el.removeAttribute('title'));
+      document.querySelectorAll('[data-new-group-submit]').forEach(el => {
+        el.removeAttribute('title');
+        // 退回 disabled 语义：属性与类名一起摘，才等价于「旧版那颗能点的按钮」。
+        // 只摘 className 会留下 disabled="" ⇒ [1] 的「HTML 语义」断言假绿。
+        el.removeAttribute('disabled');
+        el.classList.remove('t-is-disabled');
+      });
       document.querySelectorAll('[data-new-group-dialog] p').forEach(el => {
         if (el.textContent.trim() === '至少 1 名才能发起群聊') el.remove();
       });
@@ -172,7 +178,7 @@ async function applyProbe(page) {
     revert();
     new MutationObserver(revert).observe(document.body, { childList: true, subtree: true });
   });
-  console.log('  ⚠️ --probe-old：三处改动已退回旧版，下面的断言应当变红\n');
+  console.log('  ⚠️ --probe-old：改动已退回旧版（含 disabled 语义），下面的断言应当变红\n');
 }
 
 async function openNewGroup(page) {
@@ -203,8 +209,33 @@ console.log('\n[1] 发起群聊：未选成员时「完成」禁用，且说清�
   await applyProbe(page);
 
   const submit = page.locator('[data-new-group-submit]');
-  const disabled = await submit.evaluate(el => el.disabled);
-  ok(disabled === true, '未选成员时「完成」是 disabled');
+  // E 段后按钮走 TcButton → TDesign Button，disabled 时它渲染成 <div>，
+  // HTML 的 disabled 仍在（disabled=""），但 el.disabled 这个 IDL 属性只在
+  // <button>/<input> 上存在 ⇒ 读它是 undefined。钉「HTML disabled 语义」
+  // （属性 + 类名 + tabIndex 缺位），不钉标签名——钉标签会把下次组件库换
+  // 形态变成假红。点击行为另由下面的真实鼠标断言守住。
+  const disabled = await submit.evaluate(el => ({
+    attr: el.hasAttribute('disabled'),
+    cls: el.classList.contains('t-is-disabled'),
+    tag: el.tagName,
+  }));
+  ok(disabled.attr && disabled.cls,
+    '未选成员时「完成」是 disabled（HTML 语义）',
+    `tag=${disabled.tag} disabled=""=${disabled.attr} .t-is-disabled=${disabled.cls}`);
+
+  // 属性只是声明，真正要守的是「点不动」。用真实鼠标坐标 + elementFromPoint
+  // 自证命中（不用 force:true / 事件派发），点完弹窗必须还在。
+  const box = await submit.boundingBox();
+  const hit = await page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y);
+    return { tag: el?.tagName, onSubmit: !!el?.closest('[data-new-group-submit]') };
+  }, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+  ok(hit.onSubmit, '禁用态「完成」在真实鼠标可达坐标上',
+    `命中 ${hit.tag} onSubmit=${hit.onSubmit}`);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForTimeout(250);
+  ok(await page.locator('[data-new-group-dialog]').count() === 1,
+    '禁用态点「完成」不会建群（真实鼠标点击后弹窗仍在）');
 
   const title = await submit.getAttribute('title');
   ok(!!title && /先勾选/.test(title), '禁用态带 title 说明原因', `title=${JSON.stringify(title)}`);
@@ -216,8 +247,14 @@ console.log('\n[1] 发起群聊：未选成员时「完成」禁用，且说清�
 
   await page.locator('[data-new-group-agent="a1"]').click();
   await page.waitForTimeout(300);
-  const after = await submit.evaluate(el => ({ disabled: el.disabled, title: el.getAttribute('title') }));
-  ok(after.disabled === false, '勾 1 人后「完成」可用');
+  const after = await submit.evaluate(el => ({
+    attr: el.hasAttribute('disabled'),
+    cls: el.classList.contains('t-is-disabled'),
+    tag: el.tagName,
+    title: el.getAttribute('title'),
+  }));
+  ok(!after.attr && !after.cls, '勾 1 人后「完成」可用',
+    `tag=${after.tag} disabled=""=${after.attr} .t-is-disabled=${after.cls}`);
   ok(after.title === null, '可用后 title 不再挂提示（否则会误导成还有前置条件）');
   ok(errors.length === 0, '控制台无错误', errors.length ? JSON.stringify(errors.slice(0, 2)) : '');
   await ctx.close();
@@ -332,9 +369,12 @@ console.log('\n[6] 回归：这一站本来就达标的部分');
   await openNewGroup(page);
   const dialog = await page.locator('[data-new-group-dialog]').boundingBox();
   // C-1（ui-review 24/25 号图）：880×600 收至 min(720, 100vw-48) × min(600, 100vh-48)。
-  // 本闸门视口 1440×900 → 实测 720×600。
-  ok(Math.round(dialog.width) === 720 && Math.round(dialog.height) === 600,
-    '弹窗尺寸仍是 720×600（C-1 收窄后；没被后续改动带跑）', `${Math.round(dialog.width)}x${Math.round(dialog.height)}`);
+  // B 段（572a18e）把新建群弹窗挂上 .tc-dialog-large，高度统一到 min(700px,100%)，
+  // 宽度不动。本闸门视口 1440×900 → 720×700 是当前的批准态，不是被带跑。
+  // 仍钉死具体数字：这条守的是「弹窗尺寸不随内容/分区变化」（A138 回归），
+  // 具体值改了要连这里一起改并说明来源，不许默默放宽成区间。
+  ok(Math.round(dialog.width) === 720 && Math.round(dialog.height) === 700,
+    '弹窗尺寸仍是 720×700（B 段统一大弹窗高度后；没被后续改动带跑）', `${Math.round(dialog.width)}x${Math.round(dialog.height)}`);
 
   const rowH = await page.locator('[data-new-group-agent]').first().evaluate(el => el.getBoundingClientRect().height);
   ok(rowH >= 44, '成员行仍是整行可点（≥44px）', `${rowH}px`);
