@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Checkbox, Input, MessagePlugin, Select, Tag } from 'tdesign-react';
+import { Checkbox, Input, MessagePlugin, Tag } from 'tdesign-react';
 import { Check, Plus, RefreshCw, X, Zap } from 'lucide-react';
 import { TcButton } from './TcButton';
+import { EnumSelect } from './EnumSelect';
 import {
   chatUrlOf,
   dialectLabel,
@@ -513,23 +514,22 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
             </div>
             <div>
               <label
+                id="provider-dialect-label"
                 className="mb-1 block text-xs"
                 style={{ color: 'var(--td-text-color-placeholder)' }}
               >
                 {t('settings.provider.dialectLabel')}
               </label>
-              {/* TDesign 的 Select 不透传 data-*，标记挂外层容器 */}
+              {/* F 段第二批：迁到全局唯一自绘下拉。外层锚点保留给 a114-ui；
+                  role=combobox 由 EnumSelect 自带，宽度走根容器 div。 */}
               <div data-provider-field="dialect">
-                <Select
+                <EnumSelect
+                  id="provider-dialect"
+                  labelledBy="provider-dialect-label"
                   value={draft.dialect}
+                  options={DIALECT_OPTIONS.map(o => ({ value: o.value, label: o.label }))}
                   onChange={v => patch({ dialect: v as ProviderDialect })}
-                >
-                  {DIALECT_OPTIONS.map(o => (
-                    <Select.Option key={o.value} value={o.value}>
-                      {o.label}
-                    </Select.Option>
-                  ))}
-                </Select>
+                />
               </div>
             </div>
           </div>

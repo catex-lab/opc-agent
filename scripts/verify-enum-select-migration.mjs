@@ -78,7 +78,15 @@ for (const locale of ['zh', 'en']) {
       return json({ ok: true });
     }
     if (/\/api\/permission-rules$/.test(url)) return json({ rules: RULES });
-    if (/\/api\/agents(\/probe)?(\?|$)/.test(url)) return json({ agents: [] });
+    if (/\/api\/agents\/custom/.test(url)) return json({ agents: [] });
+    if (/\/api\/model-routes/.test(url)) {
+      if (method === 'GET') return json({ routes: [] });
+      return json({ ok: true, route: {} });
+    }
+    if (/\/api\/agents(\/probe)?(\?|$)/.test(url)) return json({
+      agents: [{ id: 'workbuddy', name: 'WorkBuddy', vendor: 'v', kind: 'sdk', icon: 'workbuddy',
+        color: '#0EC8A9', description: 'x', capabilities: ['chat'], status: { availability: 'ready', version: '1' } }],
+    });
     if (/\/api\/models/.test(url)) return json({ models: [] });
     if (/\/api\/sessions/.test(url)) return json({ sessions: [] });
     if (/\/api\/projects$/.test(url)) return json({ projects: [] });
@@ -159,6 +167,65 @@ for (const locale of ['zh', 'en']) {
       `[${locale}] 点保存真的 PUT 了 decision=allow（不是只改前端 state）`,
       JSON.stringify(puts));
     ok(optTexts.some(t => t.trim() === denyLabel), `[${locale}] 「${denyLabel}」仍在（否定式配肯定式）`);
+  }
+
+  // ── 第二批：厂商方言下拉（data-provider-field=dialect）────────────
+  // 深链 /settings?section=login&provider=add 直接打开新增厂商表单（App.tsx:1640）。
+  await page.goto(base + '/settings?section=login&provider=add', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(1000);
+  const dialectShell = page.locator('[data-provider-field="dialect"]');
+  ok(await dialectShell.count() === 1, `[${locale}] provider 编辑器有 dialect 字段锚点`);
+  if (await dialectShell.count() === 1) {
+    const dTrigger = dialectShell.locator('.opc-select__trigger');
+    const hasD = await dTrigger.count() === 1;
+    ok(hasD, `[${locale}] dialect 触发器走 EnumSelect`);
+    ok(await dialectShell.locator('.t-select').count() === 0, `[${locale}] dialect 不再有 .t-select`);
+    if (hasD) {
+      const dBox = await dTrigger.boundingBox();
+      const dHit = await page.evaluate(({ x, y }) =>
+        !!document.elementFromPoint(x, y)?.closest('.opc-select__trigger'),
+        { x: dBox.x + dBox.width / 2, y: dBox.y + dBox.height / 2 });
+      ok(dHit, `[${locale}] dialect 触发器真实可命中（elementFromPoint 自证）`);
+      await page.mouse.click(dBox.x + dBox.width / 2, dBox.y + dBox.height / 2);
+      await page.waitForTimeout(250);
+      const dOpts = await dialectShell.locator('[role="option"]').allInnerTexts();
+      ok(dOpts.length === 3 && dOpts.some(x => x.includes('Anthropic')),
+        `[${locale}] dialect 三项都在（含 Anthropic）`, JSON.stringify(dOpts));
+    }
+  }
+  // ── 第二批：下发方言下拉（data-model-route-field=deliveryDialect）──
+  // 在「模型清单」分区，点「添加路由」才展开编辑器（model-route-ui [4]）。
+  await page.goto(base + '/settings?section=models', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(1000);
+  const addRoute = page.locator('[data-model-route-add]');
+  if (await addRoute.count() === 1) {
+    await addRoute.click();
+    await page.waitForTimeout(400);
+  }
+  const deliveryShell = page.locator('[data-model-route-field="deliveryDialect"]');
+  ok(await deliveryShell.count() === 1, `[${locale}] model route 编辑器有 deliveryDialect 锚点`);
+  if (await deliveryShell.count() === 1) {
+    const vTrigger = deliveryShell.locator('.opc-select__trigger');
+    const hasV = await vTrigger.count() === 1;
+    ok(hasV, `[${locale}] deliveryDialect 触发器走 EnumSelect`);
+    ok(await deliveryShell.locator('.t-select').count() === 0, `[${locale}] deliveryDialect 不再有 .t-select`);
+    if (hasV) {
+      // 模型路由编辑器在分区下方，触发器 y≈925 超出 900 视口；不先滚进视口，
+      // elementFromPoint 只会拿到 null（夹具假红，不是组件缺陷）。
+      await vTrigger.scrollIntoViewIfNeeded();
+      const vBox = await vTrigger.boundingBox();
+      const vHit = await page.evaluate(({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        return { onTrigger: !!el?.closest('.opc-select__trigger'), tag: el?.tagName,
+          cls: el?.className, text: el?.textContent?.slice(0, 40) };
+      }, { x: vBox.x + vBox.width / 2, y: vBox.y + vBox.height / 2 });
+      ok(vHit.onTrigger, `[${locale}] deliveryDialect 触发器真实可命中（elementFromPoint 自证）`,
+        `命中 ${vHit.tag}.${vHit.cls} "${vHit.text}" box=${JSON.stringify(vBox)}`);
+      await page.mouse.click(vBox.x + vBox.width / 2, vBox.y + vBox.height / 2);
+      await page.waitForTimeout(250);
+      const vOpts = await deliveryShell.locator('[role="option"]').allInnerTexts();
+      ok(vOpts.length === 5, `[${locale}] delivery 五项都在（自动/acp/cli/sdk/http）`, JSON.stringify(vOpts));
+    }
   }
   await ctx.close();
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Input, MessagePlugin, Select, Tag } from 'tdesign-react';
 import { TcButton } from './TcButton';
+import { EnumSelect } from './EnumSelect';
 import { Plus } from 'lucide-react';
 import { useTranslation, type MessageKey } from '../i18n';
 import { api } from '../api';
@@ -439,20 +440,23 @@ export function ModelRouteSettings() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              <label
+                id="model-route-delivery-label"
+                className="mb-1 block text-xs"
+                style={{ color: 'var(--td-text-color-placeholder)' }}
+              >
                 {t('settings.modelRoute.deliveryLabel')}
               </label>
+              {/* F 段第二批：下发方言迁 EnumSelect；agent-picker 带 placeholder
+                  属于第三批，仍用 TDesign Select，故本文件保留两者。外层锚点不动。 */}
               <div data-model-route-field="deliveryDialect">
-                <Select
-                  value={draft.deliveryDialect}
+                <EnumSelect
+                  id="model-route-delivery"
+                  labelledBy="model-route-delivery-label"
+                  value={draft.deliveryDialect || ''}
+                  options={DELIVERY_OPTIONS.map(o => ({ value: o.value, label: t(o.labelKey) }))}
                   onChange={v => patch({ deliveryDialect: String(v ?? '') })}
-                >
-                  {DELIVERY_OPTIONS.map(o => (
-                    <Select.Option key={o.value} value={o.value}>
-                      {t(o.labelKey)}
-                    </Select.Option>
-                  ))}
-                </Select>
+                />
               </div>
             </div>
           </div>
