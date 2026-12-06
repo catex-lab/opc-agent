@@ -588,8 +588,17 @@ await page.waitForTimeout(250);
 ok((await page.locator('[data-new-group-orchestration]').count()) === 1,
   '建群弹窗底部有「配置自主编排」勾选项');
 // 肯定式对照：不勾时完成按钮照旧（这条新交互不许影响老路径）
-ok((await page.locator('[data-new-group-submit]').isDisabled()) === false,
-  '勾选人后「完成」可点（勾选项不挡老路径）');
+// E 段后完成按钮走 TcButton：disabled 时渲染 <div disabled="">，
+// Playwright isDisabled() 对 div 恒 false（实测），用它验「可点」是假绿。
+// 钉 HTML disabled 语义：可点态必须既无 disabled 属性也无 t-is-disabled 类。
+const submitState = await page.locator('[data-new-group-submit]').evaluate(el => ({
+  tag: el.tagName,
+  disabled: el.disabled === true || el.hasAttribute('disabled') ||
+    el.getAttribute('aria-disabled') === 'true' || el.classList.contains('t-is-disabled'),
+}));
+ok(submitState.disabled === false,
+  '勾选人后「完成」可点（勾选项不挡老路径）',
+  `tag=${submitState.tag} disabled=${submitState.disabled}`);
 await page.locator('[data-new-group-orchestration]').check();
 await page.waitForTimeout(200);
 await page.locator('[data-new-group-submit]').click();

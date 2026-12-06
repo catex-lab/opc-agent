@@ -72,6 +72,23 @@ function ok(cond: unknown, name: string, detail = '') {
     console.log(`  ✗ ${name}${detail ? `  [${detail}]` : ''}`);
   }
 }
+/**
+ * 按钮禁用态统一读法（E 段 TcButton 迁移后必须）。
+ *
+ * TDesign Button 在 disabled 时把 <button> 换成 <div disabled="">：
+ *   · el.disabled 这个 IDL 属性在 div 上是 undefined；
+ *   · Playwright 的 isDisabled() 只认原生表单元素或 aria-disabled="true"，
+ *     对 <div disabled=""> 返回 false（实测）。
+ * 所以两处都不能单独用。钉「HTML disabled 语义」——属性 / IDL / aria 三者
+ * 任一成立即禁用，不钉标签名（组件库换形态不该让闸门假红）。
+ * 函数会被 Playwright 序列化注入页面，故不能引用 Node 侧的闭包变量。
+ */
+function disabledOf(el: Element | null): boolean {
+  if (!el) return false;
+  const n = el as Element & { disabled?: boolean };
+  return n.disabled === true || el.hasAttribute('disabled') ||
+    el.getAttribute('aria-disabled') === 'true' || el.classList.contains('t-is-disabled');
+}
 function eq<T>(actual: T, expected: T, name: string) {
   const a = JSON.stringify(actual);
   const b = JSON.stringify(expected);
@@ -516,7 +533,7 @@ if (!FULL) {
     // 旧夹具在这里期望按钮已禁用、状态行已显示「正在准备登录链接」——那是 A233
     // 之前「挂载即起流」的行为。现在只有点击才起流（agentLogin.ts openLogin），
     // 所以先断言 idle 可点，再由点击触发 starting 去验证「死链接窗口」。
-    ok(!(await page.locator('[data-agent-login-btn]').isDisabled()),
+    ok(!(await page.locator('[data-agent-login-btn]').evaluate(disabledOf)),
       'A233：未点击时按钮可点（不在挂载时偷偷起登录流）');
     let opened: string[] = await page.evaluate(() =>
       (window as unknown as { __opcOpenUrls: string[] }).__opcOpenUrls ?? []);
@@ -525,8 +542,9 @@ if (!FULL) {
     // ── 点击 → 起流 → 死链接窗口 ──
     await page.locator('[data-agent-login-btn]').click();
     await page.waitForSelector('[data-agent-login-state="starting"]', { timeout: 12000 });
-    ok(await page.locator('[data-agent-login-btn]').isDisabled(),
-      '★★ 登录流刚启动、活链接还没回来时按钮禁用（不把用户送去死 state）');
+    ok(await page.locator('[data-agent-login-btn]').evaluate(disabledOf),
+      '★★ 登录流刚启动、活链接还没回来时按钮禁用（不把用户送去死 state）',
+      `tag=${await page.locator('[data-agent-login-btn]').evaluate(el => el.tagName)}`);
     const startingLabel = await page.locator('[data-agent-login-state]').innerText().catch(() => '');
     ok(startingLabel.includes('正在准备登录链接'), '同时给出「正在准备登录链接」而不是静默灰掉',
       startingLabel.slice(0, 40));
@@ -537,8 +555,11 @@ if (!FULL) {
     // ── 活链接到达：A233 点击后 pendingOpen 会自动补开一次，不再需要手动点 ──
     statusState = { state: 'waiting', authUrl: LIVE_URL };
     await page.waitForFunction(() => {
-      const btn = document.querySelector('[data-agent-login-btn]') as HTMLButtonElement | null;
-      return !!btn && !btn.disabled;
+      const btn = document.querySelector('[data-agent-login-btn]');
+      if (!btn) return false;
+      const n = btn as Element & { disabled?: boolean };
+      return !(n.disabled === true || btn.hasAttribute('disabled') ||
+        btn.getAttribute('aria-disabled') === 'true' || btn.classList.contains('t-is-disabled'));
     }, null, { timeout: 12000 });
     ok((await page.getAttribute('[data-agent-login-state]', 'data-agent-login-state')) === 'waiting',
       '状态行进入 waiting');
@@ -560,12 +581,13 @@ if (!FULL) {
     } catch (e) {
       const diag = await page.evaluate(() => {
         const el = document.querySelector('[data-agent-login-state]');
-        const btn = document.querySelector('[data-agent-login-btn]') as HTMLButtonElement | null;
-        return JSON.stringify({
-          state: el?.getAttribute('data-agent-login-state') ?? null,
-          text: el?.textContent ?? '',
-          btnPresent: !!btn,
-          btnDisabled: btn?.disabled ?? null,
+          const btn = document.querySelector('[data-agent-login-btn]');
+          return JSON.stringify({
+            state: el?.getAttribute('data-agent-login-state') ?? null,
+            text: el?.textContent ?? '',
+            btnPresent: !!btn,
+            btnDisabled: !!btn && (btn.hasAttribute('disabled') || btn.classList.contains('t-is-disabled')),
+            btnTag: btn?.tagName ?? null,
           path: location.pathname,
           rows: document.querySelectorAll('[data-agent-row]').length,
           bodyLen: document.body.innerText.length,
@@ -580,7 +602,7 @@ if (!FULL) {
     ok(true, '★ 登录成功后状态行进入 succeeded');
     ok((await page.locator('[data-agent-login-state="succeeded"]').innerText()).includes('登录完成'),
       '状态行写明「登录完成，正在刷新状态」');
-    ok(await page.locator('[data-agent-login-btn]').isDisabled(),
+    ok(await page.locator('[data-agent-login-btn]').evaluate(disabledOf),
       '★★ 终态后按钮禁用：重试不会再把已退出 CLI 的一次性链接点开第二次');
     const openedAgain: string[] = await page.evaluate(() =>
       (window as unknown as { __opcOpenUrls: string[] }).__opcOpenUrls ?? []);
