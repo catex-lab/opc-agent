@@ -443,19 +443,23 @@ export function GroupSettingsPanel({
           className="tc-scroll-fade flex min-h-0 flex-1 flex-col overflow-y-auto [&>*]:shrink-0"
           data-fade={contentOverflowing ? '1' : undefined}
         >
-          {/* ── 群头像（A115；2026-11-12 加自定义图片与成员拼贴；2026-12-05 改设置行式）──
+          {/* ── 群头像（A115；2026-11-12 加自定义图片与成员拼贴；2026-12-05 改设置行式；
+              2026-12-07 去掉重复文案）──
               放在最前面：它是这个群的「脸」。
               2026-12-05 用户反馈：这一块太占空间（88px 大头像 + 两颗全宽按钮 +
               链接行 ≈ 220px）。改成「头像即入口」的一行（飞书 / Discord / Notion 同此）：
-              · 一行「34px 缩略图 + 群头像」，与下方成员行同形，整行是开关；
-              · 上传 / 预设 / 纠正动作在行下**就地展开** —— 与本面板「邀请成员」的
-                展开同一手法。不做浮层：面板本身是滚动区，浮层要另行处理裁切与滚动；
+              · 一行只有「34px 缩略图 + 尾部相机」，**不再写「群头像」文字**——
+                上方分区标题与行内标题是同一句，用户 12-07 截图指出重复；
+              · 相机是这一行唯一可见的操作提示（整行仍是开关，相机在行内，
+                不套第二颗 button）；点它在行下**就地展开**上传 / 预设 / 纠正动作，
+                与本面板「邀请成员」同一手法。不做浮层：面板本身是滚动区；
               · 展开态保持到用户再点一下行或关面板（做完一个动作不自动收起：
                 连着「换预设 → 再换一个」不该每次都重新点开）。
+              · 「恢复默认」仍只在有自定义图或预设时出现（12-07 用户确认保留
+                条件显示；默认拼贴下不画“撤销没做过的选择”的假按钮）。
               · 裁切弹层仍 portal 到 body（见 AvatarCropDialog 顶部说明）——
                 fixed 在玻璃拟态祖先里会被困住，这是显示不全的根因。 */}
-          <Section label={t('groupSettings.avatar')} />
-          <div className="px-4 pb-3" data-group-avatar-section>
+          <div className="px-4 pb-3 pt-3" data-group-avatar-section>
             <AvatarCropDialog
               file={cropFile}
               title={t('groupAvatar.hoverChange')}
@@ -489,11 +493,11 @@ export function GroupSettingsPanel({
                 if (f) setCropFile(f);
               }}
             />
-            {/* 设置行：34px 缩略图 + 「群头像」+ 尾部相机，整行是开关（见分区说明）。
+            {/* 设置行：34px 缩略图 + 尾部相机，整行是开关（见分区说明）。
                 · 展开态才显式给底色；收起时不写内联背景（A75 教训：内联
                   transparent 会压住悬停底色）；
-                · 相机「常驻低对比、悬停变实」—— 与成员行的 × 同一手法：
-                  这一行看起来是普通信息行，得有个东西说明它能点。 */}
+                · 文字去掉后，相机是唯一可见 affordance：常驻 0.7 透明、
+                  悬停 / 展开变实；可访问名仍走 aria-label「更换头像」。 */}
             <button
               type="button"
               onClick={() => {
@@ -506,7 +510,7 @@ export function GroupSettingsPanel({
               aria-label={t('groupAvatar.hoverChange')}
               data-group-avatar-entry
               data-group-avatar-preview
-              className="group/gav flex w-full items-center gap-2.5 rounded-lg px-1 py-1.5 text-left transition-colors hover:bg-[var(--tc-hover-chrome)]"
+              className="group/gav flex w-full items-center justify-between gap-2.5 rounded-lg px-1 py-1.5 text-left transition-colors hover:bg-[var(--tc-hover-chrome)]"
               style={{
                 border: 'none',
                 cursor: 'pointer',
@@ -526,11 +530,10 @@ export function GroupSettingsPanel({
                 size={34}
                 title={title}
               />
-              <span className="min-w-0 flex-1 truncate text-body">{t('groupSettings.avatar')}</span>
               <Camera
                 size={14}
                 aria-hidden="true"
-                className="shrink-0 opacity-40 transition-opacity group-hover/gav:opacity-100"
+                className="shrink-0 opacity-70 transition-opacity group-hover/gav:opacity-100"
               />
             </button>
             {/* 动作清单：行下就地展开。与「邀请成员」的候选名单同一外形
