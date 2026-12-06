@@ -368,8 +368,24 @@ ok((await panel.locator('[data-group-remark]').count()) === 1, '群聊备注是�
 
 // 再点一次「⋯」即收起 —— 用户明确要求「不必去点空白处」
 await page.locator('[data-chat-more]').click();
-await page.waitForTimeout(150);
-ok((await panelWrap.getAttribute('data-open')) === 'false', '再点一次「⋯」就收起');
+// 收起的合法终态有两种：先置 data-open=false 再播收起动画，或直接卸载。
+// 原来固定等 150ms 再读属性，负载一高就会撞上「卸载已经发生」——locator 永远
+// 等不到元素，30s 超时把整段炸掉（整链第 57 段实测红过一次）。这里改成等
+// 「收起」这件事成立（两种终态都算），产品语义仍由下一行「从 DOM 卸载」钉住。
+const collapsed = await page
+  .waitForFunction(
+    () => {
+      const panel = document.querySelector('[data-group-settings]');
+      const more = document.querySelector('[data-chat-more]');
+      const closed = !panel || panel.getAttribute('data-open') === 'false';
+      return closed && more?.getAttribute('aria-expanded') === 'false';
+    },
+    undefined,
+    { timeout: 5000 }
+  )
+  .then(() => true)
+  .catch(() => false);
+ok(collapsed, '再点一次「⋯」就收起');
 ok((await page.locator('[data-chat-more]').getAttribute('aria-expanded')) === 'false', '按钮 aria-expanded 同步为 false');
 await page.waitForTimeout(350);
 ok((await page.locator('[data-group-settings]').count()) === 0, '收起后从 DOM 卸载');
