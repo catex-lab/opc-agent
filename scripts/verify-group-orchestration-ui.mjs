@@ -188,12 +188,26 @@ ok((await page.locator('[data-chat-page]').count()) === 1, '会话页打开了')
 ok((await page.locator('[data-chat-orchestration]').count()) === 1, '头部有自定义编排入口');
 // 肯定式对照：还没配编排时模式下拉必须在 —— 否则 [6] 的「没有下拉」可能只是因为整页没渲染
 ok((await page.locator('[data-orch-mode-picker]').count()) === 1, '未配置时头部有模式下拉');
-// 窄屏下两颗按钮都退成纯图标：必须靠图标本身区分「执行中进度」与「执行前方案」。
+// 窄屏下都是纯图标：任务（执行中进度）与执行方式下拉（计划/工作流）必须能区分。
 const taskIcon = (await page.locator('[data-chat-tasks] svg').first().getAttribute('class')) ?? '';
+const runIcon = (await page.locator('[data-chat-run-trigger] svg').first().getAttribute('class')) ?? '';
+ok(!!taskIcon && !!runIcon && taskIcon !== runIcon,
+  '任务与执行方式图标不同（窄屏纯图标态可区分）', `${taskIcon} / ${runIcon}`);
+// 2026-12-07：计划与工作流合并进下拉后，菜单项锚点保留仍可定位；
+// 展开后量图标，确保「计划=方案单、工作流=流程节点」两种编辑方式的视觉区分没丢。
+await page.locator('[data-chat-run-trigger]').click();
+await page.waitForTimeout(200);
+ok(await page.locator('[data-chat-run-panel]').evaluate(el => el.closest('details')?.open === true),
+  '执行方式下拉能展开');
 const planIcon = (await page.locator('[data-chat-plan] svg').first().getAttribute('class')) ?? '';
-ok(!!taskIcon && !!planIcon && taskIcon !== planIcon,
-  '任务与计划图标不同（窄屏纯图标态可区分）', `${taskIcon} / ${planIcon}`);
+const wfIcon = (await page.locator('[data-chat-workflow] svg').first().getAttribute('class')) ?? '';
+ok(!!planIcon && !!wfIcon && planIcon !== wfIcon,
+  '计划与工作流图标不同（两种编辑方式可区分）', `${planIcon} / ${wfIcon}`);
 ok(planIcon.includes('clipboard-list'), '计划用执行前方案单图标', planIcon);
+await page.locator('[data-chat-run-trigger]').click();
+await page.waitForTimeout(150);
+ok(await page.locator('[data-chat-run-panel]').evaluate(el => el.closest('details')?.open === false),
+  '再点触发器下拉收起');
 const wsHeader = page.locator('[data-chat-orchestration]').locator('xpath=../..').locator('[data-workspace-badge]');
 ok((await wsHeader.count()) === 1 || (await page.locator('[data-workspace-badge]').count()) >= 1,
   '头部有工作区徽标', `${await page.locator('[data-workspace-badge]').count()} 个`);
@@ -461,8 +475,7 @@ const modeSel = (await page.locator('[data-chat-pipeline-chip]').count()) > 0
   : '[data-orch-mode-picker] summary';
 const ICON_ACTIONS = [
   ['任务', '[data-chat-tasks]'],
-  ['计划', '[data-chat-plan]'],
-  ['工作流', '[data-chat-workflow]'],
+  ['执行方式', '[data-chat-run-trigger]'],
   ['编排配置', '[data-chat-orchestration]'],
   ['并行隔离', '[data-chat-worktree]'],
   ['当前模式', modeSel],
@@ -488,15 +501,15 @@ const hoverTip = async selector => {
   await page.waitForTimeout(250);
   return text;
 };
-const wfTip = await hoverTip('[data-chat-workflow]');
-ok(wfTip.includes('工作流'), '悬停「工作流」出现含名称的文字提示', JSON.stringify(wfTip));
+const runTip = await hoverTip('[data-chat-run-trigger]');
+ok(runTip.includes('执行方式'), '悬停「执行方式」出现含名称的文字提示', JSON.stringify(runTip));
 const wsTip = await hoverTip('[data-workspace-badge] summary');
 ok(wsTip.includes('/tmp/demo-workspace'),
   '悬停工作目录：完整路径在提示里（不是未替换的占位符）', JSON.stringify(wsTip));
 
 // 窄窗口下不再有「退化为图标」这回事 —— 任何宽度都是同一副图标，尺寸不变、不折行
 const NARROW = [
-  '[data-chat-tasks]', '[data-chat-plan]', '[data-chat-workflow]',
+  '[data-chat-tasks]', '[data-chat-run-trigger]',
   '[data-chat-orchestration]', '[data-chat-worktree]', '[data-workspace-badge] summary',
 ];
 const countVisible = () => page.evaluate(sels => sels.filter(sel => {
@@ -504,7 +517,7 @@ const countVisible = () => page.evaluate(sels => sels.filter(sel => {
   return !!el && el.getBoundingClientRect().width > 0;
 }).length, NARROW);
 const baseCount = await countVisible();
-ok(baseCount === NARROW.length, '宽窗口：六个动作位都在', `${baseCount}/${NARROW.length}`);
+ok(baseCount === NARROW.length, '宽窗口：五个动作位都在', `${baseCount}/${NARROW.length}`);
 for (const width of [900, 700]) {
   await page.setViewportSize({ width, height: 900 });
   await page.waitForTimeout(300);

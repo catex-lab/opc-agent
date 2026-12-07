@@ -112,8 +112,13 @@ await page.waitForTimeout(2000);
 // ── [1] 页面开着 + 「计划」按钮真实可点 ─────────────────────────────
 console.log('\n[1] 群聊头部计划入口');
 ok((await page.locator('[data-chat-page]').count()) === 1, '会话页确实打开了（否定式断言的前提）');
+ok((await page.locator('[data-chat-run-trigger]').count()) === 1, '头部有「执行方式」下拉触发器');
+await page.locator('[data-chat-run-trigger]').click();
+await page.waitForTimeout(200);
+ok(await page.locator('[data-chat-run-panel]').evaluate(el => el.closest('details')?.open === true),
+  '点触发器后下拉真的展开了');
 const planBtn = page.locator('[data-chat-plan]');
-ok((await planBtn.count()) === 1, '头部有「计划」按钮');
+ok((await planBtn.count()) === 1, '下拉里有「计划」菜单项');
 const box = await planBtn.boundingBox();
 ok(!!box && box.width > 0 && box.height > 0, '计划按钮有可见几何', JSON.stringify(box));
 if (box) {

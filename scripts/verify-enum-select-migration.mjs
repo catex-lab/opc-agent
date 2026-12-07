@@ -441,8 +441,10 @@ for (const locale of ['zh', 'en']) {
   });
   await page.goto(base + `/chat/${GID}`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(1200);
+  await page.locator('[data-chat-run-trigger]').click();
+  await page.waitForTimeout(200);
   const planBtn = page.locator('[data-chat-plan]');
-  ok(await planBtn.count() === 1, '[plan] 群聊头部有「计划」按钮（否定式前提）');
+  ok(await planBtn.count() === 1, '[plan] 群聊「执行方式」下拉里有「计划」项（否定式前提）');
   if (await planBtn.count() === 1) {
     await planBtn.click();
     await page.waitForTimeout(500);

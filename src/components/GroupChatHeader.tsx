@@ -318,38 +318,17 @@ export function GroupChatHeader({
             </Tooltip>
           )}
 
-          {/* C4 期二：计划确认卡。与工作流并列的第三种选择——先看清分工
-              再执行。同规格按钮，不引入新尺寸档位。
-              2026-12-05：图标从 ListChecks 换成 ClipboardList —— 窄屏退成
-              纯图标后，「任务」和「计划」用同一颗勾选清单根本分不出来。
-              任务 = 执行中的进度清单；计划 = 执行前的方案单。 */}
-          <Tooltip content={t('header.planTip')}>
-            <button
-              type="button"
-              onClick={onOpenPlan}
-              data-chat-plan
-              aria-label={t('header.planTip')}
-              className="tc-header-action transition-colors hover:bg-[var(--tc-fill-hover)]"
-              style={{ color: 'var(--td-text-color-secondary)' }}
-            >
-              <ClipboardList size={14} />
-            </button>
-          </Tooltip>
-
-          {/* A41：动态工作流入口。放在模式切换旁边 —— 两者是同一层东西的
-              两种选择：「固定模式一句话」与「写脚本自由编排」。 */}
-          <Tooltip content={t('header.workflowTip')}>
-            <button
-              type="button"
-              onClick={onOpenWorkflow}
-              data-chat-workflow
-              aria-label={t('header.workflowTip')}
-              className="tc-header-action transition-colors hover:bg-[var(--tc-fill-hover)]"
-              style={{ color: 'var(--td-text-color-secondary)' }}
-            >
-              <Workflow size={14} />
-            </button>
-          </Tooltip>
+          {/* 2026-12-07：计划与动态工作流合并为一颗「执行方式」下拉。
+              两者本来就走同一条执行链（计划确认卡把表单编译成脚本，工作流
+              直接写脚本，终点都是 /api/workflow/run），区别只在编辑方式。
+              两颗平级图标放在一排里读不出这层关系，收进一个下拉后：
+              · 头部少一颗图标；
+              · 「表格 / 脚本」并排展示，选型关系一眼可见；
+              · 两个菜单项仍各自保留 data-chat-plan / data-chat-workflow
+                锚点（闸门与任何按锚点找入口的地方不用改语义）。
+              自定义编排（持久化配置）刻意不进来——它是群设置不是本次执行，
+              合进来会让人分不清改的是"这一轮"还是"这个群"。 */}
+          <RunMenu onOpenPlan={onOpenPlan} onOpenWorkflow={onOpenWorkflow} />
 
           {/* 自定义编排：与「工作流」不是一回事 —— 工作流是一次性脚本，
               这里是持久化的槽位 / 角色 / 专用模型 / 阶段配置。两者独立，
@@ -497,6 +476,84 @@ export function GroupChatHeader({
       }
     >
     </PanelHeader>
+  );
+}
+
+/**
+ * 执行方式下拉：计划确认卡（表格填）与动态工作流（脚本写）。
+ *
+ * 两者共用 runWorkflowScript → /api/workflow/run，只是编辑方式不同。
+ * 菜单项锚点沿用 data-chat-plan / data-chat-workflow —— 闸门与深色探针
+ * 靠这两个名字找入口，改名字等于静默削弱覆盖面。
+ *
+ * 与 ModePicker 同一手法：原生 details/summary + pointerdown outside-click。
+ * 用 pointerdown 而非 click 的原因见 WorkspaceBadge 的 A118 注释（输入框
+ * 的 shadow DOM 会吞掉 mousedown / click，但 pointerdown 穿得出来）。
+ */
+function RunMenu({
+  onOpenPlan,
+  onOpenWorkflow,
+}: {
+  onOpenPlan: () => void;
+  onOpenWorkflow: () => void;
+}) {
+  const { t } = useTranslation();
+  const rootRef = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      const el = rootRef.current;
+      if (el?.open && !el.contains(e.target as Node)) el.open = false;
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, []);
+
+  /** 点菜单项后先收起再开弹窗，避免弹窗关掉后下拉还张着。 */
+  const run = (action: () => void) => {
+    if (rootRef.current) rootRef.current.open = false;
+    action();
+  };
+
+  return (
+    <details ref={rootRef} className="relative" data-chat-run-menu>
+      <Tooltip content={t('header.runMenuTip')}>
+        <summary
+          className="tc-header-action cursor-pointer list-none transition-colors hover:bg-[var(--tc-fill-hover)]"
+          style={{ color: 'var(--td-text-color-secondary)' }}
+          data-chat-run-trigger
+          aria-label={t('header.runMenuTip')}
+        >
+          <Workflow size={14} aria-hidden="true" />
+        </summary>
+      </Tooltip>
+      <div
+        className="tc-glass absolute right-0 top-full z-[60] mt-1 w-[240px] overflow-hidden rounded-xl py-1 shadow-popup"
+        data-chat-run-panel
+        data-opc-overlay
+      >
+        <button
+          type="button"
+          onClick={() => run(onOpenPlan)}
+          className="mx-1 flex w-[calc(100%_-_8px)] items-center gap-2 rounded-lg px-2 py-2 text-left text-body transition-colors hover:bg-[var(--tc-hover-chrome)]"
+          style={{ color: 'var(--td-text-color-primary)' }}
+          data-chat-plan
+        >
+          <ClipboardList size={14} aria-hidden="true" />
+          <span className="min-w-0 flex-1">{t('header.planMenuLabel')}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => run(onOpenWorkflow)}
+          className="mx-1 flex w-[calc(100%_-_8px)] items-center gap-2 rounded-lg px-2 py-2 text-left text-body transition-colors hover:bg-[var(--tc-hover-chrome)]"
+          style={{ color: 'var(--td-text-color-primary)' }}
+          data-chat-workflow
+        >
+          <Workflow size={14} aria-hidden="true" />
+          <span className="min-w-0 flex-1">{t('header.workflowMenuLabel')}</span>
+        </button>
+      </div>
+    </details>
   );
 }
 

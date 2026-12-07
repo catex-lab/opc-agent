@@ -1498,6 +1498,10 @@ export const zh = {
   'header.tasksTip': '任务面板：看每个成员的任务与进度',
   'header.planTip': '计划任务：先看清分工，改好再执行',
   'header.workflowTip': '动态工作流：写一段脚本自己组合成员',
+  // 2026-12-07：两颗图标合并为一个下拉，菜单项文案与触发器提示
+  'header.runMenuTip': '执行方式：表格计划或脚本工作流',
+  'header.planMenuLabel': '计划任务（表格填写）',
+  'header.workflowMenuLabel': '动态工作流（写脚本）',
   'header.modeTip': '切换编排模式',
   'header.worktreeOnTip': '并行隔离已开：成员在独立检出中执行',
   'header.worktreeOffTip': '并行隔离已关：成员在共享目录执行',
