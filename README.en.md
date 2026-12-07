@@ -181,4 +181,4 @@ Details in [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## Status
 
-Version `1.0.22` (`v1.0.22` released; changes since then are recorded under "Unreleased" in `CHANGELOG.md`).
+Version `1.0.28` (`v1.0.28` is the latest release; see `CHANGELOG.md`).
