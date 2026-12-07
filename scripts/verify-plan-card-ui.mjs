@@ -181,6 +181,8 @@ ok((await page.locator('.t-dialog:visible').count()) === 0, '取消后弹窗不�
 
 // ── [5] 确认后才发请求，脚本带编辑结果 ───────────────────────────────
 console.log('\n[5] 确认执行');
+await page.locator('[data-chat-run-trigger]').click();
+await page.waitForTimeout(200);
 const box2 = await planBtn.boundingBox();
 if (box2) await page.mouse.click(box2.x + box2.width / 2, box2.y + box2.height / 2);
 await page.waitForTimeout(500);
