@@ -42,6 +42,17 @@ interface AgentOption {
   custom?: boolean;
 }
 
+/** `/api/agents` 的真实下发形状：可用性在 status 里，顶层没有 availability。 */
+interface AgentRow {
+  id: string;
+  name: string;
+  color?: string;
+  icon?: string;
+  logoUrl?: string;
+  custom?: boolean;
+  status?: { availability?: string };
+}
+
 export function HandoffDialog({ open, currentAgentId, onClose, onHandoff }: HandoffDialogProps) {
   const { t } = useTranslation();
   const [agents, setAgents] = useState<AgentOption[]>([]);
@@ -58,9 +69,22 @@ export function HandoffDialog({ open, currentAgentId, onClose, onHandoff }: Hand
     let cancelled = false;
     api.get('/api/agents')
       .then(r => r.json())
-      .then((data: { agents?: AgentOption[] }) => {
+      .then((data: { agents?: AgentRow[] }) => {
         if (cancelled) return;
-        setAgents(Array.isArray(data.agents) ? data.agents : []);
+        // 服务端把可用性下发在 status.availability（名册统一形状），
+        // 顶层没有 availability。这里铺平成本组件的视图字段 ——
+        // 漏这一行会让每个候选都显示 status.undefined 且点不动（A226 修复）。
+        setAgents(
+          (Array.isArray(data.agents) ? data.agents : []).map(a => ({
+            id: a.id,
+            name: a.name,
+            color: a.color,
+            icon: a.icon,
+            logoUrl: a.logoUrl,
+            custom: a.custom,
+            availability: a.status?.availability ?? 'unknown',
+          }))
+        );
       })
       .catch(() => undefined)
       .finally(() => {

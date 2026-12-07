@@ -400,6 +400,26 @@ ok(page.url().endsWith('/chat/s1'), '取消后还在原会话（没被删）');
   ok(text.includes('Claude Sonnet 4.5'), '触发器上显示的是当前模型', `text=${text || '(空)'}`);
 }
 
+// A226 回归：转交弹窗的候选可用性必须从 status.availability 读。
+// 旧版读顶层 agent.availability → 全 undefined → 每行漏 status.undefined、
+// ready 判定恒 false、点谁都报「还没就绪」。这条钉到弹窗内部，
+// 不能只钉「⋯ 菜单里有转交给…那一项」（那是最外层，拦不住这个 bug）。
+await page.locator('[data-chat-more] summary').click();
+await page.waitForTimeout(200);
+await page.locator('[data-chat-more] .absolute button').nth(2).click();
+await page.waitForTimeout(250);
+const handoffDialog = page.locator('[data-handoff-dialog]');
+ok((await handoffDialog.count()) === 1, '「转交给…」打开转交弹窗');
+const handoffText = (await handoffDialog.innerText()).replace(/\s+/g, ' ');
+ok(!/status\.[\w-]+/.test(handoffText), '候选行不漏 status.undefined 字面量（A226 字段映射）', handoffText.slice(0, 80));
+const claudeOpt = page.locator('[data-handoff-option="claude"]');
+ok((await claudeOpt.count()) === 1 && !(await claudeOpt.innerText()).includes('status.'), 'ready 候选不显示状态小字');
+const geminiOpt = page.locator('[data-handoff-option="gemini"]');
+ok((await geminiOpt.innerText()).includes('未登录'), '非 ready 候选显示中文状态（未登录）');
+await claudeOpt.click();
+await page.waitForTimeout(300);
+ok((await page.locator('[data-handoff-dialog]').count()) === 0, '点 ready 候选后弹窗关闭（转交成功）');
+
 // ============= [2] 群聊头部 ==============
 console.log('\n[2] 群聊头部：同一 compact 规格');
 await go('/chat/g1');
