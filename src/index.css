@@ -856,6 +856,359 @@ h4 {
 }
 
 /* =====================================================================
+   动态工作流弹窗：代码区排版
+   =====================================================================
+
+   代码区是**双层**：下层 <pre> 画行号与语法高亮，上层 <textarea> 只负责
+   输入与光标（文字全透明、只留 caret 可见）。这样既能给用户彩色代码，
+   又不用自己实现编辑器的光标/选区/输入法 —— 输入仍然交给原生控件。
+
+   ⚠️ 两层的字体度量必须逐项一致：padding、font-size、line-height、宽度、
+   letter-spacing、word-break。任何一项不同，折行点就会错开，从错开那一行
+   起下面所有文字都会串行。改这里**必须两层一起改**。
+
+   验证方式：把 <pre> 染成绿、<textarea> 染成红叠在一起截图，重合处应是
+   土黄色；出现红绿分离的重影就是度量不一致。中英混排、纯中文、Tab 缩进、
+   连续空行四种输入都实测过。 */
+
+/* 高度必须落死，且 `display` 必须带 !important。
+ *
+ * 两个坑叠在一起：
+ *
+ * 1. 上面那条 `height: min(700px, 100%)` 里，`100%` 在 `.t-dialog` 的父级
+ *    高度为 auto 时解析失败，整条 min() 随之失效 —— 实测弹窗是 329px，
+ *    由内容撑出来的。所以这里给固定高 + 视口上限。
+ *
+ * 2. **TDesign 把 `display` 写成内联样式**（Dialog.js：随动画状态切
+ *    `block` / `none`），内联优先级高于任何选择器，普通声明压不动它 ——
+ *    实测过：同一规则块里 `height: 700px` 生效了、`display: flex` 没生效，
+ *    `__body` 的 `flex: 1` 因此全部落空（body 只有 191px，代码区被压成 0）。
+ *    只有 `!important` 能盖过内联。
+ *
+ *    这样不会破坏关闭：真正的隐藏是 `__wrap` 上的 `display: none`
+ *    （Dialog.js 的 onAnimateLeave），与卡片自身的 display 是两套机制。
+ *
+ * 作用域只到 `.workflow-dialog`，不影响其它 TDesign 弹窗。 */
+.workflow-dialog .t-dialog {
+  display: flex !important;
+  flex-direction: column;
+  height: 700px;
+  max-height: calc(100vh - 96px);
+}
+
+.workflow-dialog .t-dialog__header,
+.workflow-dialog .t-dialog__footer {
+  flex: none;
+}
+
+.workflow-dialog .t-dialog__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.opc-wf {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+
+/* 一行引导：取代原来那张「API 手册」说明卡 */
+.opc-wf__lede {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  font-size: var(--td-font-size-body-small);
+  color: var(--td-text-color-secondary);
+  line-height: 1.5;
+}
+
+.opc-wf__lede svg {
+  flex: none;
+  color: var(--td-text-color-placeholder);
+}
+
+.opc-wf__dot {
+  color: var(--td-text-color-placeholder);
+}
+
+/* 分段控件：脚本 / API 参考 */
+.opc-wf__tabs {
+  display: flex;
+  gap: 4px;
+  flex: none;
+  align-self: flex-start;
+  padding: 3px;
+  border-radius: var(--td-radius-default);
+  background-color: var(--td-bg-color-secondarycontainer);
+}
+
+.opc-wf__tab {
+  appearance: none;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--td-font-size-body-small);
+  color: var(--td-text-color-secondary);
+  padding: 4px 12px;
+  border-radius: var(--td-radius-small);
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.opc-wf__tab:hover {
+  color: var(--td-text-color-primary);
+}
+
+.opc-wf__tab[aria-selected='true'] {
+  background-color: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+}
+
+/* ── 编辑器外框 ── */
+.opc-wf__editor {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--td-radius-default);
+  border: 1px solid var(--tc-divider);
+  background-color: var(--tc-surface-content);
+  overflow: hidden;
+}
+
+.opc-wf__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--tc-divider);
+}
+
+.opc-wf__file {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--td-text-color-placeholder);
+  letter-spacing: 0.02em;
+}
+
+.opc-wf__spacer {
+  margin-left: auto;
+}
+
+/* 「示例 · 可自由修改」：内容仍是模板时显示，用户一改就消失 */
+.opc-wf__sample {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: var(--td-radius-small);
+  color: var(--tc-perm-plan);
+  background-color: color-mix(in srgb, var(--tc-perm-plan) 15%, transparent);
+  letter-spacing: 0.02em;
+}
+
+.opc-wf__minibtn {
+  appearance: none;
+  border: 1px solid var(--tc-edge-strong);
+  background-color: transparent;
+  color: var(--td-text-color-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: var(--td-radius-small);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.opc-wf__minibtn:hover {
+  background-color: var(--td-bg-color-container-hover);
+  color: var(--td-text-color-primary);
+}
+
+/* ── 双层代码区 ── */
+.opc-wf__code {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* 底部那 32px 是给「滚到底」留的净空，不是随手写的：
+ * 代码区挂了 `.tc-scroll-fade`（26px 渐隐）提示「下面还有」，但渐隐是
+ * 无条件画的 —— 没有净空的话，滚到最后一行时那一行正好落在渐隐带里，
+ * 用户永远看不清自己正在写的最后一行。32 > 26，最后一行稳在渐隐之上。
+ *
+ * 两层必须同值：这里改一个数就是两层一起改，否则折行点错开。 */
+.opc-wf__layer {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  box-sizing: border-box;
+  padding: 10px 12px 32px 42px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.68;
+  letter-spacing: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  overflow: auto;
+  tab-size: 2;
+}
+
+.opc-wf__hi {
+  pointer-events: none;
+  color: var(--td-text-color-primary);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+.opc-wf__ta {
+  color: transparent;
+  caret-color: var(--td-brand-color);
+  resize: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+/* 选中时用半透明色块压在彩色文字上，文字本身仍透明 */
+.opc-wf__ta::selection {
+  background-color: color-mix(in srgb, var(--td-brand-color) 34%, transparent);
+}
+
+.opc-wf__cl {
+  position: relative;
+}
+
+.opc-wf__ln {
+  position: absolute;
+  left: -30px;
+  top: 0;
+  width: 22px;
+  text-align: right;
+  color: var(--td-text-color-placeholder);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.opc-wf__tx {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+/* 语法高亮：只在弹窗内生效，不占全局令牌位 —— 它是这一处代码区的
+   装饰色，和主题的语义色不是一回事，混进令牌表反而会让人以为
+   别处也该用。深色下取值见下；浅色主题同值可读性足够（对比度 > 4.5）。 */
+.opc-wf__tok-kw { color: #c792ea; }
+.opc-wf__tok-str { color: #9ecf94; }
+.opc-wf__tok-com { color: var(--td-text-color-placeholder); font-style: italic; }
+.opc-wf__tok-num { color: #e8a35c; }
+.opc-wf__tok-fn { color: #7fb4f5; }
+.opc-wf__tok-obj { color: #e5c07b; }
+
+/* ── 可用成员 chips ── */
+.opc-wf__chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: none;
+  font-size: var(--td-font-size-body-small);
+  color: var(--td-text-color-placeholder);
+}
+
+.opc-wf__chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: var(--td-radius-round);
+  border: 1px solid var(--tc-divider);
+  background-color: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-secondary);
+  font-family: inherit;
+  font-size: var(--td-font-size-body-small);
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
+}
+
+.opc-wf__chip:hover {
+  border-color: color-mix(in srgb, var(--td-brand-color) 40%, transparent);
+  background-color: color-mix(in srgb, var(--td-brand-color) 12%, transparent);
+  color: var(--td-text-color-primary);
+}
+
+/* ── API 参考表 ── */
+.opc-wf__api {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-radius: var(--td-radius-default);
+  border: 1px solid var(--tc-divider);
+  background-color: var(--tc-surface-content);
+}
+
+.opc-wf__api table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.opc-wf__api th {
+  position: sticky;
+  top: 0;
+  text-align: left;
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--td-text-color-placeholder);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--tc-divider);
+  background-color: var(--tc-surface-content);
+}
+
+.opc-wf__api td {
+  padding: 7px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--tc-divider) 55%, transparent);
+  font-size: var(--td-font-size-body-small);
+  color: var(--td-text-color-secondary);
+  vertical-align: top;
+}
+
+.opc-wf__api tr:last-child td {
+  border-bottom: 0;
+}
+
+.opc-wf__api td:first-child {
+  width: 46%;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--td-text-color-primary);
+  white-space: nowrap;
+}
+
+.opc-wf__api-foot {
+  padding: 8px 12px 10px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--td-text-color-placeholder);
+  border-top: 1px solid var(--tc-divider);
+}
+
+/* =====================================================================
    应用本体玻璃（窗口级透视）
 
    与上面的 `.tc-glass` 不是一回事：
