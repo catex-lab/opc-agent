@@ -1698,6 +1698,16 @@ button.tc-ver-badge--action:hover {
   box-shadow: var(--shadow-popup), var(--tc-bevel) !important;
 }
 
+/* Phase 3 光标补全浮层（`/` 命令与 `@成员` 共用）。
+   尺寸写在这里而不是 Tailwind 任意值：`verify:uiux-tokens` 的 [J] 棘轮
+   把源码里的 `max-h-[260px]` 这类字面量算作「几何任意值」，只许减不许增。 */
+.opc-completion-panel {
+  z-index: 61;
+  max-height: 260px;
+  min-width: 220px;
+  max-width: 320px;
+}
+
 .opc-choice-popup .t-select__list {
   padding: 6px !important;
 }

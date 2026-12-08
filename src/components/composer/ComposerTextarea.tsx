@@ -7,9 +7,24 @@
  *
  * URL 高亮只画「下划线 + 淡底」装饰，文字本身仍是 textarea 的原生文字：
  * 装饰层几何对不齐时最坏是下划线歪一点，不会像旧版那样把字整个弄丢。
+ *
+ * Phase 3：`@成员` / `/` 补全浮层不抢焦点，键盘仍由本组件这一处 onKeyDown 统管。
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type UIEvent } from 'react';
+import {
+  useCallback,
+  type ChangeEvent,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type UIEvent,
+} from 'react';
 import { isLongPaste } from './composerModel';
+import { ComposerCompletions, type CompletionItem } from './ComposerCompletions';
 
 export interface ComposerEditMenuInfo {
   x: number;
@@ -32,10 +47,25 @@ interface ComposerTextareaProps {
   onPasteSnippet: (text: string) => void;
   onOpenEditMenu: (info: ComposerEditMenuInfo) => void;
   urlHint: string;
+  /** Phase 3：光标处 @ 成员候选 */
+  mentionMembers?: Array<{ id: string; name: string }>;
+  /** Phase 3：/ 命令执行（命令文本由本组件从正文里摘掉） */
+  onCommand?: (command: string) => void;
 }
 
 /** http(s):// 与裸 www. 两类；遇到空白/引号收尾 */
 const URL_RE = /https?:\/\/[^\s<>"]+|(?:^|[\s(])www\.[^\s<>"]+/gi;
+
+/**
+ * Phase 3 命令清单：只列真有动作的四条。
+ * `/compact` 没有后端上下文压缩实现，列出来就是假控件 —— 不列。
+ */
+const COMMANDS: CompletionItem[] = [
+  { id: 'plan', label: '/plan', hint: '打开计划面板' },
+  { id: 'workflow', label: '/workflow', hint: '打开工作流面板' },
+  { id: 'clear', label: '/clear', hint: '清空输入框' },
+  { id: 'model', label: '/model', hint: '打开模型选择' },
+];
 
 /** 找光标（selectionStart）所在或紧邻其右的 URL；没有返回 null */
 export function findUrlAt(value: string, index: number): string | null {
@@ -58,6 +88,31 @@ function renderMirror(value: string): string {
   return escapeHtml(value).replace(URL_RE, m => `<span class="opc-url-wash">${m}</span>`);
 }
 
+interface CompletionState {
+  kind: 'mention' | 'command';
+  query: string;
+  /** `@` / `/` 在正文里的下标 */
+  start: number;
+  caret: number;
+  rect: { left: number; bottom: number };
+}
+
+/** 只认光标紧左侧的模式，不在正文中段乱弹浮层 */
+function detectCompletion(text: string, caret: number): Omit<CompletionState, 'rect'> | null {
+  const before = text.slice(0, caret);
+  const cmd = before.match(/(?:^|\n)\/([a-z-]*)$/i);
+  if (cmd) {
+    const query = cmd[1];
+    return { kind: 'command', query, start: caret - query.length - 1, caret };
+  }
+  const men = before.match(/@([^\s@/]*)$/);
+  if (men) {
+    const query = men[1];
+    return { kind: 'mention', query, start: caret - query.length - 1, caret };
+  }
+  return null;
+}
+
 export function ComposerTextarea({
   value,
   placeholder,
@@ -68,9 +123,13 @@ export function ComposerTextarea({
   onPasteSnippet,
   onOpenEditMenu,
   urlHint,
+  mentionMembers,
+  onCommand,
 }: ComposerTextareaProps) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
+  const [completion, setCompletion] = useState<CompletionState | null>(null);
+  const [completionCursor, setCompletionCursor] = useState(0);
 
   /** 自适应高度：minRows=1，上限 min(32vh, 260px)（替换原 autosize.maxRows=6） */
   const resize = useCallback(() => {
@@ -86,6 +145,80 @@ export function ComposerTextarea({
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
   }, [resize]);
+
+  const completionItems = useMemo(() => {
+    if (!completion) return [];
+    const q = completion.query.toLowerCase();
+    if (completion.kind === 'command') return COMMANDS.filter(c => c.id.startsWith(q));
+    return (mentionMembers ?? [])
+      .filter(m => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q))
+      .map(m => ({ id: m.id, label: `@${m.name}`, hint: m.id }));
+  }, [completion, mentionMembers]);
+
+  const handleChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
+    const next = e.target.value;
+    onChange(next);
+    const caret = e.target.selectionStart ?? next.length;
+    const detected = detectCompletion(next, caret);
+    if (!detected || disabled) {
+      setCompletion(null);
+      return;
+    }
+    const ta = taRef.current;
+    if (!ta) return;
+    const r = ta.getBoundingClientRect();
+    // 浮层底边落在输入框上沿再往上 6px
+    setCompletion({ ...detected, rect: { left: r.left, bottom: r.top - 6 } });
+    setCompletionCursor(0);
+  };
+
+  const pickCompletion = (item: CompletionItem) => {
+    if (!completion) return;
+    const before = value.slice(0, completion.start);
+    const after = value.slice(completion.caret);
+    if (completion.kind === 'mention') {
+      const inserted = `${item.label} `;
+      onChange(`${before}${inserted}${after}`);
+      const pos = before.length + inserted.length;
+      requestAnimationFrame(() => {
+        taRef.current?.focus();
+        taRef.current?.setSelectionRange(pos, pos);
+      });
+    } else {
+      // 命令文本不在正文里留痕：执行完就把它摘掉
+      onChange(`${before}${after}`);
+      requestAnimationFrame(() => {
+        taRef.current?.focus();
+        taRef.current?.setSelectionRange(before.length, before.length);
+      });
+      onCommand?.(item.id);
+    }
+    setCompletion(null);
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!completion || completionItems.length === 0) {
+      onKeyDown(e);
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      setCompletionCursor(c => (c + step + completionItems.length) % completionItems.length);
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setCompletion(null);
+      return;
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      pickCompletion(completionItems[completionCursor]);
+      return;
+    }
+    onKeyDown(e);
+  };
 
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const files: File[] = [];
@@ -146,30 +279,42 @@ export function ComposerTextarea({
   };
 
   return (
-    <div className="opc-composer-textarea-wrap">
-      <div
-        ref={mirrorRef}
-        className="opc-composer-url-mirror"
-        aria-hidden="true"
-        dangerouslySetInnerHTML={{ __html: renderMirror(value) }}
-      />
-      <textarea
-        ref={taRef}
-        data-composer-input
-        className="opc-composer-textarea"
-        value={value}
-        placeholder={placeholder}
-        disabled={disabled}
-        rows={1}
-        spellCheck={false}
-        title={urlHint}
-        onChange={e => onChange(e.target.value)}
-        onKeyDown={onKeyDown}
-        onClick={handleClick}
-        onPaste={handlePaste}
-        onContextMenu={handleContextMenu}
-        onScroll={syncScroll}
-      />
-    </div>
+    <>
+      <div className="opc-composer-textarea-wrap">
+        <div
+          ref={mirrorRef}
+          className="opc-composer-url-mirror"
+          aria-hidden="true"
+          dangerouslySetInnerHTML={{ __html: renderMirror(value) }}
+        />
+        <textarea
+          ref={taRef}
+          data-composer-input
+          className="opc-composer-textarea"
+          value={value}
+          placeholder={placeholder}
+          disabled={disabled}
+          rows={1}
+          spellCheck={false}
+          title={urlHint}
+          aria-autocomplete={completion ? 'list' : undefined}
+          onChange={handleChange}
+          onKeyDown={handleKeyDown}
+          onClick={handleClick}
+          onPaste={handlePaste}
+          onContextMenu={handleContextMenu}
+          onScroll={syncScroll}
+        />
+      </div>
+      {completion && (
+        <ComposerCompletions
+          kind={completion.kind}
+          items={completionItems}
+          cursor={completionCursor}
+          rect={completion.rect}
+          onPick={pickCompletion}
+        />
+      )}
+    </>
   );
 }

@@ -62,6 +62,12 @@ export interface Prefs {
   cdpEnabled?: boolean;
   /** C6：外部 agent 的 localhost MCP 出口开关。缺键 = 关 */
   mcpExitEnabled?: boolean;
+  /**
+   * Phase 3：发送快捷键。`enter` = Enter 发送（缺键时的默认），
+   * `mod-enter` = Ctrl/Cmd+Enter 发送，Enter 只换行。
+   * 与 Shift+Enter 永远换行、输入法组合中的 Enter 永不发送并行不悖。
+   */
+  sendShortcut?: 'enter' | 'mod-enter';
   /** 单聊过程面板的停靠形态与位置（与服务端 preferences.ts 一一对应） */
   processPanel?: {
     mode: 'right' | 'top' | 'floating' | 'minimized';

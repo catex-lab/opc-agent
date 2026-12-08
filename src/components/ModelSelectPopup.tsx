@@ -36,9 +36,9 @@
  * · 没有 `models` 时调用方根本不渲染本组件（Agent 自己管模型，见 ChatInput）。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Info, Plus } from 'lucide-react';
+import { Check, Info, Plus, Search } from 'lucide-react';
 import { Tooltip } from 'tdesign-react';
 import type { Model, CliConfiguredModel } from '../types';
 import { modelTagKind } from '../../shared/model-tag';
@@ -137,6 +137,51 @@ function tagStyle(tag: NonNullable<Model['tag']>): React.CSSProperties {
  * 免得有人从历史里翻出来又加回去。
  */
 
+/**
+ * Phase 3：最近使用的模型（最多 3 条）。
+ *
+ * 只存 modelId，不存整条模型对象 —— 厂商清单刷新后同一个 id 的名字/价格会变，
+ * 缓存旧对象等于给用户看过期信息。读不到 localStorage 就当没有最近使用，
+ * 绝不因为一个偏好项坏掉整个浮层。
+ */
+const RECENT_KEY = 'opc:recent-models';
+const RECENT_MAX = 3;
+
+function readRecent(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string').slice(0, RECENT_MAX) : [];
+  } catch {
+    return [];
+  }
+}
+
+function remember(id: string): string[] {
+  const next = [id, ...readRecent().filter(x => x !== id)].slice(0, RECENT_MAX);
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    /* 隐私模式下写不进去，本次会话仍然生效 */
+  }
+  return next;
+}
+
+/**
+ * 从厂商已给的 description 里抽能力标签，**不凭模型名猜**。
+ * `/api/models` 没有独立的 contextWindow / capabilities 字段，description 是
+ * 唯一可信来源；抽不到就一个标签都不画，比编一个「200K · 视觉」好。
+ */
+function metaFromDescription(desc?: string): string[] {
+  if (!desc) return [];
+  const out: string[] = [];
+  const ctx = desc.match(/上下文\s*(\d+\s*[kmb])/i);
+  if (ctx) out.push(ctx[1].toUpperCase().replace(/\s+/, ''));
+  if (/文本\s*[/、]\s*图像|图像|vision|多模态/i.test(desc)) out.push('视觉');
+  if (/推理|reasoning|思考/i.test(desc)) out.push('思考');
+  if (/工具|tool/i.test(desc)) out.push('工具');
+  return out.slice(0, 3);
+}
+
 export function ModelSelectPopup({
   models,
   value,
@@ -178,15 +223,51 @@ export function ModelSelectPopup({
    * readonly 时 configured 组不渲染（见下方渲染条件），所以不计入；
    * manual 模式整块列表换成输入框，方向键要交还给输入框本身，序列为空。
    */
+  const [recent, setRecent] = useState<string[]>(() => readRecent());
+  const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  /** 最近使用置顶 + 关键词过滤：排序和过滤都在同一处，键盘游标自然跟着走 */
+  const visibleModels = useMemo(() => {
+    const ranked = [...models].sort((a, b) => {
+      const ra = recent.indexOf(a.modelId);
+      const rb = recent.indexOf(b.modelId);
+      return (ra < 0 ? RECENT_MAX : ra) - (rb < 0 ? RECENT_MAX : rb);
+    });
+    const q = query.trim().toLowerCase();
+    if (!q) return ranked;
+    return ranked.filter(m =>
+      [m.name, m.modelId, m.description, m.providerName].some(v => !!v && v.toLowerCase().includes(q))
+    );
+  }, [models, query, recent]);
+
+  const visibleConfigured = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return configuredModels;
+    return configuredModels.filter(m =>
+      [m.id, m.source, m.label].some(v => !!v && v.toLowerCase().includes(q))
+    );
+  }, [configuredModels, query]);
+
+  useEffect(() => {
+    if (!manual) searchRef.current?.focus();
+  }, [manual]);
+
+  /** 唯一选中出口：写完最近使用再通知外部 */
+  const selectModel = useCallback((id: string) => {
+    setRecent(remember(id));
+    onChange(id);
+  }, [onChange]);
+
   const navEntries = useMemo(() => {
     type Entry =
       | { id: string; configured: false; model: Model }
       | { id: string; configured: true; model: CliConfiguredModel };
     if (manual) return [] as Entry[];
-    const main: Entry[] = models.map(m => ({ id: m.modelId, configured: false, model: m }));
+    const main: Entry[] = visibleModels.map(m => ({ id: m.modelId, configured: false, model: m }));
     if (readonly) return main;
-    return [...main, ...configuredModels.map((m): Entry => ({ id: m.id, configured: true, model: m }))];
-  }, [manual, readonly, models, configuredModels]);
+    return [...main, ...visibleConfigured.map((m): Entry => ({ id: m.id, configured: true, model: m }))];
+  }, [manual, readonly, visibleModels, visibleConfigured]);
 
   // 键盘游标：进浮层时落在当前选中项上（没有选中就落第一项）。
   // 原来 TDesign Select 自带方向键 + 回车，换成自绘后这部分能力不能丢，
@@ -226,7 +307,7 @@ export function ModelSelectPopup({
     const v = manualValue.trim();
     if (!v || manualBusy) return;
     if (!onSelectUnverified) {
-      onChange(v);
+      selectModel(v);
       return;
     }
     setManualBusy(true);
@@ -235,7 +316,7 @@ export function ModelSelectPopup({
     try {
       const r = await onSelectUnverified(v);
       if (r.ok) {
-        onChange(v);
+        selectModel(v);
         return;
       }
       setManualMsg(r.message || 'CLI 没有确认这个模型名');
@@ -252,14 +333,14 @@ export function ModelSelectPopup({
       setVerifyError('');
       try {
         const r = await onSelectUnverified(m.modelId);
-        if (r.ok) onChange(m.modelId);
+        if (r.ok) selectModel(m.modelId);
         else setVerifyError(r.message || '该模型在本机不可用');
       } finally {
         setVerifying(null);
       }
       return;
     }
-    onChange(m.modelId);
+    selectModel(m.modelId);
   };
 
   // 打开时把选中项滚进可见区（列表可能很长，opencode 一家就 90+ 条）。
@@ -318,7 +399,7 @@ export function ModelSelectPopup({
            主清单走 pick()（未验证条目要先标定），两条路不能合并 —— 给
            configured 也套标定会改变现有鼠标行为，给用户一个意外的新门槛。 */
         if (entry.configured) {
-          onChange(entry.id);
+          selectModel(entry.id);
           return;
         }
         void pick(entry.model);
@@ -328,7 +409,7 @@ export function ModelSelectPopup({
     return () => document.removeEventListener('keydown', onKey, true);
     // pick 依赖 verifying / onSelectUnverified，一并列进来
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cursor, navEntries, onChange, onClose, readonly, manual, verifying, onSelectUnverified]);
+  }, [cursor, navEntries, selectModel, onClose, readonly, manual, verifying, onSelectUnverified]);
 
   // 左边缘对齐触发器，但不越过右边界
   const left = useMemo(() => {
@@ -354,10 +435,13 @@ export function ModelSelectPopup({
         width: PANEL_WIDTH,
         border: '1px solid var(--tc-edge-strong)',
       }}
-      /* 手动模式下不能拦 pointerdown —— 拦了输入框就永远拿不到焦点，
-         整个浮层变成一块点不动的图。只读/列表模式才拦（那是为了不抢
-         输入框的焦点）。 */
-      onPointerDown={manual ? undefined : e => e.preventDefault()}
+      /* 只有文本框需要真焦点（手动模式 / Phase 3 搜索框）。拦下其余区域的
+         pointerdown 是为了不把焦点从聊天输入框抢走；一律拦会让搜索框永远
+         点不进去，这跟手动模式踩过的是同一个坑。 */
+      onPointerDown={e => {
+        if (e.target instanceof HTMLInputElement) return;
+        e.preventDefault();
+      }}
     >
       {/* ── 标题栏 ── */}
       <div
@@ -401,6 +485,37 @@ export function ModelSelectPopup({
           {manual ? '手动' : navEntries.length > 5 ? navEntries.length : null}
         </span>
       </div>
+
+      {/* Phase 3：搜 90+ 条模型时逐行翻找太慢。输入框自动聚焦，
+          ↑/↓/Enter 仍走下面那套统一游标，不另建一套键盘状态。 */}
+      {!manual && (
+        <div
+          className="flex shrink-0 items-center gap-1.5 px-3 py-2"
+          style={{ borderBottom: '1px solid var(--tc-divider)' }}
+        >
+          <Search size={13} style={{ color: 'var(--td-text-color-placeholder)' }} />
+          <input
+            ref={searchRef}
+            data-model-search
+            value={query}
+            onChange={e => {
+              setQuery(e.target.value);
+              setCursor(0);
+            }}
+            placeholder="搜索模型 / 厂商 / 能力"
+            spellCheck={false}
+            autoComplete="off"
+            aria-label="搜索模型"
+            className="min-w-0 flex-1 rounded-lg px-2 text-caption outline-none"
+            style={{
+              height: 'var(--tc-btn-height)',
+              border: '1px solid var(--tc-edge-strong)',
+              backgroundColor: 'var(--tc-surface-content)',
+              color: 'var(--td-text-color-primary)',
+            }}
+          />
+        </div>
+      )}
 
       {manual ? (
         /* ── 手动模式（P3）：输入框 + 确认 ──
@@ -460,7 +575,7 @@ export function ModelSelectPopup({
             <button
               type="button"
               data-model-manual-force
-              onClick={() => onChange(manualValue.trim())}
+              onClick={() => selectModel(manualValue.trim())}
               className="mt-1.5 w-full rounded-lg py-1.5 text-caption transition-colors hover:bg-[var(--tc-hover-chrome)]"
               style={{ color: 'var(--td-text-color-primary)' }}
             >
@@ -477,7 +592,8 @@ export function ModelSelectPopup({
         style={{ maxHeight: LIST_MAX_HEIGHT }}
         data-model-popup-list
       >
-        {models.map((m, i) => {
+        {visibleModels.map((m, i) => {
+          const meta = metaFromDescription(m.description);
           /* 只读时「选中」的语义换成「当前用的是这条」：`value` 是会话里
              真正要传给 CLI 的模型，只读清单根本没有那个值（传下去也不生效），
              所以这里高亮的是 Agent 自己配置里最近用过的那一条。 */
@@ -494,6 +610,7 @@ export function ModelSelectPopup({
               data-model-id={m.modelId}
               data-model-readonly={readonly ? '1' : '0'}
               data-model-current={isCurrent ? '1' : '0'}
+              data-model-recent={recent.indexOf(m.modelId) >= 0 ? '1' : '0'}
               data-nav-index={i}
               onClick={readonly ? undefined : () => void pick(m)}
               onMouseEnter={() => setCursor(i)}
@@ -527,6 +644,18 @@ export function ModelSelectPopup({
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate text-body leading-5">{m.name}</span>
+                  {recent.indexOf(m.modelId) >= 0 && (
+                    <span
+                      data-model-recent-tag
+                      className="shrink-0 rounded px-1 text-caption"
+                      style={{
+                        color: 'var(--td-brand-color)',
+                        backgroundColor: 'var(--td-brand-color-light)',
+                      }}
+                    >
+                      最近
+                    </span>
+                  )}
                   {m.tag && (
                     <span
                       className="shrink-0 rounded px-1 text-caption"
@@ -557,6 +686,23 @@ export function ModelSelectPopup({
                     style={{ color: 'var(--td-text-color-secondary)' }}
                   >
                     {m.providerName}
+                  </span>
+                )}
+                {/* 能力标签只从厂商 description 里抽；没有就不画，绝不按名字猜 */}
+                {meta.length > 0 && (
+                  <span data-model-meta className="mt-0.5 flex flex-wrap items-center gap-1">
+                    {meta.map(label => (
+                      <span
+                        key={label}
+                        className="rounded px-1 text-caption"
+                        style={{
+                          color: 'var(--td-text-color-secondary)',
+                          backgroundColor: 'var(--td-bg-color-component)',
+                        }}
+                      >
+                        {label}
+                      </span>
+                    ))}
                   </span>
                 )}
               </span>
@@ -597,7 +743,7 @@ export function ModelSelectPopup({
           选中只是把 id 原样透传给 CLI。
           只读清单**不渲染**这个可点分组（最多显示、但行不可点，这里选择不显示）；
           分组为空时整块不渲染（data-configured-group 不存在）。 */}
-      {!readonly && configuredModels.length > 0 && (
+      {!readonly && visibleConfigured.length > 0 && (
         <div
           data-configured-group
           className="shrink-0"
@@ -605,7 +751,7 @@ export function ModelSelectPopup({
         >
           {/* M-4：同主清单 —— 组内 ≤5 条时不显示分组标题与计数，直接列模型；
               行上各自的「未验证」标与来源行已经说清这些是什么。 */}
-          {configuredModels.length > 5 && (
+          {visibleConfigured.length > 5 && (
             <div className="flex items-center gap-1.5 px-3 pt-2 pb-1">
               <span
                 className="text-caption font-medium"
@@ -617,24 +763,24 @@ export function ModelSelectPopup({
                 className="text-caption tabular-nums"
                 style={{ color: 'var(--td-text-color-placeholder)' }}
               >
-                {configuredModels.length}
+                {visibleConfigured.length}
               </span>
             </div>
           )}
-          <div className={configuredModels.length > 5 ? 'max-h-[160px] overflow-y-auto pb-1' : 'max-h-[160px] overflow-y-auto py-1'}>
-            {configuredModels.map((m, ci) => (
+          <div className={visibleConfigured.length > 5 ? 'max-h-[160px] overflow-y-auto pb-1' : 'max-h-[160px] overflow-y-auto py-1'}>
+            {visibleConfigured.map((m, ci) => (
               <button
                 key={m.id}
                 type="button"
                 data-configured-model
                 data-model-id={m.id}
                 data-configured-selectable="1"
-                data-nav-index={models.length + ci}
-                onMouseEnter={() => setCursor(models.length + ci)}
-                onClick={() => onChange(m.id)}
+                data-nav-index={visibleModels.length + ci}
+                onMouseEnter={() => setCursor(visibleModels.length + ci)}
+                onClick={() => selectModel(m.id)}
                 className="mx-1 flex w-[calc(100%_-_8px)] items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors"
                 style={{
-                  backgroundColor: models.length + ci === cursor ? 'var(--tc-fill-hover)' : 'transparent',
+                  backgroundColor: visibleModels.length + ci === cursor ? 'var(--tc-fill-hover)' : 'transparent',
                   color: 'var(--td-text-color-primary)',
                   cursor: 'pointer',
                 }}

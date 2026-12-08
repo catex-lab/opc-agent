@@ -855,6 +855,26 @@ export function ChatPage({
    * 现在只留一张带出处的卡，正文区归用户；发送时才拼回消息上下文。
    */
   const [quote, setQuote] = useState<ComposerQuote | null>(null);
+  /** Phase 3：发送快捷键。设置页改动后发自定义事件，本会话立即生效 */
+  const [sendShortcut, setSendShortcut] = useState<'enter' | 'mod-enter'>(
+    () => bootPref('sendShortcut') ?? 'enter'
+  );
+  useEffect(() => {
+    const onChange = (e: Event) =>
+      setSendShortcut((e as CustomEvent<'enter' | 'mod-enter'>).detail);
+    window.addEventListener('opc:send-shortcut-change', onChange);
+    return () => window.removeEventListener('opc:send-shortcut-change', onChange);
+  }, []);
+  /** ↑ 历史回填只认本会话真实发过的 user 指令，不拿模型回答冒充 */
+  const historyCommands = useMemo(
+    () =>
+      (currentSession?.messages ?? [])
+        .filter(m => m.role === 'user')
+        .map(m => m.content)
+        .filter((s): s is string => !!s && !!s.trim())
+        .slice(-20),
+    [currentSession?.messages]
+  );
   const handleQuote = useCallback(
     (text: string, meta?: { messageId?: string; source?: string }) => {
       const t = text.trim();
@@ -904,6 +924,84 @@ export function ChatPage({
    */
   const handleStop = isGroup ? group.stopRun : onStop;
   const loading = isGroup ? group.isLoading : isLoading;
+
+  /**
+   * Phase 3：运行中排队（Queue）与「停止并发送」（Steer）。
+   *
+   * 队列里存的是**已经拼装好的正文**（引用片段、附件路径都在里面），
+   * 出队时直接交给 handleSend，不再回头读输入框 —— 那一刻用户很可能
+   * 已经在写下一件事了。
+   *
+   * 队列是会话级状态：切到别的会话必须清空，否则会把上一条会话的
+   * 内容发到新会话里（和引用卡同一个坑）。
+   */
+  const [queued, setQueued] = useState<string[]>([]);
+  const queuedRef = useRef<string[]>([]);
+  const syncQueue = useCallback((next: string[]) => {
+    queuedRef.current = next;
+    setQueued(next);
+  }, []);
+  const queueMessage = useCallback(
+    (message: string) => syncQueue([...queuedRef.current, message]),
+    [syncQueue]
+  );
+  const removeQueued = useCallback(
+    (index: number) => syncQueue(queuedRef.current.filter((_, i) => i !== index)),
+    [syncQueue]
+  );
+  useEffect(() => {
+    queuedRef.current = [];
+    setQueued([]);
+  }, [currentSessionId]);
+
+  /** handleSend 的依赖很多、身份会变；effect 里只认最新的那一份，不把它放进依赖 */
+  const handleSendRef = useRef(handleSend);
+  useEffect(() => {
+    handleSendRef.current = handleSend;
+  }, [handleSend]);
+
+  /**
+   * Steer 之后 loading 会先落回 false、再被新的一轮顶成 true。
+   * 这一跳如果被自动出队看见，就会把队里第二条也一起发出去 —— 用时间窗挡掉。
+   */
+  const steerGuardRef = useRef(0);
+  const steerNow = useCallback(() => {
+    const [head, ...rest] = queuedRef.current;
+    if (!head) return;
+    steerGuardRef.current = Date.now() + 2000;
+    syncQueue(rest);
+    handleStop();
+    handleSendRef.current(head);
+  }, [handleStop, syncQueue]);
+
+  /**
+   * 用户主动按停止 / Esc：**不要**顺手把队列发出去。
+   *
+   * 「停止」就是「我改主意了」；停完立刻替用户发出下一条是替人做主。
+   * 队列留在气泡里，等他自己决定发还是删 —— 想停完马上发走的是
+   * 「停止并发送」那颗按钮，两条语义必须分开。
+   */
+  const stopGuardRef = useRef(0);
+  const stopRun = useCallback(() => {
+    stopGuardRef.current = Date.now() + 3000;
+    handleStop();
+  }, [handleStop]);
+
+  /**
+   * 自动出队：只认 `loading` 的 true→false 这一跳，一次只放一条。
+   *
+   * 不把 `queued` 写进依赖 —— 出队后 loading 还没变成 true 的那一帧里
+   * 若再跑一次，整条队列会在同一帧被全发出去。
+   */
+  useEffect(() => {
+    if (loading) return;
+    if (queuedRef.current.length === 0) return;
+    const now = Date.now();
+    if (now < steerGuardRef.current || now < stopGuardRef.current) return;
+    const [head, ...rest] = queuedRef.current;
+    syncQueue(rest);
+    handleSendRef.current(head);
+  }, [loading, syncQueue]);
 
   /**
    * 是否显示「新建对话」页（场景卡片）。
@@ -1318,7 +1416,7 @@ export function ChatPage({
             isLoading={loading}
             permissionMode={permissionMode}
             onSend={handleSend}
-            onStop={handleStop ?? onStop}
+            onStop={stopRun}
             onChange={onInputChange}
             onModelChange={onModelChange}
             onPermissionModeChange={onPermissionModeChange}
@@ -1344,6 +1442,20 @@ export function ChatPage({
             // Phase 2：结构化引用卡（来源 + 一键取消）
             quote={quote}
             onQuoteClear={() => setQuote(null)}
+            // Phase 3：发送快捷键与 ↑ 历史指令
+            sendShortcut={sendShortcut}
+            historyCommands={historyCommands}
+            // Phase 3：`/plan` `/workflow` 复用头部按钮那两条打开路径
+            // （单聊会被 openPlan/openWorkflow 自己拦下来并提示，不在这里分叉）
+            onCommand={cmd => {
+              if (cmd === 'plan') openPlan();
+              else if (cmd === 'workflow') openWorkflow();
+            }}
+            // Phase 3：运行中排队发送 + 停止并发送
+            queued={queued}
+            onQueue={queueMessage}
+            onQueueRemove={removeQueued}
+            onSteer={steerNow}
           />
           </div>
         </div>

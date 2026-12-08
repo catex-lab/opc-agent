@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { ImageViewer } from 'tdesign-react';
+import { ListOrdered, X } from 'lucide-react';
 import {
   AVAILABILITY_META,
   type AgentModelSource,
@@ -21,7 +22,7 @@ import { PermissionGapNotice } from '../PermissionGapNotice';
 import { useTranslation } from '../../i18n';
 import { ComposerTextarea, type ComposerEditMenuInfo } from './ComposerTextarea';
 import { ComposerContextMenu } from './ComposerContextMenu';
-import { ComposerFooter } from './ComposerFooter';
+import { ComposerFooter, type ComposerFooterHandle } from './ComposerFooter';
 import { ComposerAttachments } from './ComposerAttachments';
 import { ComposerQuoteBar } from './ComposerQuoteBar';
 import {
@@ -66,6 +67,19 @@ export interface ChatComposerProps {
   /** Phase 2：消息选区引用卡（来源 + 原文），发送时拼进正文 */
   quote?: ComposerQuote | null;
   onQuoteClear?: () => void;
+  /** Phase 3：Enter / Ctrl(Cmd)+Enter 发送；缺键 = Enter */
+  sendShortcut?: 'enter' | 'mod-enter';
+  /** Phase 3：当前会话最近的 user 指令，空输入框按 ↑ 回填最近一条 */
+  historyCommands?: string[];
+  /** Phase 3：/ 命令执行（plan / workflow / clear / model） */
+  onCommand?: (command: string) => void;
+  /** Phase 3：本轮运行中排队待发的消息（旧 → 新） */
+  queued?: string[];
+  /** Phase 3：运行中按发送 / 回车 → 入队，不打断当前这一轮 */
+  onQueue?: (message: string) => void;
+  onQueueRemove?: (index: number) => void;
+  /** Phase 3：停止当前一轮并立刻发出队首（Steer） */
+  onSteer?: () => void;
 }
 
 /** 名字和 id 都认 —— 后端 extractMentioned 也是两者都认 */
@@ -102,6 +116,13 @@ export function ChatComposer({
   onAddModel,
   quote,
   onQuoteClear,
+  sendShortcut,
+  historyCommands,
+  onCommand,
+  queued,
+  onQueue,
+  onQueueRemove,
+  onSteer,
 }: ChatComposerProps) {
   const { t } = useTranslation();
   const isGroup = !!mentionMembers;
@@ -113,6 +134,7 @@ export function ChatComposer({
   const [dragOver, setDragOver] = useState(false);
   const dragDepth = useRef(0);
   const snippetSeq = useRef(0);
+  const footerRef = useRef<ComposerFooterHandle>(null);
 
   /** 超限只提示一次，不静默截断 —— 静默截断是 Phase 1 之前的旧病 */
   const noteLimit = useCallback(() => {
@@ -363,19 +385,73 @@ export function ChatComposer({
   const handleSend = useCallback(() => {
     const text = inputValue.trim();
     if ((!text && attachments.length === 0) || disabled) return;
-    onSend(buildMessage(text, attachments, quote));
-    setAttachments(prev => {
-      for (const a of prev) revokePreview(a);
-      return [];
-    });
-    onQuoteClear?.();
-  }, [attachments, disabled, inputValue, onQuoteClear, onSend, quote, revokePreview]);
+    const message = buildMessage(text, attachments, quote);
+    // 发出去就清场：附件与引用卡都是「这一条消息的」，留到下一轮会重复拼进正文
+    const clear = () => {
+      setAttachments(prev => {
+        for (const a of prev) revokePreview(a);
+        return [];
+      });
+      onQuoteClear?.();
+    };
+    // 运行中不打断当前这一轮，也不静默丢弃 —— 进队列等本轮结束
+    if (isLoading) {
+      if (!onQueue) return;
+      // 正文得自己清：正常发送那条链由 useChat 收尾，排队不经过它，
+      // 不清就会「已排队但字还在框里」，用户再按一次回车就排了两条。
+      onChange('');
+      onQueue(message);
+      clear();
+      return;
+    }
+    onSend(message);
+    clear();
+  }, [attachments, disabled, inputValue, isLoading, onChange, onQueue, onQuoteClear, onSend, quote, revokePreview]);
+
+  const recall = useCallback(
+    (text: string) => {
+      onChange(text);
+      requestAnimationFrame(() => {
+        const ta = document.querySelector<HTMLTextAreaElement>('[data-composer-input]');
+        ta?.focus();
+        ta?.setSelectionRange(ta.value.length, ta.value.length);
+      });
+    },
+    [onChange]
+  );
+
+  /**
+   * `/` 命令分发：`model` 与 `clear` 属于输入区自己的状态，就地处理；
+   * 其余（plan / workflow）交给上层开面板 —— 输入区不该知道面板怎么开。
+   */
+  const handleCommand = useCallback(
+    (command: string) => {
+      if (command === 'model') {
+        footerRef.current?.openModelPopup();
+        return;
+      }
+      if (command === 'clear') {
+        onChange('');
+        setAttachments(prev => {
+          for (const a of prev) revokePreview(a);
+          return [];
+        });
+        onQuoteClear?.();
+        return;
+      }
+      onCommand?.(command);
+    },
+    [onChange, onCommand, onQuoteClear, revokePreview]
+  );
 
   const onKeyDown = useComposerShortcuts({
     disabled,
     isLoading,
+    sendShortcut,
+    historyCommands,
     onSend: handleSend,
     onStop,
+    onRecall: recall,
   });
 
   const toggleMention = useCallback(
@@ -483,6 +559,63 @@ export function ChatComposer({
 
         {quote && <ComposerQuoteBar quote={quote} onClear={() => onQuoteClear?.()} />}
 
+        {queued && queued.length > 0 && (
+          <div
+            data-composer-queue
+            className="mb-2 rounded-lg px-2.5 py-1.5"
+            style={{ backgroundColor: 'var(--td-bg-color-secondarycontainer)' }}
+          >
+            <div
+              className="flex items-center gap-1.5 text-caption"
+              style={{ color: 'var(--td-text-color-secondary)' }}
+            >
+              <ListOrdered size={12} />
+              <span data-queue-count>{t('chat.input.queueTitle', { n: queued.length })}</span>
+              {isLoading && (
+                <span style={{ color: 'var(--td-text-color-placeholder)' }}>
+                  · {t('chat.input.queueHint')}
+                </span>
+              )}
+              {onSteer && (
+                <button
+                  type="button"
+                  data-queue-steer
+                  onClick={onSteer}
+                  className="ml-auto shrink-0 rounded px-1.5 py-0.5 transition-opacity hover:opacity-80"
+                  style={{ color: 'var(--td-brand-color)' }}
+                >
+                  {isLoading ? t('chat.input.queueNow') : t('chat.input.send')}
+                </button>
+              )}
+            </div>
+            <ul className="mt-1 flex flex-col">
+              {queued.map((item, i) => (
+                <li
+                  key={`${i}:${item.slice(0, 16)}`}
+                  data-queue-item={i}
+                  className="flex items-center gap-1.5 py-0.5 text-caption"
+                  style={{ color: 'var(--td-text-color-secondary)' }}
+                >
+                  <span className="min-w-0 flex-1 truncate">{item}</span>
+                  {onQueueRemove && (
+                    <button
+                      type="button"
+                      data-queue-remove={i}
+                      aria-label={t('chat.input.queueRemove')}
+                      title={t('chat.input.queueRemove')}
+                      onClick={() => onQueueRemove(i)}
+                      className="shrink-0 rounded p-0.5 transition-opacity hover:opacity-70"
+                      style={{ color: 'var(--td-text-color-placeholder)' }}
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         <ComposerAttachments
           attachments={attachments}
           onRemove={path =>
@@ -504,7 +637,13 @@ export function ChatComposer({
         <div data-composer-card className="opc-composer-card">
           <ComposerTextarea
             value={inputValue}
-            placeholder={imageMode ? t('chat.input.imagePlaceholder') : t('chat.input.placeholder')}
+            placeholder={
+              imageMode
+                ? t('chat.input.imagePlaceholder')
+                : isLoading && onQueue
+                  ? t('chat.input.queuePlaceholder')
+                  : t('chat.input.placeholder')
+            }
             disabled={disabled}
             onChange={onChange}
             onKeyDown={onKeyDown}
@@ -512,8 +651,11 @@ export function ChatComposer({
             onPasteSnippet={addSnippet}
             onOpenEditMenu={setEditMenu}
             urlHint={t('chat.input.urlHint')}
+            mentionMembers={mentionMembers}
+            onCommand={handleCommand}
           />
           <ComposerFooter
+            ref={footerRef}
             selectedModel={selectedModel}
             models={models}
             modelSource={modelSource}

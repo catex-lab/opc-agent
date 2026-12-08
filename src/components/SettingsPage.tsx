@@ -24,6 +24,7 @@ import { InfoHint } from './InfoHint';
 import { AgentCredentialSettings } from './AgentCredentialSettings';
 import { WorkbuddyProfileSettings } from './WorkbuddyProfileSettings';
 import { type CloseBehavior, readCloseBehavior, saveCloseBehavior } from '../closeBehavior';
+import { bootPref, pushPrefs } from '../prefs';
 import { type LinkOpenMode, readLinkOpenMode, saveLinkOpenMode } from '../answer/linkRouter';
 import { readCdpEnabled, saveCdpEnabled } from '../cdpPref';
 import { readMcpExitEnabled, saveMcpExitEnabled } from '../mcpExitPref';
@@ -869,6 +870,8 @@ export function SettingsPage({
 
           <LinkOpenModeSetting />
 
+          <SendShortcutSetting />
+
           {/* P0-01：远程调试端口默认关，需要人机同屏的用户显式开。
               放在窗口行为这一组的最后 —— 它与「关窗行为 / 外链打开方式」同属
               「影响本机与外部交互的开关」，不混进主题外观三张卡。 */}
@@ -1568,6 +1571,58 @@ function CloseBehaviorSetting() {
           value={behavior}
           options={options}
           onChange={next => setBehavior(saveCloseBehavior(next))}
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Phase 3：发送快捷键。
+ *
+ * 默认仍是 Enter 发送 —— 加这个设置不能偷偷改老用户的肌肉记忆。
+ * 切到 mod-enter 后纯粹把 Enter 交还给换行，Shift+Enter 与输入法保护不变。
+ * 改动同时走偏好落盘（下次启动生效）与自定义事件（本会话立即生效）。
+ */
+function SendShortcutSetting() {
+  const { t } = useTranslation();
+  const [value, setValue] = useState<'enter' | 'mod-enter'>(
+    () => bootPref('sendShortcut') ?? 'enter'
+  );
+  const options = [
+    {
+      value: 'enter' as const,
+      label: t('settings.sendShortcut.enter'),
+      hint: t('settings.sendShortcut.enterHint'),
+    },
+    {
+      value: 'mod-enter' as const,
+      label: t('settings.sendShortcut.modEnter'),
+      hint: t('settings.sendShortcut.modEnterHint'),
+    },
+  ];
+  return (
+    <div className="opc-enum-setting" data-send-shortcut-setting>
+      <div className="opc-enum-setting__row">
+        <div className="opc-enum-setting__text">
+          <div className="opc-enum-setting__title">
+            <label className="opc-enum-setting__label" id="opc-send-shortcut-label">
+              {t('settings.sendShortcut.label')}
+            </label>
+          </div>
+        </div>
+        <EnumSelect
+          id="opc-send-shortcut"
+          labelledBy="opc-send-shortcut-label"
+          triggerAttrs={{ 'data-send-shortcut-select': '' }}
+          optionAttrs={v => ({ 'data-send-shortcut': v })}
+          value={value}
+          options={options}
+          onChange={next => {
+            setValue(next);
+            pushPrefs({ sendShortcut: next });
+            window.dispatchEvent(new CustomEvent('opc:send-shortcut-change', { detail: next }));
+          }}
         />
       </div>
     </div>

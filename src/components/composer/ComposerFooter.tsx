@@ -6,7 +6,7 @@
  * onPointerDown + createPortal 绕路。换成原生 DOM 后这些补丁全部消失：
  * 按钮直接用 onClick，弹层 portal 只为了不被输入卡裁切。
  */
-import { useEffect, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Select, Tooltip } from 'tdesign-react';
 import {
@@ -57,6 +57,14 @@ export interface ComposerFooterProps {
 /** 同一时刻只允许一个弹层展开（旧实现的「点另一个前一个不关」） */
 type OpenSelect = 'model' | 'permission' | 'reasoning' | 'imageModel' | 'imageSize';
 
+/**
+ * 对外句柄：`/model` 命令要和点「模型」那颗按钮走同一条打开路径。
+ * 只暴露这一个动作 —— 让上层直接改 openSelect 会绕开锚点计算，浮层会飘到左上角。
+ */
+export interface ComposerFooterHandle {
+  openModelPopup: () => void;
+}
+
 /** 权限模式：颜色只走 --tc-perm-* 中性阶，四档只靠形状区分 */
 const PERMISSION_MODE_CONFIG: Record<PermissionMode, {
   shortKey: MessageKey;
@@ -104,7 +112,7 @@ const IMAGE_MODEL_NOTE_KEY: Record<string, MessageKey> = {
   'cogview-3-plus': 'chat.imageModel.quota',
 };
 
-export function ComposerFooter({
+export const ComposerFooter = forwardRef<ComposerFooterHandle, ComposerFooterProps>(function ComposerFooter({
   selectedModel,
   models,
   modelSource,
@@ -128,7 +136,7 @@ export function ComposerFooter({
   onAddModel,
   attachmentsCount,
   onAddFiles,
-}: ComposerFooterProps) {
+}: ComposerFooterProps, ref) {
   const { t, locale } = useTranslation();
   const en = locale === 'en';
 
@@ -198,6 +206,8 @@ export function ComposerFooter({
     setOpenSelect('model');
     setModelAnchor({ left: r.left, top: r.top, width: r.width });
   };
+
+  useImperativeHandle(ref, () => ({ openModelPopup }), [openModelPopup]);
 
   return (
     <div data-composer-footer className="opc-composer-footer">
@@ -565,4 +575,4 @@ export function ComposerFooter({
       )}
     </div>
   );
-}
+});

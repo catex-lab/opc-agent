@@ -79,6 +79,8 @@ export interface Prefs {
    * `in-app` = 右侧工作区里的浏览标签页。缺键 = 没设过，前端回落到 `system`。
    */
   linkOpenMode?: LinkOpenMode;
+  /** Phase 3：Enter 发送 / Ctrl(Cmd)+Enter 发送。缺键 = enter */
+  sendShortcut?: 'enter' | 'mod-enter';
   /**
    * 回答语言（A209）。
    *
@@ -203,6 +205,7 @@ export function normalizePrefs(input: unknown): Prefs {
   }
   if (isCloseBehavior(o.closeBehavior)) out.closeBehavior = o.closeBehavior;
   if (isLinkOpenMode(o.linkOpenMode)) out.linkOpenMode = o.linkOpenMode;
+  if (o.sendShortcut === 'enter' || o.sendShortcut === 'mod-enter') out.sendShortcut = o.sendShortcut;
   if (isAnswerLanguage(o.answerLanguage)) out.answerLanguage = o.answerLanguage;
   if (isInterfaceLanguage(o.interfaceLanguage)) out.interfaceLanguage = o.interfaceLanguage;
   // C6：出口开关必须从磁盘读回来；漏这一行会让「设置页打开了、重启后失效」。
@@ -339,6 +342,16 @@ export function validatePrefsPatch(input: unknown): PrefsValidation {
           return {
             ok: false,
             error: `linkOpenMode 只能是 system / in-app，收到 ${JSON.stringify(v)}`,
+          };
+        }
+        break;
+      case 'sendShortcut':
+        if (v === null) patch.sendShortcut = null;
+        else if (v === 'enter' || v === 'mod-enter') patch.sendShortcut = v;
+        else {
+          return {
+            ok: false,
+            error: `sendShortcut 只能是 enter / mod-enter，收到 ${JSON.stringify(v)}`,
           };
         }
         break;

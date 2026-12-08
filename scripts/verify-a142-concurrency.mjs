@@ -367,10 +367,14 @@ await switchTo('s1');
  *
  * 走**回车**而不是点按钮：流式期间那颗按钮已经变成停止键，点它等于停掉本轮。
  *
- * ⚠️ loading 期间回车**不会**触发 onSend（Phase 1 的 useComposerShortcuts 与
- * 旧 ChatSender 一样显式挡住），所以「弹提示」这条在 UI 上根本到不了 —— 写它一定是假红。
+ * ⚠️ loading 期间回车**不会**再发一次请求（Phase 3 起改为进排队气泡），
+ * 所以「弹提示」这条在 UI 上根本到不了 —— 写它一定是假红。
  * `sendMessage` 开头那道 `turnsRef.current.has(currentSessionId)` 是**纵深防御**
  * （防将来新增的调用方），它的「不静默」契约在 [1] 里按源码断言。
+ *
+ * 📌 Phase 3 改的是「字去哪了」：旧契约是「被拦下的那条还留在输入框里」，
+ * 现在它被转交到排队气泡（本轮结束后才发），输入框清空。两者都不吞用户的字，
+ * 区别只是暂存位置 —— 断言跟着产品语义走，不是把断言改绿。
  */
 console.log('\n[4] 同一会话不能并发两轮');
 {
@@ -381,10 +385,19 @@ console.log('\n[4] 同一会话不能并发两轮');
   ok(seen.chat.length === before, '回车没有造出第二轮（同一会话互斥）', `${before} → ${seen.chat.length}`);
 
   const draft = await page.locator('[data-composer-input]').first().inputValue();
-  ok(draft.includes('A 的第二条'), '被拦下的那条还留在输入框里（不吞用户已经打的字）', JSON.stringify(draft));
+  ok(draft === '', '输入框已清空（内容转交队列，不会按第二次回车排两遍）', JSON.stringify(draft));
 
-  // 清掉草稿，别让它影响下一步
-  await page.locator('[data-composer-input]').first().fill('');
+  const queued = await page.evaluate(() => {
+    const bar = document.querySelector('[data-composer-queue]');
+    return bar ? bar.textContent || '' : '';
+  });
+  ok(queued.includes('A 的第二条'), '被拦下的那条进了排队气泡（不吞用户已经打的字）', JSON.stringify(queued));
+
+  // 队列必须清掉：留着它，[5] 停完 A 之后会有一条自动出队，
+  // 「A 的输入区回到发送态」会被这条新起的轮次顶成停止态而假红。
+  await page.locator('[data-queue-remove="0"]').click({ timeout: 4000 }).catch(() => {});
+  await page.waitForTimeout(300);
+  ok((await page.locator('[data-composer-queue]').count()) === 0, '排队气泡可手动移除干净');
 }
 
 /* ══════════ [5] 在 A 点停止：只停 A ══════════ */
