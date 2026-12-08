@@ -1,0 +1,613 @@
+/**
+ * 执行过程轨迹的唯一渲染层（Phase 2）。
+ *
+ * ## 为什么是「一个组件」而不是再修一版
+ *
+ * 改造前同屏并存三套过程 UI：`ProcessFlow`（单聊流内）、`ProcessPanel`
+ * （右侧/吸顶/浮动/最小化四态面板）、`AgentTrace`（旧 v2 轨迹）。三套各自
+ * 维护一份动词表、一套步数口径、一份 CSS，结果是同一轮里「摘要说 3 步、
+ * 面板说 4 步」「一边写 `websearch`、一边写『搜索』」。这个组件是它们的
+ * **唯一替代品**：数据全部来自 `shared/trace` 的纯函数（`buildTrace` →
+ * `resolveTraceItems` → `groupTraceRuns` / `groupPhases` / `summarizeTrace`），
+ * 自己不做任何语义判断。
+ *
+ * ## 形态（对齐 Codex / Claude Code 的克制版）
+ *
+ *   1 行摘要（状态图标 + 聚合摘要 + 耗时 + 展开箭头）
+ *   ┊ 运行中：一行当前步骤胶囊（「正在搜索 xxx · 1.2s」）
+ *   ┊ 展开：按行的步骤；相邻同类合成组（「已读取 3 次」），组内可再展开
+ *   ┊ 条件式 2px 阶段微条：**只有同时出现「修改」与「验证/失败」时才画**
+ *
+ * 为什么去掉常驻 8px 灰条与 5 色图例：80% 的问答/检索回合没有「修改/验证」，
+ * 那条灰条与图例白占约 70px，且颜色档位对纯检索毫无信息量。
+ *
+ * ## 数据契约
+ *
+ * `blocks` 必须是**一段连续的过程块**（由 `partitionMessageBlocks` 切出），
+ * 不是整条消息 —— 答案正文由调用方按数组顺序平铺在段之间，所以这里既不
+ * 需要「答案锚点」，也不会把已经流式显示的正文吸回折叠区。
+ *
+ * ## 诚实的三个状态（不许合并）
+ *
+ * `error`（失败）/ `interrupted`（结果未回传）/ `running`（还在跑）在图标、
+ * 颜色、文案上都是三档：把「没回话」画成「失败」是凭空指控，画成「完成」
+ * 是假装跑过了。判定仍走 `src/trace/fold.ts` 的完成口径。
+ */
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronRight,
+  CircleAlert,
+  CircleDashed,
+  Loader2,
+} from 'lucide-react';
+import type { ThinkingBlock, ToolBlock } from '../../../shared/blocks';
+import {
+  buildDiffHunks,
+  formatHandledDurationText,
+  formatStepDuration,
+  groupPhases,
+  groupTraceRuns,
+  summarizeTrace,
+  type TraceDiff,
+  type TraceItem,
+} from '../../../shared/trace';
+import { buildTraceRows, stepRows } from '../../trace/rows';
+import type { ResolvedTraceItem } from '../../trace/fold';
+import { flowIcon, isWaitingTool } from '../../trace/icons';
+import { VERB_KEY } from '../../trace/verbKeys';
+import { DiffView } from '../DiffView';
+import { useTranslation } from '../../i18n';
+import '../../trace/executionTrace.css';
+
+/** 思考正文的展示上限（真实思考远长于演示数据，不设上限会把消息流撑爆） */
+const THINK_LIMIT = 2000;
+/** 其余工具的入参预览上限 */
+const INPUT_LIMIT = 300;
+/** 命令原文的展示上限 */
+const CMD_LIMIT = 500;
+
+export interface ExecutionTraceProps {
+  /** 一段连续的过程块（thinking / tool），顺序即数组顺序 */
+  blocks: readonly (ThinkingBlock | ToolBlock)[];
+  /** 这一段所属回合是否仍在流式 */
+  isStreaming?: boolean;
+  /** 服务端 `run_end` 盖章的整轮时长；回合结束后优先用它 */
+  durationMs?: number;
+  /**
+   * 这一段之后是否已经出现正文。
+   * 只影响**默认收折**：正文开始后过程让位，但手动展开过就不再干预。
+   */
+  contentStarted?: boolean;
+}
+
+type PillState = 'tool' | 'thinking' | 'answering' | 'waiting' | 'done';
+
+export function ExecutionTrace({
+  blocks,
+  isStreaming = false,
+  durationMs,
+  contentStarted = false,
+}: ExecutionTraceProps) {
+  const { t, locale } = useTranslation();
+
+  const steps = useMemo(() => {
+    // 完成判定（真实结束事件 > 下一条事件兜底 > 未回传）在这一层一次算清；
+    // 渲染只读结论，不再自己看 block.status 猜。
+    const rows = buildTraceRows(blocks, { streaming: isStreaming, contentStarted });
+    return stepRows(rows);
+  }, [blocks, isStreaming, contentStarted]);
+
+  const summary = useMemo(() => summarizeTrace(steps), [steps]);
+  const groups = useMemo(() => groupTraceRuns(steps), [steps]);
+  const phases = useMemo(() => groupPhases(steps), [steps]);
+
+  /** 每秒一跳：运行中的耗时现算（Date.now() 取，不累计漂移） */
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!isStreaming) return;
+    const iv = setInterval(() => setTick(n => n + 1), 1000);
+    return () => clearInterval(iv);
+  }, [isStreaming]);
+
+  /**
+   * 整段耗时。回合结束后优先用服务端盖章值（块时间戳只覆盖过程块，
+   * 答案段不在里面）；流式中按最早 startedAt 现算。
+   */
+  const elapsedMs = (() => {
+    if (!isStreaming && typeof durationMs === 'number' && durationMs > 0) return durationMs;
+    let start = Infinity;
+    let end = 0;
+    for (const b of blocks) {
+      const s = b.startedAt ?? 0;
+      const e = b.endedAt ?? 0;
+      if (s > 0) start = Math.min(start, s);
+      if (e > 0) end = Math.max(end, e);
+    }
+    if (!Number.isFinite(start)) return durationMs ?? null;
+    if (isStreaming) return Math.max(0, Date.now() - start);
+    return end > start ? end - start : null;
+  })();
+
+  /** 折叠：手动优先；否则「正文已出现」或「回合已结束」即收 */
+  const [manualFold, setManualFold] = useState<boolean | null>(null);
+  const folded = manualFold !== null ? manualFold : contentStarted || !isStreaming;
+
+  const runningTool = isStreaming
+    ? [...steps].reverse().find(i => i.kind === 'tool' && i.status === 'running')
+    : undefined;
+  const runningThink = isStreaming && steps.some(i => i.kind === 'thinking' && i.status === 'running');
+
+  const pill: { state: PillState; text: string } | null = (() => {
+    if (runningTool) {
+      const verb = verbText(runningTool.verb, t, true);
+      const target = targetText(runningTool, t);
+      const startedAt = runningTool.block?.startedAt ?? 0;
+      const secs = startedAt > 0 ? formatStepDuration(Date.now() - startedAt) : null;
+      return {
+        state: 'tool',
+        text: `${t('chat.trace.pill.doingPrefix')}${verb}${target ? ` ${target}` : ''}${secs ? ` · ${secs}` : ''}`,
+      };
+    }
+    if (isStreaming && contentStarted) return { state: 'answering', text: t('chat.trace.pill.answering') };
+    if (runningThink) return { state: 'thinking', text: t('chat.trace.thinkingLive') };
+    if (isStreaming) return { state: 'waiting', text: t('chat.flow.waitingNext') };
+    return null;
+  })();
+
+  /**
+   * 阶段微条：**只在真的发生了「改 + 验」时才出现**。
+   * 纯检索/纯问答回合没有阶段可言，画一条全灰的进度条等于制造信息。
+   */
+  const showPhaseBar =
+    phases.some(p => p.kind === 'change' || p.kind === 'fix') &&
+    phases.some(p => p.kind === 'verify' || p.failed);
+
+  if (steps.length === 0) return null;
+
+  const stateClass =
+    summary.outcome === 'running'
+      ? 'is-running'
+      : summary.outcome === 'error'
+        ? 'is-error'
+        : summary.outcome === 'interrupted'
+          ? 'is-interrupted'
+          : 'is-ok';
+  const StateIcon =
+    summary.outcome === 'running'
+      ? Loader2
+      : summary.outcome === 'error'
+        ? CircleAlert
+        : summary.outcome === 'interrupted'
+          ? CircleDashed
+          : Check;
+
+  const summaryText = buildSummaryText(summary, groups, elapsedMs, locale, t);
+
+  return (
+    <div
+      className="et"
+      data-exec-trace
+      data-exec-state={isStreaming ? 'running' : 'done'}
+      data-trace-outcome={summary.outcome}
+    >
+      {showPhaseBar && (
+        <div className="et-bar" data-trace-phases aria-hidden="true">
+          {phases.map((p, i) => (
+            <i
+              key={`${p.kind}:${i}`}
+              className={`is-${p.kind}${p.failed ? ' is-failed' : ''}`}
+              data-phase-segment={p.kind}
+              data-phase-failed={p.failed ? '1' : undefined}
+              style={{ flexGrow: p.steps, flexBasis: 0 }}
+            />
+          ))}
+        </div>
+      )}
+
+      <div
+        className="et-summary"
+        data-trace-summary
+        role="button"
+        tabIndex={0}
+        aria-expanded={!folded}
+        title={folded ? t('chat.trace.foldDone') : t('chat.trace.collapse')}
+        onClick={() => setManualFold(!folded)}
+        onKeyDown={e => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setManualFold(!folded);
+          }
+        }}
+      >
+        <StateIcon className={`et-state ${stateClass}`} size={14} strokeWidth={1.75} aria-hidden="true" />
+        <span className="et-summary-text">{summaryText}</span>
+        {folded && <span className="et-foldtag">{t('chat.trace.folded')}</span>}
+        <ChevronRight
+          className={`et-chev${folded ? '' : ' is-open'}`}
+          size={13}
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+      </div>
+
+      {pill && (
+        <div className="et-pill" data-trace-pill={pill.state} aria-live="polite">
+          {pill.text}
+        </div>
+      )}
+
+      {!folded && (
+        <div className="et-rows" data-trace-rows>
+          {groups.map(g =>
+            g.count > 1 ? (
+              <GroupRow key={g.key} group={g} t={t} />
+            ) : (
+              <StepLine key={g.key} item={g.items[0]!} t={t} />
+            )
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── 摘要文案 ────────────────────────────────────────────────────────
+
+/**
+ * 聚合摘要（一行）：优先说「改了什么」，其次「读了多少」，再补思考与
+ * 成组的重复动作，最后挂耗时。
+ *
+ * 口径来源全部是 `summarizeTrace` 的计数 —— 这里**不做第二次统计**，
+ * 否则「摘要说 3 步、明细有 4 行」的老毛病会从渲染层长回来。
+ */
+function buildSummaryText(
+  summary: ReturnType<typeof summarizeTrace>,
+  groups: ReturnType<typeof groupTraceRuns>,
+  elapsedMs: number | null,
+  locale: 'zh' | 'en' | undefined,
+  t: ReturnType<typeof useTranslation>['t']
+): string {
+  const parts: string[] = [];
+  const editedReported = summary.editedFiles.length > 0;
+  const readReported = !editedReported && summary.files.length > 0;
+  if (editedReported) {
+    parts.push(t('chat.trace.summary.edited', { n: summary.editedFiles.length }));
+  } else if (readReported) {
+    parts.push(t('chat.trace.summary.read', { n: summary.files.length }));
+  }
+  if (summary.thinkingCount > 0) {
+    // 只标「有没有想过」这一档：思考耗时已经在各行的 meta 上，摘要再算一遍
+    // 就会和整段耗时并列成两个数字，用户得自己判断该信哪个。
+    // 多于一段时才报次数 —— 「深度思考 1 次」是句废话。
+    const label = t('chat.trace.thinking');
+    parts.push(
+      summary.thinkingCount > 1
+        ? `${label} ${t('chat.trace.groupRuns', { n: summary.thinkingCount })}`
+        : label
+    );
+  }
+  for (const g of groups) {
+    if (g.count <= 1) continue;
+    // 文件数已经报过同一件事，再挂「已读取 3 次」就是同一句说两遍
+    if (editedReported && g.category === 'edit') continue;
+    if (readReported && g.category === 'read') continue;
+    parts.push(`${verbText(g.verb, t, false)} ${t('chat.trace.groupRuns', { n: g.count })}`);
+  }
+  if (parts.length === 0) {
+    const verbs = summary.verbs
+      .slice(0, 3)
+      .map(v => verbText(v, t, false))
+      .join(t('chat.trace.listSeparator'));
+    if (verbs) parts.push(verbs + (summary.verbs.length > 3 ? t('chat.trace.more') : ''));
+  }
+  if (elapsedMs != null && elapsedMs > 0) {
+    const dur = formatHandledDurationText(elapsedMs, locale ?? 'zh');
+    if (dur) parts.push(dur);
+  }
+  return parts.join(' · ');
+}
+
+// ── 组行 / 单步行 ───────────────────────────────────────────────────
+
+type Translate = ReturnType<typeof useTranslation>['t'];
+
+/** 动作词 → 当前语言；`live` 把完成态「已读取」换成进行态「读取」 */
+function verbText(verb: string, t: Translate, live: boolean): string {
+  const key = live && verb === '已读取' ? 'chat.trace.verb.read' : VERB_KEY[verb];
+  return key ? t(key) : verb;
+}
+
+/** 单行内容：文件给文件名，命令给首行，查询给关键词 */
+function targetText(item: TraceItem, t: Translate): string {
+  if (item.kind === 'thinking') return '';
+  const target = item.target || '';
+  const key = TARGET_KEY_OF[target];
+  return key ? t(key) : target;
+}
+
+/** `shared/trace` 的占位目标词 → i18n（只翻兜底词，真实内容原样显示） */
+const TARGET_KEY_OF: Record<string, 'chat.trace.target.command' | 'chat.trace.target.web' | 'chat.trace.target.skill' | 'chat.trace.target.content'> = {
+  命令: 'chat.trace.target.command',
+  网页: 'chat.trace.target.web',
+  技能: 'chat.trace.target.skill',
+  内容: 'chat.trace.target.content',
+};
+
+function DiffTag({ diff }: { diff: TraceDiff }) {
+  if (diff.known) {
+    return (
+      <span className="et-diff" data-trace-diff={`+${diff.added} -${diff.removed}`}>
+        <span className="et-diff-add">+{diff.added}</span>
+        <span className="et-diff-del">-{diff.removed}</span>
+      </span>
+    );
+  }
+  if (diff.added > 0) {
+    return (
+      <span className="et-diff" data-trace-diff={`+${diff.added}`}>
+        <span className="et-diff-add">+{diff.added}</span>
+      </span>
+    );
+  }
+  // 明确「没有可靠增删数据」：显示 ±0 而不是留白（留白会被读成「没改」）
+  return (
+    <span className="et-diff" data-trace-diff="±0">
+      <span className="et-diff-none">±0</span>
+    </span>
+  );
+}
+
+/** 行状态 → 文案（四档，未回传与失败不许合并） */
+function metaText(item: ResolvedTraceItem, t: Translate): string {
+  if (item.kind === 'thinking') {
+    if (item.status === 'running') {
+      const startedAt = item.thinking?.startedAt ?? 0;
+      return startedAt > 0 ? formatStepDuration(Date.now() - startedAt) ?? t('chat.trace.executing') : t('chat.trace.executing');
+    }
+    return formatStepDuration(item.durationMs) ?? '';
+  }
+  if (item.status === 'running') return t('chat.trace.running');
+  if (item.status === 'error') {
+    const dur = formatStepDuration(item.durationMs);
+    return dur ? `${t('chat.trace.failed')} · ${dur}` : t('chat.trace.failed');
+  }
+  if (item.status === 'interrupted') return t('chat.trace.noResult');
+  return formatStepDuration(item.durationMs) ?? '';
+}
+
+function stateOf(item: ResolvedTraceItem): 'running' | 'done' | 'error' | 'interrupted' | 'wait' {
+  if (item.kind === 'tool' && isWaitingTool('tool', item.toolName)) return 'wait';
+  if (item.status === 'running') return 'running';
+  if (item.status === 'error') return 'error';
+  if (item.status === 'interrupted') return 'interrupted';
+  return 'done';
+}
+
+/** 相邻同类合成的一行（「已读取 3 次」）：展开后才是逐条明细 */
+function GroupRow({ group, t }: { group: ReturnType<typeof groupTraceRuns>[number]; t: Translate }) {
+  const [open, setOpen] = useState(false);
+  const first = group.items[0]!;
+  const state = group.failed ? 'error' : group.running ? 'running' : group.interrupted ? 'interrupted' : 'done';
+  const Icon = flowIcon(first.kind === 'thinking' ? 'thinking' : 'tool', first.toolName, commandOf(first));
+
+  return (
+    <div className={`et-row is-${state}`} data-tool-group={group.category ?? 'thinking'} data-tool-state={state}>
+      <Icon className="et-ico" size={14} strokeWidth={1.75} aria-hidden="true" />
+      {/* 行内容必须包一层纵向容器：`.et-row` 是 flex row，明细直接当兄弟节点
+          会排到行的**右侧**（第一版实测就是这样，diff 卡片飘在右边）。 */}
+      <div className="et-row-main">
+        <div
+          className="et-row-head"
+          data-clickable="1"
+          role="button"
+          tabIndex={0}
+          aria-expanded={open}
+          onClick={() => setOpen(v => !v)}
+          onKeyDown={e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setOpen(v => !v);
+            }
+          }}
+        >
+          <span className="et-verb">{verbText(group.verb, t, false)}</span>
+          <span className="et-count">{t('chat.trace.groupRuns', { n: group.count })}</span>
+          {group.diff.added > 0 || group.diff.removed > 0 ? (
+            <DiffTag diff={{ ...group.diff, known: true }} />
+          ) : null}
+          <ChevronRight className={`et-chev${open ? ' is-open' : ''}`} size={13} strokeWidth={1.75} aria-hidden="true" />
+        </div>
+        {open && (
+          <div className="et-children" data-trace-group-children>
+            {group.items.map(it => (
+              <StepLine key={it.id} item={it as ResolvedTraceItem} t={t} />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 单步行：`[图标][动词][单行内容][diff 芯片][耗时/状态]`，点开看明细 */
+function StepLine({ item, t }: { item: ResolvedTraceItem; t: Translate }) {
+  const [open, setOpen] = useState(false);
+  const isThink = item.kind === 'thinking';
+  const redacted = isThink && !!item.thinking?.redacted;
+  const state = stateOf(item);
+  const Icon = flowIcon(isThink ? 'thinking' : 'tool', item.toolName, commandOf(item));
+  const hunks = !isThink && item.block ? buildDiffHunks(item.toolName, item.block.input) : null;
+  const hasDetail = isThink
+    ? !!(item.thinking?.text && !item.thinking?.redacted)
+    : hunks != null || !!commandOf(item) || !!item.block?.output || !!item.block?.input;
+  const meta = metaText(item, t);
+  const target = redacted ? '' : targetText(item, t);
+
+  return (
+    <div
+      className={`et-row is-${state}`}
+      data-tool-step={item.id}
+      data-tool-state={state}
+      data-tool-kind={isThink ? 'thinking' : 'tool'}
+      data-tool-verb={isThink ? undefined : item.verb}
+    >
+      <Icon className="et-ico" size={14} strokeWidth={1.75} aria-hidden="true" />
+      <div className="et-row-main">
+        <div
+          className="et-row-head"
+          data-clickable={hasDetail ? '1' : undefined}
+          role={hasDetail ? 'button' : undefined}
+          tabIndex={hasDetail ? 0 : undefined}
+          aria-expanded={hasDetail ? open : undefined}
+          onClick={hasDetail ? () => setOpen(v => !v) : undefined}
+          onKeyDown={
+            hasDetail
+              ? e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setOpen(v => !v);
+                  }
+                }
+              : undefined
+          }
+        >
+          <span className="et-verb">
+            {redacted ? t('chat.trace.redacted') : verbText(item.verb, t, item.status === 'running')}
+          </span>
+          {isThink && item.thinking?.format === 'summary' && (
+            <span className="et-badge" data-trace-think-badge="summary" title={t('chat.trace.summaryBadge')}>
+              {t('chat.trace.summaryBadge')}
+            </span>
+          )}
+          {target && (
+            <span className={`et-target${commandOf(item) ? ' mono' : ''}`}>{target}</span>
+          )}
+          {item.diff && !isThink && <DiffTag diff={item.diff} />}
+          {meta && <span className="et-meta">{meta}</span>}
+        </div>
+        {open && hasDetail && <RowDetail item={item} hunks={hunks} t={t} />}
+      </div>
+    </div>
+  );
+}
+
+/** shell 工具的 command（非 shell 返回空串） */
+function commandOf(item: TraceItem): string {
+  if (item.kind !== 'tool') return '';
+  const cmd = item.block?.input?.command;
+  return typeof cmd === 'string' ? cmd : '';
+}
+
+function RowDetail({
+  item,
+  hunks,
+  t,
+}: {
+  item: ResolvedTraceItem;
+  hunks: ReturnType<typeof buildDiffHunks>;
+  t: Translate;
+}) {
+  if (item.kind === 'thinking') {
+    const text = item.thinking?.text ?? '';
+    if (!text) return null;
+    return (
+      <div className="et-detail et-think" data-trace-think-note>
+        {text.length > THINK_LIMIT ? `${text.slice(0, THINK_LIMIT)}…` : text}
+      </div>
+    );
+  }
+
+  if (hunks) {
+    return (
+      <div className="et-detail" data-trace-diff-body>
+        <DiffView hunks={hunks} />
+      </div>
+    );
+  }
+
+  const cmd = commandOf(item);
+  const output = item.block?.output ?? '';
+  if (cmd || output) {
+    return (
+      <div className="et-detail">
+        {cmd && (
+          <div className="et-cmd" data-tool-cmd>
+            $ {cmd.slice(0, CMD_LIMIT)}
+          </div>
+        )}
+        {output && <OutputBox text={output} running={item.status === 'running'} isError={item.status === 'error'} t={t} />}
+      </div>
+    );
+  }
+
+  const input = item.block?.input;
+  if (!input || Object.keys(input).length === 0) return null;
+  let json = '';
+  try {
+    json = JSON.stringify(input, null, 2);
+  } catch {
+    json = String(input);
+  }
+  return (
+    <div className="et-detail">
+      <pre className="et-pre" data-tool-input>
+        {json.slice(0, INPUT_LIMIT)}
+      </pre>
+    </div>
+  );
+}
+
+/**
+ * 命令输出：**上限 5 行区内滚动 + 吸底跟随 + 上滚冻结**。
+ *
+ * 与旧轨迹同一口径（用户 2026-11-21 拍板）：流式中贴底；用户向上滚走即冻结
+ * 在当时的文本快照（不再被新输出拽走），滚回底部恢复跟随。
+ */
+function OutputBox({
+  text,
+  running,
+  isError,
+  t,
+}: {
+  text: string;
+  running: boolean;
+  isError?: boolean;
+  t: Translate;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [frozen, setFrozen] = useState<string | null>(null);
+  const followedRef = useRef(false);
+
+  useEffect(() => {
+    if (!running) return;
+    followedRef.current = true;
+    const el = ref.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [running, text]);
+
+  const display = frozen ?? text;
+  return (
+    <div className="et-out-wrap">
+      <div className="et-dlabel">
+        <span>{isError ? t('chat.trace.error') : t('chat.trace.output')}</span>
+        <span className="et-dhint">{t('chat.trace.outputCap')}</span>
+      </div>
+      <div
+        ref={ref}
+        className={`et-out${isError ? ' is-error' : ''}`}
+        data-tool-output
+        onScroll={el => {
+          if (!running || !followedRef.current) return;
+          const box = el.currentTarget;
+          const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight <= 8;
+          if (!atBottom && frozen === null) setFrozen(text);
+          else if (atBottom && frozen !== null) setFrozen(null);
+        }}
+      >
+        {display}
+      </div>
+    </div>
+  );
+}

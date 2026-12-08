@@ -1,13 +1,11 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Loading, MessagePlugin } from 'tdesign-react';
 import { Brain, Copy, GitBranch, PencilLine, Quote, RefreshCw, Share2, TextSelect, Image as ImageIcon } from 'lucide-react';
 import { Message, Model, RegisteredAgent, Block, ThinkingBlock, ToolBlock } from '../types';
 import { legacyToBlocks, runActivity, textOfBlocks, type CapabilityBlock, type KbCitationRef } from '../../shared/blocks';
-import { AgentTrace } from './AgentTrace';
-import { ProcessFlow } from './ProcessFlow';
-import { canGroupProcess } from '../trace/rows';
-import { shouldFoldProcess } from '../trace/fold';
+import { partitionMessageBlocks } from '../../shared/partition';
+import { ExecutionTrace } from './trace/ExecutionTrace';
 import { BackgroundTasksPill } from './BackgroundTasksPill';
 import { useBackgroundTasks } from '../hooks/useBackgroundTasks';
 import { formatHandledDurationText, hasFileEdits, lingeringToolBlocks } from '../../shared/trace';
@@ -310,16 +308,15 @@ function TurnStatusSlot({
   }, [active, message.error]);
 
   if (!active && !settle) return null;
-  // 2026-11-22 改版：单聊过程回合（块 ∈ raw/tool/thinking/text 且含过程块）
-  // 由 ProcessFlow 的整轮时钟接管（「处理中/已处理 X 秒」），粒子状态行退场——
-  // 「已工作 X 秒 + 工作中 X 秒」两套计时器并存正是被推翻的旧形态。
-  // 群聊叙述（note）/ 生图 / 含图消息不走流程，状态行照旧。
-  const procFlowTurn =
-    !imageMode &&
-    !!message.blocks &&
-    message.blocks.some(b => b.type === 'tool' || b.type === 'thinking') &&
-    message.blocks.every(b => b.type === 'raw' || b.type === 'tool' || b.type === 'thinking' || b.type === 'text');
-  if (procFlowTurn) return null;
+  // 2026-12-08（Phase 2）：只要这条消息会渲染 `<ExecutionTrace />`（含工具或思考
+  // 块），整轮计时就归它的摘要行，粒子状态行退场 ——「已工作 X 秒 + 工作中 X 秒」
+  // 两套计时器并存正是被推翻的旧形态。
+  // 与旧判据的差别：不再要求「块型必须只有 raw/tool/thinking/text」。
+  // 那条限制来自旧版「含图/证据块的消息退回逐段渲染」；现在切段管线对所有块型
+  // 一视同仁，过程段照样有执行轨迹，状态行再留着就是第二个时钟。
+  const hasProcessBlocks =
+    !imageMode && !!message.blocks && message.blocks.some(b => b.type === 'tool' || b.type === 'thinking');
+  if (hasProcessBlocks) return null;
   return (
     <StreamStatus
       startedAt={message.timestamp?.getTime()}
@@ -2011,10 +2008,10 @@ export function ChatMessages({
     }
 
     if (block.type === 'tool') {
-      // 正常路径下 tool 块不会走到这里（renderAssistantContent 已把它们
-      // 收进轨迹段）。留着这条兜底：万一将来有人单独渲染一个 tool 块，
-      // 得到的是「一条只有一步的轨迹」，而不是空白。
-      return <AgentTrace key={block.id} blocks={[block]} isStreaming={!!isStreaming} />;
+      // 正常路径下 tool 块不会走到这里（partitionMessageBlocks 已把它们收进
+      // 过程段）。留着这条兜底：万一将来有人单独渲染一个 tool 块，得到的是
+      // 「一条只有一步的轨迹」，而不是空白。
+      return <ExecutionTrace key={block.id} blocks={[block]} isStreaming={!!isStreaming} />;
     }
 
     if (block.type === 'image') {
@@ -2166,38 +2163,30 @@ export function ChatMessages({
 
   // 渲染 assistant 消息内容
   /**
-   * 一条助手回复 → 块序列（A36：工具与思考合成「执行轨迹」）。
+   * 一条助手回复 → 渲染段（Phase 2：单轨切段，不再有「答案锚点」）。
    *
-   * 分组规则（2026-11-03 起，2026-11-07 修锚点）：`answerStartIdx` 之前的
-   * 全部块（工具 + 思考 + 开场旁白）合并成**一个** `AgentTrace`；答案起点
-   * 之后照旧平铺，其中再次出现的工具组各自成段、追加在正文下面。
+   * `partitionMessageBlocks(blocks)` 按**数组顺序**切段：
+   *   · 连续的 thinking / tool → 一段 `<ExecutionTrace />`
+   *   · 其余块（正文 / 图 / 证据 / 能力 / 叙述）各自成段，原样平铺
+   *   · `raw` 跳过（从不渲染，也不打断过程段）
    *
-   * 为什么不再按 text 断段：一轮过程被切成多段之后，收拢时就会留下好几条
-   * 摘要和夹在中间的旁白，整轮仍占半屏。答案**之前**的旁白属于过程，
-   * 必须跟着轨迹一起收。
+   * 为什么不再推断「答案从哪开始」：旧实现用 `lastTextIdx` / `anchorToolIdx`
+   * 反推答案起点，于是正文显示之后再来一次工具调用，锚点右移、已显示的正文
+   * 被重新划进过程区（用户看到的「正文被吸进折叠条」）。切段之后「过程在前、
+   * 正文在后」是数据本身的形状，尾部工具只是又开一段轨迹，不可能把前面的
+   * 正文吞回去。
    *
-   * 但答案**之后**再来的工具不能把已显示的正文再吸回过程区（那是用户
-   * 看得到的回跳）：锚点跟着**文本**走、不跟着**工具**走，尾部工具另起
-   * 轨迹段追加在正文下面 —— 见下面 `lastTextIdx` / `anchorToolIdx` 的注释。
+   * 思考块由 `ExecutionTrace` 自己收：紧跟在工具之后的思考是「为什么这么调」
+   * 的注解，数据层（`buildTrace`）把它挂到上一步下面；开头的思考占一行。
    *
-   * 为什么思考块也吞进去：紧跟在工具之后的思考是「为什么这么调」的注解，
-   * 交给 AgentTrace 后会缩进挂到上一步下面（见 trace.ts 的 buildTrace）；
-   * 开头的思考则作为轨迹的第一行，不再单独占一块。
+   * `defaultOpen`：这条消息是不是会话里**最新一条助手消息**（只影响正文块的
+   * 折叠默认值；过程段的默认收折由 `contentStarted` 决定）。
    *
-   * 保险：过程区里没有工具（纯思考 / 纯文本消息）或夹着 AgentTrace 不认识
-   * 的块（image / artifact / note）时，退回原来的逐段渲染。
+   * `hasAnswer`：这条消息里已经有非空正文。过程段据此默认收折，把版面让给
+   * 答案；刻意**不**看 `message.isStreaming` —— 一轮结束后答案还在，过程也
+   * 不该重新铺开（否则每轮收尾都会「哗」地展开一片）。
    *
-   * `defaultOpen`：这条消息是不是会话里**最新一条助手消息**。它只对「有思考、
-   * 但还没有正文」的消息起作用（正在思考的那条另由 block.state 决定）。
-   *
-   * `hasAnswer`：这条消息里已经有正文回答（最后一个工具之后的那段文本）。它一旦
-   * 成立，答案之前的思考块与轨迹条各自收起（ThinkingView / AgentTrace 的
-   * auto-collapse），把版面让给答案。
-   * 刻意**不**看 `message.isStreaming`：一轮结束后答案还在，过程也不该重新铺开
-   * （否则每轮收尾都会「哗」地展开一片）。
-   *
-   * 过程与答案同一平面（2026-10-30 改版）：`answerStartIdx` 之前的块
-   * （思考 / 中途旁白 / 轨迹条）与答案**直接平铺**，不再有总收起条、导轨或
+   * 过程与答案同一平面（2026-10-30 改版沿用）：不再有总收起条、导轨或
    * 分隔线；旁白与答案同字号同档，过程块各自管自己的折叠。
    */
   const renderAssistantContent = (message: Message, defaultOpen = false) => {
@@ -2278,121 +2267,36 @@ export function ChatMessages({
     const blocks = persistedError ? allBlocks.filter(b => b.type !== 'error') : allBlocks;
 
     /**
-     * 2026-11-22 改版：单聊过程回合**整轮**交给 ProcessFlow（参考页：一轮 = 一条流）。
-     * 旧的「答案锚点 + 尾部工具另起轨迹段」拆段路径就此退役——中途旁白留在流内，
-     * 不再把每段旁白误判成答案、不再产生各自计时的碎片轨迹（那正是截图里
-     * 「已工作 20 秒 / 已工作 4 秒 / 工作中 38 秒」三个时钟并存的根源）。
-     * 含 image / artifact / note 的消息（生图 / 群聊叙述 / 证据块）不走流程，
-     * 保留旧的逐段路径不动。
+     * 2026-12-08（Phase 2）：单聊过程回合改由 `partitionMessageBlocks` 单轨切段，
+     * 逐段渲染 `<ExecutionTrace />`。旧的 `procFlowTurn` 整轮判定与
+     * 「答案锚点 + 尾部工具另起轨迹段」拆段路径一并退役。
      */
-    const procFlowTurn =
-      !imageMode &&
-      blocks.some(b => b.type === 'tool' || b.type === 'thinking') &&
-      blocks.every(b => b.type === 'raw' || b.type === 'tool' || b.type === 'thinking' || b.type === 'text');
-    if (procFlowTurn) {
-      return (
-        <>
-          <ProcessFlow
-            blocks={blocks}
-            isStreaming={!!message.isStreaming}
-            durationMs={message.durationMs}
-            cwd={sessionCwd}
-            at={messageClock}
-          />
-          {message.kbRefs ? renderKbRefs(message.kbRefs) : null}
-          {errorBlock}
-        </>
-      );
-    }
+    const segments = partitionMessageBlocks(blocks);
 
-    const processNodes: React.ReactNode[] = [];
-    const answerNodes: React.ReactNode[] = [];
     /**
-     * 正文锚点：**最后一段非空正文之前**的最后一个工具。
+     * 正文锚点（只服务**光标行**，不再用来划分过程区与答案区）。
      *
-     * 旧判定是「最后一个工具之后出现非空文本」。它把锚点绑在「最后一个工具」上，
-     * 于是正文已经显示之后再来一次工具调用，锚点立刻右移到现在还没有文本的
-     * 位置 → `hasAnswer` 落假 → 已经显示在正文区的那段文字被重新划进过程区，
-     * 轨迹当场折一次。用户看到的就是「正文被吸进折叠区」。
-     *
-     * 新判定只让**文本**移动锚点，不让**工具**移动：
-     *   · 最后一段正文之前没有工具（纯文本回合）→ 从 0 开始找；
-     *   · 最后一段正文之后还有工具（尾部工具，比如答完再跑一次校验）
-     *     → 这些工具不参与锚定，正文原地留在正文区，工具另起一条轨迹段
-     *       追加在下面（见下面 while 循环里 `push` 的分区）。
-     *
-     * 为什么不是「第一个工具之后一律算正文」：那会让首个工具之后的每段
-     * 中途旁白都变成永久正文，多步回合重新变成「好几条摘要 + 夹在中间的
-     * 旁白」，正是 2026-11-03 改版要消掉的版面问题。
-     *
-     * 已知残余（保留不改）：`[正文A][工具][正文B]` 里 B 一出现，A 会并入轨迹一次。
-     * 块序列没有旁白 / 答案语义；用 ref 冻结「已进正文区」的起点会让 live 与刷新后
-     * （按位置重算）呈现不一致，故仍按位置划界 —— 不是待修 bug。
+     * `StreamCursorLine` 占着 1lh 的行盒；它该挂在「最后一段非空正文」上，
+     * 否则正文后面又来一个工具时整条消息会瞬矮一行。分区已经交给
+     * `partitionMessageBlocks`，这里只剩这一个用途 —— 旧的
+     * `anchorToolIdx` / `answerStartIdx` 双轨推答案起点已随 Phase 2 删除
+     * （那套推断会把已显示的正文吸回折叠区）。
      */
     const lastTextIdx = blocks.reduce(
       (acc, b, idx) => (b.type === 'text' && b.text.trim().length > 0 ? idx : acc),
       -1
     );
-    const anchorToolIdx =
-      lastTextIdx >= 0
-        ? blocks.reduce(
-            (acc, b, idx) => (b.type === 'tool' && idx < lastTextIdx ? idx : acc),
-            -1
-          )
-        : -1;
-    /**
-     * 答案起点：锚点之后**第一段**非空文本的下标。
-     *
-     * 取「第一段」而不是「最后一段」：同一段正文可能被拆成多个 text 块，
-     * 它们属于同一个答案区，都要留在外面。-1 = 还没有答案。
-     */
-    const answerStartIdx = (() => {
-      for (let k = anchorToolIdx + 1; k < blocks.length; k++) {
-        const b = blocks[k]!;
-        if (b.type === 'text' && b.text.trim().length > 0) return k;
-      }
-      return -1;
-    })();
-    const hasAnswer = answerStartIdx >= 0;
+    /** 正文是否已经开始 —— 过程段的默认收折看它 */
+    const hasAnswer = lastTextIdx >= 0;
+    /** 段内渲染要回填块的真实下标（StreamCursorLine 的 tailText 判据用） */
+    const blockIndex = new Map(blocks.map((b, i) => [b.id, i]));
+    // C3：子代理与 checkpoint 是「旁流轨迹」，不进步骤行（会污染步数/耗时）。
+    // 仍然是「只渲染一次」：放在首个能力段的位置，其余能力段不再重复挂。
+    const capabilityBlocks = blocks.filter(
+      (b): b is Extract<Block, { type: 'capability' }> => b.type === 'capability',
+    );
+    let capabilityRendered = false;
 
-    /** 落在答案起点之后的进答案区，其余进过程区（直接平铺，不再套壳） */
-    const push = (idx: number, node: React.ReactNode) => {
-      if (hasAnswer && idx >= answerStartIdx) {
-        answerNodes.push(node);
-        return;
-      }
-      processNodes.push(node);
-    };
-
-    /**
-     * 过程区 = 答案起点之前的全部块（工具 + 思考 + 中途旁白）。
-     *
-     * 2026-11-03：不再按 text 断段。收拢时整轮过程必须只剩**一条**摘要，
-     * 中途旁白属于过程，跟着轨迹一起收，不再单独占行把答案往下推。
-     *
-     * 两个保险：过程区里得真的有工具（纯思考/纯文本消息不硬套摘要条）；
-     * 且不能夹着 AgentTrace 不认识的块（image / artifact / note），
-     * 遇到这种就退回原来的逐段渲染，保证其它块不会被吞掉。
-     */
-    const processEnd = hasAnswer ? answerStartIdx : blocks.length;
-    const processBlocks = blocks.slice(0, processEnd);
-    const groupProcess = canGroupProcess(processBlocks);
-    // 正文出现即收；本轮结束（!isStreaming）也收 —— 没产出正文的轮不能摊着
-    const collapseProcess = shouldFoldProcess({
-      hasAnswer,
-      streaming: !!message.isStreaming,
-    });
-
-    if (groupProcess) {
-      processNodes.push(
-        <AgentTrace
-          key={`trace-${message.id}`}
-          blocks={processBlocks}
-          isStreaming={!!message.isStreaming}
-          collapse={collapseProcess}
-        />
-      );
-    }
 
     /**
      * A4：首字占位。
@@ -2418,63 +2322,48 @@ export function ChatMessages({
     const showAnswerPlaceholder =
       !!message.isStreaming && !hasAnswer && !message.error && !imageMode && blocks.length > 0;
 
-    // C3：子代理与 checkpoint 是「旁流轨迹」，不进 stepRows（会污染步数/耗时），
-    // 在过程区单独占位。没有这类块时两个组件都返回 null，不留空壳。
-    const capabilityBlocks = blocks.filter(
-      (b): b is Extract<Block, { type: 'capability' }> => b.type === 'capability',
-    );
-    if (capabilityBlocks.length > 0) {
-      processNodes.push(
-        <SubagentTrace key={`sub-${message.id}`} blocks={capabilityBlocks} />,
-        <CheckpointStrip key={`cp-${message.id}`} blocks={capabilityBlocks} onRollback={onCheckpointRollback} />,
-      );
-    }
-
-    // 合并后从答案起点继续；未合并时仍从 0 开始走原来的逐段规则。
-    let i = groupProcess ? processEnd : 0;
-    while (i < blocks.length) {
-      const block = blocks[i];
-      if (block.type === 'tool') {
-        const group: Block[] = [];
-        let j = i;
-        while (
-          j < blocks.length &&
-          (blocks[j].type === 'tool' || blocks[j].type === 'thinking')
-        ) {
-          group.push(blocks[j]);
-          j++;
-        }
-        push(
-          i,
-          <AgentTrace
-            key={`trace-${group[0].id}`}
-            blocks={group}
-            isStreaming={!!message.isStreaming}
-            collapse={collapseProcess}
-          />
-        );
-        i = j;
-      } else {
-        push(
-          i,
-          renderBlock(
-            block,
-            i,
-            message.isStreaming,
-            i === blocks.length - 1,
-            defaultOpen,
-            hasAnswer,
-            messageClock,
-            i === lastTextIdx
-          )
-        );
-        i++;
-      }
-    }
-
     return (
       <>
-        {processNodes}
+        {segments.map(seg => {
+          if (seg.kind === 'trace') {
+            return (
+              <ExecutionTrace
+                key={seg.key}
+                blocks={seg.blocks}
+                isStreaming={!!message.isStreaming}
+                durationMs={message.durationMs}
+                contentStarted={hasAnswer}
+              />
+            );
+          }
+          const block = seg.block;
+          if (block.type === 'capability') {
+            // 旁流轨迹只渲染一次：放在首个能力段的位置，其余能力段不再重复挂
+            if (capabilityRendered) return null;
+            capabilityRendered = true;
+            return (
+              <Fragment key={seg.key}>
+                <SubagentTrace blocks={capabilityBlocks} />
+                <CheckpointStrip blocks={capabilityBlocks} onRollback={onCheckpointRollback} />
+              </Fragment>
+            );
+          }
+          const idx = blockIndex.get(block.id) ?? 0;
+          return (
+            <Fragment key={seg.key}>
+              {renderBlock(
+                block,
+                idx,
+                message.isStreaming,
+                idx === blocks.length - 1,
+                defaultOpen,
+                hasAnswer,
+                messageClock,
+                idx === lastTextIdx
+              )}
+            </Fragment>
+          );
+        })}
         {/* A4：与正文块同一个槽位、同一套排版类（字体/行高/断行），
             所以正文第一行落进来时高度与位置都不变；回合无正文地结束时
             由组件自己收拢，避免和轨迹折叠抢同一帧。 */}
@@ -2482,7 +2371,6 @@ export function ChatMessages({
           active={showAnswerPlaceholder}
           retire={!message.isStreaming && !hasAnswer && !message.error && !imageMode}
         />
-        {answerNodes}
         {message.kbRefs ? renderKbRefs(message.kbRefs) : null}
         {errorBlock}
       </>

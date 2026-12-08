@@ -470,9 +470,9 @@ export function buildTrace(blocks: readonly Block[]): TraceItem[] {
  * 界面上合并了一行就少算一步 —— 那正是「摘要说 3 步、面板说 4 步」的成因。
  * 所以这里只把已有的 `TraceItem` 装箱，不生成也不丢弃任何统计。
  */
-export interface TraceGroup {
+export interface TraceGroup<T extends TraceItem = TraceItem> {
   /** 组内步骤，顺序与轨迹一致；单条时长度 1 */
-  items: TraceItem[];
+  items: T[];
   /** 组内统一动作词（合并的前提之一） */
   verb: string;
   /** 工具组的语义分类；思考组为 null */
@@ -498,8 +498,8 @@ export interface TraceGroup {
  * 思考块不参与合并（每个思考块都是独立的一步，合并就藏掉了思考次数，
  * 而「思考被压成 1 步」正是本轮重构要消灭的口径之一）。
  */
-export function groupTraceRuns(items: readonly TraceItem[]): TraceGroup[] {
-  const groups: TraceGroup[] = [];
+export function groupTraceRuns<T extends TraceItem>(items: readonly T[]): TraceGroup<T>[] {
+  const groups: TraceGroup<T>[] = [];
   for (const item of items) {
     const category =
       item.kind === 'tool' ? categorizeTool(item.toolName, item.block?.input) : null;
