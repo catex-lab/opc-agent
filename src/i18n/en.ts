@@ -898,6 +898,7 @@ export const en: Record<MessageKey, string> = {
   'chat.planNoMoreAgent': 'Every member already has a task',
   'chat.flow.panel.tabProcess': 'Process',
   'chat.flow.panel.tabTasks': 'Tasks',
+  'chat.flow.panel.tasksClose': 'Collapse task board',
   'chat.flow.panel.taskCount': '{n} tasks',
   'chat.flow.panel.tasksEmpty': 'No group tasks yet. Start a run to see the plan here.',
   'chat.flow.panel.stateRunning': 'Running',

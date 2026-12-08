@@ -20,7 +20,6 @@ import {
   type TraceItem,
 } from '../shared/trace';
 import { mergeAdjacentDuplicateTextBlocks, type Block, type ToolBlock } from '../shared/blocks';
-import { autoMinimizeMode, clampPanelPos, snapMinimizedDrop, snapPanelMode } from '../src/trace/panelGeometry';
 
 const failures: string[] = [];
 const checks = { total: 0 };
@@ -182,32 +181,10 @@ const T0 = 1_700_000_000_000;
     '空正文不参与合并');
 }
 
-// ── [9] 过程面板拖动几何：禁区钳制 / 边缘吸附 / 窄屏最小化 ──────────
-{
-  const bounds = { viewportWidth: 1440, viewportHeight: 900, topGuard: 84, bottomGuard: 96 };
-  const size = { width: 260, height: 320 };
-  const clamped = clampPanelPos({ x: -50, y: 0, ...size }, bounds);
-  ok(clamped.x === 8 && clamped.y === 92, '拖动越界被钳制在标题栏禁区之外', JSON.stringify(clamped));
-  const clampedBottom = clampPanelPos({ x: 9999, y: 9999, ...size }, bounds);
-  ok(clampedBottom.x === 1172 && clampedBottom.y === 476, '拖到底部被钳制在输入浮层之上', JSON.stringify(clampedBottom));
-  eq(snapPanelMode({ x: 1172, y: 400, ...size }, bounds), 'right', '松手贴近右缘 → 吸附右侧');
-  eq(snapPanelMode({ x: 1135, y: 300, ...size }, bounds), 'right', '右缘 40px 内仍吸右');
-  eq(snapPanelMode({ x: 1120, y: 300, ...size }, bounds), 'floating', '右缘超过 40px → 不再误吸右');
-  eq(snapPanelMode({ x: 600, y: 124, ...size }, bounds), 'top', '上禁区 40px 内吸顶');
-  eq(snapPanelMode({ x: 600, y: 130, ...size }, bounds), 'floating', '上禁区超过 40px → 保持浮动');
-  eq(snapPanelMode({ x: 600, y: 300, ...size }, bounds), 'floating', '松手在中间 → 保持浮动');
-  eq(autoMinimizeMode(900, 'right'), 'minimized', '窄屏未手动设置 → 自动最小化');
-  eq(autoMinimizeMode(900, 'top'), 'top', '用户手动吸顶 → 窄屏不强制改');
-  eq(autoMinimizeMode(1440, 'right'), 'right', '宽屏保持右侧停靠');
-
-  // 最小化胶囊：贴右必须按胶囊自己的宽度，不能按展开后 260px 算
-  const pill = { width: 100, height: 30 };
-  eq(snapMinimizedDrop({ x: 1320, y: 300 }, bounds, pill), 'right', '胶囊真碰到右缘 → 切右吸附');
-  eq(snapMinimizedDrop({ x: 600, y: 92 }, bounds, pill), 'minimized', '胶囊拖到上沿 → 保持最小化（不再误切吸顶）');
-  eq(snapMinimizedDrop({ x: 600, y: 300 }, bounds, pill), 'minimized', '胶囊拖到中间 → 保持最小化（不再误切浮动）');
-  eq(snapMinimizedDrop({ x: 1170, y: 300 }, bounds, pill), 'minimized',
-    '胶囊离右缘还远（旧口径会误吸右）→ 保持最小化');
-}
+// [9] 原「过程面板拖动几何：禁区钳制 / 边缘吸附 / 窄屏最小化」已随
+// `src/trace/panelGeometry.ts` 一起删除（2026-12-08）—— 四态停靠面板不再存在，
+// 右栏只剩一个固定形态的任务看板，没有坐标可钳、没有边缘可吸。
+// 这几条断言没有新的被测对象，因此退役而不是改写。
 
 console.log(`过程流容器模型断言：${checks.total - failures.length}/${checks.total} 通过`);
 if (failures.length) {

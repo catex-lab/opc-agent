@@ -194,14 +194,14 @@ console.log('\n[4] 静态接线：类型 / 投影 / 适配器 / 行为声明');
 // ============= [5] 渲染路径：不能被过程合并吞掉 =============
 console.log('\n[5] 渲染路径：capability 块不许被 A36 轨迹合并吞掉');
 {
-  const { canGroupProcess } = await import('../src/trace/rows.js');
-  const blocks = [
-    { id: 't1', type: 'tool', name: 'Bash', status: 'completed' },
-    { id: 'c1', type: 'capability', kind: 'contextUsage', data: { used: 1, size: 2 } },
-  ];
-  ok(canGroupProcess(blocks as any) === false,
-    '5-1 有 capability 块时退回逐段渲染（AgentTrace 不认识它，合并且只会吞块）');
-  ok(canGroupProcess([blocks[0]] as any) === true, '5-2 没有 capability 块时仍可合拢（防止一刀切）');
+  const { partitionMessageBlocks } = await import('../shared/partition.js');
+  const toolBlock = { id: 't1', type: 'tool', name: 'Bash', status: 'completed' } as any;
+  const capBlock = { id: 'c1', type: 'capability', kind: 'contextUsage', data: { used: 1, size: 2 } } as any;
+  const segs = partitionMessageBlocks([toolBlock, capBlock]);
+  ok(segs.some(s => s.kind === 'block' && s.block.type === 'capability'),
+    '5-1 capability 块独立成段、不进过程段（切段时收口过程，绝不会并入轨迹被吞）');
+  ok(segs.some(s => s.kind === 'trace' && s.blocks.length === 1 && s.blocks[0]!.id === 't1'),
+    '5-2 工具块仍聚进过程段（capability 只收口，不打碎前后过程）');
   const chat = stripComments(read('src/components/ChatMessages.tsx'));
   ok(chat.length > 0 && /block\.type === 'capability'/.test(chat),
     '5-3 聊天正文有 capability 渲染分支（落库不等于可见）');

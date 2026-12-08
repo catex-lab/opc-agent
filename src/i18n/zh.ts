@@ -895,6 +895,7 @@ export const zh = {
   'chat.planNoMoreAgent': '没有还没分到任务的成员了',
   'chat.flow.panel.tabProcess': '过程',
   'chat.flow.panel.tabTasks': '任务',
+  'chat.flow.panel.tasksClose': '收起任务看板',
   'chat.flow.panel.taskCount': '{n} 个任务',
   'chat.flow.panel.tasksEmpty': '还没有群任务。发起一次协作后，这里会列出分工与进度。',
   'chat.flow.panel.stateRunning': '运行中',

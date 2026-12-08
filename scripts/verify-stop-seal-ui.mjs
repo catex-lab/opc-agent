@@ -157,25 +157,24 @@ function resolveChrome() {
 }
 
 /**
- * 2026-11-22：单聊过程回合整轮交给 ProcessFlow，旧的 `details.tc-thinking`
- * 摘要条不再渲染。同一组判据改钉新的过程流锚点：
- *   · 整轮时钟 `[data-flow-clock]` —— 停止前逐秒涨，停止后定格；
- *   · 状态数据 `[data-flow]@data-flow-pill` —— 停止前的「正在转」（不再画胶囊）；
- *   · 思考行的 `.pf-think-note` —— 肯定式，防止停止把正文一起删掉。
+ * 2026-12-08：单聊过程回合由 ExecutionTrace 在消息流内渲染，旧的 `details.tc-thinking`
+ * 摘要条不再渲染。同一组判据改钉新的过程锚点：
+ *   · 整轮耗时 `[data-exec-trace]@data-trace-elapsed` —— 停止前逐秒涨，停止后定格；
+ *   · 实时动作 `[data-trace-pill]` 及其文本 —— 停止前的「深度思考中」（不再画胶囊外壳）；
+ *   · 思考行的 `[data-trace-think-note]` —— 肯定式，防止停止把正文一起删掉。
  */
 const FLOW_PROBE = `(() => {
-  const flow = document.querySelector('[data-flow]');
-  const row = document.querySelector('[data-flow-row-kind="thinking"]');
+  const flow = document.querySelector('[data-exec-trace]');
+  const row = document.querySelector('[data-tool-kind="thinking"]');
   if (!flow || !row) return [];
-  const clockEl = flow.querySelector('[data-flow-clock]');
-  const pill = flow.getAttribute('data-flow-pill') || '';
+  const pillEl = flow.querySelector('[data-trace-pill]');
   return [{
-    clock: clockEl ? String(clockEl.textContent || '').trim() : '',
-    pill,
-    text: [clockEl?.textContent, pill].filter(Boolean).join(' · ').trim(),
-    live: flow.getAttribute('data-flow-state') === 'running',
-    runningRow: row.getAttribute('data-flow-row-state') === 'running',
-    bodyLen: String(row.querySelector('.pf-think-note')?.textContent || '').trim().length,
+    clock: flow.getAttribute('data-trace-elapsed') || '',
+    pill: pillEl ? (pillEl.getAttribute('data-trace-pill') || '') : '',
+    text: pillEl ? String(pillEl.textContent || '').trim() : '',
+    live: flow.getAttribute('data-exec-state') === 'running',
+    runningRow: row.getAttribute('data-tool-state') === 'running',
+    bodyLen: String(row.querySelector('[data-trace-think-note]')?.textContent || '').trim().length,
   }];
 })()`;
 
@@ -237,7 +236,7 @@ async function startTurn(page) {
   let seen = false;
   while (Date.now() - t0 < 15000) {
     const f = (await page.evaluate(FLOW_PROBE))[0];
-    if (f && f.live && f.pill === 'thinking' && /处理中/.test(f.clock)) { seen = true; break; }
+    if (f && f.live && f.pill === 'thinking' && /思考中|处理中/.test(f.text)) { seen = true; break; }
     await page.waitForTimeout(150);
   }
   return seen;
@@ -248,12 +247,12 @@ console.log('\n[1] 反向探针（不点停止，判据必须为假）');
 {
   const { ctx, page } = await newStage();
   const started = await startTurn(page);
-  ok(started, '[1] 夹具真的渲染出「处理中 · 深度思考中」');
+  ok(started, '[1] 夹具真的渲染出「深度思考中」胶囊');
   const probe = await sealedState(page);
   console.log(`      现场摘要条：${probe.text || '(没抓到)'}  body=${probe.bodyLen}`);
   ok(probe.present, '[1] 思考块确实在页面上（肯定式前提）');
   ok(probe.noLiveLabel === false, '[1] 反向探针：未停止时「流式文案已消失」判据为假');
-  ok(probe.clockStopped === false, '[1] 反向探针：未停止时秒数确实还在涨');
+  ok(probe.clockStopped === false, '[1] 反向探针：未停止时耗时毫秒数确实还在涨');
   ok(probe.spinnerGone === false, '[1] 反向探针：未停止时 spinner 确实在（选择器没瞎）');
   await ctx.close();
 }
@@ -277,10 +276,15 @@ console.log('\n[2] 用户点停止后的收口');
   const stopBefore = stopCalls;
   await clickSenderButton(page);
   await page.waitForTimeout(400);
-  // 过程流在回合结束后会把思考正文折起来（旧 details 是 DOM 里仍在、只是
-  // 视觉收起；新 pf-think-note 是展开才渲染）。展开同一行再取样，才能守住
+  // 过程流在回合结束后会收拢（折叠态连步骤行都不挂载 —— 与旧 details「DOM 仍在、
+  // 只是视觉收起」不同）。先点摘要线展开步骤流，再展开思考行取样，才能守住
   // 「数据没被停止抹掉」这条肯定式，而不是把折叠误判成丢数据。
-  const thinkHead = page.locator('[data-flow-row-kind="thinking"] .pf-step-head[data-clickable="1"]');
+  const summary = page.locator('[data-trace-summary]').first();
+  if (await summary.count()) {
+    await summary.click();
+    await page.waitForTimeout(250);
+  }
+  const thinkHead = page.locator('[data-tool-kind="thinking"] .et-row-head[data-clickable="1"]');
   if (await thinkHead.count()) await thinkHead.first().click();
   await page.waitForTimeout(200);
   const sealed = await sealedState(page);
@@ -289,7 +293,7 @@ console.log('\n[2] 用户点停止后的收口');
   ok(sealed.bodyLen >= 40, '[2] 47 字思考正文仍可见（肯定式）', `${sealed.bodyLen} 字`);
   ok(sealed.spinnerGone, '[2] spinner 不再出现');
   ok(sealed.noLiveLabel, '[2] 不再显示「处理中 / 思考中」', sealed.text);
-  ok(sealed.clockStopped, '[2] 秒表停住（1.3s 后文本不变）');
+  ok(sealed.clockStopped, '[2] 耗时定格（1.3s 后数值不变）');
   ok(stopCalls === stopBefore + 1, '[2] 停止请求真的发到了服务端', `${stopBefore}→${stopCalls}`);
   const sender = await page.evaluate(SENDER_PROBE);
   ok(sender.hasComposer && !sender.hasStopEl, '[2] 发送键已恢复（停止链路生效）');

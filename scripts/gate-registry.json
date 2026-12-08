@@ -142,8 +142,8 @@
       "reason": "上一轮没有产出回复的真服务端 e2e 与单元断言组合，需独立 OPC_DATA_DIR 与随机端口。"
     },
     "verify:a101": {
-      "category": "composite",
-      "reason": "事件来源标注的纯函数与浏览器闸门组合，作为该议题的人工入口单跑。"
+      "category": "retired",
+      "reason": "脚本头部自述 2026-12-08 退役：浏览器部分测的 [data-trace-source] 来源标签 UI 已于 11-22 改版移除（a102 正向断言其 absence），被测对象不存在；纯函数部分 verify-a101-source.ts 测仍在的服务端来源通道逻辑且仍绿，可单独单跑。"
     },
     "verify:a115": {
       "category": "composite",
@@ -164,6 +164,10 @@
     "verify:group-review-probe": {
       "category": "mutation-probe",
       "reason": "删掉 applyDecision 的可采纳守卫，证明「冲突不许单独采纳」的三条断言会精确变红；会临时改源码并恢复，故不进主链。"
+    },
+    "verify:process-panel-ui": {
+      "category": "retired",
+      "reason": "2026-12-08 Phase 3 删掉四态过程面板（ProcessPanel + panelGeometry + processPanel.css）后，被测对象不存在：right/top/floating/minimized 停靠、拖动吸附、最小化胶囊全部退役。群聊任务看板拆成 GroupTaskPanel，其几何由 verify-task-panel-ui 守。"
     }
   }
 }

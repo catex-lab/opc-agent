@@ -1,0 +1,173 @@
+/**
+ * 待审查变更面板样式（C4 期四）。
+ *
+ * 2026-12 从 `processPanel.css` 迁出并改名 `pf-review*` → `grp-*`：
+ * 这一块本来靠「父组件顺手 import 了 processPanel.css」活着，父组件一删
+ * 样式就整块消失（隐式依赖）。现在由组件自己 import，命名也归自己。
+ *
+ * 面板本身已经是 raised 面，所以这里只做「紧凑行」，不再套一层卡片边框。
+ * 冲突横幅用 warning 色而非 error —— 它是「需要人工决定」，不是失败。
+ */
+
+.grp {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.grp-empty {
+  font-size: 12px;
+  color: var(--td-text-color-placeholder);
+  padding: 4px 0;
+}
+
+.grp-conflict {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background-color: color-mix(in srgb, var(--td-warning-color) 10%, transparent);
+  color: var(--td-warning-color);
+  font-size: 11px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.grp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.grp-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  background-color: var(--td-bg-color-component);
+}
+
+.grp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.grp-agent {
+  font-size: 12px;
+  color: var(--td-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 槽位角色（主控 / 审查 …）。同一 Agent 两槽位时它是唯一能区分两行的字段，
+   所以不跟状态徽标同色 —— 那是「进度」，这是「身份」。 */
+.grp-role {
+  flex-shrink: 0;
+  max-width: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--td-brand-color);
+  background-color: color-mix(in srgb, var(--td-brand-color) 12%, transparent);
+}
+
+.grp-badge {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--td-text-color-secondary);
+  background-color: var(--tc-fill-hover);
+}
+
+.grp-badge.is-active,
+.grp-badge.is-pending_review {
+  color: var(--td-warning-color);
+  background-color: color-mix(in srgb, var(--td-warning-color) 12%, transparent);
+}
+
+.grp-badge.is-merged {
+  color: var(--td-success-color);
+  background-color: color-mix(in srgb, var(--td-success-color) 12%, transparent);
+}
+
+.grp-badge.is-conflict,
+.grp-badge.is-failed {
+  color: var(--td-error-color);
+  background-color: color-mix(in srgb, var(--td-error-color) 12%, transparent);
+}
+
+.grp-badge.is-abandoned {
+  color: var(--td-text-color-placeholder);
+  background-color: var(--tc-fill-hover);
+}
+
+.grp-count {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--td-text-color-placeholder);
+}
+
+.grp-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.grp-files li {
+  font-size: 11px;
+  color: var(--td-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* 路径可点开看全名，不让它在窄栏里被截成无法辨认的前缀 */
+  direction: rtl;
+  text-align: left;
+}
+
+.grp-blocked {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--td-error-color);
+  word-break: break-all;
+}
+
+.grp-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.grp-refresh {
+  align-self: flex-start;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background-color: var(--td-bg-color-component);
+  color: var(--td-text-color-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.grp-refresh:hover:not(:disabled) {
+  background-color: var(--tc-fill-hover);
+}
+
+.grp-refresh:disabled {
+  cursor: default;
+  opacity: 0.6;
+}

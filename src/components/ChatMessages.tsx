@@ -2338,13 +2338,30 @@ export function ChatMessages({
           }
           const block = seg.block;
           if (block.type === 'capability') {
-            // 旁流轨迹只渲染一次：放在首个能力段的位置，其余能力段不再重复挂
-            if (capabilityRendered) return null;
+            // 旁流轨迹只挂一次：放在首个能力段的位置。但能力块自身的胶囊
+            // 不能丢 —— 这里若直接 return null，首个之后的 plan/commands/mode
+            // 等事件就整段消失（Phase 2 实测缺陷，capability-ui 闸门抓到）。
+            const firstCap = !capabilityRendered;
             capabilityRendered = true;
+            const idx = blockIndex.get(block.id) ?? 0;
             return (
               <Fragment key={seg.key}>
-                <SubagentTrace blocks={capabilityBlocks} />
-                <CheckpointStrip blocks={capabilityBlocks} onRollback={onCheckpointRollback} />
+                {firstCap && (
+                  <>
+                    <SubagentTrace blocks={capabilityBlocks} />
+                    <CheckpointStrip blocks={capabilityBlocks} onRollback={onCheckpointRollback} />
+                  </>
+                )}
+                {renderBlock(
+                  block,
+                  idx,
+                  message.isStreaming,
+                  idx === blocks.length - 1,
+                  defaultOpen,
+                  hasAnswer,
+                  messageClock,
+                  idx === lastTextIdx
+                )}
               </Fragment>
             );
           }

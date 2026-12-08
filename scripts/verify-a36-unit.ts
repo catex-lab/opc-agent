@@ -23,14 +23,9 @@ import {
 } from '../shared/trace.js';
 import type { Block, TextBlock, ThinkingBlock, ToolBlock } from '../shared/blocks.js';
 // 折叠口径（真实结束优先 / 下一条事件兜底 / 不假装完成）的纯函数层
-import {
-  hasUnreturnedResult,
-  resolveTraceItems,
-  shouldAutoFoldOnTurnEnd,
-  shouldFoldProcess,
-} from '../src/trace/fold.js';
-// 轨迹行（含旁白）与「整轮合并成一条」的判定
-import { buildTraceRows, canGroupProcess, isNarration, stepRows } from '../src/trace/rows.js';
+import { resolveTraceItems, shouldFoldProcess } from '../src/trace/fold.js';
+// 块序列 → 段（过程段 / 正文段），正文与过程原生交错
+import { partitionMessageBlocks } from '../shared/partition.js';
 
 let total = 0;
 const failures: string[] = [];
@@ -340,84 +335,51 @@ console.log('\n[7] resolveTraceItems：完成判定与关键步骤');
   ok(!read[0].critical, '普通读取不是关键步骤，完成后照常折叠');
 }
 
-// ============= [8] 整轮收拢：旁白归入轨迹 / 收拢时机 / 手动意图 =============
-console.log('\n[8] 整轮收拢：旁白、结束信号与手动意图');
+// ============= [8] 切段与收拢：正文原生交错 / raw 不打断 / 结果未回传 =============
+console.log('\n[8] 切段与收拢：正文原生交错、raw 不打断、结果未回传');
 {
-  // 1) 思考 + 工具 + 旁白 + 工具 → 同一条行序列（不再按 text 断段）
-  const whole = buildTraceRows(
-    [
-      think('先看目录'),
-      tool('Read', { file_path: '/a.ts' }),
-      text('Codex 的历史记录存在本机 ~/.codex 里。'),
-      tool('Grep', { pattern: 'codex' }),
-    ],
-    { streaming: false, contentStarted: true }
-  );
-  const kinds = whole.map(r => r.kind).join(',');
+  // 1) 思考 + 工具 + 旁白 + 工具 → 三段（trace / block / trace），顺序不变。
+  // 2026-12-08 起正文不再塞进轨迹行序列：`partitionMessageBlocks` 把 text 块
+  // 切成独立正文段，过程段只装 thinking / tool，两段之间就是原始顺序。
+  const segs = partitionMessageBlocks([
+    think('先看目录'),
+    tool('Read', { file_path: '/a.ts' }),
+    text('Codex 的历史记录存在本机 ~/.codex 里。'),
+    tool('Grep', { pattern: 'codex' }),
+  ]);
   ok(
-    whole.length === 4 && whole[0].kind === 'thinking' && whole[2].kind === 'text',
-    '整轮过程（思考 + 工具 + 旁白）落在同一个行序列里',
-    kinds
+    segs.map(sg => sg.kind).join(',') === 'trace,block,trace',
+    '正文把过程切成两段，顺序不变',
+    segs.map(sg => sg.kind).join(',')
+  );
+  const mid = segs[1];
+  ok(
+    !!mid && mid.kind === 'block' && mid.block.type === 'text',
+    '中间那段就是旁白本体（正文段渲染，不再降档成过程小字）'
+  );
+  ok(
+    segs.filter(sg => sg.kind === 'trace').every(sg => sg.blocks.every(b => b.type !== 'text')),
+    '过程段内不含 text 块（旁白不参与折叠）'
   );
 
-  // 2) 旁白行不吞空白块
-  const blank = buildTraceRows([tool('Read', { file_path: '/a.ts' }), text('   ')], {
-    streaming: false,
-    contentStarted: true,
-  });
-  ok(blank.length === 1, '空白 text 块不产生旁白行', `rows=${blank.length}`);
+  // 2) 相邻两段 text 不合并 —— 它们是两段独立正文，合并会改写作者的排版
+  const two = partitionMessageBlocks([text('第一段'), text('第二段')]);
+  ok(two.length === 2, '相邻正文不合并（保持原始间隔）', `segments=${two.length}`);
 
-  // 3) 旁白隔开的思考不再跨段挂到更早的工具下面
-  const split = buildTraceRows(
-    [tool('Read', { file_path: '/a.ts' }), text('换个位置再看'), think('看第二处')],
-    { streaming: false, contentStarted: true }
-  );
-  const splitThird = split[2];
+  // 3) 空白 text 不打断过程段，自身仍占一段 —— 切段层「顺序保留，不丢块」；
+  //    空气泡由渲染层兜住（renderBlock 对空文本返回 null），两层职责分开。
+  const blankSegs = partitionMessageBlocks([tool('Read', { file_path: '/a.ts' }), text('   ')]);
   ok(
-    split.length === 3 &&
-      !!splitThird &&
-      splitThird.kind === 'thinking' &&
-      splitThird.nested.length === 0,
-    '旁白之后的思考不再挂到更早的工具下面',
-    splitThird?.kind
+    blankSegs.length === 2 &&
+      blankSegs[0].kind === 'trace' &&
+      blankSegs[1].kind === 'block',
+    '空白 text 不打断过程段，自身仍占一段（渲染层跳过空文本）',
+    JSON.stringify(blankSegs.map(sg => sg.kind))
   );
 
-  // 4) 段内紧邻的思考仍按原规则挂靠
-  const attached = buildTraceRows(
-    [tool('Read', { file_path: '/a.ts' }), think('为什么读这个')],
-    { streaming: false, contentStarted: true }
-  );
-  const attachedFirst = attached[0];
-  ok(
-    attached.length === 1 &&
-      !!attachedFirst &&
-      attachedFirst.kind !== 'text' &&
-      attachedFirst.nested.length === 1,
-    '紧跟工具的思考仍在段内挂靠'
-  );
-
-  // 5) 过程区能否合并成一条
-  ok(
-    canGroupProcess([
-      think('想'),
-      text('旁白'),
-      tool('Read', { file_path: '/a.ts' }),
-      text('再查一下'),
-      tool('Grep', { pattern: 'x' }),
-    ]),
-    '有工具且只有 tool/thinking/text → 整轮合并成一条'
-  );
-  ok(!canGroupProcess([think('想'), text('旁白')]), '没有工具 → 不硬套摘要条');
-  const imageBlock: Block = { id: 'img-1', type: 'image', image: { url: 'x' } };
-  ok(
-    !canGroupProcess([tool('Read', { file_path: '/a.ts' }), imageBlock]),
-    '夹着 image 块 → 退回逐段渲染，不吞其它块'
-  );
-
-  // 7) CLI 旁路块（system/init 等原生事件）不得挡住整轮归并。
+  // 4) CLI 旁路块（system/init 等原生事件）跳过且**不打断**过程段。
   // 这是 Qoder / Qwen 真机形态：raw + 思考 + 多组工具 + 多段旁白。
-  // 合并成立 → 渲染层只产出一条轨迹，本轮结束后收成一行摘要；
-  // 展开后摘要条下能看到全部步骤与旁白。
+  // raw 若打断过程段，每轮 CLI 都会多出一行孤立的摘要，界面碎成渣。
   const rawBlock: Block = {
     id: 'raw-1',
     type: 'raw',
@@ -425,41 +387,37 @@ console.log('\n[8] 整轮收拢：旁白、结束信号与手动意图');
     entries: [{ channel: 'cli:system/init', at: 0, payload: { type: 'system', subtype: 'init' } }],
     omitted: 0,
   };
-  const qoderTurn: Block[] = [
-    rawBlock,
-    think('先确认商汤说了什么，再决定查哪张表。'),
+  const rawSegs = partitionMessageBlocks([
     tool('Read', { file_path: '/db/schema.sql' }),
-    text('schema 里没有 msg 表，改查 app-db。'),
-    tool('Write', { file_path: '/query/chat-query.qs', content: lines(52) }),
-    tool('Bash', { command: 'qoder run chat-query.qs' }),
-    text('chat 表能查到，接着换 sense 表。'),
-    tool('Read', { file_path: '/db/sense.sql' }),
-    text('sense 表的字段名和 chat 不一样。'),
-    tool('Write', { file_path: '/query/sense-query.qs', content: lines(28) }),
-  ];
+    rawBlock,
+    tool('Grep', { pattern: 'msg' }),
+  ]);
   ok(
-    canGroupProcess(qoderTurn),
-    'raw 旁路块不挡住整轮归并 → 渲染层只产出一条轨迹（一行摘要）'
+    rawSegs.length === 1 &&
+      rawSegs[0].kind === 'trace' &&
+      rawSegs[0].blocks.length === 2,
+    'raw 被跳过且不打断过程段（两个工具仍在同一段）',
+    JSON.stringify(rawSegs.map(sg => sg.kind))
   );
-  const qoderRows = buildTraceRows(qoderTurn, { streaming: false, contentStarted: true });
+
+  // 5) image / artifact / note 各自成段（不吞块、不改变顺序）
+  const imageBlock: Block = { id: 'img-1', type: 'image', image: { url: 'x' } };
+  const mixed = partitionMessageBlocks([tool('Read', { file_path: '/a.ts' }), imageBlock]);
   ok(
-    qoderRows.length === 9,
-    '思考 + 5 个工具 + 3 段旁白 → 9 行（raw 被跳过）',
-    `${qoderRows.length}`
+    mixed.map(sg => sg.kind).join(',') === 'trace,block',
+    'image 块独立成段（退回逐段渲染，不吞其它块）',
+    mixed.map(sg => sg.kind).join(',')
   );
+
+  // 6) 段内紧邻的思考仍按原规则挂靠
+  const attached = buildTrace([tool('Read', { file_path: '/a.ts' }), think('为什么读这个')]);
   ok(
-    qoderRows.filter(isNarration).length === 3,
-    '三段旁白全部进入同一条轨迹的行序列'
+    attached.length === 1 && attached[0].nested.length === 1,
+    '紧跟工具的思考在段内挂靠（segmentation 只切旁白，不拆段内挂靠）'
   );
-  ok(
-    stepRows(qoderRows).filter(r => r.kind === 'tool').length === 5,
-    '展开摘要条能看到全部 5 个工具步骤'
-  );
-  // 8) 收拢时机：首个正文字段，或本轮结束
-  ok(
-    shouldFoldProcess({ hasAnswer: true, streaming: true }),
-    '正文出现 → 立即收拢'
-  );
+
+  // 7) 收拢时机：首个正文字段，或本轮结束
+  ok(shouldFoldProcess({ hasAnswer: true, streaming: true }), '正文出现 → 立即收拢');
   ok(
     !shouldFoldProcess({ hasAnswer: false, streaming: true }),
     '运行中且没有正文 → 保持展开'
@@ -469,46 +427,36 @@ console.log('\n[8] 整轮收拢：旁白、结束信号与手动意图');
     '本轮结束但没产出正文 → 也收成一条'
   );
 
-  // 9) 摘要条的「结果未回传」
+  // 8) 「结果未回传」由 summarizeTrace 的 outcome 一档给出（不再有独立谓词）
   const missing = resolveTraceItems(
     buildTrace([tool('Read', { file_path: '/a.ts' }, { status: 'running', endedAt: undefined })]),
     { streaming: false, contentStarted: true }
   );
-  ok(hasUnreturnedResult(missing), '最后一步 missing → 摘要条标「结果未回传」');
+  ok(
+    summarizeTrace(missing).outcome === 'interrupted',
+    '最后一步 missing → outcome 落「结果未回传」档（不谎称成功）'
+  );
   const interrupted = resolveTraceItems(
     buildTrace([tool('Bash', { command: 'x' }, { status: 'interrupted', endedAt: undefined })]),
     { streaming: true, contentStarted: false }
   );
-  ok(hasUnreturnedResult(interrupted), '最后一步 interrupted → 摘要条标「结果未回传」');
   ok(
-    !hasUnreturnedResult(
+    summarizeTrace(interrupted).outcome === 'interrupted',
+    '最后一步 interrupted → outcome 落「结果未回传」档'
+  );
+  ok(
+    summarizeTrace(
       resolveTraceItems(buildTrace([tool('Read', { file_path: '/a.ts' })]), {
         streaming: false,
         contentStarted: true,
       })
-    ),
-    '全部正常完成 → 摘要条不标「结果未回传」'
+    ).outcome === 'ok',
+    '全部正常完成 → outcome 落「成功」档'
   );
-
-  // 10) 轮次结束分支不得覆盖手动意图
-  ok(
-    shouldAutoFoldOnTurnEnd({ wasStreaming: true, streaming: false, manual: false }),
-    '自动：流式结束且用户未干预 → 收拢'
-  );
-  ok(
-    !shouldAutoFoldOnTurnEnd({ wasStreaming: true, streaming: false, manual: true }),
-    '用户手动展开/收起后 → 本轮结束不再自动收'
-  );
-  ok(
-    !shouldAutoFoldOnTurnEnd({ wasStreaming: true, streaming: true, manual: false }),
-    '仍在流式 → 不触发结束分支'
-  );
-  ok(
-    !shouldAutoFoldOnTurnEnd({ wasStreaming: false, streaming: false, manual: false }),
-    '挂载即完成 → 交给初始状态，不重复收拢'
-  );
+  // 9) 「轮次结束自动收拢」曾是独立状态机（shouldAutoFoldOnTurnEnd），2026-12-08 起
+  // 收拢值直接派生（manualFold 优先 > shouldFoldProcess）—— 手动意图优先级由
+  // `manualFold !== null` 结构性保证，没有第二次状态写入可覆盖它，故无独立单测。
 }
-
 // ============= 汇总 =============
 console.log(`\n${total - failures.length}/${total} 通过`);
 if (failures.length) {

@@ -1,9 +1,9 @@
 /**
  * ExecutionTrace（Phase 2）—— 执行过程唯一渲染层的样式。
  *
- * 命名空间 `.et-*`，与旧的 `.pf-*`（ProcessFlow）/ `.pp-*`（ProcessPanel）/
- * `.tcv2-*`（AgentTrace）互不相干 —— 那三份在 Phase 3 删除，这里不引用它们
- * 任何一个类名，避免删旧样式时把新界面一起删掉。
+ * 命名空间 `.et-*`，与已删除的 `.pf-*`（ProcessFlow）/ `.pp-*`（ProcessPanel）/
+ * `.tcv2-*`（AgentTrace）互不相干 —— 那三份连同各自 CSS 已在 Phase 3 删掉，
+ * 这里不引用它们任何一个类名，避免删旧样式时把新界面一起删掉。
  *
  * 全部颜色 / 字号 / 圆角走 DESIGN-SYSTEM.md 的令牌：字号只用 8 档里的
  * `--text-caption/secondary/body`，间距只用 4px 网格（4/8/12/16/20/24）。

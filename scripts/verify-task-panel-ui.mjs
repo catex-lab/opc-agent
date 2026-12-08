@@ -153,7 +153,7 @@ const msgRight = await page.locator('[data-chat-page]').evaluate(el => {
   const r = el.getBoundingClientRect();
   return Math.round(r.right);
 });
-const panelBox = await page.locator('.pf-panel').boundingBox();
+const panelBox = await page.locator('[data-group-task-panel]').boundingBox();
 ok(!!panelBox, '任务面板有可见几何');
 ok(panelBox && Math.round(panelBox.width) === 236, '任务面板宽度与成员栏同档（236px）',
   panelBox ? `${Math.round(panelBox.width)}px` : 'N/A');
@@ -175,7 +175,7 @@ ok(emptyReview.length > 0 && !emptyReview.includes('chat.review'),
 // 再点一次「任务」按钮 → 回到成员栏
 if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 await page.waitForTimeout(500);
-ok((await page.locator('.pf-panel').count()) === 0, '再点任务按钮收起任务面板');
+ok((await page.locator('[data-group-task-panel]').count()) === 0, '再点任务按钮收起任务面板');
 const back = await page.locator(MEMBER_SEL).count();
 ok(back === 1, '收起后成员栏回来（群聊成员栏恢复）', `${back} 块`);
 

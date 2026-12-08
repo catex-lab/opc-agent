@@ -201,22 +201,32 @@ console.log('\n[2] 代码块：A55 后按钮精简');
   // B3 + D2/F3：工具步耗时口径
   // 2026-11-22 改版：一轮结束默认收成一条摘要（答案在场即折叠），
   // 步骤只在展开态渲染 —— 先点摘要线展开再看。
-  await page.locator('[data-flow-summary]').first().click();
+  await page.locator('[data-trace-summary]').first().click();
   await page.waitForTimeout(500);
   const stepMeta = await page.evaluate(() => {
-    const step = document.querySelector('[data-flow-row][data-flow-row-kind="tool"]');
-    return step?.querySelector('.pf-meta')?.textContent?.trim() ?? null;
+    const step = document.querySelector('[data-tool-step][data-tool-kind="tool"]');
+    return step?.querySelector('.et-meta')?.textContent?.trim() ?? null;
   });
   // 参考页口径：完成步挂真实耗时（1200ms → 1.2s），运行中步显示「执行中」
   ok(stepMeta === '1.2s', '改版：完成步耗时全量显示（1200ms → 1.2s）', String(stepMeta));
   const barMeta = await page.evaluate(() => {
-    const bar = document.querySelector('[data-flow-summary]');
-    return bar?.querySelector('.pf-meta')?.textContent?.trim() ?? null;
+    const bar = document.querySelector('[data-trace-summary]');
+    return bar?.querySelector('.et-meta')?.textContent?.trim() ?? null;
   });
-  // 摘要线不挂耗时；总耗时只在整轮时钟（data-flow-clock）一处
-  ok(barMeta === null, '摘要线不重复显示耗时（总耗时只在流程时钟一处）', String(barMeta));
-  const clockText = await page.evaluate(() => document.querySelector('[data-flow-clock]')?.textContent?.trim() ?? null);
-  ok(!!clockText && clockText.includes('已处理'), '整轮时钟定格「已处理 X」', clockText ?? '缺失');
+  // 新口径（ExecutionTrace）：整轮耗时是摘要行的**文本**，不再有独立的时钟元素。
+  // 步骤行只挂这一步自己的耗时，两处不会报同一个数字。
+  ok(barMeta === null, '摘要行不另起耗时元素（整轮耗时在摘要文本里）', String(barMeta));
+  const turn = await page.evaluate(() => {
+    const el = document.querySelector('[data-exec-trace]');
+    const summary = el?.querySelector('[data-trace-summary]');
+    return {
+      elapsed: el?.getAttribute('data-trace-elapsed') ?? null,
+      text: summary?.textContent?.trim() ?? '',
+    };
+  });
+  // 夹具：过程块 5.0s→1.3s 起止，无服务端盖章 durationMs ⇒ 现算 3700ms
+  ok(turn.elapsed === '3700', '整轮耗时是一等数据（data-trace-elapsed=3700）', String(turn.elapsed));
+  ok(turn.text.includes('4 秒'), '摘要行带整轮耗时的人类可读形式', turn.text);
 
   // A159：代码块右上角复制按钮背景透明。
   // 按钮在 `t-chat-md-content` 的 shadow DOM 里，且 **悬停代码块时才创建**

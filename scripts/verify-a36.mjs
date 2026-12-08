@@ -244,20 +244,22 @@ console.log('\n[2] 完成态默认收成一条摘要，点摘要线展开步骤�
   /* 2026-11-22 改版：单聊过程回合整轮交给 ProcessFlow（参考页：一轮 = 一条流）。
      答案在场 → 摘要线默认折叠；旧「答案锚点拆段」路径退役。 */
   ok(
-    (await page.locator('[data-flow]').count()) === 1,
+    (await page.locator('[data-exec-trace]').count()) === 1,
     '单聊过程回合渲染成一条流程（不是多段碎片）',
-    String(await page.locator('[data-flow]').count())
+    String(await page.locator('[data-exec-trace]').count())
   );
+  // 2026-12-08：`data-trace-summary` 这个名字被新的 ExecutionTrace 复用
+  //（语义不同：旧 v2 的汇总行 vs 新的折叠开关），不再是「该消失的旧锚点」。
+  // 真正该退役的是 v2 的 320px 滚动容器 data-trace-scroll。
   ok(
-    (await page.locator('[data-steps-bar]').count()) === 0 &&
-      (await page.locator('[data-trace-scroll]').count()) === 0,
-    '旧 v2 轨迹 DOM 退役（data-steps-bar / data-trace-scroll 不再出现）'
+    (await page.locator('[data-trace-scroll]').count()) === 0,
+    '旧 v2 轨迹 DOM 退役（320px 限高滚动容器 data-trace-scroll 不再出现）'
   );
 
-  const summary = page.locator('[data-flow-summary]').first();
+  const summary = page.locator('[data-trace-summary]').first();
   ok(await summary.count() > 0, '摘要线存在（步骤区的折叠开关）');
   ok((await summary.getAttribute('aria-expanded')) === 'false', '完成态默认折叠（aria-expanded=false）');
-  ok((await page.locator('[data-flow-steps]').count()) === 0, '折叠态下步骤流不挂载');
+  ok((await page.locator('[data-trace-rows]').count()) === 0, '折叠态下步骤流不挂载');
 
   // 收起态才是日常视图（长会话里绝大多数消息都是收起状态），单独留一张图
   await page.screenshot({ path: join(OUT, 'a36-collapsed.png'), fullPage: false });
@@ -265,37 +267,56 @@ console.log('\n[2] 完成态默认收成一条摘要，点摘要线展开步骤�
   await summary.click();
   await page.waitForTimeout(300);
   ok((await summary.getAttribute('aria-expanded')) === 'true', '点摘要线 = 展开步骤流');
-  ok((await page.locator('[data-flow-steps]').count()) === 1, '展开后出现步骤流');
+  ok((await page.locator('[data-trace-rows]').count()) === 1, '展开后出现步骤流');
 
-  // ---- [3] 整轮时钟：唯一计时口径（服务端盖章 durationMs 优先）----
-  const clockMs = Number((await page.locator('[data-flow-clock]').first().getAttribute('data-flow-clock')) ?? 0);
-  ok(clockMs === 47 * 60 * 1000 + 42 * 1000, '时钟用服务端盖章的整轮时长（47m42s）', String(clockMs));
-  const clockText = (await page.locator('[data-flow-clock]').first().innerText()) ?? '';
-  ok(clockText.includes('已处理') && clockText.includes('47 分 42 秒'), '时钟文案「已处理 47 分 42 秒」', clockText);
+  // ---- [3] 整轮耗时：唯一计时口径（服务端盖章 durationMs 优先）----
+  // 新形态没有独立时钟元素：数值落在 data-trace-elapsed（机器可读），
+  // 文案落在摘要行文本里（人类可读）。
+  const flow = page.locator('[data-exec-trace]').first();
+  const clockMs = Number((await flow.getAttribute('data-trace-elapsed')) ?? 0);
+  ok(clockMs === 47 * 60 * 1000 + 42 * 1000, '耗时用服务端盖章的整轮时长（47m42s）', String(clockMs));
+  const clockText = (await summary.innerText()) ?? '';
+  ok(clockText.includes('47 分 42 秒'), '摘要行带整轮耗时「47 分 42 秒」', clockText);
 
-  const summaryText = ((await summary.innerText()) ?? '').replace(/\n/g, ' ');
+  const summaryText = clockText.replace(/\n/g, ' ');
   ok(summaryText.includes('改了 2 个文件'), '摘要线：改了 N 个文件（结果语义）', summaryText);
   ok(summaryText.includes('结果未回传'), '摘要线结果档如实（b7 未回传 → 不谎称成功）', summaryText);
-  ok(summaryText.includes('6 步'), '步数 = 工具 5 + 思考 1（参考页口径）', summaryText);
+  // Phase 1 起步数口径三档独立计数（思考每段算一次），摘要不再报「N 步」总数，
+  // 改报「深度思考 N 次」—— 摘要与明细永远同一个数。
+  ok(summaryText.includes('深度思考 3 次'), '思考次数按段如实累计（3 段思考 = 3）', summaryText);
+  ok(!summaryText.includes('步'), '摘要不再报总步数（明细行数就是步数）', summaryText);
   ok(!summaryText.includes('已工作'), '旧「已工作」收纳线文案退役', summaryText);
 
-  const flow = page.locator('[data-flow]').first();
-  ok((await flow.getAttribute('data-flow-pill')) === 'unreturned', '整轮状态数据落在「未回传」档（不是已完成）');
-  ok((await page.locator('.pf-pill').count()) === 0, '状态胶囊已删，未回传态不再画可见胶囊');
+  ok((await flow.getAttribute('data-trace-outcome')) === 'interrupted', '整轮状态数据落在「未回传」档（不是已完成）');
+  ok((await page.locator('.et-pill').count()) === 0, '状态胶囊已删，未回传态不再画可见胶囊');
 
-  const totalDiff = await page.locator('[data-flow-diff-total]').first().getAttribute('data-flow-diff-total');
-  ok(totalDiff === '+139 -16', '摘要线上的汇总 diff 是各步骤之和（+109+30）', String(totalDiff));
+  // 汇总 diff 改为「按步骤求和」验证：新摘要行不再单挂一个总数芯片，
+  // 但各步之和仍必须等于 +139 -16（防止同一处改动被算两遍）。
+  const diffSum = await page.evaluate(() => {
+    let add = 0;
+    let del = 0;
+    // 组行头上的芯片已是组内合计，孩子里的芯片只在组展开时挂载 ——
+    // 只取「顶层行头」的芯片，展开组也不会把同一处改动算两遍。
+    // 未回传步骤的芯片是「+30」单边（删除行数未知，不编造）—— 删除部分按 0 计
+    for (const el of document.querySelectorAll('.et-row-head [data-trace-diff]')) {
+      if (el.closest('[data-trace-group-children]')) continue;
+      const m = /^\+(\d+)(?: -(\d+))?$/.exec(el.getAttribute('data-trace-diff') ?? '');
+      if (m) { add += Number(m[1]); del += Number(m[2] ?? 0); }
+    }
+    return `+${add} -${del}`;
+  });
+  ok(diffSum === '+139 -16', '各步骤 diff 之和 = +139 -16（+109+30，没有重复计数）', String(diffSum));
 
   // ---- [4] 步骤行（参考页形态：圆点 + 动词 + 单行内容 + 耗时）----
   const steps = await page.evaluate(() => {
-    const rows = [...document.querySelectorAll('[data-flow-row][data-flow-row-kind="tool"]')];
+    const rows = [...document.querySelectorAll('[data-tool-step][data-tool-kind="tool"]')];
     return rows.map(r => ({
-      id: r.getAttribute('data-flow-row'),
-      verb: r.getAttribute('data-flow-verb'),
-      line: r.querySelector('.pf-target')?.textContent ?? '',
-      diff: r.querySelector('.pf-diff')?.getAttribute('data-flow-diff') ?? null,
+      id: r.getAttribute('data-tool-step'),
+      verb: r.getAttribute('data-tool-verb'),
+      line: r.querySelector('.et-target')?.textContent ?? '',
+      diff: r.querySelector('.et-diff')?.getAttribute('data-trace-diff') ?? null,
       mono: (() => {
-        const el = r.querySelector('.pf-target');
+        const el = r.querySelector('.et-target');
         return el ? getComputedStyle(el).fontFamily.toLowerCase() : '';
       })(),
     }));
@@ -304,10 +325,13 @@ console.log('\n[2] 完成态默认收成一条摘要，点摘要线展开步骤�
   const verbs = steps.map(s => s.verb);
   ok(verbs.join(',') === '编辑,已读取,检查,写入,执行', '动作词按工具语义归一', verbs.join(','));
   ok(steps[0].line === 'SettingsPage.tsx', '文件步骤单行显示文件名', steps[0].line);
-  ok(steps[2].line === 'npm run build', '命令步骤单行显示命令本身', steps[2].line);
+  // 2026-12-08：行头目标按 targetOf 口径 —— shell 有 description 时显示它
+  //（人读），命令原文收进展开明细的 [data-tool-cmd]。
+  ok(steps[2].line === '构建前端', '命令步骤行头显示人读目标（description 优先）', steps[2].line);
   ok(/mono|consolas|courier/.test(steps[2].mono), '命令用等宽字体', steps[2].mono.split(',')[0]);
   // 参考页口径：target 全等宽（文件名与命令同用 mono，不区分文件族）
-  ok(/mono|consolas|courier/.test(steps[0].mono), '所有步骤内容等宽（参考页 target 全等宽）', steps[0].mono.split(',')[0]);
+  ok(/mono|consolas|courier/.test(steps[2].mono), '命令步骤的 target 是等宽字体', steps[2].mono.split(',')[0]);
+  ok(!/mono|consolas|courier/.test(steps[0].mono), '文件步骤的 target 用正文字体（不再全行等宽）', steps[0].mono.split(',')[0]);
   ok(steps[0].diff === '+109 -16', '编辑行显示真实 diff', String(steps[0].diff));
   ok(steps[1].diff === '±0', '无 diff 数据的文件步骤显示 ±0（不是留空）', String(steps[1].diff));
   ok(steps[3].diff === '+30', '写入行只报新增（不编造删除）', String(steps[3].diff));
@@ -316,10 +340,10 @@ console.log('\n[2] 完成态默认收成一条摘要，点摘要线展开步骤�
   // ---- 单步耗时：完成步挂真实耗时；未回传给状态词 ----
   const metas = await page.evaluate(() => {
     const out = [];
-    for (const step of document.querySelectorAll('[data-flow-row][data-flow-row-kind="tool"]')) {
+    for (const step of document.querySelectorAll('[data-tool-step][data-tool-kind="tool"]')) {
       out.push({
-        id: step.getAttribute('data-flow-row'),
-        text: step.querySelector('.pf-meta')?.textContent?.trim() ?? '',
+        id: step.getAttribute('data-tool-step'),
+        text: step.querySelector('.et-meta')?.textContent?.trim() ?? '',
       });
     }
     return out;
@@ -333,8 +357,8 @@ console.log('\n[2] 完成态默认收成一条摘要，点摘要线展开步骤�
   // ---- 行状态（参考页：圆点颜色 + 行类；v2 的 pin/关键标记退役）----
   const rowStates = await page.evaluate(() => {
     const out = [];
-    for (const el of document.querySelectorAll('[data-flow-row][data-flow-row-kind="tool"]')) {
-      out.push({ id: el.getAttribute('data-flow-row'), state: el.getAttribute('data-flow-row-state') });
+    for (const el of document.querySelectorAll('[data-tool-step][data-tool-kind="tool"]')) {
+      out.push({ id: el.getAttribute('data-tool-step'), state: el.getAttribute('data-tool-state') });
     }
     return out;
   });
@@ -344,10 +368,10 @@ console.log('\n[2] 完成态默认收成一条摘要，点摘要线展开步骤�
 
   // ---- [5] 思考行（参考页：流内兄弟行，点开看思考原文）----
   const thinkRows = await page.evaluate(() =>
-    [...document.querySelectorAll('[data-flow-row][data-flow-row-kind="thinking"]')].map(n => ({
-      id: n.getAttribute('data-flow-row'),
-      verb: (n.querySelector('.pf-verb')?.textContent ?? '').trim(),
-      inFlow: !!n.closest('[data-flow]'),
+    [...document.querySelectorAll('[data-tool-step][data-tool-kind="thinking"]')].map(n => ({
+      id: n.getAttribute('data-tool-step'),
+      verb: (n.querySelector('.et-verb')?.textContent ?? '').trim(),
+      inFlow: !!n.closest('[data-exec-trace]'),
       expandable: n.getAttribute('aria-expanded') != null,
     }))
   );
@@ -357,18 +381,18 @@ console.log('\n[2] 完成态默认收成一条摘要，点摘要线展开步骤�
   ok(thinkRows.every(r => !r.verb.includes('字')), '行上不再有字数 chip', thinkRows.map(r => r.verb).join(','));
 
   // 点开构建后的那条思考：参考页形态 = 左竖线思考原文，不再有「思考全文」面板
-  const thinkRow5 = page.locator('[data-flow-row="b5"]');
-  await thinkRow5.locator('.pf-step-head').first().click();
+  const thinkRow5 = page.locator('[data-tool-step="b5"]');
+  await thinkRow5.locator('.et-row-head').first().click();
   await page.waitForTimeout(300);
-  const note = thinkRow5.locator('[data-flow-think-note]').first();
+  const note = thinkRow5.locator('[data-trace-think-note]').first();
   ok((await note.count()) === 1, '点开后出现思考原文（参考页左竖线形态）');
   ok(((await note.innerText()) ?? '').includes('构建过了'), '思考原文如实展示', ((await note.innerText()) ?? '').slice(0, 40));
 
   // 整轮归并后，流程之外不应再有游离的思考块
   const outsideThinking = await page.evaluate(
     () =>
-      [...document.querySelectorAll('[data-flow-row][data-flow-row-kind="thinking"]')].filter(
-        el => !el.closest('[data-flow]')
+      [...document.querySelectorAll('[data-tool-step][data-tool-kind="thinking"]')].filter(
+        el => !el.closest('[data-exec-trace]')
       ).length
   );
   ok(outsideThinking === 0, '流程之外不再有游离的思考块', String(outsideThinking));
@@ -385,11 +409,17 @@ console.log('\n[6] 长步骤流：16 行全渲染，分组/限高容器随旧方
   await page.waitForTimeout(1000);
 
   ok((await page.locator('[data-trace-group]').count()) === 0, 'v2 同类合并分组随旧方案退役');
-  // 夹具有答案文本 → 默认折叠；先展开再数行
-  await page.locator('[data-flow-summary]').first().click();
+  // 夹具有答案文本 → 默认折叠；先展开摘要线，再展开所有组行
+  //（2026-12-08：相邻同类步骤合并成组行，孩子只在组展开时挂载 ——
+  // 旧「扁平单行」契约随合并退役，改为「展开后一步不少」）。
+  await page.locator('[data-trace-summary]').first().click();
   await page.waitForTimeout(400);
-  const rows = await page.locator('[data-flow-row][data-flow-row-kind="tool"]').count();
-  ok(rows === 16, '16 个步骤全部渲染（扁平单行）', String(rows));
+  for (const head of await page.locator('[data-tool-group] .et-row-head[data-clickable="1"]').all()) {
+    if ((await head.getAttribute('aria-expanded')) === 'false') await head.click();
+  }
+  await page.waitForTimeout(300);
+  const rows = await page.locator('[data-tool-step][data-tool-kind="tool"]').count();
+  ok(rows === 16, '展开组行后 16 个步骤一个不少（相邻同类已合并成组行）', String(rows));
   ok((await page.locator('[data-trace-scroll]').count()) === 0, 'v2 320px 限高滚动容器退役（参考页步骤流不限高）');
 
   await page.screenshot({ path: join(OUT, 'a36-fade.png'), fullPage: false });
@@ -484,7 +514,7 @@ console.log('\n[8] 群聊：每个 Agent 各自一条流程');
   await page.waitForTimeout(1200);
 
   const flows = await page.evaluate(() =>
-    [...document.querySelectorAll('[data-flow]')].map(f => {
+    [...document.querySelectorAll('[data-exec-trace]')].map(f => {
       const agent = f.closest('div[class*="tc-msg-enter"]')?.querySelector('[data-msg-agent]');
       return { agent: agent?.getAttribute('data-msg-agent') ?? null };
     })
@@ -502,7 +532,7 @@ console.log('\n[8b] 结果未回传与已隐去的思考');
   await page.waitForTimeout(1200);
 
   // 有答案 → 默认折叠：展开两条流程，否则步骤行根本不渲染
-  const summaries = page.locator('[data-flow-summary]');
+  const summaries = page.locator('[data-trace-summary]');
   const n = await summaries.count();
   for (let i = 0; i < n; i++) {
     if ((await summaries.nth(i).getAttribute('aria-expanded')) !== 'true') await summaries.nth(i).click();
@@ -510,25 +540,25 @@ console.log('\n[8b] 结果未回传与已隐去的思考');
   await page.waitForTimeout(400);
 
   const gt3Row = await page
-    .locator('[data-flow-row="gt3"]')
+    .locator('[data-tool-step="gt3"]')
     .first()
     .evaluate(el => ({
-      state: el.getAttribute('data-flow-row-state'),
-      meta: el.querySelector('.pf-meta')?.textContent?.trim() ?? '',
+      state: el.getAttribute('data-tool-state'),
+      meta: el.querySelector('.et-meta')?.textContent?.trim() ?? '',
     }));
   ok(gt3Row.state === 'interrupted', '未回传步挂 is-interrupted（不冒充运行中/完成）', JSON.stringify(gt3Row));
   ok(gt3Row.meta === '结果未回传', '未回传步的行内状态词', gt3Row.meta);
 
-  const flowState = page.locator('[data-flow][data-flow-pill="unreturned"]').first();
+  const flowState = page.locator('[data-exec-trace][data-trace-outcome="interrupted"]').first();
   ok((await flowState.count()) > 0, '整轮状态数据落在「结果未回传」档');
 
   // A125：厂商隐去正文的思考 → 「已隐去」，不可展开（没有点了没反应的空折叠条）
-  const red = page.locator('[data-flow-row="g3c"]').first();
+  const red = page.locator('[data-tool-step="g3c"]').first();
   ok((await red.count()) > 0, '被隐去的思考有独立行');
   const redText = ((await red.innerText()) ?? '').trim();
   ok(redText.includes('已隐去'), '标题是「已隐去」', redText);
   ok(!redText.includes('字'), '不显示字数（没有正文可数）', redText);
-  ok((await red.locator('[data-flow-think-note]').count()) === 0, '没有点了没反应的空折叠条');
+  ok((await red.locator('[data-trace-think-note]').count()) === 0, '没有点了没反应的空折叠条');
   ok((await red.getAttribute('aria-expanded')) == null, '已隐去行不可展开（无 aria-expanded）');
 
   await page.screenshot({ path: join(OUT, 'a36-unknown.png'), fullPage: false });
@@ -536,37 +566,23 @@ console.log('\n[8b] 结果未回传与已隐去的思考');
 }
 
 // ============= [9] 改版接线（源码级） =============
-console.log('\n[9] 改版接线：单聊过程回合走 ProcessFlow（源码级）');
+console.log('\n[9] 改版接线：单聊过程回合走 ExecutionTrace（源码级）');
 {
   const chat = await readFile(join(ROOT, 'src/components/ChatMessages.tsx'), 'utf8');
-  ok(chat.includes('<ProcessFlow'), 'ChatMessages 挂载 ProcessFlow（一轮 = 一条流）');
-  ok(chat.includes('durationMs={message.durationMs}'), '流程时钟接服务端盖章的整轮时长');
-  ok(chat.includes('procFlowTurn'), '答案锚点拆段路径已被流程回合判定短路');
-  const flow = await readFile(join(ROOT, 'src/components/ProcessFlow.tsx'), 'utf8');
-  // 剥掉注释再判：封存说明的注释里会**提到**旧方案的名字，那不算借鉴。
-  // 用 indexOf 手工剥，不在验证脚本里写正则字面量（转义层次太容易错）。
-  const stripComments = src => {
-    let out = '';
-    let i = 0;
-    while (i < src.length) {
-      if (src.startsWith('/*', i)) {
-        const e = src.indexOf('*/', i + 2);
-        i = e < 0 ? src.length : e + 2;
-        continue;
-      }
-      if (src.startsWith('//', i)) {
-        const e = src.indexOf('\n', i);
-        i = e < 0 ? src.length : e;
-        continue;
-      }
-      out += src[i];
-      i += 1;
-    }
-    return out;
-  };
-  const flowCode = stripComments(flow);
-  ok(!flowCode.includes('AgentTrace'), 'ProcessFlow 不引用旧 AgentTrace（不借鉴旧版）');
-  ok(!flowCode.includes('已工作'), '旧「已工作」口径不回流');
+  ok(chat.includes('<ExecutionTrace'), 'ChatMessages 挂载 ExecutionTrace（一段 = 一条过程流）');
+  ok(chat.includes('partitionMessageBlocks'), '按块序列切段（正文与过程交错，不再靠锚点推断）');
+  ok(chat.includes('durationMs={message.durationMs}'), '整轮耗时接服务端盖章的 durationMs');
+  // 旧的「整轮短路 + 双轨锚点推断」必须彻底退役，否则正文还会被吸回折叠区。
+  // 剥掉注释再判：迁移说明的注释里会提到旧名字，那不算回流。
+  const strip = src => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const chatCode = strip(chat);
+  ok(!chatCode.includes('procFlowTurn'), '整轮短路判定已删除（单轨切段）');
+  ok(!chatCode.includes('answerStartIdx') && !chatCode.includes('anchorToolIdx'), '答案锚点推断已删除');
+  // 旧三套组件不得回流（不靠注释判断：源码里不能有 import / JSX）
+  ok(!/from '\.\/ProcessFlow'/.test(chat) && !/from '\.\/AgentTrace'/.test(chat), '不引用已删除的 ProcessFlow / AgentTrace');
+  const trace = await readFile(join(ROOT, 'src/components/trace/ExecutionTrace.tsx'), 'utf8');
+  ok(trace.includes('data-tool-step'), '步骤行锚点 data-tool-step');
+  ok(!trace.includes('已工作'), '旧「已工作」口径不回流');
 }
 
 // ============= [10] 控制台 =============

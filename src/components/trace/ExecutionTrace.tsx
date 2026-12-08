@@ -45,6 +45,7 @@ import {
 import type { ThinkingBlock, ToolBlock } from '../../../shared/blocks';
 import {
   buildDiffHunks,
+  buildTrace,
   formatHandledDurationText,
   formatStepDuration,
   groupPhases,
@@ -53,8 +54,7 @@ import {
   type TraceDiff,
   type TraceItem,
 } from '../../../shared/trace';
-import { buildTraceRows, stepRows } from '../../trace/rows';
-import type { ResolvedTraceItem } from '../../trace/fold';
+import { resolveTraceItems, shouldFoldProcess, type ResolvedTraceItem } from '../../trace/fold';
 import { flowIcon, isWaitingTool } from '../../trace/icons';
 import { VERB_KEY } from '../../trace/verbKeys';
 import { DiffView } from '../DiffView';
@@ -95,8 +95,18 @@ export function ExecutionTrace({
   const steps = useMemo(() => {
     // 完成判定（真实结束事件 > 下一条事件兜底 > 未回传）在这一层一次算清；
     // 渲染只读结论，不再自己看 block.status 猜。
-    const rows = buildTraceRows(blocks, { streaming: isStreaming, contentStarted });
-    return stepRows(rows);
+    // 段内不含 text 块（旁白由 `partitionMessageBlocks` 切成独立正文段），
+    // 所以这里就是「建轨迹 → 定完成态」两步，不需要再插旁白行。
+    const resolved = resolveTraceItems(buildTrace(blocks), { streaming: isStreaming, contentStarted });
+    // 挂靠在工具下的思考也要进**可见行序列**（父行之后紧跟子行）。
+    // 漏掉这一步的后果：摘要说 6 步、展开只有 5 行 —— 步数与明细对不上
+    // （Phase 2 实测缺陷，verify-think-view 抓到）。
+    const flat: ResolvedTraceItem[] = [];
+    for (const item of resolved) {
+      flat.push(item);
+      if (item.nested.length) flat.push(...item.nested);
+    }
+    return flat;
   }, [blocks, isStreaming, contentStarted]);
 
   const summary = useMemo(() => summarizeTrace(steps), [steps]);
@@ -130,9 +140,11 @@ export function ExecutionTrace({
     return end > start ? end - start : null;
   })();
 
-  /** 折叠：手动优先；否则「正文已出现」或「回合已结束」即收 */
+  /** 折叠：手动优先；否则「正文已出现」或「回合已结束」即收（口径在 fold.ts） */
   const [manualFold, setManualFold] = useState<boolean | null>(null);
-  const folded = manualFold !== null ? manualFold : contentStarted || !isStreaming;
+  const folded = manualFold !== null
+    ? manualFold
+    : shouldFoldProcess({ hasAnswer: contentStarted, streaming: isStreaming });
 
   const runningTool = isStreaming
     ? [...steps].reverse().find(i => i.kind === 'tool' && i.status === 'running')
@@ -191,6 +203,9 @@ export function ExecutionTrace({
       data-exec-trace
       data-exec-state={isStreaming ? 'running' : 'done'}
       data-trace-outcome={summary.outcome}
+      /* 整轮耗时的机器可读口径：文案要跟着语言变，闸门不该去解析本地化文本。
+         流式中是现算值（每秒一跳），回合结束后优先用服务端盖章的 durationMs。 */
+      data-trace-elapsed={elapsedMs != null ? Math.round(elapsedMs) : undefined}
     >
       {showPhaseBar && (
         <div className="et-bar" data-trace-phases aria-hidden="true">
@@ -262,6 +277,14 @@ export function ExecutionTrace({
  * 口径来源全部是 `summarizeTrace` 的计数 —— 这里**不做第二次统计**，
  * 否则「摘要说 3 步、明细有 4 行」的老毛病会从渲染层长回来。
  */
+/** 结果档 → i18n 键（键名写死成映射，`t` 的字面量联合类型才收得住） */
+const OUTCOME_KEY = {
+  running: 'chat.trace.outcome.running',
+  error: 'chat.trace.outcome.error',
+  interrupted: 'chat.trace.outcome.interrupted',
+  ok: 'chat.trace.outcome.ok',
+} as const;
+
 function buildSummaryText(
   summary: ReturnType<typeof summarizeTrace>,
   groups: ReturnType<typeof groupTraceRuns>,
@@ -276,6 +299,15 @@ function buildSummaryText(
     parts.push(t('chat.trace.summary.edited', { n: summary.editedFiles.length }));
   } else if (readReported) {
     parts.push(t('chat.trace.summary.read', { n: summary.files.length }));
+  }
+  // 结果档紧跟头部：这是摘要里唯一说清「这轮到底成没成」的地方。
+  // 图标承载同一信息，但文字才是可朗读、可截屏取证的口径 ——
+  // 「未回传」必须写出来，不能只靠一颗灰色的图标（a36 契约）。
+  if (summary.outcome === 'ok' && summary.retries > 0) {
+    parts.push(t('chat.trace.outcome.okRetried', { n: summary.retries }));
+  } else {
+    const outcomeKey = OUTCOME_KEY[summary.outcome];
+    if (outcomeKey) parts.push(t(outcomeKey));
   }
   if (summary.thinkingCount > 0) {
     // 只标「有没有想过」这一档：思考耗时已经在各行的 meta 上，摘要再算一遍

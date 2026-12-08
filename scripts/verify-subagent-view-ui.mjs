@@ -74,7 +74,6 @@ const browser = await chromium.launch({ executablePath: resolveChromePath(), hea
 async function open(withSubs) {
   const { session, messages } = makeSession(withSubs);
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  await ctx.addInitScript(() => { window.__OPC_PREFS__ = { processPanel: { mode: 'right', lastMode: 'right' } }; });
   await ctx.route('**/api/**', route => {
     const url = route.request().url();
     const json = o => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
@@ -92,7 +91,7 @@ async function open(withSubs) {
   const errors = [];
   page.on('pageerror', e => errors.push(String(e.message)));
   await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
-  await page.waitForSelector('[data-process-panel]', { timeout: 15000 });
+  await page.waitForSelector('[data-message-id]', { timeout: 15000 });
   await page.waitForTimeout(300);
   return { ctx, page, errors };
 }
@@ -135,7 +134,7 @@ console.log('\n[2] 否定断言：没有子代理块时不得凭空造节点');
   const h = await open(false);
   ok((await h.page.locator('[data-subagent-node]').count()) === 0, '2-1 无子代理块时节点为 0（防止整段删掉也绿）');
   ok((await h.page.locator('[data-subagent-trace]').count()) === 0, '2-2 空壳容器也不渲染');
-  ok((await h.page.locator('[data-panel-row-kind="tool"]').count()) >= 1, '2-3 肯定对照：工具行仍在');
+  ok((await h.page.locator('[data-message-id]').count()) >= 1, '2-3 肯定对照：消息本体仍在渲染');
   await h.ctx.close();
 }
 

@@ -29,7 +29,7 @@ import { GroupStageStrip } from '../components/GroupStageStrip';
 import { GroupMemberPanel } from '../components/GroupMemberPanel';
 import { GroupSettingsPanel } from '../components/GroupSettingsPanel';
 import { GroupOrchestrationDialog } from '../components/GroupOrchestrationDialog';
-import { ProcessPanel, type PanelView } from '../components/ProcessPanel';
+import { GroupTaskPanel } from '../components/GroupTaskPanel';
 import { useGroupTasks } from '../hooks/useGroupTasks';
 import { useGroupReview } from '../hooks/useGroupReview';
 import { GroupReviewPanel } from '../components/GroupReviewPanel';
@@ -45,8 +45,7 @@ import type { DanglingConfirmInfo } from '../hooks/useChat';
 // A115：群头像（群设置里换的，存在 sessionFlags）
 import { useGroupAvatar, useGroupAvatarImage } from '../sessionFlags';
 import { useTranslation, type MessageKey } from '../i18n';
-import { bootPref, pushPrefs } from '../prefs';
-import { autoMinimizeMode, type PanelMode } from '../trace/panelGeometry';
+import { bootPref } from '../prefs';
 
 /** 权限模式词在提示里也要跟着界面语言走；判定仍用 `PermissionMode` 原值 */
 const PERMISSION_MODE_TEXT: Record<PermissionMode, MessageKey> = {
@@ -278,9 +277,9 @@ export function ChatPage({
   }, [currentSession]);
 
   /**
-   * 2026-11-22：右侧「过程」面板的数据源 —— 当前会话**最后一条助手消息**的
-   * blocks（与 ProcessFlow 同一份数据，历史消息刷新还原也能渲染）。
-   * 面板只在单聊显示（群聊走群成员/群设置面板，同槽位）。
+   * 2026-12-08：单聊不再有右侧「过程」面板 —— 过程就渲染在消息流里
+   * （`ExecutionTrace`），右侧再抄一份时间轴只是同一件事说两遍。
+   * 这里剩下的唯一消费者是底部「执行中 · 步骤」胶囊。
    */
   const panelBlocks = useMemo(() => {
     if (!currentSession || currentSession.kind === 'group') return [];
@@ -291,85 +290,12 @@ export function ChatPage({
     }
     return [];
   }, [currentSession]);
-  /** 面板是否显示（P 键切换，默认显示） */
-  const [panelOpen, setPanelOpen] = useState(true);
-  const [panelSelected, setPanelSelected] = useState<string | null>(null);
   /**
-   * C4 期三：面板分区。群聊下「任务」视图替代成员栏（互斥，不同时占右侧）；
-   * 单聊恒为 process，切换入口不显示。
+   * C4 期三：群聊任务看板是否展开。它占据右栏、与成员栏互斥（同一块位置
+   * 只放一个），所以默认**收起** —— 群聊进来先看成员，需要看板再点头部「任务」。
+   * 单聊没有右栏面板：过程在消息流内，任务看板只属于群协作。
    */
-  const [panelView, setPanelView] = useState<PanelView>('process');
-  /**
-   * 2026-11-22：过程面板四态。初值来自 preferences.json（首帧同步注入），
-   * 没设过的人默认右侧停靠；窄屏默认最小化。用户一旦手动改过就不再自动改。
-   */
-  const [panelMode, setPanelMode] = useState<PanelMode>(() => {
-    const saved = bootPref('processPanel');
-    if (saved?.mode) return saved.mode;
-    return typeof window !== 'undefined' && window.innerWidth < 1100 ? 'minimized' : 'right';
-  });
-  const [panelPos, setPanelPos] = useState(() => {
-    const saved = bootPref('processPanel');
-    return { x: saved?.x ?? 0, y: saved?.y ?? 0 };
-  });
-  const [panelMinPos, setPanelMinPos] = useState<{ x: number; y: number } | null>(() => {
-    const saved = bootPref('processPanel');
-    return saved?.minX != null && saved?.minY != null ? { x: saved.minX, y: saved.minY } : null;
-  });
-  const [panelRestore, setPanelRestore] = useState<'right' | 'top' | 'floating'>(
-    () => bootPref('processPanel')?.lastMode ?? 'right'
-  );
-  const panelPrefTouched = useRef(!!bootPref('processPanel'));
-  const changePanelMode = useCallback((m: PanelMode) => {
-    const restore = panelMode === 'minimized' ? panelRestore : (panelMode === 'top' || panelMode === 'floating' ? panelMode : 'right');
-    if (m === 'minimized' && panelMode !== 'minimized') setPanelRestore(restore);
-    setPanelMode(m);
-    panelPrefTouched.current = true;
-    pushPrefs({
-      processPanel: {
-        mode: m,
-        x: panelPos.x,
-        y: panelPos.y,
-        ...(panelMinPos ? { minX: panelMinPos.x, minY: panelMinPos.y } : {}),
-        ...(m === 'minimized' ? { lastMode: restore } : {}),
-      },
-    });
-  }, [panelMode, panelPos, panelMinPos, panelRestore]);
-  const changePanelPos = useCallback((p: { x: number; y: number }) => {
-    setPanelPos(p);
-    panelPrefTouched.current = true;
-    pushPrefs({
-      processPanel: {
-        mode: 'floating',
-        x: p.x,
-        y: p.y,
-        ...(panelMinPos ? { minX: panelMinPos.x, minY: panelMinPos.y } : {}),
-        lastMode: panelRestore,
-      },
-    });
-  }, [panelMinPos, panelRestore]);
-  const changePanelMinPos = useCallback((p: { x: number; y: number }) => {
-    setPanelMinPos(p);
-    panelPrefTouched.current = true;
-    pushPrefs({
-      processPanel: {
-        mode: 'minimized',
-        x: panelPos.x,
-        y: panelPos.y,
-        minX: p.x,
-        minY: p.y,
-        lastMode: panelRestore,
-      },
-    });
-  }, [panelPos, panelRestore]);
-  // 窄屏响应式只在用户没显式选过停靠形态时生效，避免每次拉窗口都覆盖用户选择
-  useEffect(() => {
-    if (panelPrefTouched.current) return;
-    const onResize = () => setPanelMode(m => autoMinimizeMode(window.innerWidth, m));
-    onResize();
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
+  const [tasksOpen, setTasksOpen] = useState(false);
   const panelStreaming = useMemo(() => {
     if (!currentSession) return false;
     const msgs = currentSession.messages ?? [];
@@ -390,45 +316,6 @@ export function ChatPage({
     }
     return '';
   }, [panelBlocks]);
-  /**
-   * 快捷键（P 面板 / J K 上一步下一步 / 空格 跳当前步骤）。
-   * 参考页同款；输入框/文本框聚焦时不抢键（J/K/P 会让打字中断）。
-   * 步骤列表直接从 DOM 取（当前回合 ProcessFlow 渲染出的 data-flow-row）。
-   */
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const tag = (e.target as HTMLElement | null)?.tagName ?? '';
-      if (/INPUT|TEXTAREA/.test(tag)) return;
-      const k = e.key.toLowerCase();
-      if (k === 'p') {
-        if (panelMode === 'minimized') changePanelMode(panelRestore);
-        else setPanelOpen(v => !v);
-        return;
-      }
-      if (!panelOpen) return;
-      const ids = [...document.querySelectorAll('[data-flow-row]')].map(el =>
-        el.getAttribute('data-flow-row') ?? ''
-      ).filter(Boolean);
-      if (ids.length === 0) return;
-      let i = ids.indexOf(panelSelected ?? '');
-      if (k === 'j') {
-        i = i < 0 ? 0 : Math.min(ids.length - 1, i + 1);
-        setPanelSelected(ids[i] ?? null);
-      } else if (k === 'k') {
-        i = i < 0 ? ids.length - 1 : Math.max(0, i - 1);
-        setPanelSelected(ids[i] ?? null);
-      } else if (e.key === ' ') {
-        // 空格：跳到当前正在运行的步骤（参考页「跳到当前」）
-        const run = ids.find(id =>
-          document.querySelector(`[data-flow-row="${id}"][data-flow-row-state="running"]`)
-        );
-        if (run) setPanelSelected(run);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [panelOpen, panelSelected, panelMode, panelRestore, changePanelMode]);
   /**
    * 输入区现在是**布局内的实底底栏**（2026-12-02），不再盖在正文上。
    * 但 autosize / 附件行 / 群成员 chip 换行都会改变它的高度：右下角的
@@ -1110,30 +997,19 @@ export function ChatPage({
   // 2026-11-12：自定义图片头像，渲染链 image > 预设 > 拼贴。
   const groupAvatarImage = useGroupAvatarImage(currentSession?.id);
 
-  /** 过程面板四种形态共用同一份数据与回调，避免两处渲染口径漂移 */
-  const processPanelProps = {
-    blocks: panelBlocks,
+  /**
+   * C4 期三/期四：任务看板 + 待审查变更区。两者共用同一份数据与回调，
+   * 避免「列表」与「审查区」两处渲染口径漂移。
+   *
+   * 期四的审查区不另开分区 —— 它只对「有待审槽位」的群有意义，
+   * 独立 tab 会在多数会话里点开即空，所以挂在列表下方。
+   */
+  const taskPanelProps = {
+    rows: groupTasks.rows,
+    summary: groupTasks.summary,
+    onRefresh: isGroup ? groupTasks.refresh : undefined,
+    onClose: () => setTasksOpen(false),
     isStreaming: panelStreaming,
-    open: panelOpen,
-    selectedId: panelSelected,
-    onSelectStep: setPanelSelected,
-    mode: panelMode,
-    pos: panelPos,
-    minPos: panelMinPos ?? undefined,
-    onModeChange: changePanelMode,
-    onPosChange: changePanelPos,
-    onMinPosChange: changePanelMinPos,
-    restoreMode: panelRestore,
-    inputHeight,
-    // 期三：群聊只有任务分区（过程在消息流里，再给一个「过程」tab 会点了没内容）；
-    // 关闭任务面板靠再点一次头部「任务」按钮。单聊不传 view 相关，保持原样。
-    view: panelView,
-    onViewChange: undefined,
-    taskRows: groupTasks.rows,
-    taskSummary: groupTasks.summary,
-    onRefreshTasks: isGroup ? groupTasks.refresh : undefined,
-    // 期四：待审查变更区挂在任务面板底部（不另开第三个分区 —— 它只对
-    // 「有待审槽位」的群有意义，独立 tab 会在多数会话里点开即空）。
     reviewPanel: isGroup ? (
       <GroupReviewPanel
         snapshot={groupReview.snapshot}
@@ -1166,8 +1042,8 @@ export function ChatPage({
           cwd={currentSession.cwd}
           onWorkspaceChange={onGroupWorkspaceChange}
           onOpenPlan={openPlan}
-          onOpenTasks={() => setPanelView(v => (v === 'tasks' ? 'process' : 'tasks'))}
-          tasksOpen={panelView === 'tasks'}
+          onOpenTasks={() => setTasksOpen(v => !v)}
+          tasksOpen={tasksOpen}
           // A115：群头像。用户在群设置里换的，头部 leading 据此切成一整颗
           groupAvatar={groupAvatar}
           groupAvatarImage={groupAvatarImage}
@@ -1219,14 +1095,11 @@ export function ChatPage({
           `data-chat-page`：打靶脚本用它数「会话页被挂载了几次」——
           从设置页切回消息栏时，这个页面**一次都不该**挂起来（见 App.tsx
           的 handleNavigate 注释）。 */}
-      <div data-chat-page data-panel-mode={panelMode} className="relative flex min-h-0 flex-1">
+      <div data-chat-page className="relative flex min-h-0 flex-1">
         {/* 输入底栏是这一列的布局内子元素；这一列仍需 relative，
-            给右下角回合 chips 与吸顶面板做定位基准。 */}
+            给右下角回合 chips 做定位基准。 */}
         <div
           className="relative flex min-w-0 flex-1 flex-col"
-          /* 吸顶面板改为与四种形态共用同一个 DOM 实例后，不再在流里占位；
-             这里给正文列让出同样的高度，避免第一条消息被盖住。 */
-          style={!isGroup && panelMode === 'top' ? { paddingTop: 52 } : undefined}
         >
           {/* A1：滚动区外面再包一层 `relative`，只为给「回到最新」提供定位
               基准 —— 按钮不能挂在滚动容器**内部**，那样它会跟着内容一起滚走。
@@ -1464,14 +1337,13 @@ export function ChatPage({
             两者都是布局内的 `shrink-0` 右栏，宽 236px —— 打开时消息区与
             输入框一起收窄，这就是用户要的「输入框响应式与成员栏一致」。
             2026-10-20：群设置面板不再浮在会话之上（那样会盖住输入框）。
-            2026-11-22：单聊时同一槽位放「过程」面板（参考页 side 面板），
-            群聊仍是成员/设置面板。 */}
-        {/* 期三：群聊切到「任务」分区时，任务面板占据右栏，与成员栏互斥
-            （同一块位置只放一个，不同时占右侧）。 */}
-        {isGroup && !settingsOpen && panelView === 'tasks' && currentSession && (
-          <ProcessPanel {...processPanelProps} />
+            2026-12-08：单聊不再有右栏面板（过程已在消息流内），
+            群聊右栏是成员栏 / 任务看板二选一。 */}
+        {/* 期三：任务看板与成员栏互斥 —— 同一块位置只放一个，不同时占右侧。 */}
+        {isGroup && !settingsOpen && tasksOpen && currentSession && (
+          <GroupTaskPanel {...taskPanelProps} />
         )}
-        {isGroup && !settingsOpen && panelView !== 'tasks' && (
+        {isGroup && !settingsOpen && !tasksOpen && (
           <GroupMemberPanel
             members={groupMembers}
             allAgents={allAgents}
@@ -1505,11 +1377,6 @@ export function ChatPage({
           />
         )}
 
-        {/* 单聊过程面板：四种形态共用同一个实例，绝对定位的吸顶也在这一层。
-            换形态时不换父节点，拖动捕获才不会断。 */}
-        {!isGroup && currentSession && panelOpen && (
-          <ProcessPanel {...processPanelProps} />
-        )}
       </div>
     </>
   );

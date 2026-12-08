@@ -386,7 +386,7 @@ await shot('dark-settings');
 console.log('\n[B] 流式渲染（思考 → 工具 → 正文）');
 await go('/chat/s1');
 const before = await page.locator('text=已定位问题').count();
-const barsBefore = await page.locator('[data-steps-bar]').count();
+const barsBefore = await page.locator('[data-trace-summary]').count();
 try {
   await page.fill('textarea', '再帮我确认一次品牌色');
   await page.press('textarea', 'Enter');
@@ -406,7 +406,7 @@ try {
     // 所以这里比较的是**增量**，并单独确认出现了合并计数 (2)。
     // A36：汇总行的文案改成了活动摘要（「编辑、已读取：x.ts」），
     // 步骤数单独放在 [data-trace-count] 里，所以这里按节点数而不是按文案数。
-    const barsAfter = await page.locator('[data-steps-bar]').count();
+    const barsAfter = await page.locator('[data-trace-summary]').count();
     const grouped = await page.locator('[data-trace-count]', { hasText: '2 步' }).count();
     console.log(`  轨迹条增量=${barsAfter - barsBefore}，合并为「2 步」=${grouped}`);
     if (barsAfter - barsBefore === 1 && grouped === 1) console.log('  ✓ 连续工具调用已合并为一组');

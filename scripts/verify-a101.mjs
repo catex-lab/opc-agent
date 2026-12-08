@@ -7,6 +7,13 @@
  *   [4] 缺 source 的老数据不显示、也不崩
  *   [5] 控制台无错误
  *
+ * ⚠️ 2026-12-08 退役：`[data-trace-source]` 来源标签 UI 已在 11-22 过程流改版
+ * 中退役（执行过程可视化重构 Phase 3 后 a102 正向断言其 absence —— 标签从
+ * 产品里移除恰恰是这次的口径）。本脚本的被测对象已不存在，浏览器部分不再
+ * 可跑，仅作历史记录保留；纯函数部分 `verify-a101-source.ts`（投影器来源
+ * 通道覆盖）测的是仍在的服务端逻辑，18/18 仍绿，可单独单跑：
+ *   npx tsx scripts/verify-a101-source.ts
+ *
  * 全离线：静态服务器托管 dist/ + Playwright 拦 /api/** 喂夹具。
  * 运行：node scripts/verify-a101.mjs（需先 npm run build）
  */
@@ -138,7 +145,7 @@ await page.waitForTimeout(1200);
 
 console.log('\n[1] 展开轨迹');
 // 完成态默认收起，先展开
-await page.locator('[data-steps-bar]').first().click();
+await page.locator('[data-trace-summary]').first().click();
 await page.waitForTimeout(300);
 
 const steps = page.locator('[data-tool-step]');

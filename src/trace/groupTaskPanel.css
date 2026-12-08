@@ -1,0 +1,255 @@
+/**
+ * 群聊任务看板样式（C4 期三）。
+ *
+ * 形态只有一个：**布局内的固定右栏**，与群成员栏 / 群设置面板同槽位同宽
+ * （`--tc-member-panel-width`）、同样的 chrome 面与左分隔线，互斥显示。
+ * 因此不再需要毛玻璃浮层、吸顶/浮动的绝对定位，也不需要拖动落点提示。
+ *
+ * 字号只用 11 / 12 / 13 三档，间距只用 4 / 8 / 12（4px 网格）——
+ * `verify:uiux-tokens` 对离档字号与离网格 gap 有只许减不许增的棘轮。
+ */
+
+.gtp {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: var(--tc-member-panel-width);
+  align-self: stretch;
+  min-height: 0;
+  background-color: var(--tc-surface-chrome);
+  border-left: 1px solid var(--tc-divider);
+  color: var(--td-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* 栏头：高度与聊天头部对齐（与群成员栏同一口径） */
+.gtp-hd {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  height: var(--tc-header-height);
+  padding: 0 12px;
+  border-bottom: 1px solid var(--tc-divider);
+}
+
+.gtp-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.gtp-pill {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--td-text-color-placeholder);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 轻量 live 指示：只在编排运行中出现的 14×2 扫描线，不抢正文注意力 */
+.gtp-live {
+  display: inline-block;
+  width: 14px;
+  height: 2px;
+  margin-left: auto;
+  overflow: hidden;
+  border-radius: 1px;
+  background-color: color-mix(in srgb, var(--td-brand-color) 24%, transparent);
+}
+.gtp-live::after {
+  content: '';
+  display: block;
+  width: 6px;
+  height: 2px;
+  border-radius: 1px;
+  background-color: var(--td-brand-color);
+  animation: gtp-live-scan 1.4s ease-in-out infinite;
+}
+@keyframes gtp-live-scan {
+  from { transform: translateX(-6px); }
+  to { transform: translateX(14px); }
+}
+
+.gtp-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--td-text-color-placeholder);
+  cursor: pointer;
+}
+.gtp-live + .gtp-close {
+  /* 有扫描线时它已经占住 auto 外边距，关闭键紧挨着即可 */
+  margin-left: 0;
+}
+.gtp-close:hover {
+  background-color: var(--tc-hover-chrome);
+  color: var(--td-text-color-primary);
+}
+
+.gtp-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  flex: 1;
+  padding: 12px;
+  overflow-y: auto;
+}
+
+.gtp-empty {
+  padding: 12px 0;
+  color: var(--td-text-color-placeholder);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.gtp-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.gtp-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background-color: var(--td-bg-color-component);
+  font-size: 11px;
+  color: var(--td-text-color-secondary);
+}
+
+.gtp-chip.is-review {
+  color: var(--td-warning-color);
+}
+
+/* 「待审查 N」是可点击入口（跳到下方审查区）。重置 button 默认边框/背景，
+   保留既有胶囊令牌；hover 只给反馈不改尺寸。 */
+.gtp-chip.is-review[data-review-jump] {
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.gtp-chip.is-review[data-review-jump]:hover {
+  background-color: var(--tc-hover-chrome);
+}
+
+.gtp-chip.is-blocked {
+  color: var(--td-error-color);
+}
+
+.gtp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gtp-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  background-color: var(--td-bg-color-component);
+}
+
+.gtp-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background-color: var(--td-text-color-placeholder);
+}
+
+.gtp-row.is-running .gtp-dot {
+  background-color: var(--td-brand-color);
+}
+
+.gtp-row.is-review .gtp-dot {
+  background-color: var(--td-warning-color);
+}
+
+.gtp-row.is-done .gtp-dot {
+  background-color: var(--td-success-color);
+}
+
+.gtp-row.is-blocked .gtp-dot {
+  background-color: var(--td-error-color);
+}
+
+.gtp-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.gtp-row-title {
+  font-size: 12px;
+  color: var(--td-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gtp-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--td-text-color-placeholder);
+}
+
+.gtp-changes {
+  color: var(--td-warning-color);
+}
+
+.gtp-refresh {
+  flex-shrink: 0;
+  align-self: flex-start;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background-color: var(--td-bg-color-component);
+  color: var(--td-text-color-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.gtp-refresh:hover {
+  background-color: var(--tc-fill-hover);
+}
+
+/* ── 期四：待审查变更的挂载位 ─────────────────────────────────────
+ * 只做「分隔 + 标题」，具体行由 `GroupReviewPanel` 自己画（自带 CSS）。
+ * 冲突横幅用 warning 色而非 error —— 它是「需要人工决定」，不是失败。
+ */
+.gtp-review {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--tc-edge);
+}
+
+.gtp-review-title {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--td-text-color-placeholder);
+  letter-spacing: 0.02em;
+}

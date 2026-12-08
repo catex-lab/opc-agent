@@ -4,12 +4,12 @@
  * ## 守的是什么
  *
  * C2 把 ACP 的 plan / commands / mode / contextUsage / subagent 翻成了
- * capability 块，并给了 note 胶囊兜底。C3 要证明它们**进了时间轴**：
- *   - `data-panel-row-kind` 五类行真的挂载（不是只有 C2 胶囊）；
- *   - 行能被真实鼠标命中（elementFromPoint 自证，禁 force:true）；
- *   - contextUsage 详情只说 used/size，**不出现 cost / 金额**；
+ * capability 块，并给了 note 胶囊兜底。C3 要证明它们**在消息流内一等可见**：
+ *   - `[data-capability-block]` 胶囊真的挂载（不是只有落库）；
+ *   - 胶囊有真实几何（不是零高的假节点）；
+ *   - contextUsage 不画灰底胶囊，数字并入元信息行且**不出现 cost / 金额**；
  *   - 子代理有父子层级；checkpoint 有渲染位（真正的回滚在 C4）；
- *   - 否定断言：没有 capability 块时这些行不存在（防止「整个删掉」也绿）。
+ *   - 否定断言：没有 capability 块时这些胶囊不存在（防止「整个删掉」也绿）。
  *
  * 运行：node scripts/verify-capability-ui.mjs（需先 npm run build）
  */
@@ -83,7 +83,6 @@ const browser = await chromium.launch({ executablePath: resolveChromePath(), hea
 async function open(withCaps) {
   const { session, messages } = makeSession(withCaps);
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  await ctx.addInitScript(() => { window.__OPC_PREFS__ = { processPanel: { mode: 'right', lastMode: 'right' } }; });
   await ctx.route('**/api/**', route => {
     const url = route.request().url();
     const json = o => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
@@ -101,48 +100,42 @@ async function open(withCaps) {
   const errors = [];
   page.on('pageerror', e => errors.push(String(e.message)));
   await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
-  await page.waitForSelector('[data-process-panel]', { timeout: 15000 });
+  await page.waitForSelector('[data-message-id]', { timeout: 15000 });
   await page.waitForTimeout(300);
   return { ctx, page, errors };
 }
 
-console.log('\n[1] 能力事件进时间轴（不是只有 C2 胶囊）');
+console.log('\n[1] 能力事件在消息流内一等可见（2026-12-08 起不再是面板时间轴行）');
 {
   const h = await open(true);
-  const KINDS = ['plan', 'commands', 'mode', 'contextUsage', 'subagent', 'checkpoint'];
-  const found = {};
+  // Phase 3 删掉四态过程面板后，能力事件的出口是消息流内的胶囊
+  // （`[data-capability-block]`）与两条旁流轨迹（SubagentTrace / CheckpointStrip）。
+  const KINDS = ['commands', 'mode', 'subagent', 'checkpoint'];
   for (const k of KINDS) {
-    found[k] = await h.page.locator(`[data-panel-row-kind="${k}"]`).count();
-    ok(found[k] >= 1, `1-1 ${k} 行挂进时间轴`, `count=${found[k]}`);
+    const n = await h.page.locator(`[data-capability-block="${k}"]`).count();
+    ok(n >= 1, `1-1 ${k} 胶囊挂进消息流`, `count=${n}`);
   }
-  // 条形宽度 > 0：只有节点没几何 = 假绿
-  let widthsOk = true;
-  for (const k of KINDS) {
-    const bar = h.page.locator(`[data-panel-row-kind="${k}"] [data-panel-bar]`).first();
-    const w = await bar.count() ? await bar.evaluate(el => el.getBoundingClientRect().width) : 0;
-    if (!(w > 0)) widthsOk = false;
-  }
-  ok(widthsOk, '1-2 六类行条形宽度 > 0（没被 overflow 裁掉）');
-
-  // 真实鼠标点击一行 → 详情出现；elementFromPoint 自证命中
-  const row = h.page.locator('[data-panel-row-kind="contextUsage"]').first();
-  if (await row.count()) {
-    const box = await row.boundingBox();
-    if (box) {
-      const x = box.x + box.width / 2, y = box.y + box.height / 2;
-      const hit = await h.page.evaluate(([px, py]) => {
-        const el = document.elementFromPoint(px, py);
-        return Boolean(el && el.closest('[data-panel-row-kind="contextUsage"]'));
-      }, [x, y]);
-      ok(hit, '1-3 行中心点能被真实鼠标命中（elementFromPoint 自证）');
-      await h.page.mouse.click(x, y);
-      await h.page.waitForTimeout(120);
-      const detail = await h.page.locator('[data-panel-detail]').first().textContent().catch(() => '');
-      ok(/12000/.test(detail ?? '') && /200000/.test(detail ?? ''), '1-4 详情显示 used/size', (detail ?? '').slice(0, 80));
-      ok(!/cost|费用|\$/.test(detail ?? ''), '1-5 上下文占用详情不出现 cost / 金额');
-    } else ok(false, '1-3 行有真实几何（boundingBox）');
-  }
-  ok(h.errors.length === 0, '1-6 无页面运行时错误', h.errors.join(' | '));
+  // plan 是夹具里**第一个**能力块：它同时承载旁流轨迹的挂载位与自己的胶囊
+  //（Phase 2 曾把首个之后的胶囊整段吞掉，capability-ui 抓到后已修）。
+  ok((await h.page.locator('[data-capability-block="plan"]').count()) >= 1,
+    '1-2 plan 胶囊也在场（首个能力段不再吞掉自己的胶囊）');
+  ok((await h.page.locator('[data-subagent-node]').count()) >= 1,
+    '1-3 首个能力段位置挂上了旁流轨迹（子代理节点）');
+  // contextUsage 按设计不再画调试胶囊：数字合并进气泡底部元信息行
+  ok((await h.page.locator('[data-capability-block="contextUsage"]').count()) === 0,
+    '1-3 contextUsage 不画灰底胶囊（并入元信息行）');
+  const ctx = h.page.locator('[data-ctx-percent]').first();
+  ok((await ctx.count()) >= 1, '1-4 上下文占用并入元信息行（data-ctx-percent）');
+  const ctxText = (await ctx.textContent().catch(() => '')) ?? '';
+  ok(/%/.test(ctxText), '1-5 上下文占用给的是百分比（不是原始 token 数）', ctxText.slice(0, 40));
+  ok(!/cost|费用|\$/.test(ctxText), '1-6 上下文占用不出现 cost / 金额');
+  // 胶囊要真的可见：高度为 0 = 被 overflow/布局吃掉
+  const pillH = await h.page
+    .locator('[data-capability-block="commands"]')
+    .first()
+    .evaluate(el => Math.round(el.getBoundingClientRect().height));
+  ok(pillH > 0, '1-7 胶囊有真实几何（不是零高的假节点）', `${pillH}px`);
+  ok(h.errors.length === 0, '1-8 无页面运行时错误', h.errors.join(' | '));
   await h.ctx.close();
 }
 
@@ -164,10 +157,10 @@ console.log('\n[3] 否定断言：没有 capability 块时不得出现这些行'
   const h = await open(false);
   let any = false;
   for (const k of ['plan', 'commands', 'mode', 'contextUsage', 'subagent', 'checkpoint']) {
-    if (await h.page.locator(`[data-panel-row-kind="${k}"]`).count()) any = true;
+    if (await h.page.locator(`[data-capability-block="${k}"]`).count()) any = true;
   }
-  ok(!any, '3-1 无 capability 块时六类行都不存在（防止「整个删掉」也绿）');
-  ok((await h.page.locator('[data-panel-row-kind="tool"]').count()) >= 1, '3-2 肯定对照：tool 行仍在');
+  ok(!any, '3-1 无 capability 块时六类胶囊都不存在（防止「整个删掉」也绿）');
+  ok((await h.page.locator('[data-trace-summary]').count()) >= 1, '3-2 肯定对照：过程摘要行仍在（折叠态步骤行不挂载）');
   await h.ctx.close();
 }
 

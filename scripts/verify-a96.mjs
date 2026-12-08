@@ -138,39 +138,42 @@ await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
 await page.waitForTimeout(1000);
 
 // 2026-11-22 改版：过程回合 = 一条 ProcessFlow；答案在场 → 摘要线默认折叠。
-const summary = page.locator('[data-flow-summary]').first();
+const summary = page.locator('[data-trace-summary]').first();
 await summary.click();
 await page.waitForTimeout(300);
 
-const steps = page.locator('[data-flow-row][data-flow-row-kind="tool"]');
+const steps = page.locator('[data-tool-step][data-tool-kind="tool"]');
 const stepCount = await steps.count();
 console.log('\n[1] 步骤与展开');
 ok(stepCount === 3, '3 个工具步骤', String(stepCount));
 
 // ---- 展开 Edit（改版：明细 = 参考页 mono 行，+/- 着色，不再有 DiffView 面板）----
-await steps.nth(0).locator('.pf-step-head').click();
+await steps.nth(0).locator('.et-row-head').click();
 await page.waitForTimeout(250);
 
-const dv = steps.nth(0).locator('[data-flow-detail]');
+const dv = steps.nth(0).locator('[data-trace-diff-body]');
 ok((await dv.count()) === 1, 'Edit 展开后出现行级明细');
 
 // ---- [2] 行结构 ----
 const rows = await steps.nth(0).evaluate(el => {
-  const all = [...el.querySelectorAll('.pf-line')];
+  const all = [...el.querySelectorAll('.tc-diffline')];
+  // 2026-12-08：明细改走 DiffView —— 每行是「行号×2 + 符号 + 正文」三段，
+  // 前缀语义读符号列，不再从整行 textContent 里猜 '- const' 这种拼接形状。
   return all.map(r => ({
     kind: r.classList.contains('is-add') ? 'add' : r.classList.contains('is-del') ? 'del' : 'ctx',
-    text: r.textContent.replace(/\n$/, ''),
-    color: getComputedStyle(r).color,
+    sign: r.querySelector('.tc-diffline-sign')?.textContent?.trim() ?? '',
+    text: r.querySelector('.tc-diffline-text')?.textContent?.replace(/\n$/, '') ?? '',
+    color: getComputedStyle(r.querySelector('.tc-diffline-sign') ?? r).color,
   }));
 });
 console.log('\n[2] 行结构');
 ok(rows.length === 4, '4 行（ctx / del / add / ctx）', `${rows.length} 行`);
 ok(rows.map(r => r.kind).join(',') === 'ctx,del,add,ctx', '顺序：上下文→删除→新增→上下文', rows.map(r => r.kind).join(','));
-ok(rows[1].text.includes('- const b = 2;'), '删除行是旧内容（- 前缀）', rows[1].text.trim());
-ok(rows[2].text.includes('+ const b = 999;'), '新增行是新内容（+ 前缀）', rows[2].text.trim());
+ok(rows[1].sign === '-' && rows[1].text.includes('const b = 2;'), '删除行是旧内容（- 号）', `${rows[1].sign}${rows[1].text}`);
+ok(rows[2].sign === '+' && rows[2].text.includes('const b = 999;'), '新增行是新内容（+ 号）', `${rows[2].sign}${rows[2].text}`);
 
 // 角标与内容必须一致
-const badge = await steps.nth(0).locator('.pf-diff').getAttribute('data-flow-diff');
+const badge = await steps.nth(0).locator('.et-diff').getAttribute('data-trace-diff');
 const addCount = rows.filter(r => r.kind === 'add').length;
 const delCount = rows.filter(r => r.kind === 'del').length;
 ok(badge === `+${addCount} -${delCount}`, '角标数字与展开内容一致', `角标 ${badge} / 内容 +${addCount} -${delCount}`);
@@ -178,18 +181,20 @@ ok(badge === `+${addCount} -${delCount}`, '角标数字与展开内容一致', `
 // ---- [3] 颜色（读令牌，不写死 hex）----
 console.log('\n[3] 增删颜色');
 const colors = await page.evaluate(() => {
-  const lines = [...document.querySelectorAll('[data-flow-row="t1"] .pf-line')].map(r => ({
+  const lines = [...document.querySelectorAll('[data-tool-step="t1"] .tc-diffline')].map(r => ({
     add: r.classList.contains('is-add'),
     del: r.classList.contains('is-del'),
-    color: getComputedStyle(r).color,
+    // 着色在符号列；行本体只染背景（is-add/is-del 的 background tint）
+    color: getComputedStyle(r.querySelector('.tc-diffline-sign') ?? r).color,
+    bg: getComputedStyle(r).backgroundColor,
     el: r,
   }));
-  // 探针父级画像：页面上到底有几个 [data-flow]，各自的 var 与 color
-  const hosts = [...document.querySelectorAll('[data-flow]')].map(h => ({
+  // 探针父级画像：页面上到底有几个 [data-exec-trace]，各自的 var 与 color
+  const hosts = [...document.querySelectorAll('[data-exec-trace]')].map(h => ({
     cls: h.className.slice(0, 40),
     var: getComputedStyle(h).getPropertyValue('--td-success-color').trim() || '(empty)',
     color: getComputedStyle(h).color,
-    hasRow: !!h.querySelector('[data-flow-row="t1"]'),
+    hasRow: !!h.querySelector('[data-tool-step="t1"]'),
   }));
   const cloneStyle = el => {
     const c = el.cloneNode(false);
@@ -198,10 +203,11 @@ const colors = await page.evaluate(() => {
     c.remove();
     return color;
   };
-  // 探针直接克隆真实的 .pf-line 元素——颜色是 CSS 规则解析后的真值
-  //（绕开「探针挂哪才能读到 var」这个位置陷阱，与断言对象的来源一致）
-  const addLine = document.querySelector('[data-flow-row="t1"] .pf-line.is-add');
-  const delLine = document.querySelector('[data-flow-row="t1"] .pf-line.is-del');
+  // 探针直接克隆真实的着色元素——颜色是 CSS 规则解析后的真值
+  //（绕开「探针挂哪才能读到 var」这个位置陷阱，与断言对象的来源一致）。
+  // 2026-12-08：着色落在符号列（.tc-diffline-sign），行本体只染背景。
+  const addLine = document.querySelector('[data-tool-step="t1"] .tc-diffline.is-add .tc-diffline-sign');
+  const delLine = document.querySelector('[data-tool-step="t1"] .tc-diffline.is-del .tc-diffline-sign');
   const cloneAdd = addLine ? cloneStyle(addLine) : null;
   const cloneDel = delLine ? cloneStyle(delLine) : null;
   return {
@@ -223,31 +229,35 @@ await page.screenshot({ path: join(OUT, 'a96-diff.png'), fullPage: false });
 // ---- [5] write：create 口径（只有 + 行，绝不编造 - 行）----
 console.log('\n[5] write 只报新增（不编造删除）');
 // 2026-11-22 改版：逐行独立开合 —— Write 行自己点开
-await steps.nth(1).locator('.pf-step-head').click();
+await steps.nth(1).locator('.et-row-head').click();
 await page.waitForTimeout(250);
 const wRows = await steps.nth(1).evaluate(el =>
-  [...el.querySelectorAll('.pf-line')].map(r => ({
-    add: r.classList.contains('is-add'),
-    text: r.textContent.trim(),
-  }))
+  [...el.querySelectorAll('.tc-diffline')].map(r => r.querySelector('.tc-diffline-text')?.textContent?.trim() ?? '')
 );
 ok(wRows.length === 2, 'Write 明细 = 写入内容的行数', String(wRows.length));
-ok(wRows.every(l => l.add && l.text.startsWith('+')), 'Write 全部是新增行（+ 前缀）', wRows.map(l => l.text).join(','));
-const wBadge = await steps.nth(1).locator('.pf-diff').getAttribute('data-flow-diff');
+const wRowsFull = await steps.nth(1).evaluate(el =>
+  [...el.querySelectorAll('.tc-diffline')].map(r => ({
+    add: r.classList.contains('is-add'),
+    sign: r.querySelector('.tc-diffline-sign')?.textContent?.trim() ?? '',
+    text: r.querySelector('.tc-diffline-text')?.textContent?.trim() ?? '',
+  }))
+);
+ok(wRowsFull.every(l => l.add && l.sign === '+'), 'Write 全部是新增行（+ 号）', wRowsFull.map(l => l.sign + l.text).join(','));
+const wBadge = await steps.nth(1).locator('.et-diff').getAttribute('data-trace-diff');
 ok(wBadge === '+2', 'Write 角标只有 +N（不假装知道删了什么）', String(wBadge));
 
 // ---- [6] read：无 diff 数据 → 明细退回输出，不出现编造的增删行 ----
 console.log('\n[6] 无 diff 数据时退回输出明细');
-await steps.nth(2).locator('.pf-step-head').click();
+await steps.nth(2).locator('.et-row-head').click();
 await page.waitForTimeout(250);
 {
   const diag = await steps.nth(2).evaluate(el => ({
-    detail: el.querySelectorAll('[data-flow-detail]').length,
-    add: el.querySelectorAll('.pf-line.is-add').length,
-    del: el.querySelectorAll('.pf-line.is-del').length,
-    text: el.querySelector('[data-flow-detail]')?.textContent?.slice(0, 60) ?? '',
+    output: el.querySelectorAll('[data-tool-output]').length,
+    add: el.querySelectorAll('.tc-diffline.is-add').length,
+    del: el.querySelectorAll('.tc-diffline.is-del').length,
+    text: el.querySelector('[data-tool-output]')?.textContent?.slice(0, 60) ?? '',
   }));
-  ok(diag.detail === 1, 'Read 有明细（输出兜底，不是空白）');
+  ok(diag.output === 1, 'Read 有明细（输出兜底，不是空白）');
   ok(diag.add === 0 && diag.del === 0, 'Read 不出现编造的增删行', JSON.stringify(diag));
   ok(diag.text.includes('export function readMe'), 'Read 明细是输出本身', diag.text);
 }

@@ -195,33 +195,34 @@ console.log('\n[3] 执行过程：步骤时间线，不再是卡片');
   await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
   await page.waitForTimeout(900);
 
-  // 2026-11-22：单聊过程回合整轮交给 ProcessFlow，旧 `[data-steps-bar]` /
+  // 2026-11-22：单聊过程回合整轮交给 ProcessFlow，旧 `[data-trace-summary]` /
   // `[data-tool-step]` 已退役。这里钉新流程的摘要行与步骤行，断言的仍是
   // 原来那件事：步骤是行式时间线，不是卡片。
-  const bar = page.locator('[data-flow-summary]');
+  const bar = page.locator('[data-trace-summary]');
   if (await bar.count()) await bar.first().click();
   await page.waitForTimeout(300);
 
   const shape = await page.evaluate(() => {
-    const step = document.querySelector('[data-flow-row]');
+    const step = document.querySelector('[data-tool-step]');
     if (!step) return { missing: true };
-    const head = step.querySelector('.pf-step-head') ?? step;
+    const head = step.querySelector('.et-row-head') ?? step;
     const cs = getComputedStyle(head);
     return {
       missing: false,
-      icon: !!step.querySelector('.pf-ico'),
+      icon: !!step.querySelector('.et-ico'),
       cards: step.querySelectorAll('.tc-card').length,
       bg: cs.backgroundColor,
       radius: cs.borderTopLeftRadius,
     };
   });
-  ok(!shape.missing, '存在步骤节点（ProcessFlow 的 data-flow-row）');
+  ok(!shape.missing, '存在步骤节点（ProcessFlow 的 data-tool-step）');
   if (!shape.missing) {
     ok(shape.icon, '每个步骤有类型图标（图标即状态载体，圆点退役）');
     ok(shape.cards === 0, '步骤内部没有卡片容器（.tc-card 数为 0）', String(shape.cards));
     ok(shape.bg === 'rgba(0, 0, 0, 0)', '步骤行本身透明（没有底色方块）', shape.bg);
-    // 流程行沿用行式外观：无底色无描边，6px 圆角只为 hover 底色留形
-    ok(shape.radius === '6px', '步骤行行式外观（6px 圆角仅 hover 底色用）', shape.radius);
+    // 行式外观（ExecutionTrace，2026-12-08）：无底色无描边，也**没有**圆角 ——
+    // hover 只给动词变暗，不再铺一块 6px 圆角的底色（旧 .pf-row 的做法）。
+    ok(shape.radius === '0px', '步骤行行式外观（无底色无描边无圆角，hover 只变文字色）', shape.radius);
   }
 
   await page.screenshot({ path: join(OUT, 'a35-steps.png'), fullPage: false });

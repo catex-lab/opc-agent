@@ -121,16 +121,11 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 await mkdir(OUT, { recursive: true });
 
-// ── 菜单层级契约（2026-12-02）─────────────────────────────────────────
-// 用户报「过程卡片覆盖弹窗」：过程吸顶条 .pf-dock-top 是 z-index 41，
-// 而聊天头部「更多」下拉写的是 z-30 ⇒ 吸顶条压在菜单上面。
-// 契约 41 是**手写的**，不从被测源码派生：有人把吸顶条抬到 60 时，
-// 下面的 `dockZ === DOCK_Z` 会红，不能靠「菜单跟着抬高」蒙混过关。
-const DOCK_Z = 41;
-const dockCss = await readFile(join(ROOT, 'src/trace/processPanel.css'), 'utf8');
-const dockBlock = dockCss.match(/\.pf-dock-top\s*\{[\s\S]*?\}/)?.[0] || '';
-const dockZ = Number(dockBlock.match(/z-index:\s*(\d+)/)?.[1]);
-ok(dockZ === DOCK_Z, `过程吸顶条层级仍是契约值 ${DOCK_Z}`, `实测 ${dockZ}`);
+// ── 菜单层级契约（2026-12-02；2026-12-08 更新）───────────────────────
+// 原判据钉的是过程吸顶条 `.pf-dock-top`（z-index 41）与头部下拉的层级差。
+// Phase 3 删掉四态吸顶面板后，页面里**不再有 z-41 的过程浮层**，吸顶契约
+// 随 `panelGeometry.ts` 一起退役；这里只剩下半段 —— 头部下拉必须在浮层档
+// z-[60]（它在弹窗/portal 之上，这条仍然成立且仍有人会改坏）。
 for (const file of ['ChatHeader.tsx', 'GroupChatHeader.tsx']) {
   const src = await readFile(join(ROOT, 'src/components', file), 'utf8');
   const menus = [...src.matchAll(/className="tc-glass[^"]*?(z-\[\d+\]|z-\d+)(?:\s|")/g)].map(m => m[1]);
@@ -253,32 +248,28 @@ async function expectOverlay(page, label, sel) {
 }
 
 /**
- * 真刀真枪验层级：在菜单正上方塞一个 z-index = 过程吸顶条的探针，
- * 再用 elementFromPoint 看命中的是不是菜单本身。
+ * 真刀真枪验「点得到」：在菜单自身坐标上做 elementFromPoint 命中测试。
  *
- * 不直接比 computed zIndex 就够了吗？不够 —— 父级 stacking context 会把
- * 一个写着 z-[60] 的子元素整体压到很低。只有真实命中能证明「点得到」。
- * 探针用完立刻移除，不影响后续断言。
+ * 旧版会在菜单正上方塞一个 z-index = 41 的过程吸顶条探针，断言菜单压得住
+ * 它 —— Phase 3 删掉四态吸顶面板后，这个对手不复存在，探针连同 z-41 常量
+ * 一起退役。保留下来的不变量是：**菜单在真实坐标下就是命中本体**，任何
+ * 其它浮层盖住它都会让命中落到别处（computed zIndex 比较看不到 stacking
+ * context 的连带压制，只有真实命中能证明「点得到」）。
  */
-async function expectMenuAboveDock(page, tag) {
-  const r = await page.evaluate(z => {
+async function expectMenuHit(page, tag) {
+  const r = await page.evaluate(() => {
     const menu = document.querySelector('[data-chat-more] .tc-glass');
     if (!menu) return { err: '菜单不存在' };
     const box = menu.getBoundingClientRect();
-    const probe = document.createElement('div');
-    probe.dataset.zProbe = '1';
-    probe.style.cssText = `position:fixed;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px;z-index:${z};background:red;`;
-    document.body.appendChild(probe);
     const x = Math.round(box.left + box.width / 2);
     const y = Math.round(box.top + 14);
     const hit = document.elementFromPoint(x, y);
     const inside = !!hit && menu.contains(hit);
-    const hitDesc = hit ? `${hit.tagName.toLowerCase()}${hit.dataset?.zProbe ? '[z-probe]' : ''}` : 'null';
-    probe.remove();
+    const hitDesc = hit ? hit.tagName.toLowerCase() : 'null';
     return { inside, hitDesc, x, y };
-  }, DOCK_Z);
+  });
   ok(!r.err && r.inside,
-    `${tag} · 头部菜单压得住过程吸顶条（z>${DOCK_Z}，真实命中）`,
+    `${tag} · 头部菜单真实坐标命中本体（未被任何浮层盖住）`,
     r.err || `命中 ${r.hitDesc} @ ${r.x},${r.y}`);
 }
 
@@ -370,7 +361,7 @@ for (const dark of [false, true]) {
       await more.click();
       await page.waitForTimeout(450);
       await expectOverlay(page, `${tag} · 头部「更多」下拉`, '[data-chat-more] .tc-glass');
-      await expectMenuAboveDock(page, tag);
+      await expectMenuHit(page, tag);
       await page.mouse.click(700, 700);
       await page.waitForTimeout(350);
     } else {

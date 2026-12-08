@@ -5,6 +5,7 @@ import { Check, Archive, Trash2, AlertTriangle } from 'lucide-react';
 import { useTranslation, type MessageKey } from '../i18n';
 import type { ReviewSnapshot, ReviewSlot, ReviewAction } from '../hooks/useGroupReview';
 import { DialogCloseButton } from './DialogCloseButton';
+import '../trace/groupReviewPanel.css';
 
 /**
  * 待审查变更面板（C4 期四）。
@@ -61,11 +62,11 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
   const [discardTarget, setDiscardTarget] = useState<ReviewSlot | null>(null);
 
   if (!snapshot) {
-    return <div className="pf-review-empty" data-review-empty>{t('chat.review.loading')}</div>;
+    return <div className="grp-empty" data-review-empty>{t('chat.review.loading')}</div>;
   }
   if (snapshot.slots.length === 0) {
     return (
-      <div className="pf-review-empty" data-review-empty>
+      <div className="grp-empty" data-review-empty>
         <div>{t('chat.review.none')}</div>
         <div className="mt-1">{t('chat.review.noneDetail')}</div>
       </div>
@@ -88,9 +89,9 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
   };
 
   return (
-    <div className="pf-review" data-review-panel>
+    <div className="grp" data-review-panel>
       {snapshot.conflictFiles.length > 0 && (
-        <div className="pf-review-conflict" data-review-conflict>
+        <div className="grp-conflict" data-review-conflict>
           <AlertTriangle size={13} aria-hidden="true" />
           <span>
             {t('chat.review.conflictBanner', { n: snapshot.conflictFiles.length })}
@@ -100,29 +101,29 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
         </div>
       )}
 
-      <div className="pf-review-list">
+      <div className="grp-list">
         {snapshot.slots.map(slot => {
           const busy = pending?.startsWith(`${slot.slotKey}:`) ?? false;
           return (
-            <div className="pf-review-row" key={slot.slotKey} data-review-slot={slot.slotKey}>
-              <div className="pf-review-head">
-                <span className="pf-review-agent">{slot.agentId}</span>
+            <div className="grp-row" key={slot.slotKey} data-review-slot={slot.slotKey}>
+              <div className="grp-head">
+                <span className="grp-agent">{slot.agentId}</span>
                 {/* 同一 Agent 占两个槽位时两行 agentId 一模一样，角色是唯一能区分它们的字段 */}
                 {slot.role && (
-                  <span className="pf-review-role" data-review-role={slot.role}>{slot.role}</span>
+                  <span className="grp-role" data-review-role={slot.role}>{slot.role}</span>
                 )}
-                <span className={`pf-review-badge is-${slot.status}`} data-review-status={slot.status}>
+                <span className={`grp-badge is-${slot.status}`} data-review-status={slot.status}>
                   {t(STATUS_LABEL[slot.status] ?? 'chat.review.status.active')}
                 </span>
                 {slot.changeCount > 0 && (
-                  <span className="pf-review-count" data-review-count>
+                  <span className="grp-count" data-review-count>
                     {t('chat.review.changeCount', { n: slot.changeCount })}
                   </span>
                 )}
               </div>
 
               {slot.files.length > 0 && (
-                <ul className="pf-review-files" data-review-files>
+                <ul className="grp-files" data-review-files>
                   {slot.files.slice(0, 6).map(f => (
                     <li key={f} title={f}>{f}</li>
                   ))}
@@ -131,12 +132,12 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
               )}
 
               {!slot.adoptable && slot.blockedReason && (
-                <div className="pf-review-blocked" data-review-blocked>
+                <div className="grp-blocked" data-review-blocked>
                   {slot.blockedReason}
                 </div>
               )}
 
-              <div className="pf-review-actions">
+              <div className="grp-actions">
                 {/* 走 .tc-btn-* 令牌套（32px/15px），不用裸 size="small"：
                     那是第三套几何，A137 的棘轮只许减不许增。 */}
                 <TcButton
@@ -174,7 +175,7 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
         })}
       </div>
 
-      <button type="button" className="pf-review-refresh" onClick={onRefresh} disabled={loading} data-review-refresh>
+      <button type="button" className="grp-refresh" onClick={onRefresh} disabled={loading} data-review-refresh>
         {loading ? t('chat.review.refreshing') : t('chat.review.refresh')}
       </button>
 

@@ -548,11 +548,10 @@ console.log('\n[4] 鼠标光斑：跟随 / 离开淡出 / 非玻璃模式不亮'
     ok(/radial-gradient/.test(style.bg), '只留极淡的白色底（不是主体提亮手段）', style.bg.slice(0, 60));
     ok(/radial-gradient/.test(style.mask), '圆形边缘用 mask 渐隐（不会出现硬圆）', style.mask.slice(0, 60));
 
-    // 2026-11-22：单聊含工具/思考的回合整轮交给 ProcessFlow 渲染，正文
-    // 不再挂 `.tc-bubble-assistant`。这里钉「页面上真实可见的答案正文」，
-    // 旧纯文本回合仍由前一个选择器承担；不能只读旧壳子，否则截图这一步
-    // 会等一个永远不存在的节点，把整条闸门拖成超时红。
-    const answer = page.locator('[data-flow-answer] .tc-answer, .tc-bubble-assistant').first();
+    // 2026-12-08：正文已不在过程流内（ExecutionTrace 只画过程段），
+    // 因此答案正文就是页面上的 `.tc-answer` / 旧纯文本回合的 `.tc-bubble-assistant`。
+    // 不能只读旧壳子，否则截图这一步会等一个永远不存在的节点，把整条闸门拖成超时红。
+    const answer = page.locator('.tc-answer, .tc-bubble-assistant').first();
     await answer.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
     const bubble = await answer.boundingBox();
     ok(

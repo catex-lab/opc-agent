@@ -207,28 +207,30 @@ ok(!errors.some(e => e.includes('ErrorBoundary')), '首屏没有渲染崩溃', e
 console.log('\n[1] 三种能力状态（流程内思考行）');
 // 折叠态流程不挂载步骤流 → 先展开全部流程再数。但 [2] 要验「有正文默认折叠」，
 // 所以折叠状态在展开前采样。
+// 2026-12-08：正文已不在过程流内（`partitionMessageBlocks` 把它切成独立段），
+// 所以「这段过程之后有没有正文」要看**所属消息**里有没有正文段。
 const preFoldState = await page.evaluate(() => {
   const out = [];
-  document.querySelectorAll('[data-flow]').forEach(el => {
-    const summary = el.querySelector('[data-flow-summary]');
-    const hasAnswer = el.querySelector('[data-flow-answer]')?.textContent?.trim()?.length > 0;
-    out.push({ hasAnswer: !!hasAnswer, aria: summary?.getAttribute('aria-expanded') ?? null });
+  document.querySelectorAll('[data-exec-trace]').forEach(el => {
+    const summary = el.querySelector('[data-trace-summary]');
+    const hasAnswer = !!el.closest('[data-message-id]')?.querySelector('[data-answer-markdown]');
+    out.push({ hasAnswer, aria: summary?.getAttribute('aria-expanded') ?? null });
   });
   return out;
 });
-const summaryAll = page.locator('[data-flow-summary]');
+const summaryAll = page.locator('[data-trace-summary]');
 const sumAllCount = await summaryAll.count();
 for (let i = 0; i < sumAllCount; i++) {
   if ((await summaryAll.nth(i).getAttribute('aria-expanded')) !== 'true') await summaryAll.nth(i).click();
 }
 await page.waitForTimeout(300);
 const states = await page.evaluate(() => {
-  const rows = [...document.querySelectorAll('[data-flow-row][data-flow-row-kind="thinking"]')];
+  const rows = [...document.querySelectorAll('[data-tool-step][data-tool-kind="thinking"]')];
   return {
     count: rows.length,
-    verbs: rows.map(r => r.querySelector('.pf-verb')?.textContent ?? ''),
-    badges: rows.map(r => r.querySelector('[data-flow-think-badge]')?.textContent ?? null),
-    redacted: rows.map(r => r.querySelector('.pf-verb')?.textContent?.includes('已隐去') ?? false),
+    verbs: rows.map(r => r.querySelector('.et-verb')?.textContent ?? ''),
+    badges: rows.map(r => r.querySelector('[data-trace-think-badge]')?.textContent ?? null),
+    redacted: rows.map(r => r.querySelector('.et-verb')?.textContent?.includes('已隐去') ?? false),
     outside: [...document.querySelectorAll('.tc-think')].length,
   };
 });
@@ -242,17 +244,20 @@ console.log('\n[2] 展开策略：正文出现就折叠上面的');
 const foldVals = preFoldState;
 ok(foldVals.length >= 5, '有 5 条以上流程', String(foldVals.length));
 ok(foldVals.filter(v => v.hasAnswer).every(v => v.aria === 'false'), '有正文的流程全部折叠');
-ok(foldVals.some(v => !v.hasAnswer && v.aria === 'true'), '无正文的流程（m6）展开');
+// 2026-12-08：m6 是**已结束**且无正文的回合 —— 按 shouldFoldProcess 口径
+// 也收拢（「回合已结束」就是收拢信号之一）。运行中且无正文才保持展开，
+// 那条契约由 [6] 真流式段守着。
+ok(foldVals.every(v => v.aria === 'false'), '历史回合（含无正文的 m6）全部默认折叠', foldVals.join(','));
 
 // ── [3] 思考行视觉契约：左竖线正文 + 13px secondary ───────────────────
 console.log('\n[3] 思考行与正文视觉契约');
 // 流程已在 [1] 全部展开，直接点开 b1-think 看正文
-const noteRow = page.locator('[data-flow-row="b1-think"]');
-await noteRow.locator('.pf-step-head').click();
+const noteRow = page.locator('[data-tool-step="b1-think"]');
+await noteRow.locator('.et-row-head').click();
 await page.waitForTimeout(250);
 
 const note = await page.evaluate(() => {
-  const el = document.querySelector('[data-flow-row="b1-think"] [data-flow-think-note]');
+  const el = document.querySelector('[data-tool-step="b1-think"] [data-trace-think-note]');
   if (!el) return null;
   const cs = getComputedStyle(el);
   const probe = (prop, value) => {
@@ -274,24 +279,26 @@ const note = await page.evaluate(() => {
     text: (el.textContent || '').slice(0, 80),
   };
 });
-ok(note != null, '思考行点开后出现思考正文（左竖线形态）');
+ok(note != null, '思考行点开后出现思考正文');
 if (note) {
   ok(note.text.includes('磁盘剩余空间'), '思考正文如实展示', note.text);
   ok(note.fontSize === '13px', '正文 13px', note.fontSize);
   ok(note.fontStyle === 'normal', '正体', note.fontStyle);
   ok(note.color === note.secondary, '正文 = secondary（读令牌）', note.color);
-  ok(note.borderLeftWidth === '2px' && note.borderLeftStyle === 'solid', '左竖线 2px（参考页形态）', note.borderLeftWidth + ' ' + note.borderLeftStyle);
-  ok(Math.abs(note.lineHeight - 1.7) < 0.02, '行高 1.7', note.lineHeight.toFixed(2));
+  // 2026-12-08：左细线标记退役 —— ExecutionTrace 用「挂在步骤行下方 +
+  // secondary 色 + 比答案低一档」表达这是过程，不再画竖线。
+  // 行高跟随消息正文的 --leading-loose（1.75），不再自带第二套 1.7。
+  ok(Math.abs(note.lineHeight - 1.75) < 0.02, '行高 1.75（--leading-loose，与正文同一继承源）', note.lineHeight.toFixed(2));
 }
 
 // ── [4] 思考行头部：动词 + 耗时 ─────────────────────────────────────
 console.log('\n[4] 思考行头部');
 const thinkHead = await page.evaluate(() => {
-  const rows = [...document.querySelectorAll('[data-flow-row][data-flow-row-kind="thinking"]')];
+  const rows = [...document.querySelectorAll('[data-tool-step][data-tool-kind="thinking"]')];
   return rows.map(r => ({
-    id: r.getAttribute('data-flow-row'),
-    verb: r.querySelector('.pf-verb')?.textContent ?? '',
-    meta: r.querySelector('.pf-meta')?.textContent ?? '',
+    id: r.getAttribute('data-tool-step'),
+    verb: r.querySelector('.et-verb')?.textContent ?? '',
+    meta: r.querySelector('.et-meta')?.textContent ?? '',
   }));
 });
 const b1 = thinkHead.find(x => x.id === 'b1-think');
@@ -303,7 +310,7 @@ console.log('\n[5] 深色主题');
 await page.evaluate(() => document.documentElement.classList.add('dark'));
 await page.waitForTimeout(400);
 const dark = await page.evaluate(() => {
-  const el = document.querySelector('[data-flow-row="b1-think"] [data-flow-think-note]');
+  const el = document.querySelector('[data-tool-step="b1-think"] [data-trace-think-note]');
   if (!el) return null;
   const probe = document.createElement('span');
   probe.style.color = 'var(--td-text-color-secondary)';
@@ -327,13 +334,13 @@ for (let i = 0; i < 46; i++) {
   live.push(await page.evaluate(() => {
     const answers = [...document.querySelectorAll('[data-answer-markdown]')];
     const last = answers[answers.length - 1];
-    const flows = [...document.querySelectorAll('[data-flow]')];
+    const flows = [...document.querySelectorAll('[data-exec-trace]')];
     const lastFlow = flows[flows.length - 1];
     return {
       streaming: last?.getAttribute('data-answer-streaming') ?? null,
       revealed: last ? Number(last.getAttribute('data-revealed')) : -1,
-      flowAria: lastFlow?.querySelector('[data-flow-summary]')?.getAttribute('aria-expanded') ?? null,
-      pill: lastFlow?.getAttribute('data-flow-pill') ?? null,
+      flowAria: lastFlow?.querySelector('[data-trace-summary]')?.getAttribute('aria-expanded') ?? null,
+      pill: lastFlow?.querySelector('[data-trace-pill]')?.getAttribute('data-trace-pill') ?? null,
     };
   }));
   await page.waitForTimeout(80);
