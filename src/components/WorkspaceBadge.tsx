@@ -14,6 +14,8 @@ interface WorkspaceBadgeProps {
    * 落库由调用方负责（useSessions.setSessionCwd），这里只上报意图。
    */
   onChange: (cwd: string) => void;
+  /** 外部请求展开面板（递增即可，例如「去绑定」按钮引导过来）。 */
+  openNonce?: number;
 }
 
 /**
@@ -48,7 +50,7 @@ interface WorkspaceBadgeProps {
  * 管 outside-click 的监听生命周期。details 自带的箭头标记用 `list-none` 去掉；
  * 阶段 4 起 summary 收成 32×32 纯图标位，目录名与完整路径移到 Tooltip。
  */
-export function WorkspaceBadge({ cwd, onChange }: WorkspaceBadgeProps) {
+export function WorkspaceBadge({ cwd, onChange, openNonce }: WorkspaceBadgeProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
@@ -139,6 +141,15 @@ export function WorkspaceBadge({ cwd, onChange }: WorkspaceBadgeProps) {
    * `pointerdown` 能穿出 shadow（实测），而且它比 click 更早：按下即收，
    * 手感也更接近原生下拉。判断仍用 `contains`，点面板内部不受影响。
    */
+  useEffect(() => {
+    if (!openNonce) return;
+    const el = rootRef.current;
+    if (el) {
+      el.open = true;
+      setOpen(true);
+    }
+  }, [openNonce]);
+
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {

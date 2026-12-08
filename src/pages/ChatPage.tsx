@@ -1102,9 +1102,9 @@ export function ChatPage({
           groupAvatar={groupAvatar}
           groupAvatarImage={groupAvatarImage}
           sessionId={currentSession.id}
-          // A225：绑定了工作目录才具备并行隔离的前提（是否 git 仓库由服务端
-          // 每轮复核，不满足时以群提示说明并退回共享目录）
-          worktreeAvailable={!!currentSession.cwd}
+          // A225：绑定了 git 工作目录才具备并行隔离前提（由服务端 isGitWorkTree 判定；
+          // 夹具/尚未核验为 undefined 时保守按有 cwd 放行，服务端每轮仍会复核）。
+          worktreeAvailable={!!currentSession.cwd && currentSession.cwdIsGit !== false}
         />
       )}
 

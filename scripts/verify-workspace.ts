@@ -182,9 +182,10 @@ async function main() {
     const postBody = sessionsRoutes.slice(postIdx, patchIdx);
     ok(postBody.includes("validateDirectory(cwd) === 'not-found'"), '契约：建会话同样校验工作目录');
 
-    // POST /api/chat：开流之前校验 + 生效顺序（聊天路由仍在 index.ts）
-    const chatIdx = srv.indexOf('app.post("/api/chat"');
-    const chatBody = srv.slice(chatIdx, srv.indexOf('app.post("/api/group-chat"'));
+    // POST /api/chat：开流之前校验 + 生效顺序（路由已迁 server/routes/chat.ts）
+    const chatRoutes = read('server/routes/chat.ts');
+    const chatIdx = chatRoutes.indexOf('app.post("/api/chat"');
+    const chatBody = chatRoutes.slice(chatIdx, chatRoutes.indexOf('app.post("/api/group-chat"'));
     ok(chatBody.includes("validateDirectory(cwd) === 'not-found'"), '契约：/api/chat 在建会话/起流之前校验');
     ok(
       chatBody.includes('cwd: cwd || session.cwd || process.cwd()'),
@@ -216,11 +217,11 @@ async function main() {
     ok(sessionsSrc.includes("body: JSON.stringify({ cwd: value || null })"), '契约：setSessionCwd 走 PATCH（空串 = 清空）');
     // 乐观改 + 失败回滚：与 setSessionReasoningEffort 同构，缺一条就是静默失败
     ok(
-      /setSessionCwd[\s\S]*?setSessions\(p => p\.map\(s => \(s\.id === sessionId \? \{ \.\.\.s, cwd: value \|\| undefined \} : s\)\)\)/.test(sessionsSrc),
+      /setSessionCwd[\s\S]*?setSessions\([\s\S]*?\{\s*\.\.\.s,\s*cwd:\s*value\s*\|\|\s*undefined/.test(sessionsSrc),
       '契约：setSessionCwd 先乐观改本地'
     );
     ok(
-      /setSessionCwd[\s\S]*?setSessions\(p => p\.map\(s => \(s\.id === sessionId \? \{ \.\.\.s, cwd: prev \} : s\)\)\)/.test(sessionsSrc),
+      /setSessionCwd[\s\S]*?setSessions\([\s\S]*?\{\s*\.\.\.s,\s*cwd:\s*prev/.test(sessionsSrc),
       '契约：setSessionCwd 失败回滚（不静默失败）'
     );
 

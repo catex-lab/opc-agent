@@ -143,6 +143,7 @@ export function GroupChatHeader({
    * 触屏 / 不悬停的用户永远看不到。现在点一下就给一行原因 +「去绑定」入口。
    */
   const [isolateHintOpen, setIsolateHintOpen] = useState(false);
+  const [workspaceOpenNonce, setWorkspaceOpenNonce] = useState(0);
   const { t } = useTranslation();
   const isolateHintRef = useRef<HTMLDivElement>(null);
   // A225/A244：并行隔离开关三态（true 明确开 / false 明确关 / undefined 自动）。
@@ -297,7 +298,7 @@ export function GroupChatHeader({
           {/* 工作区目录从群设置挪到这里：与一对一头部同一颗徽标、同一条
               PATCH cwd 链路。这里的行宽降级沿用 kb-ui.css 的 `.chat-row`
               容器查询，不再在 260px 侧栏里放第二份入口。 */}
-          {onWorkspaceChange && <WorkspaceBadge cwd={cwd} onChange={onWorkspaceChange} />}
+          {onWorkspaceChange && <WorkspaceBadge cwd={cwd} onChange={onWorkspaceChange} openNonce={workspaceOpenNonce} />}
 
           {/* 知识库入口：范围只在当前会话内生效，群聊同样给会话级开关 */}
           {sessionId && <KbScopeChip sessionId={sessionId} sessionTitle={title} />}
@@ -396,7 +397,7 @@ export function GroupChatHeader({
                 <span className="min-w-0 flex-1 text-caption leading-4" style={{ color: 'var(--td-text-color-secondary)' }}>
                   {t('header.worktreeHint')}
                 </span>
-                {onSettingsOpenChange && (
+                {onWorkspaceChange && (
                   <button
                     type="button"
                     className="shrink-0 rounded-md px-1.5 py-0.5 text-caption transition-colors hover:bg-[var(--tc-hover-chrome)]"
@@ -404,7 +405,7 @@ export function GroupChatHeader({
                     data-chat-worktree-bind
                     onClick={() => {
                       setIsolateHintOpen(false);
-                      onSettingsOpenChange(true);
+                      setWorkspaceOpenNonce(n => n + 1);
                     }}
                   >
                     {t('header.worktreeBind')}

@@ -30,6 +30,7 @@ import { dismissedCount, dismiss, restoreAllDismissed } from '../dismissed-dirs.
 import { dataDirPath } from '../paths.js';
 import { FS_ERROR_TEXT, listDir, readFileInside, type FsErrorCode } from '../fs.js';
 import { nullableBoolToSql, parseNullableBool } from '../group-preferences.js';
+import { isGitWorkTree } from '../worktree.js';
 
 /** 见 index.ts 迁出前的注释：坏 JSON 列退化成 null，不让一条坏消息拖垮整个会话。 */
 function parseJsonColumn(raw: string | null | undefined): unknown {
@@ -284,7 +285,7 @@ export function registerSessionRoutes(app: Express): void {
   });
 
   // 获取单个会话及其消息
-  app.get("/api/sessions/:sessionId", (req, res) => {
+  app.get("/api/sessions/:sessionId", async (req, res) => {
     try {
       const { sessionId } = req.params;
       const session = db.getSession(sessionId);
@@ -329,11 +330,14 @@ export function registerSessionRoutes(app: Express): void {
           ? { messageId: lastMessage.id, at: lastMessage.created_at }
           : null;
 
+      const cwdIsGit = session.cwd ? await isGitWorkTree(session.cwd) : false;
+
       res.json({
         session,
         project: getSessionProject(sessionId) ?? null,
         messages: parsedMessages,
         dangling,
+        cwdIsGit,
       });
 
       // 响应先发出去，再在后台把进程热起来（顺序不能反：预热要几秒）
@@ -444,7 +448,7 @@ export function registerSessionRoutes(app: Express): void {
     }
   });
 
-  app.post("/api/sessions", (req, res) => {
+  app.post("/api/sessions", async (req, res) => {
     try {
       const {
         model,
@@ -521,7 +525,8 @@ export function registerSessionRoutes(app: Express): void {
         updated_at: now
       });
 
-      res.json({ session });
+      const cwdIsGit = session.cwd ? await isGitWorkTree(session.cwd) : false;
+      res.json({ session, cwdIsGit });
 
       // 新建会话通常紧接着就要发第一条消息 —— 提前把进程热起来（A109）
       prewarmForSession(session);
@@ -624,7 +629,7 @@ export function registerSessionRoutes(app: Express): void {
   });
 
   // 更新会话
-  app.patch("/api/sessions/:sessionId", (req, res) => {
+  app.patch("/api/sessions/:sessionId", async (req, res) => {
     try {
       const { sessionId } = req.params;
       const { title, model, orchestration, agentIds, cwd, reasoningEffort, scenarioId, systemPrompt, pinned, agentId, permissionMode, groupWorktree, autoMerge, groupAvatar, groupAvatarImage } = req.body;
@@ -719,6 +724,10 @@ export function registerSessionRoutes(app: Express): void {
         return res.status(404).json({ error: "会话不存在" });
       }
 
+      if (typeof cwd === 'string') {
+        const cwdIsGit = cwd ? await isGitWorkTree(cwd) : false;
+        return res.json({ success: true, cwdIsGit });
+      }
       res.json({ success: true });
     } catch (error: any) {
       console.error("[Update Session] Error:", error);

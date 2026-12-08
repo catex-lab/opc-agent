@@ -90,6 +90,7 @@ const PIPELINE_SSE = [
   { type: 'done' },
 ].map(o => `data: ${JSON.stringify(o)}\n\n`).join('');
 
+let mockCwdIsGit;
 await ctx.route('**/api/**', async route => {
   const url = route.request().url();
   const method = route.request().method();
@@ -121,7 +122,11 @@ await ctx.route('**/api/**', async route => {
   if (/\/api\/agents(\?|$)/.test(url)) return json({ agents: AGENTS });
   if (/\/api\/sessions\/[^/]+$/.test(url)) {
     if (method === 'PATCH') return json({ success: true });
-    return json({ session: SESSION, messages: [] });
+    return json({
+      session: SESSION,
+      messages: [],
+      ...(typeof mockCwdIsGit === 'boolean' ? { cwdIsGit: mockCwdIsGit } : {}),
+    });
   }
   if (/\/api\/sessions/.test(url)) return json({ sessions: [SESSION] });
   if (/\/api\/group-tasks$/.test(url)) return json({ tasks: [], workspaces: [] });
@@ -578,6 +583,23 @@ ok((await page.locator('[data-orch-stage-strip]').getAttribute('data-halted')) =
 const chip1Text = await page.locator('[data-orch-stage-chip][data-stage-id="stg-1"]').innerText();
 ok(chip1Text.includes('需求拆解') && chip1Text.includes('1'),
   '胶囊带阶段名与序号（不只靠颜色区分）', chip1Text.replace(/\s+/g, ' '));
+
+console.log('\n[8] 并行隔离：非 git 目录置灰 +「去绑定」展开工作目录面板');
+mockCwdIsGit = false;
+await page.reload({ waitUntil: 'networkidle' });
+await page.locator('[data-chat-worktree]').waitFor({ state: 'visible', timeout: 8000 });
+ok(
+  (await page.locator('[data-chat-worktree]').getAttribute('data-chat-worktree-available')) === '0',
+  '有 cwd 但 cwdIsGit=false 时并行隔离按钮置灰'
+);
+const wtBox = await page.locator('[data-chat-worktree]').boundingBox();
+if (wtBox) await page.mouse.click(wtBox.x + wtBox.width / 2, wtBox.y + wtBox.height / 2);
+await page.waitForTimeout(200);
+ok((await page.locator('[data-chat-worktree-hint]').count()) === 1, '点置灰隔离按钮弹出原因浮层');
+await page.locator('[data-chat-worktree-bind]').click();
+await page.waitForTimeout(250);
+ok(await page.locator('[data-workspace-panel]').isVisible(), '点「去绑定」直接展开头部工作目录面板');
+ok((await page.locator('[data-group-settings-panel]').count()) === 0, '点「去绑定」不再误开群设置面板');
 
 ok(errors.length === 0, '页面无运行时异常', errors.slice(0, 2).join(' / '));
 

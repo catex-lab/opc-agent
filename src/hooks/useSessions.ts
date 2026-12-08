@@ -189,6 +189,7 @@ export function useSessions() {
                 // A100：后端算好的「上一轮没有产出回复」。只在拿到响应时更新，
                 // 不做本地推断 —— 前端看不到别的标签页是否正在跑这一轮。
                 dangling: data.dangling ?? null,
+                cwdIsGit: typeof data.cwdIsGit === 'boolean' ? data.cwdIsGit : s.cwdIsGit,
               }
             : s
         ));
@@ -441,10 +442,17 @@ export function useSessions() {
    */
   const setSessionCwd = useCallback(
     async (sessionId: string, value: string) => {
-      const prev = sessions.find(s => s.id === sessionId)?.cwd;
-      setSessions(p => p.map(s => (s.id === sessionId ? { ...s, cwd: value || undefined } : s)));
-
       const target = sessions.find(s => s.id === sessionId);
+      const prev = target?.cwd;
+      const prevCwdIsGit = target?.cwdIsGit;
+      setSessions(p =>
+        p.map(s =>
+          s.id === sessionId
+            ? { ...s, cwd: value || undefined, cwdIsGit: value ? undefined : false }
+            : s
+        )
+      );
+
       if (target?.isLocal) return;
 
       try {
@@ -458,9 +466,17 @@ export function useSessions() {
           const detail = await res.json().catch(() => null);
           throw new Error(detail?.error || `HTTP ${res.status}`);
         }
+        const detail = (await res.json().catch(() => null)) as { cwdIsGit?: unknown } | null;
+        if (typeof detail?.cwdIsGit === 'boolean') {
+          setSessions(p =>
+            p.map(s => (s.id === sessionId ? { ...s, cwdIsGit: detail.cwdIsGit as boolean } : s))
+          );
+        }
       } catch (error) {
         console.warn('[Sessions] 工作目录落库失败，已回滚:', error);
-        setSessions(p => p.map(s => (s.id === sessionId ? { ...s, cwd: prev } : s)));
+        setSessions(p =>
+          p.map(s => (s.id === sessionId ? { ...s, cwd: prev, cwdIsGit: prevCwdIsGit } : s))
+        );
       }
     },
     [sessions]

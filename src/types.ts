@@ -318,6 +318,11 @@ export interface Session {
    */
   cwd?: string;
   /**
+   * 当前 cwd 是否为 git 工作树（由服务端 `isGitWorkTree` 判定）。
+   * `undefined` 表示尚未向服务端核验（例如刚新建或离线夹具未返回该字段）。
+   */
+  cwdIsGit?: boolean;
+  /**
    * 推理/思考强度档位值（A62），如 `low` / `xhigh`。
    *
    * 存的是**值**不是展示名：官方改译名、换语言都不影响已存数据。
