@@ -9,6 +9,7 @@
  * 装饰层几何对不齐时最坏是下划线歪一点，不会像旧版那样把字整个弄丢。
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type UIEvent } from 'react';
+import { isLongPaste } from './composerModel';
 
 export interface ComposerEditMenuInfo {
   x: number;
@@ -25,8 +26,12 @@ interface ComposerTextareaProps {
   disabled: boolean;
   onChange: (value: string) => void;
   onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => void;
-  onPasteImages: (files: File[]) => void;
+  /** 剪贴板里的文件（图片与非图片都由父层决定怎么落盘） */
+  onPasteFiles: (files: File[]) => void;
+  /** 超长纯文本粘贴 → 折叠成片段卡，不塞进正文 */
+  onPasteSnippet: (text: string) => void;
   onOpenEditMenu: (info: ComposerEditMenuInfo) => void;
+  urlHint: string;
 }
 
 /** http(s):// 与裸 www. 两类；遇到空白/引号收尾 */
@@ -37,7 +42,8 @@ export function findUrlAt(value: string, index: number): string | null {
   URL_RE.lastIndex = 0;
   for (const m of value.matchAll(URL_RE)) {
     const start = m.index ?? 0;
-    if (index >= start && index <= start + m[0].length) return m[0];
+    // 裸 www. 的分支把前导空白也吞进了匹配；交给浏览器打开前必须剥掉
+    if (index >= start && index <= start + m[0].length) return m[0].trim();
   }
   return null;
 }
@@ -58,8 +64,10 @@ export function ComposerTextarea({
   disabled,
   onChange,
   onKeyDown,
-  onPasteImages,
+  onPasteFiles,
+  onPasteSnippet,
   onOpenEditMenu,
+  urlHint,
 }: ComposerTextareaProps) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
@@ -82,15 +90,42 @@ export function ComposerTextarea({
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const files: File[] = [];
     for (const item of Array.from(e.clipboardData?.items ?? [])) {
-      if (item.kind === 'file' && item.type.startsWith('image/')) {
-        const file = item.getAsFile();
-        if (file) files.push(file);
-      }
+      if (item.kind !== 'file') continue;
+      const file = item.getAsFile();
+      if (file) files.push(file);
     }
-    // 纯文字粘贴保持浏览器默认行为；只拦真正带图片的那一次
-    if (files.length === 0) return;
+    if (files.length > 0) {
+      e.preventDefault();
+      onPasteFiles(files);
+      return;
+    }
+    // 纯文字：短文本保持浏览器默认行为；长日志/长代码折叠成片段卡
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    if (text && isLongPaste(text)) {
+      e.preventDefault();
+      onPasteSnippet(text);
+    }
+  };
+
+  /**
+   * Ctrl/Cmd + 单击：直接打开光标下的 URL。
+   *
+   * 用 textarea.selectionStart 而不是镜像层几何 —— 浏览器点击后已经把 caret
+   * 放到真实字符位置，findUrlAt 拿它去匹配最可靠；镜像层只负责画装饰。
+   * 桌面端走 bridge.externalOpen（协议白名单在主进程再做一遍），
+   * 浏览器开发态退回 window.open。
+   */
+  const handleClick = (e: MouseEvent<HTMLTextAreaElement>) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    const ta = e.currentTarget;
+    const url = findUrlAt(ta.value, ta.selectionStart ?? 0);
+    if (!url) return;
     e.preventDefault();
-    onPasteImages(files);
+    const bridge = (
+      window as unknown as { opc?: { externalOpen?: (url: string) => Promise<boolean> } }
+    ).opc;
+    if (bridge?.externalOpen) void bridge.externalOpen(url);
+    else window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const handleContextMenu = (e: MouseEvent<HTMLTextAreaElement>) => {
@@ -127,8 +162,10 @@ export function ComposerTextarea({
         disabled={disabled}
         rows={1}
         spellCheck={false}
+        title={urlHint}
         onChange={e => onChange(e.target.value)}
         onKeyDown={onKeyDown}
+        onClick={handleClick}
         onPaste={handlePaste}
         onContextMenu={handleContextMenu}
         onScroll={syncScroll}

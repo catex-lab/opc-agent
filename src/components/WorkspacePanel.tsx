@@ -662,6 +662,18 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
                     key={entry.path}
                     className="group flex items-center gap-1 rounded-md pr-1 hover:bg-[var(--tc-hover-chrome)]"
                     style={{ marginLeft: 4, marginRight: 4 }}
+                    // Phase 2：拖到输入框即成为附件。传绝对路径，不传显示名 ——
+                    // Agent 读的是磁盘上的真文件，显示名在半路丢了就再也找不回。
+                    draggable
+                    onDragStart={e => {
+                      e.dataTransfer.setData('application/x-opc-workspace-path', entry.abs);
+                      e.dataTransfer.setData(
+                        'application/x-opc-workspace-kind',
+                        isDir ? 'folder' : 'file'
+                      );
+                      e.dataTransfer.effectAllowed = 'copy';
+                    }}
+                    title={isDir ? `拖入输入框作为附件 · ${entry.abs}` : undefined}
                   >
                     <button
                       type="button"

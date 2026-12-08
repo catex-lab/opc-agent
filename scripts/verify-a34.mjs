@@ -62,6 +62,9 @@ const MESSAGES = [
   },
 ];
 
+/** Phase 2：捕获实际发出的消息体，验证引用卡确实拼进了上下文 */
+let lastChatBody = null;
+
 const failures = [];
 const checks = { total: 0 };
 function ok(cond, label, detail) {
@@ -107,7 +110,10 @@ async function newPage() {
     const req = route.request();
     const url = req.url();
     const json = o => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
-    if (url.includes('/api/chat')) return route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: {"type":"done"}\n' });
+    if (url.includes('/api/chat')) {
+      if (req.method() === 'POST') lastChatBody = req.postData();
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: {"type":"done"}\n' });
+    }
     if (url.includes('/api/permission-response')) return json({ ok: true });
     if (url.includes('/api/agents/probe')) return json({ agents: AGENTS });
     if (/\/api\/agents(\?|$)/.test(url)) return json({ agents: AGENTS });
@@ -237,32 +243,37 @@ console.log('\n[3] 选区工具条：复制 / 引用');
   await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
   await page.waitForTimeout(1200);
 
-  const picked = await page.evaluate(() => {
-    const host = document.querySelector('.chat-markdown t-chat-md-content');
-    const sr = host && host.shadowRoot;
-    if (!sr) return { ok: false, reason: 'no shadowRoot' };
-    const walker = document.createTreeWalker(sr, NodeFilter.SHOW_TEXT);
-    let node = null;
-    while ((node = walker.nextNode())) {
-      if ((node.textContent || '').trim().length > 10) break;
-    }
-    if (!node) return { ok: false, reason: 'no text node' };
-    const raw = node.textContent;
-    const lead = raw.length - raw.trimStart().length;
-    const len = Math.min(10, raw.trim().length);
-    const range = document.createRange();
-    range.setStart(node, lead);
-    range.setEnd(node, lead + len);
-    const sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(range);
-    const rect = range.getBoundingClientRect();
-    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: rect.left + 4, clientY: rect.top + 4 }));
-    return { ok: true, text: sel.toString(), rect: { x: rect.left, y: rect.top, w: rect.width, h: rect.height } };
-  });
+  const selectText = async () => {
+    const picked = await page.evaluate(() => {
+      const host = document.querySelector('.chat-markdown t-chat-md-content');
+      const sr = host && host.shadowRoot;
+      if (!sr) return { ok: false, reason: 'no shadowRoot' };
+      const walker = document.createTreeWalker(sr, NodeFilter.SHOW_TEXT);
+      let node = null;
+      while ((node = walker.nextNode())) {
+        if ((node.textContent || '').trim().length > 10) break;
+      }
+      if (!node) return { ok: false, reason: 'no text node' };
+      const raw = node.textContent;
+      const lead = raw.length - raw.trimStart().length;
+      const len = Math.min(10, raw.trim().length);
+      const range = document.createRange();
+      range.setStart(node, lead);
+      range.setEnd(node, lead + len);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      const rect = range.getBoundingClientRect();
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: rect.left + 4, clientY: rect.top + 4 }));
+      return { ok: true, text: sel.toString(), rect: { x: rect.left, y: rect.top, w: rect.width, h: rect.height } };
+    });
+    await page.waitForTimeout(200);
+    return picked;
+  };
+
+  const picked = await selectText();
   ok(picked.ok, '能在 markdown shadow DOM 里建立选区', picked.reason || `「${picked.text}」`);
 
-  await page.waitForTimeout(200);
   const bar = page.locator('[data-selection-toolbar]');
   ok(await bar.count() === 1, '选区工具条出现');
 
@@ -275,26 +286,31 @@ console.log('\n[3] 选区工具条：复制 / 引用');
     await page.waitForTimeout(250);
     ok(await page.locator('[data-selection-toolbar]').count() === 0, '点「引用」后工具条收起');
 
-    const inputValue = await page.evaluate(() => {
-      const deep = (root, sel) => {
-        if (root.querySelector) {
-          const found = root.querySelector(sel);
-          if (found) return found;
-        }
-        const all = root.querySelectorAll ? root.querySelectorAll('*') : [];
-        for (const el of all) {
-          if (el.shadowRoot) {
-            const r = deep(el.shadowRoot, sel);
-            if (r) return r;
-          }
-        }
-        return null;
-      };
-      const ta = deep(document, 'textarea');
-      return ta ? ta.value : null;
-    });
-    ok(typeof inputValue === 'string' && inputValue.includes('>'), '引用写进了输入框（含 > 引用符）', JSON.stringify(inputValue));
-    ok(typeof inputValue === 'string' && inputValue.includes(picked.text.slice(0, 4)), '引用内容与选中的文字一致');
+    // Phase 2：引用是带来源的卡，不再是塞进正文的一整段 `> `
+    const quoteBar = page.locator('[data-composer-quote]');
+    ok(await quoteBar.count() === 1, '引用变成结构化卡片');
+    const quoteText = await quoteBar.textContent();
+    ok(!!quoteText && quoteText.includes(picked.text.slice(0, 4)), '引用卡摘要与选中文字一致', String(quoteText).slice(0, 60));
+    ok(!!quoteText && /WorkBuddy/.test(quoteText), '引用卡带来源（哪位 Agent）', String(quoteText).slice(0, 60));
+    const focused = await page.evaluate(() => !!document.activeElement?.matches?.('[data-composer-input]'));
+    ok(focused, '引用后自动聚焦输入框');
+    const taValue = await page.locator('[data-composer-input]').inputValue();
+    ok(!taValue.includes('> '), '正文没被引用撑满', JSON.stringify(taValue).slice(0, 40));
+
+    await page.locator('[data-composer-quote-clear]').click();
+    await page.waitForTimeout(150);
+    ok(await page.locator('[data-composer-quote]').count() === 0, '一键取消引用');
+
+    // 再引用一次并真发出去：证明发送时才拼回上下文，而不是引用时污染正文
+    const second = await selectText();
+    ok(second.ok, '取消后仍可再次引用');
+    await bar.locator('button', { hasText: '引用' }).click();
+    await page.waitForTimeout(200);
+    await page.locator('[data-composer-input]').fill('请说明这段代码');
+    await page.locator('[data-composer-send]').click();
+    await page.waitForTimeout(450);
+    ok(!!lastChatBody && lastChatBody.includes('[引用'), '发送时把引用拼进上下文', String(lastChatBody).slice(0, 60));
+    ok(!!lastChatBody && lastChatBody.includes(second.text.slice(0, 4)), '发送体里带着选中的原文');
   }
 
   await page.screenshot({ path: join(OUT, 'a34-selection.png') });

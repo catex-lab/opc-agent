@@ -23,6 +23,7 @@ import { SCENARIOS, getScenario, enforcementGap, isModeGap, supportLimitation } 
 import { DEFAULT_IMAGE_MODEL, DEFAULT_IMAGE_SIZE } from '../imageOptions';
 import { ChatMessages } from '../components/ChatMessages';
 import { ChatComposer } from '../components/composer/ChatComposer';
+import type { ComposerQuote } from '../components/composer/composerModel';
 import { GroupChatHeader } from '../components/GroupChatHeader';
 import { GroupStageStrip } from '../components/GroupStageStrip';
 import { GroupMemberPanel } from '../components/GroupMemberPanel';
@@ -850,21 +851,23 @@ export function ChatPage({
   ]);
 
   /**
-   * 引用（A34）：把消息里选中的一段文字以 Markdown 引用块追加到输入框。
-   *
-   * 保留用户已经输入的内容（空行分隔），多行逐行加 `> `。不覆盖、不清空 ——
-   * 「引用」是补充上下文，不是替换用户正在写的东西。
+   * 引用（A34 → Phase 2）：不再往正文塞一整段 `> ` 文本。
+   * 现在只留一张带出处的卡，正文区归用户；发送时才拼回消息上下文。
    */
+  const [quote, setQuote] = useState<ComposerQuote | null>(null);
   const handleQuote = useCallback(
-    (text: string) => {
+    (text: string, meta?: { messageId?: string; source?: string }) => {
       const t = text.trim();
       if (!t) return;
-      const quoted = t.split('\n').map(line => `> ${line}`).join('\n');
-      const base = inputValue.replace(/\s+$/, '');
-      onInputChange(base ? `${base}\n\n${quoted}\n` : `${quoted}\n`);
+      setQuote({ text: t, messageId: meta?.messageId, source: meta?.source });
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLTextAreaElement>('[data-composer-input]')?.focus();
+      });
     },
-    [inputValue, onInputChange]
+    []
   );
+  // 引用属于当前会话，切走不能把它带到下一条会话里
+  useEffect(() => setQuote(null), [currentSessionId]);
 
   /**
    * 编辑用户消息（A49）：把这条消息的内容**填回输入框**，并把焦点送进去。
@@ -1338,6 +1341,9 @@ export function ChatPage({
             onImageModelChange={setImageModel}
             // A73：模型浮层底部的「添加模型」—— 去设置页刷新模型清单
             onAddModel={() => navigate('/settings?section=models')}
+            // Phase 2：结构化引用卡（来源 + 一键取消）
+            quote={quote}
+            onQuoteClear={() => setQuote(null)}
           />
           </div>
         </div>

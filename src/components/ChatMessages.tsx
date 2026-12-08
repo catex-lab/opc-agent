@@ -936,9 +936,12 @@ interface SelPos {
 function SelectionToolbar({
   rootRef,
   onQuote,
+  resolveSource,
 }: {
   rootRef: React.RefObject<HTMLElement>;
-  onQuote?: (text: string) => void;
+  onQuote?: (text: string, meta?: { messageId?: string; source?: string }) => void;
+  /** 从当前选区所属的 [data-message-id] 解析来源摘要（谁说的 / 哪条） */
+  resolveSource?: () => { messageId?: string; source?: string } | undefined;
 }) {
   const { t } = useTranslation();
   const [pos, setPos] = useState<SelPos | null>(null);
@@ -1186,7 +1189,7 @@ function SelectionToolbar({
         className="tc-sel-btn"
         data-sel-action="quote"
         onClick={() => {
-          onQuote?.(pos.text);
+          onQuote?.(pos.text, resolveSource?.());
           done();
         }}
       >
@@ -1733,10 +1736,11 @@ interface ChatMessagesProps {
    */
   onBranch?: (message: Message) => void;
   /**
-   * 引用：把用户选中的一段文字塞进输入框（以 Markdown 引用块形式）。
+   * 引用：把用户选中的一段文字交给输入区（Phase 2 起是结构化引用卡）。
+   * meta 带来源消息 id 与摘要，让引用不再是一段没有出处的 `> ` 文本。
    * 不传时选区工具条只显示「复制」。
    */
-  onQuote?: (text: string) => void;
+  onQuote?: (text: string, meta?: { messageId?: string; source?: string }) => void;
   /**
    * 编辑（A49）：把某条**用户消息**的内容填回输入框，让用户改完重发。
    * 不传时用户消息下方不出现「编辑」按钮。
@@ -1790,6 +1794,31 @@ export function ChatMessages({
   const { t } = useTranslation();
   /** 消息区根节点：选区工具条用它判断「选区是不是在这片消息里」 */
   const rootRef = useRef<HTMLDivElement>(null);
+  /**
+   * Phase 2：给引用带上出处。从选区所在节点的 [data-message-id] 往上找消息，
+   * 再按 author_agent_id 取 Agent 名；拿不到就如实说「未知来源」，绝不编名字。
+   */
+  const resolveQuoteSource = useCallback(() => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return undefined;
+    const node = sel.getRangeAt(0).commonAncestorContainer;
+    let el = node instanceof Element ? node : node.parentElement;
+    // 正文在 t-chat-md-content 的 shadow root 里：closest() 只在同一棵树里找，
+    // 不穿透宿主边界。必须先逐层跳到 host，再往上找消息节点。
+    while (el?.getRootNode() instanceof ShadowRoot) {
+      el = (el.getRootNode() as ShadowRoot).host as HTMLElement | null;
+    }
+    const messageId = el?.closest('[data-message-id]')?.getAttribute('data-message-id') ?? undefined;
+    if (!messageId) return undefined;
+    const msg = messages.find(m => m.id === messageId);
+    if (!msg) return { messageId };
+    const isUser = msg.role === 'user';
+    const who = isUser
+      ? t('chat.input.quoteUser')
+      : (getAgent?.(msg.agentId ?? '')?.name ?? agent?.name ?? t('chat.input.quoteUnknown'));
+    const role = isUser ? t('chat.input.quoteUser') : t('chat.input.quoteAssistant');
+    return { messageId, source: `${who} · ${role}` };
+  }, [agent?.name, getAgent, messages, t]);
   /** A115：用户自己的资料（昵称 + 头像）—— 用户消息那颗头像用它渲染 */
   const userProfile = useUserProfile();
   /** A97：验证结果（按会话取一次，前端按 message_id 分组） */
@@ -2601,7 +2630,7 @@ export function ChatMessages({
         onOpen={onOpenSession}
       />
       {/* 选区工具条：复制 / 引用。portal 到 body，避免被滚动容器裁掉 */}
-      <SelectionToolbar rootRef={rootRef} onQuote={onQuote} />
+      <SelectionToolbar rootRef={rootRef} onQuote={onQuote} resolveSource={resolveQuoteSource} />
     </div>
   );
 }

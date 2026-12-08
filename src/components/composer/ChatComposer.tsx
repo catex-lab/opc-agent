@@ -6,9 +6,8 @@
  * textarea、工具栏、右键菜单都在 light DOM 里，历史补丁全部移除。
  * Phase 2/3 的新能力（附件预览、引用卡、队列、补全）挂在同一底座上。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { ImageViewer } from 'tdesign-react';
-import { FileText, FileVideo, FolderOpen, Image as ImageIcon, X } from 'lucide-react';
 import {
   AVAILABILITY_META,
   type AgentModelSource,
@@ -23,6 +22,19 @@ import { useTranslation } from '../../i18n';
 import { ComposerTextarea, type ComposerEditMenuInfo } from './ComposerTextarea';
 import { ComposerContextMenu } from './ComposerContextMenu';
 import { ComposerFooter } from './ComposerFooter';
+import { ComposerAttachments } from './ComposerAttachments';
+import { ComposerQuoteBar } from './ComposerQuoteBar';
+import {
+  MAX_ATTACHMENTS,
+  PREVIEW_TEXT_BYTES,
+  buildMessage,
+  filePathOf,
+  isTextLikeName,
+  kindOf,
+  snippetName,
+  type Attachment,
+  type ComposerQuote,
+} from './composerModel';
 import { useComposerShortcuts } from './useComposerShortcuts';
 
 export interface ChatComposerProps {
@@ -51,47 +63,9 @@ export interface ChatComposerProps {
   onImageSizeChange?: (size: string) => void;
   onImageModelChange?: (model: string) => void;
   onAddModel?: () => void;
-}
-
-type AttachmentKind = 'image' | 'video' | 'file' | 'folder';
-
-interface Attachment {
-  /** 绝对路径（浏览器开发态退化为文件名）—— 同时用作去重键 */
-  path: string;
-  name: string;
-  size: number;
-  kind: AttachmentKind;
-  /** 图片缩略 / 点击预览用的 blob URL，随附件移除/清空/发送撤销 */
-  previewUrl?: string;
-}
-
-const MAX_ATTACHMENTS = 10;
-
-function kindOf(file: File): AttachmentKind {
-  const type = file.type || '';
-  if (type.startsWith('image/')) return 'image';
-  if (type.startsWith('video/')) return 'video';
-  return 'file';
-}
-
-function formatSize(bytes: number): string {
-  if (!bytes) return '';
-  if (bytes < 1024) return `${bytes}B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)}KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
-}
-
-/** File → 磁盘绝对路径（拿不到就用文件名，绝不编造路径） */
-function filePathOf(file: File): string {
-  const bridge = (window as unknown as { opc?: { getFilePath?: (f: File) => string } }).opc;
-  return bridge?.getFilePath?.(file) || file.name;
-}
-
-function iconOf(kind: AttachmentKind) {
-  if (kind === 'image') return ImageIcon;
-  if (kind === 'video') return FileVideo;
-  if (kind === 'folder') return FolderOpen;
-  return FileText;
+  /** Phase 2：消息选区引用卡（来源 + 原文），发送时拼进正文 */
+  quote?: ComposerQuote | null;
+  onQuoteClear?: () => void;
 }
 
 /** 名字和 id 都认 —— 后端 extractMentioned 也是两者都认 */
@@ -126,6 +100,8 @@ export function ChatComposer({
   onImageSizeChange,
   onImageModelChange,
   onAddModel,
+  quote,
+  onQuoteClear,
 }: ChatComposerProps) {
   const { t } = useTranslation();
   const isGroup = !!mentionMembers;
@@ -134,6 +110,36 @@ export function ChatComposer({
   const [previewing, setPreviewing] = useState<string | null>(null);
   const [pasteNote, setPasteNote] = useState<string | null>(null);
   const [editMenu, setEditMenu] = useState<ComposerEditMenuInfo | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const dragDepth = useRef(0);
+  const snippetSeq = useRef(0);
+
+  /** 超限只提示一次，不静默截断 —— 静默截断是 Phase 1 之前的旧病 */
+  const noteLimit = useCallback(() => {
+    // mergeAttachments 在 setAttachments 的 updater 里跑（渲染阶段），
+    // 直接 setState 会撞 React 的「render 中更新」告警；挪到微任务里安全。
+    queueMicrotask(() => setPasteNote(t('chat.input.attachLimit', { max: MAX_ATTACHMENTS })));
+  }, [t]);
+
+  const mergeAttachments = useCallback(
+    (prev: Attachment[], picked: Attachment[]) => {
+      const seen = new Set(prev.map(a => a.path));
+      const merged = [...prev];
+      let dropped = false;
+      for (const a of picked) {
+        if (seen.has(a.path)) continue;
+        if (merged.length >= MAX_ATTACHMENTS) {
+          dropped = true;
+          break;
+        }
+        seen.add(a.path);
+        merged.push(a);
+      }
+      if (dropped) noteLimit();
+      return merged;
+    },
+    [noteLimit]
+  );
 
   const revokePreview = useCallback((a?: Attachment) => {
     if (a?.previewUrl) {
@@ -162,7 +168,7 @@ export function ChatComposer({
   }, [pasteNote]);
 
   const addAttachments = useCallback(
-    (files: FileList | null, fromDir = false) => {
+    (files: ArrayLike<File> | File[] | null, fromDir = false) => {
       if (!files || files.length === 0) return;
       const picked: Attachment[] = [];
       if (fromDir) {
@@ -182,28 +188,40 @@ export function ChatComposer({
         for (let i = 0; i < files.length; i++) {
           const file = files[i];
           const kind = kindOf(file);
+          const path = filePathOf(file);
           picked.push({
-            path: filePathOf(file),
+            path,
             name: file.name,
             size: file.size,
             kind,
             previewUrl: kind === 'image' ? URL.createObjectURL(file) : undefined,
           });
+          // 文本/代码类读一段进内存供预览；读不到就保持「用系统程序打开」降级，
+          // 不拿一个空壳弹窗假装预览成功。
+          if (kind === 'file' && isTextLikeName(file.name)) {
+            void file
+              .slice(0, PREVIEW_TEXT_BYTES)
+              .text()
+              .then(content => {
+                setAttachments(prev =>
+                  prev.map(x =>
+                    x.path === path
+                      ? {
+                          ...x,
+                          textPreview: content,
+                          textTruncated: file.size > PREVIEW_TEXT_BYTES,
+                        }
+                      : x
+                  )
+                );
+              })
+              .catch(() => undefined);
+          }
         }
       }
-      setAttachments(prev => {
-        const seen = new Set(prev.map(a => a.path));
-        const merged = [...prev];
-        for (const a of picked) {
-          if (merged.length >= MAX_ATTACHMENTS) break;
-          if (seen.has(a.path)) continue;
-          seen.add(a.path);
-          merged.push(a);
-        }
-        return merged;
-      });
+      setAttachments(prev => mergeAttachments(prev, picked));
     },
-    [t]
+    [mergeAttachments, t]
   );
 
   /** 剪贴板图片：先交给主进程落成临时文件，再当普通附件挂上 */
@@ -241,29 +259,102 @@ export function ChatComposer({
         });
       }
       if (picked.length === 0) return;
-      setAttachments(prev => {
-        const seen = new Set(prev.map(a => a.path));
-        const merged = [...prev];
-        for (const a of picked) {
-          if (merged.length >= MAX_ATTACHMENTS) break;
-          if (seen.has(a.path)) continue;
-          seen.add(a.path);
-          merged.push(a);
-        }
-        return merged;
-      });
+      setAttachments(prev => mergeAttachments(prev, picked));
     },
-    [t]
+    [mergeAttachments, t]
   );
 
-  const withAttachments = useCallback(
-    (text: string) => {
-      if (attachments.length === 0) return text;
-      const lines = attachments.map(a => `- ${a.path}`).join('\n');
-      return `${text || '请查看以下附件'}\n\n[附件]\n${lines}`;
+  /** 剪贴板文件：图片先落盘，其他文件直接当附件挂上（路径取自 bridge） */
+  const pasteFiles = useCallback(
+    (files: File[]) => {
+      const images = files.filter(f => f.type.startsWith('image/'));
+      const others = files.filter(f => !f.type.startsWith('image/'));
+      if (images.length) void pasteImages(images);
+      if (others.length) addAttachments(others);
     },
-    [attachments]
+    [addAttachments, pasteImages]
   );
+
+  /** 超长纯文本：折叠成片段卡，不撑满输入框 */
+  const addSnippet = useCallback(
+    (text: string) => {
+      snippetSeq.current += 1;
+      const name = snippetName(text, snippetSeq.current);
+      const a: Attachment = {
+        path: `snippet:${Date.now()}:${snippetSeq.current}`,
+        name,
+        size: text.length,
+        kind: 'snippet',
+        text,
+      };
+      setAttachments(prev => mergeAttachments(prev, [a]));
+    },
+    [mergeAttachments]
+  );
+
+  /** 展开片段回正文：回填全文 + 聚焦，并摘掉卡片，避免发送时重复 */
+  const expandSnippet = useCallback(
+    (a: Attachment) => {
+      if (!a.text) return;
+      const base = inputValue.replace(/\s+$/, '');
+      onChange(base ? `${base}\n\n${a.text}` : a.text);
+      setAttachments(prev => prev.filter(x => x.path !== a.path));
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLTextAreaElement>('[data-composer-input]')?.focus();
+      });
+    },
+    [inputValue, onChange]
+  );
+
+  /** 工作区文件树拖进来的路径（不读盘，只把路径交给 Agent） */
+  const addPaths = useCallback(
+    (raw: string, kind: 'file' | 'folder') => {
+      const picked: Attachment[] = raw
+        .split('\n')
+        .map(s => s.trim())
+        .filter(Boolean)
+        .map(path => ({
+          path,
+          name: path.split(/[\\/]/).pop() || path,
+          size: 0,
+          kind,
+        }));
+      setAttachments(prev => mergeAttachments(prev, picked));
+    },
+    [mergeAttachments]
+  );
+
+  const droppable = (dt: DataTransfer | null) =>
+    !!dt && (Array.from(dt.types).includes('Files') || dt.types.includes('application/x-opc-workspace-path'));
+
+  const onDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    if (!droppable(e.dataTransfer)) return;
+    e.preventDefault();
+    dragDepth.current += 1;
+    setDragOver(true);
+  };
+  const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!droppable(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+  const onDragLeave = () => {
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragOver(false);
+  };
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (!droppable(e.dataTransfer)) return;
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDragOver(false);
+    const raw = e.dataTransfer.getData('application/x-opc-workspace-path');
+    if (raw) {
+      const kind = e.dataTransfer.getData('application/x-opc-workspace-kind') === 'folder' ? 'folder' : 'file';
+      addPaths(raw, kind);
+      return;
+    }
+    if (e.dataTransfer.files.length) addAttachments(e.dataTransfer.files);
+  };
 
   const canPickModel = models.length > 0 && (modelSource?.selectable ?? true);
   const modelRequired = !isGroup && !imageMode && canPickModel;
@@ -272,12 +363,13 @@ export function ChatComposer({
   const handleSend = useCallback(() => {
     const text = inputValue.trim();
     if ((!text && attachments.length === 0) || disabled) return;
-    onSend(withAttachments(text));
+    onSend(buildMessage(text, attachments, quote));
     setAttachments(prev => {
       for (const a of prev) revokePreview(a);
       return [];
     });
-  }, [attachments.length, disabled, inputValue, onSend, revokePreview, withAttachments]);
+    onQuoteClear?.();
+  }, [attachments, disabled, inputValue, onQuoteClear, onSend, quote, revokePreview]);
 
   const onKeyDown = useComposerShortcuts({
     disabled,
@@ -305,7 +397,20 @@ export function ChatComposer({
   );
 
   return (
-    <div data-chat-composer className="tcv2-inputwrap px-4 pb-3 pt-2">
+    <div
+      data-chat-composer
+      data-drag-over={dragOver ? 'true' : undefined}
+      className="tcv2-inputwrap relative px-4 pb-3 pt-2"
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      {dragOver && (
+        <div data-composer-drop-overlay className="opc-composer-drop-overlay" aria-hidden="true">
+          {t('chat.input.dropHint')}
+        </div>
+      )}
       <div className="tc-chat-column">
         {isGroup && (
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
@@ -376,97 +481,25 @@ export function ChatComposer({
           </div>
         )}
 
-        {attachments.length > 0 && (
-          <div className="tcv2-glassrow mb-2 flex flex-wrap items-center gap-1.5 px-3 py-2" data-attachments>
-            {attachments.map(a => {
-              if (a.kind === 'image' && a.previewUrl) {
-                return (
-                  <span
-                    key={a.path}
-                    title={a.path}
-                    data-attachment={a.path}
-                    data-attachment-kind={a.kind}
-                    className="group relative h-14 w-14 overflow-hidden rounded-lg border"
-                    style={{ borderColor: 'var(--td-component-border)' }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setPreviewing(a.previewUrl ?? null)}
-                      title={t('chat.input.previewImage', { name: a.name })}
-                      aria-label={t('chat.input.previewImage', { name: a.name })}
-                      className="h-full w-full"
-                    >
-                      <img src={a.previewUrl} alt={a.name} className="h-full w-full object-cover" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setAttachments(prev => {
-                          revokePreview(prev.find(x => x.path === a.path));
-                          return prev.filter(x => x.path !== a.path);
-                        })
-                      }
-                      title={t('chat.input.removeAttachment')}
-                      aria-label={t('chat.input.removeAttachmentNamed', { name: a.name })}
-                      className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full transition-opacity hover:bg-[var(--tc-hover-chrome)] sm:opacity-0 sm:group-hover:opacity-100"
-                      style={{ backgroundColor: 'var(--td-bg-color-secondarycontainer)' }}
-                    >
-                      <X size={10} />
-                    </button>
-                  </span>
-                );
-              }
-              const Icon = iconOf(a.kind);
-              return (
-                <span
-                  key={a.path}
-                  title={a.path}
-                  data-attachment={a.path}
-                  data-attachment-kind={a.kind}
-                  className="flex max-w-[260px] items-center gap-1.5 rounded-lg px-2 py-1 text-caption"
-                  style={{
-                    backgroundColor: 'var(--td-bg-color-secondarycontainer)',
-                    color: 'var(--td-text-color-secondary)',
-                  }}
-                >
-                  <Icon size={12} className="shrink-0" />
-                  <span className="min-w-0 truncate">{a.name}</span>
-                  {a.size > 0 && (
-                    <span className="shrink-0 tabular-nums opacity-60">{formatSize(a.size)}</span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setAttachments(prev => {
-                        revokePreview(prev.find(x => x.path === a.path));
-                        return prev.filter(x => x.path !== a.path);
-                      })
-                    }
-                    title={t('chat.input.removeAttachment')}
-                    aria-label={t('chat.input.removeAttachmentNamed', { name: a.name })}
-                    className="ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[var(--tc-hover-chrome)]"
-                  >
-                    <X size={10} />
-                  </button>
-                </span>
-              );
-            })}
-            <button
-              type="button"
-              onClick={() =>
-                setAttachments(prev => {
-                  for (const a of prev) revokePreview(a);
-                  return [];
-                })
-              }
-              className="text-caption underline-offset-2 hover:underline"
-              style={{ color: 'var(--td-text-color-placeholder)' }}
-              data-attach-clear
-            >
-              {t('chat.input.clear')}
-            </button>
-          </div>
-        )}
+        {quote && <ComposerQuoteBar quote={quote} onClear={() => onQuoteClear?.()} />}
+
+        <ComposerAttachments
+          attachments={attachments}
+          onRemove={path =>
+            setAttachments(prev => {
+              revokePreview(prev.find(a => a.path === path));
+              return prev.filter(a => a.path !== path);
+            })
+          }
+          onClear={() =>
+            setAttachments(prev => {
+              for (const a of prev) revokePreview(a);
+              return [];
+            })
+          }
+          onExpandSnippet={expandSnippet}
+          onPreviewImage={url => setPreviewing(url ?? null)}
+        />
 
         <div data-composer-card className="opc-composer-card">
           <ComposerTextarea
@@ -475,8 +508,10 @@ export function ChatComposer({
             disabled={disabled}
             onChange={onChange}
             onKeyDown={onKeyDown}
-            onPasteImages={files => void pasteImages(files)}
+            onPasteFiles={pasteFiles}
+            onPasteSnippet={addSnippet}
             onOpenEditMenu={setEditMenu}
+            urlHint={t('chat.input.urlHint')}
           />
           <ComposerFooter
             selectedModel={selectedModel}

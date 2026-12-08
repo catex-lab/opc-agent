@@ -6,6 +6,9 @@
  *   [3] 执行过程不再是卡片（步骤时间线）
  *   [4] 模型 / 权限选择器点击不描边
  *   [5] 输入框附件：菜单两项 / 选中出 chip / 清空
+ *   [5d] Phase 2：超长文本粘贴折叠为片段卡，可预览 / 展开回正文
+ *   [5e] Phase 2：桌面文件与工作区路径拖入、非图片附件预览
+ *   [5f] Phase 2：超过 10 个附件必须明确提示
  *   [6] 右键选区：拦下原生菜单并浮出「复制 / 引用」
  *   [7] 滑杆：两根默认刻度 / 拖动出数值气泡 / 统一恢复默认含透明度
  *   [8] 群设置：底部按钮钉在面板底边（不漂移）+ 移出入口可见
@@ -385,6 +388,110 @@ console.log('\n[5c] A93：粘贴剪贴板图片');
   ok(await page.locator('[data-attachments]').count() === 0, '落盘失败时不产生半截 chip');
 
   ok(!(await pasteText()), '粘贴纯文字不拦截（照常进 textarea）');
+  await ctx.close();
+}
+
+// ============= [5d] Phase 2：超长文本 → 片段卡 =============
+console.log('\n[5d] Phase 2：超长文本粘贴折叠为片段卡');
+{
+  const { ctx, page } = await newPage();
+  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await page.waitForTimeout(800);
+  const LONG = Array.from({ length: 40 }, (_, i) => `line-${i}-${'x'.repeat(50)}`).join('\n');
+  const dispatched = await page.evaluate(text => {
+    const ta = document.querySelector('[data-composer-input]');
+    if (!ta) return false;
+    ta.focus();
+    const dt = new DataTransfer();
+    dt.setData('text/plain', text);
+    ta.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+    return true;
+  }, LONG);
+  ok(dispatched, '输入框能接收粘贴事件');
+  await page.waitForTimeout(250);
+  ok(await page.locator('[data-attachment-kind="snippet"]').count() === 1, '超长粘贴变成 1 张片段卡');
+  ok((await page.locator('[data-composer-input]').inputValue()) === '', '正文没有被长文本撑满');
+
+  await page.locator('[data-attachment-kind="snippet"] [data-attachment-preview]').click();
+  await page.waitForTimeout(250);
+  const preview = await page.locator('[data-attachment-preview-text]').textContent();
+  ok(!!preview && preview.includes('line-39'), '片段预览给的是全文，不是截断摘要');
+  await page.locator('[data-dialog-close]').first().click();
+  await page.waitForTimeout(200);
+
+  await page.locator('[data-attachment-kind="snippet"] [data-attachment-expand]').click();
+  await page.waitForTimeout(250);
+  const expanded = await page.locator('[data-composer-input]').inputValue();
+  ok(expanded.includes('line-39'), '「展开」把全文回填进正文');
+  ok(await page.locator('[data-attachment-kind="snippet"]').count() === 0, '展开后片段卡移除（发送不会重复）');
+  await ctx.close();
+}
+
+// ============= [5e] Phase 2：拖拽文件 / 工作区路径 =============
+console.log('\n[5e] Phase 2：拖入文件与工作区路径');
+{
+  const { ctx, page } = await newPage();
+  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await page.waitForTimeout(800);
+  const entered = await page.evaluate(() => {
+    const root = document.querySelector('[data-chat-composer]');
+    if (!root) return false;
+    const dt = new DataTransfer();
+    dt.items.add(new File(['dropped content'], 'dropped.txt', { type: 'text/plain' }));
+    window.__a35dt = dt;
+    root.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    return true;
+  });
+  ok(entered, '找到输入区根容器');
+  // React 的状态更新要等下一帧；在同一个 evaluate 里立刻查 DOM 必然是假红
+  await page.waitForTimeout(150);
+  ok(await page.locator('[data-composer-drop-overlay]').count() === 1, '拖入时出现放置遮罩');
+  await page.evaluate(() => {
+    const root = document.querySelector('[data-chat-composer]');
+    root.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: window.__a35dt }));
+  });
+  await page.waitForTimeout(250);
+  ok(await page.locator('[data-attachment="dropped.txt"]').count() === 1, '桌面文件拖入后成为附件');
+
+  await page.evaluate(() => {
+    const root = document.querySelector('[data-chat-composer]');
+    const dt = new DataTransfer();
+    dt.setData('application/x-opc-workspace-path', 'D:\\work\\src\\main.ts');
+    dt.setData('application/x-opc-workspace-kind', 'file');
+    root.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  });
+  await page.waitForTimeout(200);
+  const paths = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('[data-attachment]')).map(e => e.getAttribute('data-attachment'))
+  );
+  ok(paths.some(p => p && p.includes('main.ts')), '工作区拖入保留绝对路径', paths.join(' | '));
+  ok(await page.locator('[data-composer-drop-overlay]').count() === 0, '松手后遮罩立即消失');
+
+  // 非图片附件：File 对象可读到内容，预览应给出真实文本
+  await page.locator('[data-attachment="dropped.txt"] [data-attachment-preview]').click();
+  await page.waitForTimeout(250);
+  const text = await page.locator('[data-attachment-preview-text]').textContent();
+  ok(!!text && text.includes('dropped content'), '文本文件预览显示真实内容', String(text).slice(0, 40));
+  await ctx.close();
+}
+
+// ============= [5f] Phase 2：超过上限必须明说 =============
+console.log('\n[5f] Phase 2：附件超限给出明确提示');
+{
+  const { ctx, page } = await newPage();
+  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await page.waitForTimeout(800);
+  await page.evaluate(() => {
+    const root = document.querySelector('[data-chat-composer]');
+    const dt = new DataTransfer();
+    for (let i = 0; i < 12; i++) dt.items.add(new File([`f${i}`], `over-${i}.txt`, { type: 'text/plain' }));
+    root.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  });
+  await page.waitForTimeout(250);
+  const count = await page.locator('[data-attachment]').count();
+  ok(count === 10, '附件最多 10 个（不是无限堆）', String(count));
+  const note = await page.locator('[data-paste-note]').textContent();
+  ok(!!note && /10/.test(note), '超限有明确提示（不静默截断）', String(note).trim());
   await ctx.close();
 }
 

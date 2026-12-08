@@ -1,0 +1,111 @@
+/**
+ * 输入区附件的纯数据模型（Phase 2）。
+ *
+ * 这里只放「不碰 DOM、不碰 React」的部分：类型、阈值、路径还原、发送拼装。
+ * 抽出来的理由很实际 —— 这些正是最容易静默出错的地方（截断阈值、去重键、
+ * 引用与片段的先后顺序），离线单测要能直接打到它们，不必起浏览器。
+ */
+
+/** 与旧版一致的上限；超过必须明确提示，不能静默截断 */
+export const MAX_ATTACHMENTS = 10;
+
+/** 超长文本判定：任一维越线就折叠成片段卡 */
+export const SNIPPET_MAX_CHARS = 1500;
+export const SNIPPET_MAX_LINES = 30;
+
+/** 非图片附件预览最多读 200KB；超出如实标注截断，不假装是全文 */
+export const PREVIEW_TEXT_BYTES = 200 * 1024;
+
+export function isTextLikeName(name: string): boolean {
+  return /\.(md|markdown|txt|log|json|ya?ml|toml|ini|csv|tsx?|jsx?|py|rs|go|java|c|h|cpp|css|scss|html?|xml|sh|bat|ps1|sql|vue|svelte)$/i.test(
+    name
+  );
+}
+
+export type AttachmentKind = 'image' | 'video' | 'file' | 'folder' | 'snippet';
+
+export interface Attachment {
+  /** 绝对路径（浏览器开发态退化为文件名）—— 同时用作去重键 */
+  path: string;
+  name: string;
+  size: number;
+  kind: AttachmentKind;
+  /** 图片缩略 / 点击预览用的 blob URL，随附件移除/清空/发送撤销 */
+  previewUrl?: string;
+  /** 非图片文件（文本/代码/md）从 File 读出的预览正文，最多 200KB */
+  textPreview?: string;
+  /** 预览正文是否因超过 200KB 被截断 */
+  textTruncated?: boolean;
+  /** snippet 全文：留在内存里，展开时回填正文，发送时拼进消息 */
+  text?: string;
+}
+
+export interface ComposerQuote {
+  /** 用户选中的原文 */
+  text: string;
+  /** 来源消息 id，用于「取消引用」精确定位 */
+  messageId?: string;
+  /** 来源摘要，如「WorkBuddy · 助手回复」 */
+  source?: string;
+}
+
+export function kindOf(file: File): AttachmentKind {
+  const type = file.type || '';
+  if (type.startsWith('image/')) return 'image';
+  if (type.startsWith('video/')) return 'video';
+  return 'file';
+}
+
+export function formatSize(bytes: number): string {
+  if (!bytes) return '';
+  if (bytes < 1024) return `${bytes}B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)}KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+}
+
+/** File → 磁盘绝对路径（拿不到就用文件名，绝不编造路径） */
+export function filePathOf(file: File): string {
+  const bridge = (window as unknown as { opc?: { getFilePath?: (f: File) => string } }).opc;
+  return bridge?.getFilePath?.(file) || file.name;
+}
+
+export function isLongPaste(text: string): boolean {
+  return text.length > SNIPPET_MAX_CHARS || text.split('\n').length > SNIPPET_MAX_LINES;
+}
+
+/** 片段卡标题：取首行有意义的 30 个字符，绝不把整段日志塞进标签 */
+export function snippetName(text: string, index: number): string {
+  const first = text.split('\n').map(s => s.trim()).find(Boolean) ?? '片段';
+  const short = first.length > 30 ? `${first.slice(0, 30)}…` : first;
+  return `${short} · ${index}`;
+}
+
+/**
+ * 发送时的上下文拼装。顺序固定：引用 → 用户正文 → 片段 → 附件路径。
+ *
+ * 引用放最前面，Agent 先看到「这段话是接着哪条说的」；路径放最后，
+ * 与旧版 `[附件]\n- <path>` 协议逐字兼容，不改变后端读附件的方式。
+ */
+export function buildMessage(
+  text: string,
+  attachments: Attachment[],
+  quote?: ComposerQuote | null
+): string {
+  const sections: string[] = [];
+  if (quote?.text) {
+    const quoted = quote.text
+      .trim()
+      .split('\n')
+      .map(line => `> ${line}`)
+      .join('\n');
+    sections.push(`[引用${quote.source ? ` · ${quote.source}` : ''}]\n${quoted}`);
+  }
+  sections.push(text || '请查看以下内容');
+  const snippets = attachments.filter(a => a.kind === 'snippet' && a.text);
+  if (snippets.length) {
+    sections.push(`[片段]\n${snippets.map(a => `--- ${a.name} ---\n${a.text}`).join('\n\n')}`);
+  }
+  const paths = attachments.filter(a => a.kind !== 'snippet').map(a => `- ${a.path}`);
+  if (paths.length) sections.push(`[附件]\n${paths.join('\n')}`);
+  return sections.join('\n\n');
+}
