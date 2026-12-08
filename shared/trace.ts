@@ -18,7 +18,7 @@
  * 三种情况用 `known` 区分，**不编造删除行数**。
  */
 
-import type { Block, ThinkingBlock, ToolBlock } from './blocks';
+import type { Block, ThinkingBlock, ToolBlock, ToolCategory, ToolMeta } from './blocks';
 
 // ============= 工具语义 =============
 
@@ -101,8 +101,32 @@ export const EDIT_TOOL_NAMES: ReadonlySet<string> = new Set([
   'str_replace_editor',
 ]);
 
+/**
+ * 删除类（写盘的一种）。
+ *
+ * 原先 `src/trace/fold.ts` 里另有一份同名副本，用来判「完成后仍常驻展开」的
+ * 关键步骤。两份集合各自维护 ⇒ 某天只改一处，「轨迹里标成删除、关键步骤
+ * 却不常驻」这种错位就出现了。唯一真源放这里，fold 侧引用同一份。
+ */
+export const DELETE_TOOL_NAMES: ReadonlySet<string> = new Set(['delete', 'deletefile']);
+
 /** 只读类：确实没有 diff 概念，但仍属「文件类」步骤（要留 diff 位） */
 const READ_TOOL_NAMES: ReadonlySet<string> = new Set(['read', 'readfile', 'delete', 'deletefile']);
+
+/** 查内容 / 查外部（分类与动词共用一份，避免两处各列一遍） */
+const SEARCH_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'search',
+  'grep',
+  'glob',
+  'websearch',
+  'webfetch',
+]);
+
+/** 只列目录（不是读文件内容，分类归 other） */
+const LIST_TOOL_NAMES: ReadonlySet<string> = new Set(['listdir', 'ls']);
+
+/** MCP 第三方工具：Claude 侧是 `mcp__server__tool`，也有 `mcp:tool` 写法 */
+const MCP_TOOL_RE = /^mcp[_:]/;
 
 /** 取入参里的文件路径（不同 CLI 的字段名不一样） */
 export function toolPathOf(input?: Record<string, unknown>): string | undefined {
@@ -127,23 +151,21 @@ export function baseName(p: string): string {
  * 写成「读取」会让人以为是待执行队列。运行中的状态另有圆点与耗时表达。
  */
 function verbOf(name: string, input?: Record<string, unknown>): string {
-  if (name === 'write' || name === 'writefile' || name === 'create_file') return '写入';
-  if (name === 'edit' || name === 'editfile' || name === 'multiedit' || name === 'str_replace_editor') {
-    return '编辑';
-  }
+  if (WRITE_TOOL_NAMES.has(name)) return '写入';
+  if (EDIT_TOOL_NAMES.has(name)) return '编辑';
   if (name === 'read' || name === 'readfile' || name === 'read_file') return '已读取';
-  if (name === 'delete' || name === 'deletefile') return '删除';
-  if (name === 'bash' || name === 'shell' || name === 'execute') {
+  if (DELETE_TOOL_NAMES.has(name)) return '删除';
+  if (isShellTool(name)) {
     // 跑测试 / 构建 / 类型检查是「检查」，其余是「执行」——
     // 参考图里「检查」这个词专指这类验证动作，混进普通命令会失焦。
     // 词表与阶段条共用（VERIFY_CMD_RE），两处口径不许漂移。
     const cmd = typeof input?.command === 'string' ? input.command : '';
     return VERIFY_CMD_RE.test(cmd) ? '检查' : '执行';
   }
-  if (name === 'websearch') return '搜索';
+  // webfetch 单列：抓网页是「获取」，与「搜索」区分（口径沿用旧实现）
   if (name === 'webfetch') return '获取';
-  if (name === 'search' || name === 'grep' || name === 'glob') return '搜索';
-  if (name === 'listdir' || name === 'ls') return '查看';
+  if (SEARCH_TOOL_NAMES.has(name)) return '搜索';
+  if (LIST_TOOL_NAMES.has(name)) return '查看';
   if (name === 'skill') return '使用技能';
   if (name === 'imagegen') return '生成图像';
   if (name === 'task') return '执行';
@@ -184,6 +206,58 @@ function targetOf(name: string, input?: Record<string, unknown>): string {
     return typeof q === 'string' ? q.slice(0, 60) : '内容';
   }
   return '';
+}
+
+// ============= 语义分类与摘要元数据（唯一真源） =============
+
+/**
+ * 工具名 → 七档语义分类。
+ *
+ * 判据**复用**已有的集合与正则（`WRITE_TOOL_NAMES` / `EDIT_TOOL_NAMES` /
+ * `DELETE_TOOL_NAMES` / `isShellTool` / `VERIFY_CMD_RE` / `SEARCH_TOOL_NAMES`），
+ * 不新造第二套判断 —— 否则「阶段条把它染成验证段、分类却说是普通执行」
+ * 这类错位迟早出现。单测里有一条一致性断言专门钉住这一点。
+ *
+ * 顺序即优先级：MCP 前缀优先（`mcp__read` 是第三方工具，不是文件读取），
+ * 写盘优先于只读（`delete` 同时在 READ 集合里，但它确实动了文件）。
+ */
+export function categorizeTool(name: unknown, input?: Record<string, unknown>): ToolCategory {
+  const n = lower(name);
+  if (MCP_TOOL_RE.test(n)) return 'mcp';
+  if (WRITE_TOOL_NAMES.has(n) || EDIT_TOOL_NAMES.has(n) || DELETE_TOOL_NAMES.has(n)) return 'edit';
+  // read_file 只出现在动词表里（不在 READ_TOOL_NAMES，加进去会给它多一个 ±0 角标）
+  if (READ_TOOL_NAMES.has(n) || n === 'read_file') return 'read';
+  if (isShellTool(n)) {
+    const cmd = typeof input?.command === 'string' ? input.command : '';
+    return VERIFY_CMD_RE.test(cmd) ? 'verify' : 'exec';
+  }
+  if (SEARCH_TOOL_NAMES.has(n)) return 'search';
+  // 子任务容器：它自己不是「读/写/查」，归类为普通执行
+  if (n === 'task') return 'exec';
+  return 'other';
+}
+
+/**
+ * 主文本的**导出入口**（与轨迹行 `TraceItem.target` 同一实现）。
+ *
+ * 存在的理由：投影器要往 `ToolBlock.meta` 里落一份摘要，而 `targetOf`
+ * 是私有的。如果这里另写一份，就会出现「轨迹行显示 `a.ts`、meta 里是
+ * 完整路径」这种两处不一致 —— 导出包装是最小代价的单一口径。
+ */
+export function summaryTargetOf(name: unknown, input?: Record<string, unknown>): string {
+  return targetOf(lower(name), input);
+}
+
+/**
+ * 工具块 → 持久化摘要元数据（投影器的唯一入口）。
+ *
+ * 老数据没有 `meta` 时，前端用同一个函数回退推导 —— 所以这里必须是
+ * **纯函数**：不读时间、不读配置、不看块状态。
+ */
+export function toolMetaOf(name: unknown, input?: Record<string, unknown>): ToolMeta {
+  const category = categorizeTool(name, input);
+  const summaryTarget = summaryTargetOf(name, input);
+  return summaryTarget ? { category, summaryTarget } : { category };
 }
 
 // ============= diff =============
@@ -384,6 +458,86 @@ export function buildTrace(blocks: readonly Block[]): TraceItem[] {
     }
   }
   return items;
+}
+
+// ============= 连续同类合并（展示层） =============
+
+/**
+ * 一条「合并后的组」：相邻且同分类同动作词的步骤压成一行
+ * （「已读取 3 个文件」「搜索 2 次」）。
+ *
+ * 为什么分组只做在展示层：步数、耗时、增删统计都是**事实**，不能因为
+ * 界面上合并了一行就少算一步 —— 那正是「摘要说 3 步、面板说 4 步」的成因。
+ * 所以这里只把已有的 `TraceItem` 装箱，不生成也不丢弃任何统计。
+ */
+export interface TraceGroup {
+  /** 组内步骤，顺序与轨迹一致；单条时长度 1 */
+  items: TraceItem[];
+  /** 组内统一动作词（合并的前提之一） */
+  verb: string;
+  /** 工具组的语义分类；思考组为 null */
+  category: ToolCategory | null;
+  /** 组内步骤数 = items.length */
+  count: number;
+  running: boolean;
+  failed: boolean;
+  interrupted: boolean;
+  /** 真实增删累计（只算 known，不编造） */
+  diff: { added: number; removed: number };
+  /** React key：组内首条 id（流式追加时保持稳定） */
+  key: string;
+}
+
+/**
+ * 相邻同类工具 → 组。
+ *
+ * 合并条件缺一不可：都是工具、分类相同、**动作词相同**。
+ * 只按分类合并会把「已读取 2 个文件 + 删除 1 个文件」压成「改了 3 个文件」，
+ * 那是把读当成写 —— 用户核对文件时会发现数字对不上。
+ *
+ * 思考块不参与合并（每个思考块都是独立的一步，合并就藏掉了思考次数，
+ * 而「思考被压成 1 步」正是本轮重构要消灭的口径之一）。
+ */
+export function groupTraceRuns(items: readonly TraceItem[]): TraceGroup[] {
+  const groups: TraceGroup[] = [];
+  for (const item of items) {
+    const category =
+      item.kind === 'tool' ? categorizeTool(item.toolName, item.block?.input) : null;
+    const last = groups[groups.length - 1];
+    if (
+      last &&
+      last.category !== null &&
+      category !== null &&
+      last.category === category &&
+      last.verb === item.verb
+    ) {
+      last.items.push(item);
+      last.count += 1;
+      last.running = last.running || item.status === 'running';
+      last.failed = last.failed || item.status === 'error';
+      last.interrupted = last.interrupted || item.status === 'interrupted';
+      if (item.diff?.known) {
+        last.diff.added += item.diff.added;
+        last.diff.removed += item.diff.removed;
+      }
+      continue;
+    }
+    groups.push({
+      key: item.id,
+      items: [item],
+      verb: item.verb,
+      category,
+      count: 1,
+      running: item.status === 'running',
+      failed: item.status === 'error',
+      interrupted: item.status === 'interrupted',
+      diff: {
+        added: item.diff?.known ? item.diff.added : 0,
+        removed: item.diff?.known ? item.diff.removed : 0,
+      },
+    });
+  }
+  return groups;
 }
 
 // ============= 阶段条（阶段分组） =============
@@ -643,6 +797,18 @@ export interface TraceSummary {
    */
   retries: number;
   diff: { added: number; removed: number };
+  /**
+   * 步数口径（Phase 1 统一）：思考与工具**分开计数**，各自如实累计。
+   *
+   * 病根：`ProcessFlow` 曾经写死 `toolCount + (hasThinking ? 1 : 0)`，
+   * 3 段思考 + 2 个工具在摘要线是「3 步」、在过程面板是「4 步」——
+   * 同一屏两个数字，用户没法判断哪个是真的。这里把三档一次算清，
+   * 渲染层只许读这三个值，不许再自己 `filter().length`。
+   */
+  thinkingCount: number;
+  toolCount: number;
+  /** 失败的工具步数（`status === 'error'`；未回传不算失败） */
+  failedCount: number;
 }
 
 /**
@@ -671,12 +837,22 @@ export function summarizeTrace(items: readonly TraceItem[]): TraceSummary {
   let hasError = false;
   let hasRunning = false;
   let hasInterrupted = false;
+  /** 步数口径（Phase 1）：思考 / 工具 / 失败三档分开数，嵌套的思考也算 */
+  let thinkingCount = 0;
+  let toolCount = 0;
+  let failedCount = 0;
   /** 按出现顺序收集的工具步骤（重试口径要的是顺序，不是有无） */
   const toolSeq: TraceItem[] = [];
 
   const walk = (list: readonly TraceItem[]) => {
     for (const it of list) {
+      if (it.kind === 'thinking') {
+        // 每个思考块都是一次独立的「想过」，压成 1 会让摘要与明细对不上
+        thinkingCount += 1;
+      }
       if (it.kind === 'tool') {
+        toolCount += 1;
+        if (it.status === 'error') failedCount += 1;
         if (!verbs.includes(it.verb)) verbs.push(it.verb);
         if (it.status === 'error') hasError = true;
         if (it.status === 'running') hasRunning = true;
@@ -767,6 +943,9 @@ export function summarizeTrace(items: readonly TraceItem[]): TraceSummary {
               : 'ok',
     retries,
     diff: { added, removed },
+    thinkingCount,
+    toolCount,
+    failedCount,
   };
 }
 

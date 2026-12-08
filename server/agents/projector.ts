@@ -35,7 +35,8 @@ import { recordPendingPermissionMeta } from './permissionMeta.js';
 // 不会把脱机闸门拖进网络/磁盘——符合本文件「纯逻辑」的约束。
 import { scanSensitive } from '../extensions/safety.js';
 // C5：审批归属从同一条事件流已落下的块派生，不读前端回传、不改会话路由。
-import { subagentAttributionFor } from '../../shared/trace.js';
+// Phase 1：工具块的语义分类与摘要只在这里落一次（唯一创建点），SSE 与落库同源。
+import { subagentAttributionFor, toolMetaOf } from '../../shared/trace.js';
 
 /**
  * A228：工具输入的一行摘要（远程审批卡片用）。
@@ -370,15 +371,17 @@ export class RunProjector {
         if (ev.id && this.blocks.some(b => b.type === 'tool' && b.toolId === ev.id)) {
           return closing;
         }
+        const name = typeof ev.name === 'string' && ev.name ? ev.name : 'unknown';
+        const input =
+          ev.input && typeof ev.input === 'object'
+            ? (ev.input as Record<string, unknown>)
+            : undefined;
         const block: ToolBlock = {
           id: this.nextId(),
           type: 'tool',
           toolId: ev.id || randomUUID(),
-          name: typeof ev.name === 'string' && ev.name ? ev.name : 'unknown',
-          input:
-            ev.input && typeof ev.input === 'object'
-              ? (ev.input as Record<string, unknown>)
-              : undefined,
+          name,
+          input,
           // 子 Agent / 子任务（2026-11-22）：Claude SDK 的 parent_tool_use_id。
           // 其他适配器不报，缺省 undefined → 前端平铺（老数据同款）。
           parentToolId:
@@ -390,6 +393,9 @@ export class RunProjector {
           // A100：把「这个工具事件从哪来」烙在块上。投影器是唯一创建
           // ToolBlock 的地方，所以只在这里写一次，UI 就能如实标注。
           source: this.meta.source,
+          // Phase 1：语义分类与摘要。同一份 `toolMetaOf()` 也被前端用于
+          // 老数据回退推导，所以实时、刷新、历史三条路径的文案完全一致。
+          meta: toolMetaOf(name, input),
         };
         this.blocks.push(block);
         this.observed.add('tool');

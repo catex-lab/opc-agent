@@ -111,6 +111,39 @@ export type EventSource =
   /** CLI 的纯文本输出，由适配器按模式解析出来 */
   | 'parsed_text';
 
+/**
+ * 工具块的语义分类（执行过程可视化重构 Phase 1）。
+ *
+ * 为什么要有这一档：同一个动作在三个组件里各翻译一遍（`ProcessFlow` 的
+ * `VERB_KEY`、`ProcessPanel` 的 `axisRows`、`shared/trace` 的 `verbOf`），
+ * 分类口径一旦漂移，就会出现「摘要说 3 步、面板说 4 步」「一边写 `websearch`、
+ * 一边写『搜索』」。分类只在这里定义一次，投影器落进 `ToolBlock.meta`，
+ * 前端缺省时用 `shared/trace.ts` 的 `categorizeTool()` 回退推导。
+ *
+ * 七档的口径：
+ *   · `read`   只读文件内容（read / readfile / read_file）
+ *   · `edit`   会写盘（write / edit / multiedit / create_file / delete）
+ *   · `search` 查内容或查外部（grep / glob / search / websearch / webfetch）
+ *   · `exec`   普通命令与子任务容器（非验证类 shell / task）
+ *   · `verify` 验证类命令（shell 且命令命中 VERIFY_CMD_RE）
+ *   · `mcp`    第三方 MCP 工具（名字带 `mcp__` / `mcp:` 前缀）
+ *   · `other`  其余（列目录 / 技能 / 生图 / 未知）—— 兜底，不猜
+ */
+export type ToolCategory = 'read' | 'edit' | 'search' | 'exec' | 'verify' | 'mcp' | 'other';
+
+/**
+ * 工具块的持久化摘要元数据。
+ *
+ * 由 `RunProjector` 在**唯一创建点**写入，因此 SSE 实时流与 SQLite 落库
+ * 完全同源。老数据没有该字段 —— 由 `toolMetaOf()` 纯函数回退推导，
+ * 不做库迁移（历史消息不重写）。
+ */
+export interface ToolMeta {
+  category: ToolCategory;
+  /** 主文本：文件名 / 命令摘要 / 查询词（缺省 = 该工具没有可展示目标） */
+  summaryTarget?: string;
+}
+
 export interface ToolBlock {
   id: string;
   type: 'tool';
@@ -138,6 +171,11 @@ export interface ToolBlock {
    * UI 对缺省值**不标注也不猜测**。
    */
   source?: EventSource;
+  /**
+   * 语义摘要（Phase 1）。投影器写入，老数据缺省 → `toolMetaOf()` 回退推导。
+   * 只增不改：不参与任何状态判定，纯粹给渲染层省掉重复翻译。
+   */
+  meta?: ToolMeta;
 }
 
 /**
