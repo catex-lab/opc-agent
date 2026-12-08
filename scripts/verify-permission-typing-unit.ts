@@ -8,8 +8,9 @@
  * [4b] **仍然绿** —— 浏览器在这条路径上把 target 保留了 textarea，没暴露
  * 宿主重定。也就是说那条 UI 断言盖不到审计指出的真正场景：
  *
- *   键盘事件从 `t-chat-sender` 的两层 Shadow DOM 冒泡跨越边界后，
- *   `e.target` 被重定为宿主 `T-CHAT-SENDER`，真实焦点节点只在 composedPath 里。
+ *   键盘事件跨 shadow 边界冒泡时，`e.target` 被重定为宿主，真实焦点节点
+ *   只在 composedPath 里。输入区换成原生 textarea 后这条浏览器行为仍然要守，
+ *   宿主名改成新的 `[data-chat-composer]` 语义锚点（不再是 T-CHAT-SENDER）。
  *
  * 真浏览器在跨 shadow 边界时是否重定取决于组件库版本与事件路径，不能靠
  * 「当前这版没复现」就认为安全。本闸门用合成事件精确构造那一格：
@@ -47,14 +48,14 @@ function event(targetTag: string, pathTags: string[], contentEditable = false): 
 
 console.log('\n[1] 跨 Shadow DOM 边界：target 是宿主，焦点在 path 里的 textarea');
 {
-  // 审计原文场景：t-chat-sender 内两层 shadow，textarea 在 path 里
-  ok(isTyping(event('T-CHAT-SENDER', ['TEXTAREA', 'T-CHAT-SENDER', 'BODY', 'DIV'])),
-    '宿主 T-CHAT-SENDER + path 内有 TEXTAREA → 判为正在打字');
-  ok(isTyping(event('T-CHAT-SENDER', ['INPUT', 'T-CHAT-SENDER', 'BODY'])),
+  // 跨边界场景：宿主是输入区根容器，真实焦点节点在 path 里
+  ok(isTyping(event('DATA-CHAT-COMPOSER', ['TEXTAREA', 'DATA-CHAT-COMPOSER', 'BODY', 'DIV'])),
+    '宿主 DATA-CHAT-COMPOSER + path 内有 TEXTAREA → 判为正在打字');
+  ok(isTyping(event('DATA-CHAT-COMPOSER', ['INPUT', 'DATA-CHAT-COMPOSER', 'BODY'])),
     'path 内有 INPUT → 判为正在打字');
-  ok(isTyping(event('T-CHAT-SENDER', ['DIV', 'T-CHAT-SENDER', 'BODY'], true)),
+  ok(isTyping(event('DATA-CHAT-COMPOSER', ['DIV', 'DATA-CHAT-COMPOSER', 'BODY'], true)),
     'path 内有 contentEditable → 判为正在打字');
-  ok(isTyping(event('T-CHAT-SENDER', ['SELECT', 'T-CHAT-SENDER', 'BODY'])),
+  ok(isTyping(event('DATA-CHAT-COMPOSER', ['SELECT', 'DATA-CHAT-COMPOSER', 'BODY'])),
     'path 内有 SELECT → 判为正在打字');
 }
 
@@ -72,7 +73,7 @@ console.log('\n[3] 肯定式反向：没有可编辑节点时绝不让路');
 {
   ok(!isTyping(event('BODY', ['BODY', 'HTML', 'DIV'])),
     'path 里没有任何可编辑节点 → 不阻止审批快捷键');
-  ok(!isTyping(event('T-CHAT-SENDER', ['T-CHAT-SENDER', 'BODY'])),
+  ok(!isTyping(event('DATA-CHAT-COMPOSER', ['DATA-CHAT-COMPOSER', 'BODY'])),
     'path 只有宿主本身 → 不误判为打字（旧判据会在这里假阴性）');
 }
 

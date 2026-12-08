@@ -140,7 +140,7 @@ await page.waitForTimeout(400);
 
 console.log('\n[0] 先证明页面真的打开了');
 ok((await page.locator('[data-chat-page]').count()) === 1, '聊天页挂载了一次');
-ok((await page.locator('t-chat-sender').count()) === 1, '输入区 t-chat-sender 已渲染');
+ok((await page.locator('[data-chat-composer]').count()) === 1, '输入区 data-chat-composer 已渲染');
 ok((await page.locator('[data-resume-notice]').count()) === 1, '状态条已渲染');
 ok(errors.length === 0, '页面没有未捕获异常', errors.slice(0, 2).join(' | '));
 
@@ -163,7 +163,7 @@ const measure = () => page.evaluate(() => {
     return { left: b.left, right: b.right, width: b.width };
   };
   const notice = document.querySelector('[data-resume-notice]');
-  const sender = document.querySelector('t-chat-sender');
+  const sender = document.querySelector('[data-chat-composer]');
   const cols = [...document.querySelectorAll('.tc-chat-column')];
   // 输入区那一列：优先从 sender 往上找；退化时取不是状态条祖先的那一列
   const inputCol = sender?.closest('.tc-chat-column')

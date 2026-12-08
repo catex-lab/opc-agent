@@ -318,7 +318,7 @@ console.log('\n[5b] 附件随消息发出（端到端）');
   await ta.fill('看下这个附件');
   await page.waitForTimeout(150);
   await page
-    .locator('t-chat-sender button, [class*="chat-input__actions"] button')
+    .locator('[data-composer-send]')
     .last()
     .click({ timeout: 5000 });
   await page.waitForTimeout(900);
@@ -354,12 +354,11 @@ console.log('\n[5c] A93：粘贴剪贴板图片');
   await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
   await page.waitForTimeout(900);
 
-  /* paste 是 composed 事件，监听挂在 <t-chat-sender> 宿主上也能收到
-     —— 但**合成事件必须自己带 `composed: true`**，否则它不会穿过
-     shadow 边界，宿主上的监听器收不到，探针会误判成「没接管」。 */
+  /* 输入区现在是原生 textarea，粘贴监听直接挂在它身上；合成事件仍需
+     带 `composed: true`，与真实 ClipboardEvent 的路径保持一致。 */
   const pasteImage = () =>
     page.evaluate(() => {
-      const el = document.querySelector('t-chat-sender');
+      const el = document.querySelector('[data-composer-input]');
       const dt = new DataTransfer();
       dt.items.add(new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'shot.png', { type: 'image/png' }));
       const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true, composed: true });
@@ -368,7 +367,7 @@ console.log('\n[5c] A93：粘贴剪贴板图片');
     });
   const pasteText = () =>
     page.evaluate(() => {
-      const el = document.querySelector('t-chat-sender');
+      const el = document.querySelector('[data-composer-input]');
       const dt = new DataTransfer();
       dt.setData('text/plain', '粘贴的纯文字');
       const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true, composed: true });

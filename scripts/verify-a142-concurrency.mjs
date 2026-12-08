@@ -264,17 +264,11 @@ const browser = await chromium.launch({ executablePath: CHROME, headless: true }
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 const page = await ctx.newPage();
 
-/** 输入区状态：TDesign 的 sender 是 open shadow DOM，按钮在影子里 */
-const SENDER = `(() => {
-  const host = document.querySelector('t-chat-sender');
-  const sr = host && host.shadowRoot ? host.shadowRoot : null;
-  const cls = e => String(e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className || '');
-  const all = sr ? [...sr.querySelectorAll('*')] : [];
-  return {
-    hasShadow: !!sr,
-    hasStop: all.some(e => /stop/i.test(cls(e))),
-  };
-})()`;
+/** 输入区状态：发送 / 停止按钮各有统一语义锚点，不再穿 shadow */
+const SENDER = `(() => ({
+  hasComposer: !!document.querySelector('[data-chat-composer]'),
+  hasStop: !!document.querySelector('[data-composer-stop]'),
+}))()`;
 
 /** 消息列表可见文字长度：穿 shadow DOM，否则 innerText 只数得到外层 */
 const TEXT_LEN = `(() => {
@@ -292,22 +286,11 @@ const TEXT_LEN = `(() => {
 })()`;
 
 async function clickSenderButton() {
-  const h = await page.evaluateHandle(`(() => {
-    const sr = document.querySelector('t-chat-sender') && document.querySelector('t-chat-sender').shadowRoot;
-    if (!sr) return null;
-    const c = [...sr.querySelectorAll('button, [class*="button"]')].filter(e => {
-      const r = e.getBoundingClientRect();
-      return r.width > 8 && r.height > 8;
-    });
-    return c.length ? c[c.length - 1] : null;
-  })()`);
-  const el = h.asElement();
-  if (!el) throw new Error('找不到 sender 按钮');
-  await el.click({ timeout: 8000 });
+  await page.locator('[data-composer-send], [data-composer-stop]').last().click({ timeout: 8000 });
 }
 
 async function send(text) {
-  await page.locator('t-chat-sender textarea').first().fill(text);
+  await page.locator('[data-composer-input]').first().fill(text);
   await clickSenderButton();
 }
 
@@ -318,7 +301,7 @@ async function switchTo(sid) {
 
 console.log(`\n[2] 会话 A 在跑时，B 还能不能发（服务 ${PROBE ? '修复前产物' : '当前产物'}）`);
 await page.goto(`${base}/chat/s1`, { waitUntil: 'domcontentloaded' });
-await page.locator('t-chat-sender textarea').first().waitFor({ timeout: 25000 });
+await page.locator('[data-composer-input]').first().waitFor({ timeout: 25000 });
 await page.waitForTimeout(900);
 
 await send('A 的第一条');
@@ -337,7 +320,7 @@ ok(aLen2 > aLen1, 'A 的回复在持续增长（基线）', `${aLen1} → ${aLen
 
 await switchTo('s2');
 const bIdle = await page.evaluate(SENDER);
-ok(bIdle.hasShadow, 'B 的输入框渲染出来了');
+ok(bIdle.hasComposer, 'B 的输入框渲染出来了');
 ok(bIdle.hasStop === false, '**B 的输入区是发送态**（不是 A 的停止键）',
   bIdle.hasStop ? '仍是停止态 —— 这就是用户报的「发不出去」' : 'ok');
 
@@ -384,24 +367,24 @@ await switchTo('s1');
  *
  * 走**回车**而不是点按钮：流式期间那颗按钮已经变成停止键，点它等于停掉本轮。
  *
- * ⚠️ 实测：新构建里 loading 期间回车**不会**触发 onSend（TDesign 的 ChatSender
- * 自己吞了），所以「弹提示」这条在 UI 上根本到不了 —— 写它一定是假红。
+ * ⚠️ loading 期间回车**不会**触发 onSend（Phase 1 的 useComposerShortcuts 与
+ * 旧 ChatSender 一样显式挡住），所以「弹提示」这条在 UI 上根本到不了 —— 写它一定是假红。
  * `sendMessage` 开头那道 `turnsRef.current.has(currentSessionId)` 是**纵深防御**
  * （防将来新增的调用方），它的「不静默」契约在 [1] 里按源码断言。
  */
 console.log('\n[4] 同一会话不能并发两轮');
 {
   const before = seen.chat.length;
-  await page.locator('t-chat-sender textarea').first().fill('A 的第二条');
-  await page.locator('t-chat-sender textarea').first().press('Enter');
+  await page.locator('[data-composer-input]').first().fill('A 的第二条');
+  await page.locator('[data-composer-input]').first().press('Enter');
   await page.waitForTimeout(1000);
   ok(seen.chat.length === before, '回车没有造出第二轮（同一会话互斥）', `${before} → ${seen.chat.length}`);
 
-  const draft = await page.locator('t-chat-sender textarea').first().inputValue();
+  const draft = await page.locator('[data-composer-input]').first().inputValue();
   ok(draft.includes('A 的第二条'), '被拦下的那条还留在输入框里（不吞用户已经打的字）', JSON.stringify(draft));
 
   // 清掉草稿，别让它影响下一步
-  await page.locator('t-chat-sender textarea').first().fill('');
+  await page.locator('[data-composer-input]').first().fill('');
 }
 
 /* ══════════ [5] 在 A 点停止：只停 A ══════════ */
@@ -416,7 +399,7 @@ console.log('\n[5] 停止只作用于当前会话');
   ok(st.hasStop === false, 'A 的输入区回到发送态');
 
   // A 停下来之后，同一会话要能再发 —— 否则「互斥」变成了「永久锁死」
-  await page.locator('t-chat-sender textarea').first().fill('A 的第三条');
+  await page.locator('[data-composer-input]').first().fill('A 的第三条');
   await clickSenderButton();
   await page.waitForTimeout(1400);
   ok(seen.chat.filter(c => c.sid === 's1').length >= 2, 'A 停了之后能立刻再发一条',

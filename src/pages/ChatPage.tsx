@@ -22,7 +22,7 @@ import { NewChatView } from '../components/NewChatView';
 import { SCENARIOS, getScenario, enforcementGap, isModeGap, supportLimitation } from '../scenarios';
 import { DEFAULT_IMAGE_MODEL, DEFAULT_IMAGE_SIZE } from '../imageOptions';
 import { ChatMessages } from '../components/ChatMessages';
-import { ChatInput } from '../components/ChatInput';
+import { ChatComposer } from '../components/composer/ChatComposer';
 import { GroupChatHeader } from '../components/GroupChatHeader';
 import { GroupStageStrip } from '../components/GroupStageStrip';
 import { GroupMemberPanel } from '../components/GroupMemberPanel';
@@ -55,31 +55,6 @@ const PERMISSION_MODE_TEXT: Record<PermissionMode, MessageKey> = {
   'bypassPermissions': 'chat.permission.bypass',
 };
 
-/**
- * 在（可能嵌套的）shadow root 里找输入框的 `textarea`。
- *
- * 输入区的真实层级是
- *   `t-chat-sender` → #shadow-root → `t-textarea` → #shadow-root → `textarea`
- * 所以只钻一层是找不到的，必须逐层递归。同一个 shadow 里还有两个
- * `input[type=file]`（附件选择器），这里**只认 textarea**，避免焦点落到
- * 隐藏的文件框上。
- */
-function findComposerTextarea(root: Element | ShadowRoot | null): HTMLTextAreaElement | null {
-  if (!root) return null;
-  // ⚠️ 传进来的是宿主元素时要**先进入它的 shadowRoot**：`host.querySelectorAll('*')`
-  // 只搜 light DOM，而 t-chat-sender / t-textarea 的 light DOM 都是空的。
-  const scope: ParentNode = root instanceof Element && root.shadowRoot ? root.shadowRoot : root;
-  const direct = scope.querySelector('textarea');
-  if (direct) return direct as HTMLTextAreaElement;
-  for (const el of scope.querySelectorAll('*')) {
-    const sr = (el as HTMLElement).shadowRoot;
-    if (!sr) continue;
-    const found = findComposerTextarea(sr);
-    if (found) return found;
-  }
-  return null;
-}
-
 interface ChatPageProps {
   currentSession: Session | undefined;
   /** C4：群设置里的工作区徽标改目录用；单聊头部走 App 自己的那条链 */
@@ -92,7 +67,7 @@ interface ChatPageProps {
   modelSource?: AgentModelSource;
   /**
    * 「本机 CLI 配置里写过的模型名」（自动发现并可选）。
-   * 由 App 按 agentIds 过滤后透传，继续交给 ChatInput → ModelSelectPopup
+   * 由 App 按 agentIds 过滤后透传，继续交给 ChatComposer → ModelSelectPopup
    * 单独成一组、标「未验证」。不传 = 没有这一组。
    */
   configuredModels?: CliConfiguredModel[];
@@ -898,21 +873,15 @@ export function ChatPage({
    * 一条新消息。真正的「改原文 + 重跑」需要后端截断会话再重放，属于另一
    * 件事 —— 这里不假装有。
    *
-   * 为什么焦点要手动给：输入区是 TDesign 的 `t-chat-sender`，正文在
-   * **两层** shadow root 里（`t-chat-sender` → `t-textarea` → `textarea`），
-   * React 侧拿不到内部 ref。这里逐层往下钻着找，找不到就算了（不影响
-   * 「内容已填回」这个主行为）。
-   *
-   * ⚠️ 不能只写 `querySelector('textarea, input')`：`t-chat-sender` 的
-   * shadow 里还有两个 `input[type=file]`（附件选择器），按顺序会先命中它们，
-   * 焦点就被送进一个隐藏的文件框 —— 看起来「点了编辑但没反应」。
+   * 输入区现在是 light DOM 里的原生 `<textarea>`，直接按统一语义锚点聚焦即可；
+   * 不再需要递归穿透两层 shadow，也不会误命中隐藏的文件输入框。
    */
   const handleEditMessage = useCallback(
     (message: Message) => {
       onInputChange(message.content ?? '');
       // 等这一帧渲染完再聚焦，否则 focus 会被随后的 value 更新打断
       requestAnimationFrame(() => {
-        const textarea = findComposerTextarea(document.querySelector('t-chat-sender'));
+        const textarea = document.querySelector<HTMLTextAreaElement>('[data-composer-input]');
         if (!textarea) return;
         textarea.focus();
         // 光标落到末尾：接着改比从头改更常见
@@ -998,7 +967,7 @@ export function ChatPage({
    * 会话中的实时权限缺口（P4-5：提示不再只出现在新建对话页）。
    *
    * 原来这条提示只挂在 NewChatView 上，但会话里同样能改权限模式
-   * （ChatInput 的选择器），群聊还能改成员 —— 承诺在各种入口都可能落不了地，
+   * （ChatComposer 的选择器），群聊还能改成员 —— 承诺在各种入口都可能落不了地，
    * 只在新建页看得到，等于大部分时间看不到。
    *
    * 单聊取两级：
@@ -1291,7 +1260,7 @@ export function ChatPage({
             输入区域。
             A62：思考强度两颗 prop 见下面 —— 既有会话读库里的值，改了立刻 PATCH；
             没接 onReasoningEffortChange、或当前模型没有档位表时，
-            ChatInput 内部不渲染那颗下拉。
+            ChatComposer 内部不渲染那颗下拉。
           */}
           {/* 回合进行中的悬浮进度 chips（右下角，贴合实底底栏上沿）。
               数据来自最后一条助手消息的工具块。 */}
@@ -1336,7 +1305,7 @@ export function ChatPage({
             currentSession.messages[currentSession.messages.length - 1]?.role === 'user' && (
               <DanglingNotice at={currentSession.dangling.at} />
             )}
-          <ChatInput
+          <ChatComposer
             inputValue={inputValue}
             selectedModel={selectedModel}
             models={models}
@@ -1359,7 +1328,7 @@ export function ChatPage({
             // 群聊：成员 chip 条 + 不用选单一模型
             mentionMembers={isGroup ? groupMembers : undefined}
             mentionHint={mentionHint}
-            // P4-5：会话中的权限强制缺口（生图模式下 ChatInput 内部会忽略）
+            // P4-5：会话中的权限强制缺口（生图模式下 ChatComposer 内部会忽略）
             permissionGap={livePermissionGap}
             // P4-4：生图模式（输入区切成「描述 → 生图」）
             imageMode={imageMode}

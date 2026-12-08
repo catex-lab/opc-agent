@@ -125,16 +125,15 @@ await page.waitForTimeout(1400);
   const badge = await page.locator('text=自动匹配模型').count();
   check('渲染「自动匹配模型」说明徽标', badge > 0);
 
-  const sender = page.locator('.t-chat-sender, t-chat-sender, [class*="chat-sender"]').first();
+  const sender = page.locator('[data-chat-composer]').first();
   const ta = page.locator('textarea').first();
   const taState = await ta.evaluate(el => ({ disabled: el.disabled, readOnly: el.readOnly, cls: el.className })).catch(() => null);
   check('输入框未被禁用（否则 Agent 在线也发不出消息）',
     !!taState && taState.disabled === false && taState.readOnly === false,
     JSON.stringify(taState));
-  // 注意：TDesign 的 web component 把布尔 prop 渲染成字符串属性
-  // （`disabled="false"` 也是"有这个属性"），所以必须读**值**而不是 hasAttribute
+  // 输入区根容器不再带 disabled 属性；真正禁用状态写在 textarea 上。
   const senderDisabled = await sender.evaluate(el => el.getAttribute('disabled')).catch(() => 'n/a');
-  check('ChatSender 的 disabled 不是 true', senderDisabled !== 'true' && senderDisabled !== true, `disabled=${JSON.stringify(senderDisabled)}`);
+  check('输入区根容器没有 disabled=true', senderDisabled !== 'true' && senderDisabled !== true, `disabled=${JSON.stringify(senderDisabled)}`);
 
   // 真实尝试输入并读取值，确认可编辑
   await ta.click();

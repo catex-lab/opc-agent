@@ -89,8 +89,8 @@ interface ChatHeaderProps {
  * 现在的取舍：
  *   - **不显示头像**：头像在消息流里每条都有，头部再放一个大的属于重复；
  *     名字 + 状态点已经说清「在跟谁说话」。
- *   - **模型选择移出头**：输入框底部本来就有模型下拉（ChatInput 的
- *     footer-prefix），头部再放一个同功能按钮是冗余控件。
+ *   - **模型选择移出头**：输入区底部本来就有模型下拉（ComposerFooter），
+ *     头部再放一个同功能按钮是冗余控件。
  *   - **详情 / 删除收进「⋯」**：两个低频操作不值得常驻右侧。
  *     菜单用原生 details/summary（与群聊的模式选择同一手法）——
  *     点外面自动收起，不用自己管 outside-click。
@@ -142,10 +142,9 @@ export function ChatHeader({
   /**
    * details 元素不会自动在点击空白处收起，需要手动补。
    *
-   * ⚠️ 必须用 `pointerdown`，不能用 `click`（A118）：输入框
-   * `<t-chat-sender>` 是 shadow DOM，它在内部把 mousedown / click 吃掉了
-   * （实测点 textarea 时 document 只收到 pointerdown / focusin / pointerup），
-   * 用 click 的话「点输入框关不掉菜单」。完整实测见 WorkspaceBadge 的注释。
+   * ⚠️ 统一用 `pointerdown`，按下即收（A118）：旧版输入框曾在 shadow 里吞掉
+   * mousedown / click；Phase 1 换原生 textarea 后仍保留同一关闭时机，
+   * 避免各浮层行为分叉。完整背景见 WorkspaceBadge 的注释。
    */
   useEffect(() => {
     const onDown = (e: PointerEvent) => {

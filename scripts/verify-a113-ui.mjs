@@ -292,7 +292,7 @@ try {
   await ta.click({ button: 'right' });
   await page.waitForTimeout(300);
   const labels = await page.locator(MENU).allTextContents();
-  const want = ['撤销', '重做', '剪切', '复制', '粘贴', '全选', '清空输入框'];
+  const want = ['撤销', '重做', '剪切', '复制', '粘贴', '全选', '删除选中', '清空输入框'];
   const got = labels.map(s => s.trim());
   const ok = want.every(w => got.some(g => g.includes(w)));
   if (!ok) failures.push(`右键菜单项不全：期望 ${want.join('/')}，实际 ${got.join('/')}`);
@@ -370,7 +370,7 @@ try {
 // ── F3. 右键落在输入框外时，不应弹出这个编辑菜单 ─────────────────────
 try {
   await page.locator('textarea').first().fill('不该弹菜单');
-  await page.locator('.t-chat-sender__send-btn, [class*="send-btn"]').last().click({ button: 'right' }).catch(() => {});
+  await page.locator('[data-composer-send]').last().click({ button: 'right' }).catch(() => {});
   await page.waitForTimeout(250);
   const n = await page.locator('[role="menu"]').count();
   if (n !== 0) failures.push('右键点在输入框外也弹了编辑菜单');

@@ -169,19 +169,7 @@ const TOAST_PROBE = `(() => {
 })()`;
 
 async function clickSenderButton(page) {
-  const h = await page.evaluateHandle(`(() => {
-    const host = document.querySelector('t-chat-sender');
-    const sr = host && host.shadowRoot;
-    if (!sr) return null;
-    const cands = [...sr.querySelectorAll('button, [class*="button"]')].filter(e => {
-      const r = e.getBoundingClientRect();
-      return r.width > 8 && r.height > 8;
-    });
-    return cands.length ? cands[cands.length - 1] : null;
-  })()`);
-  const el = h.asElement();
-  if (!el) throw new Error('找不到可点的 sender 按钮');
-  await el.click({ timeout: 8000 });
+  await page.locator('[data-composer-send]').click({ timeout: 8000 });
 }
 
 console.log('\n生效模型回显 · 浏览器层（真发消息，读模型芯片的 title）');
@@ -208,7 +196,7 @@ async function runStage(name) {
   await page.locator('[data-model-trigger]').first().waitFor({ timeout: 25000 });
   const before = await page.evaluate(MODEL_PROBE);
 
-  await page.locator('t-chat-sender textarea').first().fill('继续');
+  await page.locator('[data-composer-input]').first().fill('继续');
   await clickSenderButton(page);
 
   // 轮询期间持续采提示并累积：TDesign 的 Message 默认几秒后自动消失，

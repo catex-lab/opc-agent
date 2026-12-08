@@ -101,6 +101,8 @@
 
 行高三档：`--leading-tight` 1.4（标题）· `--leading-normal` 1.5（正文）· `--leading-loose` 1.75（长文）。
 
+输入区单行高度另有 `--tc-composer-line-height: 22px`（A93 盒高基线，15px 字号沿用旧 ChatSender 的实测值）。它只服务于 `[data-composer-input]` / 镜像层，不是第九档字号；改它必须同时确认单行输入卡高度没跳。
+
 > **A136 改动**：`--leading-loose` 原写 1.7，但**全项目没有消费者**，而长文正文
 > （`.chat-markdown` 的 `md_p`）一直手写 1.75。令牌要么描述现实、要么删掉 ——
 > 已改成 1.75，并把 `md_p` / `.tc-bubble-user` / `.tc-bubble-assistant` 都改为引用它。

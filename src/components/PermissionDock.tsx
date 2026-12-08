@@ -13,11 +13,10 @@ interface PermissionDockProps {
 /**
  * 焦点在可编辑元素里时，快捷键必须让路 —— 否则打字打一半就把命令批准了。
  *
- * P0-1：输入框（`t-chat-sender`）内部嵌了两层 Shadow DOM。键盘事件跨边界
- * 冒泡到 document 时，`e.target` 会被重定为宿主元素 `T-CHAT-SENDER`，只看
- * tagName 会把它当成「不在打字」，回车审批就在用户打字中途误触。
- * `composedPath()` 保留边界内的真实节点（textarea 本身），逐层查一遍；
- * 没有该 API 时退回 target，能力降级而不是把功能关掉。
+ * P0-1：跨 shadow 边界冒泡时 `e.target` 会被重定为宿主元素，只看 tagName
+ * 会把它当成「不在打字」，回车审批就在用户打字中途误触。输入框 Phase 1
+ * 换成原生 textarea 后这条浏览器行为仍可能出现在别的浮层上，
+ * 所以继续用 `composedPath()` 逐层查真实焦点节点；没有该 API 时退回 target。
  */
 export function isTyping(e: KeyboardEvent): boolean {
   const path = typeof e.composedPath === 'function' ? e.composedPath() : [];

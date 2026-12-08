@@ -16,7 +16,7 @@
  * 见 index.css 里 A24 的记录。
  *
  * 保留的局部例外（本文件不碰）：
- *   · t-chat-sender 的整块输入面 —— 仍用 --tc-focus-shadow 的「抬升」语义；
+ *   · 聊天输入面（[data-composer-card]）—— 仍用 --tc-focus-shadow 的「抬升」语义；
  *   · 透明搜索胶囊 —— 由容器 :focus-within 变底色，不给 input 画环；
  *   · 下拉触发器（.t-select / .opc-select）—— 点击不发光；
  *   · range 滑杆 —— 沿用原 :focus-visible + outline。

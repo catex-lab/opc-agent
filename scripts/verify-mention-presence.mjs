@@ -67,7 +67,9 @@ function ok(cond, label, detail) {
  * 但它单独绿不代表界面对 —— 所以 [B]/[C] 一段都不能少。
  */
 console.log('\n[A] 静态契约');
-const inputSrc = await readFile(join(ROOT, 'src/components/ChatInput.tsx'), 'utf8');
+// Phase 1 后成员 chip 的实现搬到 composer/ChatComposer.tsx；
+// ChatInput.tsx 只剩一行重导出，继续读旧文件会让静态契约静默空转。
+const inputSrc = await readFile(join(ROOT, 'src/components/composer/ChatComposer.tsx'), 'utf8');
 ok(/data-mention-presence/.test(inputSrc), 'A-1 chip 上有稳定锚点 data-mention-presence');
 ok(
   /availability === 'ready'/.test(inputSrc),

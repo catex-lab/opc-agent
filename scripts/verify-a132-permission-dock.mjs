@@ -163,7 +163,7 @@ async function sendMessage(page) {
   await ta.fill('执行一下');
   await page.waitForTimeout(120);
   await page
-    .locator('t-chat-sender button, [class*="chat-input__actions"] button')
+    .locator('[data-composer-send]')
     .last()
     .click({ timeout: 5000 });
   // 等的是「有一个答复按钮出现」而不是「卡片宿主出现」：这一步要证明的是

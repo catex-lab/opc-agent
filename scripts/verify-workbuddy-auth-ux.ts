@@ -662,23 +662,12 @@ async function uiLayer(base: string) {
     );
 
     await page.goto(`${base}/chat/${sessionId}`, { waitUntil: 'domcontentloaded' });
-    await page.locator('t-chat-sender textarea').first().waitFor({ timeout: 30000 });
-    await page.locator('t-chat-sender textarea').first().fill('帮我看看这条会话');
+    await page.locator('[data-composer-input]').first().waitFor({ timeout: 30000 });
+    await page.locator('[data-composer-input]').first().fill('帮我看看这条会话');
 
-    // 点发送（TDesign ChatSender 的影子 DOM，a122 同款做法）
+    // 点发送：Phase 1 后是 light DOM 的统一语义锚点
     const clickSenderButton = async (target: typeof page) => {
-      const h = await target.evaluateHandle(`(() => {
-        const sr = document.querySelector('t-chat-sender') && document.querySelector('t-chat-sender').shadowRoot;
-        if (!sr) return null;
-        const cands = [...sr.querySelectorAll('button, [class*="button"]')].filter(e => {
-          const r = e.getBoundingClientRect();
-          return r.width > 8 && r.height > 8;
-        });
-        return cands.length ? cands[cands.length - 1] : null;
-      })()`);
-      const el = h.asElement();
-      if (!el) throw new Error('找不到可点的 sender 按钮');
-      await el.click({ timeout: 8000 });
+      await target.locator('[data-composer-send]').click({ timeout: 8000 });
     };
     await clickSenderButton(page);
 
@@ -749,8 +738,8 @@ async function uiLayer(base: string) {
       })
     );
     await page4.goto(`${base}/chat/${created4.session?.id}`, { waitUntil: 'domcontentloaded' });
-    await page4.locator('t-chat-sender textarea').first().waitFor({ timeout: 30000 });
-    await page4.locator('t-chat-sender textarea').first().fill('再试一次');
+    await page4.locator('[data-composer-input]').first().waitFor({ timeout: 30000 });
+    await page4.locator('[data-composer-input]').first().fill('再试一次');
     await clickSenderButton(page4);
     await page4
       .locator('div')

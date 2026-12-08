@@ -394,7 +394,7 @@ try {
   let after = await page.locator('text=已定位问题').count();
   if (after === before) {
     // Enter 不触发发送时，退回到点击发送按钮
-    await page.locator('.t-chat-sender__send-btn, [class*="send-btn"]').last().click().catch(() => {});
+    await page.locator('[data-composer-send]').last().click().catch(() => {});
     await page.waitForTimeout(2500);
     after = await page.locator('text=已定位问题').count();
   }
@@ -444,7 +444,7 @@ try {
   await page.waitForTimeout(2500);
   let cAfter = await page.locator('text=已定位问题').count();
   if (cAfter === cBefore) {
-    await page.locator('.t-chat-sender__send-btn, [class*="send-btn"]').last().click().catch(() => {});
+    await page.locator('[data-composer-send]').last().click().catch(() => {});
     await page.waitForTimeout(2500);
     cAfter = await page.locator('text=已定位问题').count();
   }
@@ -583,7 +583,7 @@ try {
   await page.press('textarea', 'Enter');
   await page.waitForTimeout(2600);
   if ((await page.locator('text=已定位问题').count()) === 0) {
-    await page.locator('.t-chat-sender__send-btn, [class*="send-btn"]').last().click().catch(() => {});
+    await page.locator('[data-composer-send]').last().click().catch(() => {});
     await page.waitForTimeout(2600);
   }
 

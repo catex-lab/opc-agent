@@ -578,9 +578,8 @@ function ModePicker({
   const { t } = useTranslation();
 
   useEffect(() => {
-    // A118：用 pointerdown 而非 click —— 输入框（t-chat-sender 的 shadow）
-    // 会吞掉 mousedown / click，导致「点输入框关不掉这个下拉」。
-    // 实测与完整说明见 WorkspaceBadge。
+    // A118：用 pointerdown 而非 click —— 保持全站浮层「按下即收」统一时机。
+    // 背景与完整说明见 WorkspaceBadge。
     const onDown = (e: PointerEvent) => {
       const el = detailsRef.current;
       if (el?.open && !el.contains(e.target as Node)) {

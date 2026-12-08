@@ -105,7 +105,7 @@ const errors = [];
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', e => errors.push(String(e)));
 
-const FOOT = 't-chat-sender [slot="footer-prefix"]';
+const FOOT = '[data-composer-footer]';
 const CHIP = {
   model: `${FOOT} [data-model-trigger]`,
   reasoning: `${FOOT} [data-reasoning-select] .t-input`,

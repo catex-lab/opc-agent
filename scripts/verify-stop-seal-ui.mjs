@@ -179,29 +179,15 @@ const FLOW_PROBE = `(() => {
   }];
 })()`;
 
-/** TDesign chat sender 是 open shadow DOM，停止/发送态都在影子里 */
+/** Phase 1 后输入区是 light DOM，发送 / 停止态各有统一语义锚点 */
 const SENDER_PROBE = `(() => {
-  const host = document.querySelector('t-chat-sender');
-  const sr = host && host.shadowRoot ? host.shadowRoot : null;
-  const pool = sr ? [...sr.querySelectorAll('button, [class*="button"], [role="button"]')] : [];
-  const cls = pool.map(e => String(e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className || ''));
-  return { hasShadow: !!sr, buttons: pool.length, hasStopEl: cls.some(c => /stop/i.test(c)) || (sr ? [...sr.querySelectorAll('*')].some(e => /stop/i.test(String(e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className || ''))) : false) };
+  const send = !!document.querySelector('[data-composer-send]');
+  const stop = !!document.querySelector('[data-composer-stop]');
+  return { hasComposer: !!document.querySelector('[data-chat-composer]'), buttons: Number(send) + Number(stop), hasStopEl: stop };
 })()`;
 
 async function clickSenderButton(page) {
-  const h = await page.evaluateHandle(`(() => {
-    const host = document.querySelector('t-chat-sender');
-    const sr = host && host.shadowRoot;
-    if (!sr) return null;
-    const cands = [...sr.querySelectorAll('button, [class*="button"]')].filter(e => {
-      const r = e.getBoundingClientRect();
-      return r.width > 8 && r.height > 8;
-    });
-    return cands.length ? cands[cands.length - 1] : null;
-  })()`);
-  const el = h.asElement();
-  if (!el) throw new Error('找不到可点的 sender 按钮');
-  await el.click({ timeout: 8000 });
+  await page.locator('[data-composer-send], [data-composer-stop]').last().click({ timeout: 8000 });
 }
 
 /** 「已经收干净」的复合判据；[1] 反向探针与 [2] 正样本共用同一个函数 */
@@ -240,12 +226,12 @@ async function newStage() {
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(String(e)));
   await page.goto(`${base}/chat/s1`, { waitUntil: 'domcontentloaded' });
-  await page.locator('t-chat-sender textarea').first().waitFor({ timeout: 25000 });
+  await page.locator('[data-composer-input]').first().waitFor({ timeout: 25000 });
   return { ctx, page };
 }
 
 async function startTurn(page) {
-  await page.locator('t-chat-sender textarea').first().fill('继续');
+  await page.locator('[data-composer-input]').first().fill('继续');
   await clickSenderButton(page);
   const t0 = Date.now();
   let seen = false;
@@ -306,7 +292,7 @@ console.log('\n[2] 用户点停止后的收口');
   ok(sealed.clockStopped, '[2] 秒表停住（1.3s 后文本不变）');
   ok(stopCalls === stopBefore + 1, '[2] 停止请求真的发到了服务端', `${stopBefore}→${stopCalls}`);
   const sender = await page.evaluate(SENDER_PROBE);
-  ok(sender.hasShadow && !sender.hasStopEl, '[2] 发送键已恢复（停止链路生效）');
+  ok(sender.hasComposer && !sender.hasStopEl, '[2] 发送键已恢复（停止链路生效）');
   await ctx.close();
 }
 

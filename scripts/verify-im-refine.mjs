@@ -341,9 +341,8 @@ console.log('\n[5] 板块分割线：已取消，控件描边仍在');
     const cs = getComputedStyle(document.documentElement);
     const nav = document.querySelector('nav');
     const header = document.querySelector('header');
-    // 输入框在 TDesign ChatSender 的 shadow DOM 里，`document.querySelector('textarea')`
-    // 取不到。A33 用思考块的描边当探针，A35 思考块也去卡片化，改成临时元素
-    // 直接读 `--td-component-stroke`（断言的是令牌本身，与具体元素无关）。
+    // 这里断言的是「控件描边令牌本身还有值」，与具体控件无关：
+    // 用临时元素直接读 `--td-component-stroke`，不受输入区换底座影响。
     const probe = document.createElement('div');
     probe.style.border = '1px solid var(--td-component-stroke)';
     document.body.appendChild(probe);

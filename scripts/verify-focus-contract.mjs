@@ -82,12 +82,11 @@ const FIXTURE_ENTRY = String.raw`
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { Input, Textarea } from 'tdesign-react';
-import { ChatSender } from '@tdesign-react/chat';
-// 与 main.tsx 相同的样式入场顺序：TDesign 组件样式 → chat 样式 → 项目样式。
-// 前两份由 esbuild 打进 entry.css（HTML 里必须显式链上，否则组件基础样式不生效）；
+// 与 main.tsx 相同的样式入场顺序：TDesign 组件样式 → 项目样式。
+// 前者由 esbuild 打进 entry.css（HTML 里必须显式链上，否则组件基础样式不生效）；
 // 项目样式走独立的 styles.css 链接，排在 entry.css 之后。
+// Phase 1 后输入区是原生 textarea，夹具不再渲染 ChatSender。
 import 'tdesign-react/dist/tdesign.css';
-import '@tdesign/web-components-chat/style/index.css';
 
 const box = { padding: '20px 24px' };
 const bar = { padding: '12px 24px 24px' };
@@ -100,7 +99,15 @@ function App() {
       <div data-shot="kb" style={box}><input className="kb-input" placeholder="知识库检索" /></div>
       <div data-shot="tc" style={box}><input className="tc-input" placeholder="备注" /></div>
       <div data-shot="checkbox" style={bar}><input type="checkbox" /></div>
-      <div data-shot="chat" style={bar}><ChatSender placeholder="输入消息..." /></div>
+      <div data-shot="chat" style={bar}>
+        <div data-composer-card className="opc-composer-card">
+          <div className="opc-composer-textarea-wrap">
+            <div className="opc-composer-url-mirror" aria-hidden="true" />
+            <textarea data-composer-input className="opc-composer-textarea" placeholder="输入消息..." rows={1} />
+          </div>
+          <div data-composer-footer className="opc-composer-footer" />
+        </div>
+      </div>
     </div>
   );
 }
@@ -387,7 +394,7 @@ async function runTheme(theme) {
         continue;
       }
       for (const rule of list) {
-        if (rule.selectorText && rule.selectorText.includes('t-chat-sender')) {
+        if (rule.selectorText && rule.selectorText.includes('[data-composer-card]')) {
           rules.push({
             sel: rule.selectorText,
             shadow: rule.style.boxShadow || '',

@@ -393,7 +393,7 @@ ok(page.url().endsWith('/chat/s1'), '取消后还在原会话（没被删）');
 // 的约定改成直接读触发器的可见文字，断言的**意图**不变：
 // 「模型选择还在输入框底部，而且显示的是当前模型」。
 {
-  const trigger = page.locator('[slot="footer-prefix"] [data-model-trigger]');
+  const trigger = page.locator('[data-composer-footer] [data-model-trigger]');
   const n = await trigger.count();
   const text = n > 0 ? (await trigger.first().innerText()).trim() : '';
   ok(n === 1, '输入框底部仍能选模型（触发器在位）', `count=${n}`);

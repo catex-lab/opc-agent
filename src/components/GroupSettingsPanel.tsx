@@ -272,8 +272,8 @@ export function GroupSettingsPanel({
 
   // 群消息设置下拉：点空白收起（details 元素不会自动收，这里同样要手动补）
   //
-  // A118：用 pointerdown 而非 click —— 输入框（t-chat-sender 的 shadow）
-  // 会吞掉 mousedown / click，点输入框关不掉这个下拉。见 WorkspaceBadge。
+  // A118：沿用 pointerdown 而不是 click —— 按下即收，与 WorkspaceBadge 等
+  // 浮层同一关闭时机（旧版输入框吞掉 mousedown/click 时这就是唯一可靠事件）。
   useEffect(() => {
     if (!notifyOpen) return;
     const onDown = (e: PointerEvent) => {
@@ -299,8 +299,7 @@ export function GroupSettingsPanel({
    */
   useEffect(() => {
     if (!open) return;
-    // A118：pointerdown 而非 mousedown —— 输入框（t-chat-sender 的 shadow）
-    // 会吞掉 mousedown / click，导致「点输入框关不掉这个面板」。
+    // A118：pointerdown 而非 mousedown —— 保留统一的「按下即收」时机。
     const onDown = (e: PointerEvent) => {
       const t = e.target as Element | null;
       if (!t) return;

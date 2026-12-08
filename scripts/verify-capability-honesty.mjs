@@ -221,7 +221,7 @@ async function permissionCase(event) {
   const h = await open('d1');
   const ta = h.page.locator('textarea').first();
   await ta.fill('跑一下');
-  await h.page.locator('t-chat-sender button, [class*="chat-input__actions"] button').last().click({ timeout: 8000 });
+  await h.page.locator('[data-composer-send]').last().click({ timeout: 8000 });
   await h.page.waitForSelector('[data-permission-card]', { timeout: 10000 });
   await h.page.waitForTimeout(200);
   const card = h.page.locator('[data-permission-card]').first();

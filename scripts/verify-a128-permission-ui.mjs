@@ -173,7 +173,7 @@ async function sendMessage(page) {
   await ta.fill('执行一下');
   await page.waitForTimeout(120);
   await page
-    .locator('t-chat-sender button, [class*="chat-input__actions"] button')
+    .locator('[data-composer-send]')
     .last()
     .click({ timeout: 5000 });
   await page.waitForSelector('[data-permission-option]', { timeout: 8000 });

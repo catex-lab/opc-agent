@@ -308,7 +308,7 @@ await page.waitForTimeout(200);
 // ── [4] 真 SSE 流驱动 useGroupChat ──────────────────────────────────
 console.log('\n[4] 真 SSE 流（发一条消息）');
 await ta.fill(QUESTION);
-await page.locator('t-chat-sender button, [class*="chat-input__actions"] button').last()
+await page.locator('[data-composer-send]').last()
   .click({ timeout: 5000 }).catch(e => check('点击发送', false, String(e).slice(0, 80)));
 
 // 等流跑完：opencode 的执行正文出现且流式光标已消失

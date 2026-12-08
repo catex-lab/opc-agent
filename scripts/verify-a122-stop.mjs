@@ -281,23 +281,24 @@ function resolveChrome() {
 /**
  * 描述输入框里那颗「发送 / 停止」按钮。
  *
- * TDesign 的 chat sender 是 open shadow DOM，按钮在里面，`page.locator(css)`
- * 虽然能穿，但类名带 `t-chat__input__button__stop` 这种「图标级」后缀 ——
- * 拿它当可点元素会在 30 秒后超时（实测踩过）。所以这里在**页面内**遍历
- * shadowRoot 找按钮，并且用「影子里有没有含 stop 的元素」判断流动态。
+ * Phase 1 后输入区是 light DOM，按钮有统一语义锚点：
+ *   [data-composer-send] / [data-composer-stop]
+ * 同一时刻只渲染一颗，hasStopEl 直接读停止锚点即可，不再遍历 shadow。
  */
 const SENDER_PROBE = `(() => {
-  const host = document.querySelector('t-chat-sender');
-  const sr = host && host.shadowRoot ? host.shadowRoot : null;
-  const pool = sr ? [...sr.querySelectorAll('button, [class*="button"], [role="button"]')] : [];
+  const composer = document.querySelector('[data-chat-composer]');
+  const pool = [
+    document.querySelector('[data-composer-send]'),
+    document.querySelector('[data-composer-stop]'),
+  ].filter(Boolean);
   const found = pool.map(e => {
     const r = e.getBoundingClientRect();
-    return { cls: String(e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className || ''), tag: e.tagName.toLowerCase(), w: Math.round(r.width), h: Math.round(r.height) };
+    return { cls: e.getAttribute('data-composer-send') !== null ? 'send' : 'stop', tag: e.tagName.toLowerCase(), w: Math.round(r.width), h: Math.round(r.height) };
   });
   return {
-    hasShadow: !!sr,
+    hasComposer: !!composer,
     buttons: found,
-    hasStopEl: found.some(b => /stop/i.test(b.cls)) || (sr ? [...sr.querySelectorAll('*')].some(e => /stop/i.test(String(e.className && e.className.baseVal !== undefined ? e.className.baseVal : ''))) : false),
+    hasStopEl: !!document.querySelector('[data-composer-stop]'),
   };
 })()`;
 
@@ -492,31 +493,20 @@ async function main() {
     try {
       // 复用 [2] 那条会话：气泡、输入框、后端都是真的，且已经有一条「停在半截」的回复
       await page.goto(`${base}/chat/${chatSessionId}`, { waitUntil: 'domcontentloaded' });
-      await page.locator('t-chat-sender textarea').first().waitFor({ timeout: 25000 });
+      await page.locator('[data-composer-input]').first().waitFor({ timeout: 25000 });
 
       const senderState = () => page.evaluate(SENDER_PROBE);
       const idle = await senderState();
       console.log(
-        `      sender 结构：shadow=${idle.hasShadow} 按钮=[${idle.buttons.map(b => `${b.cls}(${b.w}x${b.h})`).join(' | ').slice(0, 220)}]`
+        `      sender 结构：composer=${idle.hasComposer} 按钮=[${idle.buttons.map(b => `${b.cls}(${b.w}x${b.h})`).join(' | ').slice(0, 220)}]`
       );
-      ok(idle.hasShadow && idle.buttons.length > 0, '[3] 输入框内确实找得到按钮（shadow DOM 穿透成功）');
+      ok(idle.hasComposer && idle.buttons.length > 0, '[3] 输入框内确实找得到按钮（语义锚点）');
 
-      await page.locator('t-chat-sender textarea').first().fill('再随便说点很长的话');
+      await page.locator('[data-composer-input]').first().fill('再随便说点很长的话');
 
-      // 点发送：取影子里最后一颗有尺寸的按钮（发送键在右下角）
+      // 点发送 / 停止：两种状态共用同一颗锚点按钮
       const clickSenderButton = async () => {
-        const h = await page.evaluateHandle(`(() => {
-          const sr = document.querySelector('t-chat-sender') && document.querySelector('t-chat-sender').shadowRoot;
-          if (!sr) return null;
-          const cands = [...sr.querySelectorAll('button, [class*="button"]')].filter(e => {
-            const r = e.getBoundingClientRect();
-            return r.width > 8 && r.height > 8;
-          });
-          return cands.length ? cands[cands.length - 1] : null;
-        })()`);
-        const el = h.asElement();
-        if (!el) throw new Error('找不到可点的 sender 按钮');
-        await el.click({ timeout: 8000 });
+        await page.locator('[data-composer-send], [data-composer-stop]').last().click({ timeout: 8000 });
       };
       await clickSenderButton();
 

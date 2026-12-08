@@ -131,15 +131,10 @@ export function WorkspaceBadge({ cwd, onChange, openNonce }: WorkspaceBadgeProps
    *
    * 原话：「切换新工作区后，我点击输入框，工作区弹窗没有关闭」。
    *
-   * 根因不在这个面板，在**输入框**：TDesign 的 `<t-chat-sender>` 是 shadow
-   * DOM，它在内部把 `mousedown` / `click` 吃掉了 —— 实测点它的 textarea 时，
-   * document 上只收到 `pointerdown` / `focusin` / `pointerup`，**没有 click、
-   * 连 mousedown 都没有**（浏览器因为 mousedown 被 preventDefault 而不生成
-   * click）。所以「点空白处关闭」在输入框这个最常点的地方完全失效，
-   * 而点消息区、点列表栏都是好的 —— 这种「大部分地方正常」最容易漏测。
-   *
-   * `pointerdown` 能穿出 shadow（实测），而且它比 click 更早：按下即收，
-   * 手感也更接近原生下拉。判断仍用 `contains`，点面板内部不受影响。
+   * 根因曾经在**输入框**：TDesign 的 `<t-chat-sender>` 在 shadow 里吞掉了
+   * `mousedown` / `click`，document 只收到 `pointerdown`。Phase 1 换成原生
+   * textarea 后事件路径已正常，但「按下即收」的手感更好，`pointerdown`
+   * 也比 click 更早，所以监听方式保留；判断仍用 `contains`，点面板内部不受影响。
    */
   useEffect(() => {
     if (!openNonce) return;

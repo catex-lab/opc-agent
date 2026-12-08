@@ -13,6 +13,8 @@ export interface ContextMenuItem {
    * 而不是靠颜色，让误点率降下来。
    */
   divider?: boolean;
+  /** 当前不可用（例如没有选区时的剪切/复制/删除）：置灰且不响应点击 */
+  disabled?: boolean;
   onSelect: () => void;
 }
 
@@ -80,9 +82,9 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
     };
     // 滚动或改窗口大小后菜单会和「它指向的那一行」错位，直接关掉最干脆
     //
-    // A118：用 pointerdown 而不是 mousedown —— 输入框（t-chat-sender 的
-    // shadow）会把 mousedown / click 吃掉，用 mousedown 的话「点输入框
-    // 关不掉菜单」。pointerdown 能穿出 shadow，且比 mousedown 更早。
+    // A118：用 pointerdown 而不是 mousedown —— 按下即收，手感更早；
+    // 这也是旧版输入框吞掉 mousedown / click 时唯一可靠的事件，现在虽已
+    // 换成原生 textarea，保留同一口径避免各浮层关闭时机再分叉。
     // 用 capture 是因为菜单项自己也可能 stopPropagation。
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown);
@@ -127,7 +129,9 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
           <button
             type="button"
             role="menuitem"
+            disabled={item.disabled}
             onClick={() => {
+              if (item.disabled) return;
               // 先关菜单再执行：onSelect 里可能打开对话框或触发列表重排，
               // 菜单留在屏幕上会挡住结果
               onClose();
@@ -138,9 +142,16 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
             // 几何规则一样要遵守，否则高亮块会从浮层圆角处溢出成直角。
             // A74：宽度必须显式给（见 menuItem.ts 的 A74 段），否则 button 按内容
             // 收缩，右键菜单的高亮只盖住文字。
-            className="mx-1 flex w-[calc(100%_-_8px)] items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-body transition-colors"
-            style={{ color: item.danger ? 'var(--td-error-color)' : 'var(--td-text-color-primary)' }}
+            className="mx-1 flex w-[calc(100%_-_8px)] items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-body transition-colors disabled:cursor-not-allowed"
+            style={{
+              color: item.disabled
+                ? 'var(--td-text-color-disabled)'
+                : item.danger
+                  ? 'var(--td-error-color)'
+                  : 'var(--td-text-color-primary)',
+            }}
             onMouseEnter={e => {
+              if (item.disabled) return;
               /* A75：与 menuItem.ts 的行、下拉选项行同一档（0.06 黑）。
                  原来是 --td-bg-color-component-hover(#eeeeee)，右键菜单
                  和旁边的「⋯」菜单并排时，划过的高亮不是一个颜色。 */

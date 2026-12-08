@@ -6,10 +6,11 @@
  *   1. 旧探针有 `if (r.bottom < 0 || r.top > innerHeight) continue;` ——
  *      只扫当前视口。设置页滚动区外的「从头创建 Agent」按钮因此从未被扫到，
  *      而它恰恰是用户报的「浅色 100% 下的白块」。只信探针就会判成「不复现」。
- *   2. `document.querySelectorAll('body *')` 穿不透 shadow DOM。聊天输入框
+ *   2. `document.querySelectorAll('body *')` 穿不透 shadow DOM。当时聊天输入框
  *      在 `<t-chat-sender>` 的 shadow root 里，同样从未被扫到。
  *
  * 所以这里两件事都改了：全页扫描（去掉视口过滤）、递归 shadowRoot。
+ * Phase 1 后输入区本身已是 light DOM，但消息正文仍在 shadow 里，递归不能删。
  *
  * 另外给页面铺了一层模拟壁纸 —— 没有它，`?glass=1` + t=100 时 body 透明，
  * 底下就是浏览器默认白，截图里「透明区」和「白块」长得一模一样，
@@ -244,7 +245,7 @@ const WHITELIST = [
   // 开启态到底有没有真吃到 --tc-solid，由 [7] 单独断言（不看白名单，直接比色值），
   // 所以放宽这一条不会让「降档规则失效」溜过去。
   { test: e => e.cls.includes('t-switch'), reason: '开关轨道：控件需可辨识的底（开启态走 --tc-solid 0.72，关闭态为 TDesign 默认灰轨；开启态另由 [7] 直接比色断言）' },
-  { test: e => e.chain.includes('t-chat-sender') && e.chain.includes('t-button'), reason: '发送键：同上，且只能经 --td-brand-color 降档' },
+  { test: e => e.cls.includes('opc-composer-send'), reason: '发送键：反色文字需深底，玻璃态走 --tc-solid 下限（A26 的新落点）' },
   { test: e => e.isAvatar, reason: 'Agent 品牌 logo：识别性优先，只降 opacity 到 0.85' },
   /**
    * 浮层（A27）：这一类**必须**是实心的，和上面四条的方向相反。
@@ -575,9 +576,8 @@ for (const dark of [false, true]) {
  *      （原断言真正想保护的东西，不能因为删了描边就丢掉）。
  */
 const READ_SENDER = () => {
-  const host = document.querySelector('t-chat-sender');
-  const el = host?.shadowRoot?.querySelector('[part="t-chat__input__content"]');
-  if (!el) return { err: 'part 取不到' };
+  const el = document.querySelector('[data-composer-card]');
+  if (!el) return { err: 'data-composer-card 取不到' };
   const alphaOf = c => {
     if (!c) return 0;
     const m = c.match(/rgba?\(([^)]*)\)/);
@@ -593,13 +593,10 @@ const READ_SENDER = () => {
   };
   const cs = getComputedStyle(el);
   /* 「周围」= 沿祖先链往上第一个有实底的元素。
-     祖先链要跨 shadow 边界接上宿主，否则走到 shadow root 顶端就断了
-     （t-chat__input__content 的 shadow 内祖先全是透明的）。
      ⚠️ 起点必须是 `el.parentElement` 而不是 `el` —— 从自己开始走的话，
      第一个命中的就是自己（底色 alpha = 1），「色差」永远算成 0。 */
   const chain = [];
   for (let n = el.parentElement; n; n = n.parentElement) chain.push(n);
-  for (let n = host?.parentElement; n; n = n.parentElement) chain.push(n);
   let surround = null;
   for (const n of chain) {
     const b = getComputedStyle(n).backgroundColor;
@@ -624,7 +621,7 @@ console.log('\n[8] 输入框：shadow DOM 白底被盖掉（R4）');
   watch(page);
   await open(page, '/chat/s1?glass=1');
   const r = await page.evaluate(READ_SENDER);
-  ok(!r.err, '能取到输入框本体（t-chat__input__content）', r.err || 'ok');
+  ok(!r.err, '能取到输入框本体（data-composer-card）', r.err || 'ok');
   ok(!r.err && r.alpha === 0, '浅色 100%：白底已被盖掉', r.err ? '-' : `${r.bg} (alpha ${r.alpha})`);
   ok(
     !r.err && r.borderAlphas.every(a => a === 0),
@@ -669,30 +666,14 @@ console.log('\n[8b] 输入框：非玻璃态下不靠描边也分得清（A93）
 
 // ============= [9] 100% 档发送键图标必须仍可见 =============
 /**
- * 发送键有两态：输入框有内容时走 focus 态（品牌底 + 反色图标），
- * 空框时走 default 态，组件读 `--td-chat-input-button-default-bg/color`。
- * 后者在玻璃 100% 档原本是 `--td-bg-color-container`（alpha 归零），
- * 于是底色和图标一起消失，只剩壁纸透出来的假圆 —— 用户报的「发送键看不见」。
+ * 发送键在玻璃 100% 档不能变成「只剩壁纸透出来的假圆」。
  *
- * 这里打到最外层可观测量：跨两层 shadow 找到发送图标 svg，量它的
- * **实际渲染色 alpha**，而不是去断言某个中间变量。
+ * Phase 1 后按钮是原生 DOM，图标走 --tc-on-brand（不透明反色），
+ * 底色走 --tc-solid（0.72 下限）。这里打到最外层可观测量：
+ * 直接量按钮里 svg 的**实际渲染色 alpha**，而不是断言中间变量。
  */
 const READ_SEND_ICON = () => {
-  const host = document.querySelector('t-chat-sender');
-  if (!host) return { err: '没有 t-chat-sender' };
-  const deepFind = (root, sel) => {
-    if (!root) return null;
-    const hit = root.querySelector(sel);
-    if (hit) return hit;
-    for (const el of root.querySelectorAll('*')) {
-      if (el.shadowRoot) {
-        const found = deepFind(el.shadowRoot, sel);
-        if (found) return found;
-      }
-    }
-    return null;
-  };
-  const svg = deepFind(host.shadowRoot, 'svg.t-icon-send-filled');
+  const svg = document.querySelector('[data-composer-send] svg');
   if (!svg) return { err: '找不到发送图标' };
   const cs = getComputedStyle(svg);
   const alphaOf = c => {

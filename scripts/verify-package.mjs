@@ -517,7 +517,7 @@ try {
     await page.locator('[data-scenario="image"]').click();
     await page.waitForTimeout(600);
     const ui = await page.evaluate(() => {
-      const sender = document.querySelector('t-chat-sender');
+      const sender = document.querySelector('[data-composer-input]');
       const vals = Array.from(document.querySelectorAll('input')).map(i => i.value).filter(Boolean);
       return {
         placeholder: sender ? sender.getAttribute('placeholder') : '',

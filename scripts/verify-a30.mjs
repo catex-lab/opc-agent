@@ -163,11 +163,10 @@ console.log('\n[1] 点聊天输入框 / 权限 / 模型：不描边');
 
 await go('/chat/g1');
 
-/** 读 ChatSender 输入框本体（shadow DOM 里的 part）的计算样式 */
+/** 读原生输入卡（data-composer-card）的计算样式 */
 async function senderStyle() {
   return page.evaluate(() => {
-    const host = document.querySelector('t-chat-sender');
-    const inner = host?.shadowRoot?.querySelector('[part~="t-chat__input__content"]');
+    const inner = document.querySelector('[data-composer-card]');
     if (!inner) return null;
     const cs = getComputedStyle(inner);
     return { borderColor: cs.borderColor, boxShadow: cs.boxShadow, outline: cs.outlineStyle };
@@ -175,9 +174,9 @@ async function senderStyle() {
 }
 
 const senderBefore = await senderStyle();
-ok(!!senderBefore, '找得到输入框本体（shadow part）');
+ok(!!senderBefore, '找得到输入框本体（data-composer-card）');
 // 点进输入框：真实点击，不是 focus()（`:focus-within` 对两者都成立，但点击更贴近用户动作）
-await page.locator('t-chat-sender').click();
+await page.locator('[data-composer-input]').click();
 await page.waitForTimeout(250);
 const senderAfter = await senderStyle();
 ok(!!senderAfter, '聚焦后仍能读到样式');
@@ -218,7 +217,8 @@ if (senderBefore && senderAfter) {
  * 字号这条必须落到**真实的 textarea** 上。组件把字号写在 shadow 内部的
  * `font: var(--td-font-body-medium)`，外层五条路径全部实测改不动
  * （`::part` 跨不了两层 shadow、CSS 变量被 shadow 内的本地定义压过、
- * 内联 style 被 autosize 每次重写抹掉 —— 详见 src/senderTextarea.ts 文件头）。
+ * 内联 style 被 autosize 每次重写抹掉 —— 那些补丁已随 ChatSender 一起删除，
+ * 现在字号直接写在 ComposerTextarea 的 CSS 类上）。
  * 现在由注入的样式表改成 15px，这里断言它真的落地，别再退回 16px。
  *
  * 正文基准是 `.chat-markdown ::part(md_p)` 的 15px / 1.72。那也在另一层
@@ -246,9 +246,9 @@ if (senderBefore && senderAfter) {
       const p = m[1].split(/[,/]/).map(v => v.trim()).filter(Boolean);
       return p.length >= 4 ? Number(p[3]) : 1;
     };
-    const host = document.querySelector('t-chat-sender');
-    const ta = host?.shadowRoot ? dig(host.shadowRoot) : null;
-    const shell = host?.shadowRoot?.querySelector('[part~="t-chat__input__content"]');
+    // 输入区现在是 light DOM：textarea 与输入卡都是普通节点，不再递归 shadow
+    const ta = document.querySelector('[data-composer-input]');
+    const shell = document.querySelector('[data-composer-card]');
     if (!ta || !shell) return { err: '取不到 textarea / 输入框本体' };
     const t = getComputedStyle(ta);
     const s = getComputedStyle(shell);
@@ -327,12 +327,12 @@ await selectNoRing(page.locator('[data-permission-mode-select] .t-select__wrap')
      夹具里的模型没有档位表，思考强度那颗不渲染，于是只剩权限一颗，
      n=1 直接红。这类「数内部类名」的断言在换控件时必须同步改锚点，
      所以这里换成 data 钩子。 */
-  const modelTrigger = page.locator('t-chat-sender [slot="footer-prefix"] [data-model-trigger]');
+  const modelTrigger = page.locator('[data-composer-footer] [data-model-trigger]');
   const n = await modelTrigger.count();
-  ok(n === 1, 'footer-prefix 里有模型入口（自绘触发器）', `n=${n}`);
+  ok(n === 1, 'composer footer 里有模型入口（自绘触发器）', `n=${n}`);
   ok(
     (await page.locator('[data-permission-mode-select]').count()) === 1,
-    'footer-prefix 里有权限下拉',
+    'composer footer 里有权限下拉',
     ''
   );
   if (n === 1) {

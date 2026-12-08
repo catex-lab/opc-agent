@@ -557,7 +557,7 @@ ok(chipTip.includes('模式下拉'), '悬停徽标出现含模式说明的 Toolt
 console.log('\n[7] 真实执行：阶段进度条按帧出现');
 const ta = page.locator('textarea').first();
 await ta.fill('把登录页做出来');
-await page.locator('t-chat-sender button, [class*="chat-input__actions"] button').last()
+await page.locator('[data-composer-send]').last()
   .click({ timeout: 5000 }).catch(e => ok(false, '点击发送', String(e).slice(0, 80)));
 await page.waitForFunction(
   () => !!document.querySelector('[data-orch-stage-chip][data-state="stopped"]'),

@@ -3,23 +3,19 @@
  *
  * 用户原话：「切换新工作区后，我点击输入框，工作区弹窗没有关闭」。
  *
- * ## 根因（探针实测，不是猜）
+ * ## 背景（Phase 1 后已换底座）
  *
- * 输入框 `<t-chat-sender>` 是 TDesign 的 shadow DOM 组件，它在内部把
- * `mousedown` / `click` 吃掉了。实测点它的 textarea 时，document 上只收到：
- *
- *     pointerdown / focusin / pointerup
- *
- * **没有 click，连 mousedown 都没有** —— 浏览器因为 mousedown 被
- * preventDefault 而不生成 click。所以凡是拿 `click` 或 `mousedown` 做
- * 「点外部关闭」的浮层，在输入框这个最常点的地方全部失效，而点消息区、
- * 点列表栏都是好的。这种「大部分地方正常」正是它活了这么久的原因。
+ * 这条缺陷的根因曾经是 `<t-chat-sender>` 在 shadow 里吞掉 `mousedown` /
+ * `click`，拿这两个事件做「点外部关闭」的浮层在输入框上全部失效。
+ * Phase 1 改成原生 `<textarea>` 后，三种事件都能正常到达 document；
+ * 但「点输入框必须关掉浮层」这条用户可见行为仍然必须守住 —— 换底座
+ * 只是消掉了根因，不是取消需求。
  *
  * ## 这个脚本守什么
  *
- *   [0] 前提自证 —— 先证明「输入框确实会吞 click / mousedown，但
- *       pointerdown 能穿出来」。这条不成立的话，下面所有断言都失去意义
- *       （比如将来 TDesign 改了实现，我们就该重新评估而不是盲改）。
+ *   [0] 前提自证 —— 先证明输入框是**原生 textarea**，且 pointerdown /
+ *       mousedown / click 都能到达 document。若事件路径再次退化，下面
+ *       所有断言都失去意义，应先查事件路径而不是盲改浮层。
  *   [1] 工作区徽标面板：点输入框必须关
  *   [2] 工作区徽标面板：点消息区 / 点列表栏必须关（别修坏）
  *   [3] 工作区徽标面板：点面板内部不许关（别修过头）
@@ -126,14 +122,14 @@ const hasMenu = page => page.evaluate(() => !!document.querySelector('[role="men
 
 /** 用真实鼠标坐标点输入框（不是 locator.click —— 见 [0] 组的说明） */
 async function clickInput(page) {
-  const box = await page.locator('t-chat-sender textarea').first().boundingBox();
+  const box = await page.locator('[data-composer-input]').first().boundingBox();
   if (!box) throw new Error('找不到输入框');
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await page.waitForTimeout(350);
 }
 
 // ============= [0] 前提自证 =============
-console.log('\n[0] 前提：输入框会吞 mousedown / click，但 pointerdown 能穿出来');
+console.log('\n[0] 前提：输入框是原生 textarea，三种事件都能到达 document');
 {
   const { ctx, page, errors } = await newPage();
   await openChat(page);
@@ -142,19 +138,22 @@ console.log('\n[0] 前提：输入框会吞 mousedown / click，但 pointerdown 
     window.__seen = [];
     for (const type of ['pointerdown', 'mousedown', 'click', 'focusin', 'pointerup']) {
       document.addEventListener(type, e => {
-        // 只记「来自输入框」的那一条（target 被 retarget 成 host）
-        if (e.target?.tagName === 'T-CHAT-SENDER') window.__seen.push(type);
+        // 原生 light DOM：target 就是 textarea 本身，不再被 retarget 成宿主
+        if (e.target?.tagName === 'TEXTAREA' && e.target.matches('[data-composer-input]')) {
+          window.__seen.push(type);
+        }
       }, true);
     }
-    return true;
+    return !!document.querySelector('[data-composer-input]');
   });
-  ok(seen, '监听器已挂上');
+  ok(seen, '输入框是 [data-composer-input] 原生 textarea');
 
   await clickInput(page);
   const got = await page.evaluate(() => window.__seen);
   ok(got.includes('pointerdown'), '输入框的 pointerdown 能到达 document', got.join('/') || '无');
-  ok(!got.includes('click'), '输入框的 click **到不了** document（这就是 bug 的根因）', got.join('/') || '无');
-  ok(!got.includes('mousedown'), '输入框的 mousedown 也到不了 document', got.join('/') || '无');
+  ok(got.includes('mousedown'), '输入框的 mousedown 能到达 document', got.join('/') || '无');
+  ok(got.includes('click'), '输入框的 click 能到达 document', got.join('/') || '无');
+  ok(got.includes('focusin'), '点击后输入框确实拿到焦点', got.join('/') || '无');
 
   ok(errors.length === 0, '无控制台错误', errors.slice(0, 2).join(' | ') || 'clean');
   await ctx.close();
@@ -232,7 +231,7 @@ console.log('\n[5] 输入框右键菜单：点别处要关');
   const { ctx, page, errors } = await newPage();
   await openChat(page);
 
-  const box = await page.locator('t-chat-sender textarea').first().boundingBox();
+  const box = await page.locator('[data-composer-input]').first().boundingBox();
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' });
   await page.waitForTimeout(450);
   ok(await hasMenu(page) === true, '右键输入框弹出菜单');
@@ -265,7 +264,7 @@ console.log('\n[5] 输入框右键菜单：点别处要关');
     if (target) {
       await page.mouse.click(target.x, target.y);
       await page.waitForTimeout(350);
-      ok(await hasMenu(page) === false, '点输入框内另一处也关（同一片 shadow 区域）', `hasMenu=${await hasMenu(page)}`);
+      ok(await hasMenu(page) === false, '点输入框内另一处也关（输入卡内部）', `hasMenu=${await hasMenu(page)}`);
     }
   } else {
     ok(false, '第二次右键仍能弹出菜单（否则后一条无法验证）');

@@ -321,9 +321,8 @@ console.log('\n[2] 板块分割线：取消');
     const cs = getComputedStyle(document.documentElement);
     const nav = document.querySelector('nav');
     const header = document.querySelector('header');
-    // 输入框在 ChatSender 的 shadow DOM 里，取不到。A33 用思考块的描边当探针，
-    // A35 思考块也去卡片化（无边框、透明底），改成一个临时元素直接读
-    // `--td-component-stroke` —— 断言的是「这个令牌本身还有值」。
+    // 这里要断言的是「控件描边令牌本身还有值」，不是某个具体控件：
+    // 输入框已在 Phase 1 换成原生 DOM，但用临时元素直接读令牌仍是稳定的口径。
     const probe = document.createElement('div');
     probe.style.border = '1px solid var(--td-component-stroke)';
     document.body.appendChild(probe);

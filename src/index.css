@@ -1506,7 +1506,7 @@ button.tc-ver-badge--action:hover {
  *
  * A83 补充：下拉触发器**仍然不发光**。它不是文本框，点开下拉是「展开
  * 菜单」而不是「进入编辑」，抬升语义在这里不成立。焦点阴影只给真正的
- * 输入面（见下面 .t-input 的 focus 规则与 t-chat-sender 那一段）。 */
+ * 输入面（见下面 .t-input 的 focus 规则与 [data-composer-card] 那一段）。 */
 .t-select__wrap.t-is-focused {
   border-color: var(--tc-edge) !important;
   box-shadow: none !important;
@@ -2100,142 +2100,152 @@ html[data-opc-glass='1'].dark .t-button--variant-base.t-button--theme-primary:ho
   border-color: var(--td-component-stroke) !important;
 }
 
-/* ===== ChatSender 样式 =====
+/* ===== 原生输入卡（ChatComposer）=====
  *
- * ⚠️ A26 修正：这一段此前**大半是死代码**，这次实测才发现。
+ * 这里原来是一整段 `t-chat-sender::part(...)` 穿透样式：part 名靠猜、
+ * 浅色下白底盖不住、shadow 里的本地变量又压过外部 CSS 变量。
+ * Phase 1 换成 light DOM 的 `<div data-composer-card>` 后，所有选择器
+ * 都落在自己的节点上，不再有任何 ::part / [slot] 穿透规则。
  *
- *   · `<t-chat-sender>` 是 custom element，标签名是 `t-chat-sender`，
- *     **不存在** `.t-chat-sender` 这个 class —— 所有带这个 class 的后代
- *     选择器从来没匹配到任何元素。
- *   · 它 shadow root 里真实存在的 part 名是
- *     `t-chat__input` / `t-chat__input__content` / `t-chat__input__textarea__wrapper`
- *     / `t-chat__input__footer` / `t-chat__input__actions__*` 这一套；
- *     原来写的 `container` / `textarea` / `send-btn` 在 DOM 里是 `no-element`
- *     （逐条注入 `outline: 3px solid rgb(255,0,255)` 验证过）。
- *
- * 后果之一就是用户报的「输入框是白块」：视觉上那个盒子是
- * `::part(t-chat__input__content)`，它自带 `background: #fff`（浅色）/
- * `transparent`（深色）—— 深色下恰好没事，所以只有浅色暴露出来。
- * 这个硬编码只能用 `::part()` 盖，CSS 变量进不去。
+ * 视觉契约保持 A93/A30：常态只有底色 + 投影，整圈透明描边；
+ * 聚焦只把投影从「贴地」换成「抬起」，不变色、不描边、不出光环。
  */
-t-chat-sender {
-  /* 这几个变量组件确实会读（实测有效）。
-     ⚠️ `--td-chat-sender-btn-bg` 组件**不读** —— 注入了也没反应。
-     发送键的颜色实际由 `--td-brand-color` 决定，见文件末尾的玻璃态覆盖。 */
-  --td-chat-sender-bg: var(--td-bg-color-component) !important;
-  --td-chat-sender-border-color: var(--td-component-stroke) !important;
-  --td-chat-sender-text-color: var(--td-text-color-primary) !important;
-  --td-chat-sender-placeholder-color: var(--td-text-color-placeholder) !important;
-  width: 100% !important;
-}
-
-/* 输入框本体：真正带底色、边框、圆角的是这一层（不是 `t-chat__input`） */t-chat-sender::part(t-chat__input__content) {
-  background-color: var(--td-bg-color-component) !important;
-  /* A93：描边整圈去掉（用户反馈「输入框的边缘太粗」）。
-   *
-   * 这条线一路降过两次：A83 从 10% 降到 4.5%，仍然是一圈看得见的框。
-   * 问题的根不在浓度而在**结构** —— 输入区同时有「4% 底色阶 + 1px 描边 +
-   * 一层投影」三样东西在画同一个边界，叠起来就是「一圈粗边」。
-   *
-   * 现在只留底色 + 投影：底色负责「这是一块可输入的平面」，投影负责「它
-   * 浮在消息流之上」。0.045 的描边在 1.5 倍缩放的屏幕上会被抗锯齿摊成两像素
-   * （用户在 1625px 宽的截图里看到的就是这个），去掉之后边界由填充色直接
-   * 交代，没有半透明像素。
-   *
-   * ⚠️ 不要再把 border-color 改回 --tc-edge：这条规则的作用就是把「框」去掉，
-   *    加回去等于回退本改动。焦点态同理（见下面 :focus-within）。 */
-  border-color: transparent !important;
-  border-radius: 16px !important;
-  /* 输入框是页面视觉重心之一，给一层极淡投影把内容区和输入区分开 */
-  box-shadow: var(--shadow-card) !important;
+[data-composer-card] {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--td-radius-extraLarge);
+  background-color: var(--td-bg-color-component);
+  box-shadow: var(--shadow-card);
   transition:
     border-color var(--duration-base) var(--ease-standard),
     background-color var(--duration-base) var(--ease-standard),
-    box-shadow var(--duration-base) var(--ease-out) !important;
+    box-shadow var(--duration-base) var(--ease-out);
 }
 
-/* A30（用户反馈）：点击输入框不要**描边**。
- *
- * 原先这里给 `:focus-within` 加了「边框转品牌色 + 3px 柔光」，于是每次
- * 点进聊天框，整个输入区就被一圈深色光晕包住 —— 而输入框是页面里最常被
- * 点的元素，这个提示出现的频率高到变成干扰。
- *
- * A83 修订：A30 当时把焦点态压成了「与常态完全一致」，代价是**没有任何
- * 焦点反馈** —— 长页面里滚动到输入区，看不出它已经被激活。现在按用户的
- * 新要求「用阴影替代高亮」补回来：
- *   · 边框颜色**不动**（仍是 4.5%，A30 的核心诉求是不出现深色框）；
- *   · 只把投影从「贴地」换成「抬起」——3px/4.5% 的极淡晕 + 更深的下投影。
- * 换句话说，聚焦时界面变的是**高度**，不是颜色。 */
-t-chat-sender::part(t-chat__input__content):focus-within {
-  /* A93：焦点态也不描边。原来这里写的是 var(--tc-edge)，边框去掉之后
-     若留着这条，聚焦瞬间会凭空长出一圈边 —— 正好是 A30 用户投诉的形状。 */
-  border-color: transparent !important;
-  box-shadow: var(--tc-focus-shadow) !important;
+[data-composer-card]:focus-within {
+  border-color: transparent;
+  box-shadow: var(--tc-focus-shadow);
 }
 
-/* footer-prefix 是 light DOM 的 slot 内容，后代选择器在这里有效。
-   （原来那条 `::part` 版 footer 高度规则已删：它从未生效过，
-   贸然让它生效会把 footer 从 32px 撑到 40px，属于与本轮无关的布局改动。） */
-t-chat-sender [slot='footer-prefix'] {
-  display: flex !important;
-  align-items: center !important;
-  gap: var(--space-2) !important;
+/* 原生 textarea 本体：字号 / 行高 / 前景色全部走令牌，不再注入 shadow 样式表 */
+[data-composer-input] {
+  display: block;
+  width: 100%;
+  min-height: var(--tc-composer-line-height);
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--td-text-color-primary);
+  font-family: inherit;
+  font-size: var(--text-title);
+  line-height: var(--tc-composer-line-height);
+  resize: none;
+  overflow-y: auto;
+  overflow-wrap: break-word;
 }
 
-/* 输入区里的下拉（模型 / 权限 / 生图模型与尺寸）：**不描边**。
- *
- * A30（用户反馈）：点这三处时边框会转成品牌色（`--td-brand-color` 在本项目
- * 是近黑 #1f1f1f），看起来就是「一点就多一圈黑框」。而点开下拉时鼠标必然
- * 停在按钮上，所以那条 `:hover` 边框实际上是在每次点击时触发 —— 用户感知
- * 到的就是「点击描边」，不是「悬停高亮」。
- *
- * 处理：边框恒为常态色，可点性改由**底色**表达（hover 略微加深）。
- * 作用域锁在 footer-prefix 内 —— 设置页等处的 Select 仍保留边框高亮，
- * 那里一行只有一个下拉，不存在「一点就黑一圈」的观感问题。 */
-/* A75：这条原来给壳铺了 --tc-hover-chrome，但内层 `.t-input` 也铺了一层，
-   两层叠起来是 0.12 —— 比自绘的模型触发器（0.06）深一倍，三颗芯片并排
-   一眼能看出深浅不一。底色现在只由内层一层承担（见 .opc-chip-select），
-   壳恒为透明；这条只负责把边框和投影钉死。 */
-t-chat-sender [slot='footer-prefix'] .t-select__wrap:hover,
-t-chat-sender [slot='footer-prefix'] .t-select__wrap.t-is-focused {
+[data-composer-input]::placeholder {
+  color: var(--td-text-color-placeholder);
+}
+
+/* URL 装饰层：只画下划线 + 淡底，textarea 的文字始终在原位可见 */
+.opc-composer-textarea-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.opc-composer-url-mirror {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  color: transparent;
+  caret-color: transparent;
+  font-family: inherit;
+  font-size: var(--text-title);
+  line-height: var(--tc-composer-line-height);
+}
+
+.opc-composer-url-mirror .opc-url-wash {
+  color: transparent;
+  text-decoration: underline;
+  text-decoration-color: var(--td-brand-color);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--td-brand-color) 14%, transparent);
+}
+
+/* 底部工具栏：与原 footer-prefix 同一排布，但选择器落在自己的节点上。
+   输入区里的下拉仍遵守 A30/A35「点击不描边」：边框恒为常态描边，
+   可点性只由底色表达（hover 时 --tc-hover-chrome 轻微加深）。 */
+[data-composer-footer] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 32px;
+  margin-top: var(--space-2);
+}
+
+[data-composer-footer] .t-select__wrap:hover,
+[data-composer-footer] .t-select__wrap.t-is-focused {
   border-color: var(--td-component-stroke) !important;
   background-color: transparent !important;
   box-shadow: none !important;
 }
 
-/* A35（用户反馈）：上一条只按 `.t-select__wrap` 兜，实测**不够**。
- *
- * TDesign 的 Select 触发器实际是 `.t-select-input > .t-input` 这一层在画边框，
- * `.t-select__wrap` 只是外层壳。于是上面那条规则改的是壳（壳本来就没边框），
- * 真正的 `.t-input:hover` 仍由第 1673 行的全局规则改成品牌色 —— 点开下拉时
- * 鼠标必然停在触发器上，看到的就是「一点就黑一圈」。
- *
- * 这里把**每一层**都按常态色钉死：`.t-input`（边框实际所在）、`.t-select-input`
- * （TDesign 加 t-is-focused 的地方）、以及内层 `<input>` 的浏览器焦点环。
- * 可点性只由底色表达（hover 时 --tc-hover-chrome 轻微加深）。 */
-t-chat-sender [slot='footer-prefix'] .t-input,
-t-chat-sender [slot='footer-prefix'] .t-input:hover,
-t-chat-sender [slot='footer-prefix'] .t-input.t-is-focused,
-t-chat-sender [slot='footer-prefix'] .t-input:focus-within,
-t-chat-sender [slot='footer-prefix'] .t-select-input,
-t-chat-sender [slot='footer-prefix'] .t-select-input:hover,
-t-chat-sender [slot='footer-prefix'] .t-select-input.t-is-focused,
-t-chat-sender [slot='footer-prefix'] .t-select__wrap,
-t-chat-sender [slot='footer-prefix'] .t-select__wrap:hover,
-t-chat-sender [slot='footer-prefix'] .t-select__wrap.t-is-focused {
+[data-composer-footer] .t-input,
+[data-composer-footer] .t-input:hover,
+[data-composer-footer] .t-input.t-is-focused,
+[data-composer-footer] .t-input:focus-within,
+[data-composer-footer] .t-select-input,
+[data-composer-footer] .t-select-input:hover,
+[data-composer-footer] .t-select-input.t-is-focused,
+[data-composer-footer] .t-select__wrap,
+[data-composer-footer] .t-select__wrap:hover,
+[data-composer-footer] .t-select__wrap.t-is-focused {
   border-color: var(--td-component-stroke) !important;
   box-shadow: none !important;
   outline: none !important;
 }
 
-/* 内层真正的 `<input>`（filterable 的模型选择器会渲染一个）：
- * 浏览器默认的 :focus-visible 焦点环画在它身上，也要一并去掉。
- * 只针对输入类控件，`button:focus-visible` 那条全局规则不受影响 ——
- * 键盘 Tab 到发送键、@ 成员 chip 时仍然有焦点环。 */
-t-chat-sender [slot='footer-prefix'] input:focus,
-t-chat-sender [slot='footer-prefix'] input:focus-visible {
+[data-composer-footer] input:focus,
+[data-composer-footer] input:focus-visible {
   outline: none !important;
   box-shadow: none !important;
+}
+
+/* 发送 / 停止：尺寸与 TDesign 原来的圆按钮同档，颜色走反色令牌。
+   玻璃态下 --tc-solid 有 0.72 下限，图标用 --tc-on-brand 不跟着降 alpha。 */
+[data-composer-send] {
+  background-color: var(--td-brand-color);
+  color: var(--tc-on-brand);
+  border: 0;
+}
+
+html[data-opc-glass='1'] [data-composer-send] {
+  background-color: var(--tc-solid);
+}
+
+[data-composer-send]:disabled {
+  background-color: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-disabled);
+  cursor: not-allowed;
+}
+
+[data-composer-stop] {
+  height: 32px;
+  padding-inline: var(--space-3);
+  background-color: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-primary);
+  border: 1px solid var(--td-component-stroke);
 }
 
 /* ===== 聊天气泡 ===== */
@@ -2857,39 +2867,9 @@ t-chat-sender [slot='footer-prefix'] input:focus-visible {
   }
 }
 
-/* 输入区文字：`t-textarea` 自带一层 shadow root，`::part()` 不能跨两层，
-   所以原来那条 `::part(textarea)` 从来无效。实测 textarea 背景本来就是
-   transparent、文字色走 `--td-chat-sender-text-color`，这里不需要规则。 */
-
-/* ── A26：发送键跟着透明度降档 ────────────────────────────────────────
- *
- * 用户报的「发送按钮黑块（浅色）/ 白块（深色）」就是这颗 28×28 的圆。
- *
- * 它藏了两层 shadow：t-chat-sender → t-button → button[part=t-button]。
- * `::part()` 不能跨两层，而 `--td-chat-sender-btn-bg` 组件又不读（实测
- * 注入后按钮毫无变化）。唯一有效的闸门是 `--td-brand-color` —— 注入
- * rgb(1,2,3) 后按钮确实变成了 rgb(1,2,3)。
- *
- * 所以这里覆盖品牌色本身，作用域锁在 t-chat-sender 内，页面别处的品牌色
- * 不受影响。hover / active 必须一起给：不给的话 t=100 时鼠标移上去会从
- * 0.72 突然跳到 1.0，一颗圆在玻璃上「啪」地变实。
- *
- * 2026-12-02 补：上面那条只管**有内容时的 focus 态**（品牌底 + 反色图标）。
- * 输入框空着时走 default 态，组件读的是另外两个变量：
- *   --td-chat-input-button-default-bg    = --td-bg-color-secondarycomponent
- *   --td-chat-input-button-default-color = --td-bg-color-container
- * 这两个在玻璃 100% 档 alpha 都归零 → 底色和图标一起消失，只剩壁纸透出来
- * 的假圆（用户截图：深浅两档都看不见发送键）。这里给图标一个**不透明**的
- * 反色令牌，底色给 --tc-solid 下限：空框时仍看得见一颗带箭头的按钮。 */
-html[data-opc-glass='1'] t-chat-sender {
-  --td-brand-color: var(--tc-solid);
-  --td-brand-color-hover: var(--tc-solid-hover);
-  --td-brand-color-active: var(--tc-solid-active);
-  /* default 态（空输入框）：底色下限 + 不透明反色图标。
-     --tc-on-brand 是浅深两档各自的反色（#fff / #171717），不跟透明度降档。 */
-  --td-chat-input-button-default-bg: var(--tc-solid);
-  --td-chat-input-button-default-color: var(--tc-on-brand);
-}
+/* A26 的发送键玻璃下限已收口到上面的 `[data-composer-send]`：
+   原生按钮直接读 --tc-solid / --tc-on-brand，不再需要覆盖组件内部的
+   --td-brand-color 和两个 default 态变量（那两个变量只有 ChatSender 读）。 */
 
 /* =====================================================================
    ChatMarkdown 样式
@@ -5725,7 +5705,7 @@ html[data-opc-glass='1'] t-chat-sender {
 
 /* ══════════ 输入区 v2（2026-11-21 定版四图；2026-12-02 改实底底栏）══════════
  *
- * 输入卡本体（t-chat-sender 的 ::part(t-chat__input__content)）自带实底色，
+ * 输入卡本体（[data-composer-card]）自带实底色，
  * wrapper（.tcv2-inputwrap）现在是**参与 flex 布局的底栏**，不再绝对覆盖
  * 在消息滚动区之上：正文在底栏上沿就结束，物理上不可能从成员 chip 缝隙
  * 或输入卡下缘透出来。这是微信 / Slack / Discord / 飞书等 IM 与主流
