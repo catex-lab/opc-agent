@@ -24,6 +24,7 @@ import { DatabaseSync } from 'node:sqlite';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import type { AgentEvent } from '../server/agents/types.js';
+import type { TurnState } from '../server/agents/adapters/sdk.js';
 import { RunStore } from '../server/engine/run-store.js';
 import { RunService } from '../server/engine/service.js';
 import { supervise } from '../server/engine/supervisor.js';
@@ -1887,6 +1888,109 @@ async function sectionPortCoverage(): Promise<void> {
   const sessionsSrc = stripComments(fs.readFileSync(path.resolve(process.cwd(), 'server/routes/sessions.ts'), 'utf8'));
   say('v2 接管时跳过 v1 预热（避免同一 SDK 会话被锁两次）',
     /getEngineService\(\)\s*&&\s*def\s*&&\s*createPort\(def\)/.test(sessionsSrc));
+
+  // A115 对齐：v1 在 registry.stream 里对 systemPrompt 过 withUserIdentity()，
+  // v2 端口绕开注册表 ⇒ 不补这一句，「设置里改昵称」在 v2 下就再不生效。
+  // 钉两件事：import 真的存在 + 单聊 openForPort 的 systemAppend 经过它。
+  say('单聊 v2 的 systemAppend 经过 withUserIdentity（与 v1 同语义）',
+    /import\s*\{\s*withUserIdentity\s*\}\s*from\s*'\.\.\/user-profile\.js'/.test(chat) &&
+      /systemAppend:\s*withUserIdentity\(systemPrompt\)/.test(chat),
+    '与 v1 注册表同一函数、同一位置（只追加不替换）');
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// [18] 去重换算：assistant 的数组下标 ≠ 流里的 content block 下标
+// ════════════════════════════════════════════════════════════════════════════
+
+/**
+ * 真机现场（12-09，R1）：WorkBuddy 一轮里 thinking 占流 idx=0、text 占 idx=1，
+ * 随后那条 assistant 消息的 content 数组**只带 text**（数组下标 0）。
+ * 旧代码拿数组下标 0 去查增量缓存 → 查到 thinking 块 → kind 不匹配 →
+ * 判「没推过」→ 整段正文再推一遍：落库 648 字，模型只说了 324 字。
+ *
+ * 这里用纯函数把那个形状钉死，不起进程、不碰网络。
+ */
+async function sectionOrdinalDedup(): Promise<void> {
+  console.log('\n[18] 去重换算：assistant 数组下标 ≠ 流里的 content block 下标');
+  const { AsyncQueue } = await import('../server/agents/channel.js');
+  const { mapSdkMessage } = await import('../server/agents/adapters/sdk.js');
+  const ctx = { sessionId: 'sess-18', prompt: 'hi' } as never;
+  const drain = async (q: InstanceType<typeof AsyncQueue>): Promise<Array<Record<string, unknown>>> => {
+    q.close();
+    const out: Array<Record<string, unknown>> = [];
+    for await (const ev of q) out.push(ev as Record<string, unknown>);
+    return out;
+  };
+  const feed =
+    (q: InstanceType<typeof AsyncQueue>, s: unknown) =>
+    (m: Record<string, unknown>): void => {
+      mapSdkMessage(m as never, ctx, q as never, s as never);
+    };
+
+  // 18-1 真机形状：增量已覆盖全文，整条消息不得重推
+  {
+    const q = new AsyncQueue();
+    const s: TurnState = { currentToolId: null, openTools: [], started: Date.now() };
+    const f = feed(q, s);
+    f({ type: 'stream_event', event: { type: 'message_start' } });
+    f({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } } });
+    f({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '想一想' } } });
+    f({ type: 'stream_event', event: { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } } });
+    f({ type: 'stream_event', event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: '我是 CodeBuddy Code' } } });
+    f({ type: 'stream_event', event: { type: 'message_stop' } });
+    f({ type: 'assistant', message: { content: [{ type: 'text', text: '我是 CodeBuddy Code' }] } });
+    const got = await drain(q);
+    const text = got.filter(e => e.type === 'text').map(e => String(e.content)).join('');
+    say('18-1 正文只出现一次（thinking 在 idx0 / text 在 idx1，assistant 只带 text）',
+      text === '我是 CodeBuddy Code', JSON.stringify(text));
+    say('18-1 思考只出现一次', got.filter(e => e.type === 'thinking').length === 1, `n=${got.filter(e => e.type === 'thinking').length}`);
+  }
+
+  // 18-2 对照：整条消息比增量多一截时，只补差额（换算不能变成「一律丢弃」）
+  {
+    const q = new AsyncQueue();
+    const s: TurnState = { currentToolId: null, openTools: [], started: Date.now() };
+    const f = feed(q, s);
+    f({ type: 'stream_event', event: { type: 'message_start' } });
+    f({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } });
+    f({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ABC' } } });
+    f({ type: 'stream_event', event: { type: 'message_stop' } });
+    f({ type: 'assistant', message: { content: [{ type: 'text', text: 'ABCDEF' }] } });
+    const got = await drain(q);
+    const text = got.filter(e => e.type === 'text').map(e => String(e.content)).join('');
+    say('18-2 整条消息多出的部分仍会补齐（ABC + DEF）', text === 'ABCDEF', JSON.stringify(text));
+  }
+
+  // 18-3 反向探针：把换算退化成「永远回落数组下标」，18-1 必须变红
+  const streamTextPath = path.resolve(process.cwd(), 'server/agents/adapters/streamText.ts');
+  const original = fs.readFileSync(streamTextPath, 'utf8');
+  const anchor = 'return resolved === undefined ? fallback : resolved;';
+  if (!original.includes(anchor)) {
+    say('探针锚点存在（streamText.ts 改动后本段必须同步更新）', false, anchor);
+    return;
+  }
+  let restored = false;
+  const restore = (): void => {
+    if (restored) return;
+    fs.writeFileSync(streamTextPath, original, 'utf8');
+    restored = fs.readFileSync(streamTextPath, 'utf8') === original;
+  };
+  process.once('exit', restore);
+  try {
+    fs.writeFileSync(streamTextPath, original.replace(anchor, 'return fallback;'), 'utf8');
+    const child = spawnSync(process.execPath, ['--import', 'tsx', fileURLToPath(import.meta.url), '--only=ordinal'], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 180_000,
+      env: { ...process.env, OPC_ENGINE_PROBE_CHILD: '1' },
+    });
+    const out = `${child.stdout ?? ''}${child.stderr ?? ''}`;
+    say('探针有效：换算退化成数组下标后 18-1 真变红', child.status !== 0 && /✗ 18-1 正文只出现一次/.test(out), `exit=${child.status}`);
+  } finally {
+    restore();
+    process.removeListener('exit', restore);
+  }
+  say('streamText.ts 已逐字节还原', restored);
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -2230,6 +2334,7 @@ async function main(): Promise<void> {
   if (want('ledger')) await sectionLedgerUnify();
   if (want('groupruns')) sectionGroupRuns();
   if (want('ports')) await sectionPortCoverage();
+  if (want('ordinal')) await sectionOrdinalDedup();
   if (want('probe')) sectionReverseProbe();
 
   console.log('');

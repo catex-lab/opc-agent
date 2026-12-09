@@ -18,6 +18,20 @@ export interface StreamTextState {
   /** 当前消息已推出的正文总量（assistant content 为字符串时用于去重） */
   totalText: string;
   /**
+   * 流里 `text` / `thinking` 块**出现的先后顺序**（值是 content block index）。
+   *
+   * 为什么必须记：`assistant` 消息的 `content` 是数组，它的**数组下标**与流里的
+   * **content block 下标不是一回事**。实测 WorkBuddy 一轮里 thinking 占 idx=0、
+   * text 占 idx=1，而随后那条 `assistant` 消息的 content 数组只带 text（数组下标 0）。
+   * 旧代码拿数组下标 0 去查增量缓存，查到的是 thinking 块，`kind` 不匹配于是
+   * 判定「没推过」⇒ 整段正文再追加一遍 —— 真机实测落库 648 字，模型实际只说了
+   * 324 字（且第一遍因为前缀对不上还丢了开头十几个字）。
+   *
+   * 正确对应关系是**同种类块的第 n 个 ↔ 第 n 个**，不是下标相等。
+   */
+  textOrder: number[];
+  thinkingOrder: number[];
+  /**
    * 本轮每个块最近一次整条下发的正文（key = `${kind}:${index}`），
    * 以及字符串正文的最近一次整条下发（settledTotal）。
    *
@@ -66,6 +80,8 @@ export function createStreamTextState(): StreamTextState {
   return {
     blocks: new Map(),
     totalText: '',
+    textOrder: [],
+    thinkingOrder: [],
     settled: new Map(),
     settledTotal: '',
     wholeMessages: new Set(),
@@ -76,6 +92,9 @@ export function createStreamTextState(): StreamTextState {
 function reset(state: StreamTextState): void {
   state.blocks.clear();
   state.totalText = '';
+  // 顺序表是「当前消息」的增量形状，跟 blocks 同生共死
+  state.textOrder = [];
+  state.thinkingOrder = [];
   // settled / wholeMessages 刻意不清：它们挡的正是「重置之后同一条再来一次」
 }
 
@@ -90,10 +109,32 @@ function append(
   if (!block || block.kind !== kind) {
     block = { kind, text: '' };
     state.blocks.set(index, block);
+    // 记录「同种类块的第几个 = 哪个 block index」，供整条消息到达时换算
+    const order = kind === 'text' ? state.textOrder : state.thinkingOrder;
+    if (!order.includes(index)) order.push(index);
   }
   block.text += text;
   if (kind === 'text') state.totalText += text;
   return kind === 'text' ? { type: 'text', content: text } : { type: 'thinking', content: text, format: 'raw' };
+}
+
+/**
+ * 把「assistant 消息里的第 ordinal 个正文块」换算成「流里的 content block 下标」。
+ *
+ * 两条流（增量流 / 整条消息）对同一段正文的编号方式不同，直接拿数组下标当
+ * block 下标去查缓存会查到别的块（见 `textOrder` 注释）。查不到时回落到调用方
+ * 给的 index —— 宁可走老逻辑（可能多推一次，有 `remainder` 兜底），也不要
+ * 因为换算失败把整块正文丢掉。
+ */
+export function streamBlockIndex(
+  state: StreamTextState,
+  kind: 'text' | 'thinking',
+  ordinal: number,
+  fallback: number
+): number {
+  const order = kind === 'text' ? state.textOrder : state.thinkingOrder;
+  const resolved = order[ordinal];
+  return resolved === undefined ? fallback : resolved;
 }
 
 /**

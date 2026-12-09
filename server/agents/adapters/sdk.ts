@@ -28,6 +28,7 @@ import {
   createStreamTextState,
   isDuplicateWholeMessage,
   mapStreamTextEvent,
+  streamBlockIndex,
   takeStreamedText,
   takeStreamedThinking,
   takeStreamedTotalText,
@@ -1503,11 +1504,17 @@ export function mapSdkMessage(
       const text = isSubAgent ? content : takeStreamedTotalText(stream, content);
       if (text) queue.push({ type: 'text', content: text, fullMessage: true });
     } else if (Array.isArray(content)) {
+      // 数组下标 ≠ 流里的 content block 下标（见 streamText.ts 的 textOrder 注释），
+      // 按「同种类块的第 n 个」换算，否则去重会查到别的块、把正文整段重推一遍。
+      let textOrdinal = 0;
+      let thinkOrdinal = 0;
       for (let index = 0; index < content.length; index += 1) {
         const block = content[index] as Record<string, unknown>;
         if (block.type === 'text') {
           const full = String(block.text ?? '');
-          const text = isSubAgent ? full : takeStreamedText(stream, index, full);
+          const at = streamBlockIndex(stream, 'text', textOrdinal, index);
+          textOrdinal += 1;
+          const text = isSubAgent ? full : takeStreamedText(stream, at, full);
           if (text) queue.push({ type: 'text', content: text, fullMessage: true });
         } else if (block.type === 'thinking') {
           // A111：思考块以前在这里被**静默丢弃** —— 这个循环只认 text / image /
@@ -1518,7 +1525,9 @@ export function mapSdkMessage(
           // 可适配器一次都没往那儿送过东西。修法是让适配器兑现清单，而不是
           // 把清单改小：能力本来就有，是我们没接。
           const fullThink = String(block.thinking ?? '');
-          const think = isSubAgent ? fullThink : takeStreamedThinking(stream, index, fullThink);
+          const at = streamBlockIndex(stream, 'thinking', thinkOrdinal, index);
+          thinkOrdinal += 1;
+          const think = isSubAgent ? fullThink : takeStreamedThinking(stream, at, fullThink);
           if (think) queue.push({ type: 'thinking', content: think });
         } else if (block.type === 'redacted_thinking') {
           // 厂商把这段思考加密了：正文拿不到，但「确实想过一段」是事实。

@@ -97,6 +97,7 @@ import {
   createSubagentTrackState,
   isDuplicateWholeMessage,
   mapStreamTextEvent,
+  streamBlockIndex,
   takeStreamedText,
   takeStreamedThinking,
   takeStreamedTotalText,
@@ -822,16 +823,24 @@ function dedupeAssistant(message: Record<string, unknown>, stream: StreamTextSta
     return { ...message, message: { ...payload, content: takeStreamedTotalText(stream, content) } };
   }
   if (!Array.isArray(content)) return message;
+  // 与 WorkBuddy 同源的问题：数组下标 ≠ 流里的 content block 下标。
+  // 按「同种类块的第 n 个」换算后再查增量缓存（见 streamText.ts textOrder 注释）。
+  let textOrdinal = 0;
+  let thinkOrdinal = 0;
   const next = content
     .map((block, index) => {
       if (!block || typeof block !== 'object') return block;
       const item = block as Record<string, unknown>;
       if (item.type === 'text') {
-        const text = takeStreamedText(stream, index, String(item.text ?? ''));
+        const at = streamBlockIndex(stream, 'text', textOrdinal, index);
+        textOrdinal += 1;
+        const text = takeStreamedText(stream, at, String(item.text ?? ''));
         return text ? { ...item, text } : null;
       }
       if (item.type === 'thinking') {
-        const thinking = takeStreamedThinking(stream, index, String(item.thinking ?? ''));
+        const at = streamBlockIndex(stream, 'thinking', thinkOrdinal, index);
+        thinkOrdinal += 1;
+        const thinking = takeStreamedThinking(stream, at, String(item.thinking ?? ''));
         return thinking ? { ...item, thinking } : null;
       }
       return item;

@@ -51,6 +51,7 @@ import { parsePermissionBody } from '../../shared/permissions.js';
 import { runHub, publishRunEvent } from '../run-hub.js';
 import { beginRunTiming, isFirstContentEvent, noteFirstContent, takeRunTiming } from '../agents/runTimingMeta.js';
 import { takePendingPermissionMeta } from '../agents/permissionMeta.js';
+import { withUserIdentity } from '../user-profile.js';
 import { registry } from '../agents/registry.js';
 import { findDef } from '../agents/definitions.js';
 // 重做 P2/P3/P5：端口选择收敛到 port-factory，只换事件源
@@ -1177,7 +1178,12 @@ app.post("/api/chat", async (req, res) => {
     reasoningEffort: (session.reasoning_effort ?? undefined) || undefined,
     permissionMode: effectivePermissionMode,
     resumeToken,
-    systemAppend: systemPrompt,
+    /* A115 对齐（12-09 真机验收发现）：v1 是在 `registry.stream` 里对
+       `systemPrompt` 过一次 `withUserIdentity()` 再下发的，v2 端口绕开了注册表
+       ——不补这一句，切到 v2 后「设置里改了昵称」对模型就再也不生效（R4 的
+       「昵称生效」判据直接落空）。这里用同一个函数，语义与 v1 逐字一致：
+       只追加、不替换，没昵称就原样返回。 */
+    systemAppend: withUserIdentity(systemPrompt),
     // 注册表原本在 registry.stream 里算回答语言；端口要自己装配原生提示，
     // 所以在这里用同一份判据（loadAnswerLanguage）算一次，不能漏。
     answerLanguage: loadAnswerLanguage(),
