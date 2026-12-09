@@ -298,9 +298,11 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     // P5：端口选择收敛到 port-factory —— 与单聊同一份判据，群聊/工作流
     // 的一棒也是一个 Run。OpenContext 的 cwd 按槽位取（A225 隔离），
     // 回答语言沿用 A209 的判据（内部 route 阶段钉 auto，不掺语言指令）。
+    // P6：群聊/工作流的一棒与单聊走同一份判据（port-factory），**没有 v1 兜底**。
+    // 编排内部阶段（route）也走端口 —— 它只是把回答语言钉成 auto，不需要另开一条路。
     const engineSvc = getEngineService();
     const def = findDef(agentId);
-    const port = engineSvc && def && !internal ? createPort(def, allowedToolsFor(deps.scenarioId || undefined, session.scenario_id)) : null;
+    const port = engineSvc && def ? createPort(def, allowedToolsFor(deps.scenarioId || undefined, session.scenario_id)) : null;
     const memberCwd = deps.cwdFor?.(agentId, slot?.memberId) || deps.cwd || process.cwd();
     if (engineSvc && port) {
       portRunRef = startPortRun(engineSvc, {
@@ -329,28 +331,7 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     }
     const stream: AsyncIterable<import('./agents/types.js').AgentEvent> | null = portRunRef
       ? portRunRef.stream
-      : registry.stream(agentId, {
-      sessionId: session.id,
-      prompt: promptForAgent,
-      // 逐个成员解析模型：每个 Agent 的模型命名空间都不同，
-      // 统一塞一个全局值必然把其中一部分成员直接打挂
-      model: resolvedModel,
-      // A225：群聊隔离时每个成员各用各的检出；未命中回落共享目录
-      // 二期：先按槽位找（同一 Agent 两槽位各一份检出），再退回按 Agent 找
-      cwd: memberCwd,
-      reasoningEffort: deps.reasoningEffort,
-      permissionMode: deps.permissionMode || 'default',
-      // 群聊/工作流同样受场景白名单约束：进了群不等于放开
-      allowedTools: allowedToolsFor(deps.scenarioId || undefined, session.scenario_id),
-      /**
-       * A209：群聊与工作流走的是另一条组装路径（这里），但**同样经过注册表**，
-       * 所以不传也会拿到用户选的回答语言（`undefined` = 由注册表读偏好）。
-       * 唯一的例外是内部阶段 `route`：它产出的是 `ROUTE: <id>` 机器令牌，
-       * 掺进一句「始终用中文回答」只会干扰解析，显式钉成 `auto`。
-       */
-      answerLanguage: internal ? 'auto' : undefined,
-      signal: deps.signal,
-    });
+      : null;
 
     if (!stream) {
       errorMsg = `Agent ${agentId} 不可用`;

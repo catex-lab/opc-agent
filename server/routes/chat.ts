@@ -12,7 +12,7 @@ import path from 'node:path';
 import { v4 as uuidv4 } from 'uuid';
 import * as db from '../db.js';
 import { startSseHeartbeat } from '../sse-heartbeat.js';
-import { REATTACH_GRACE_MS, GROUP_TURN_IDLE_TIMEOUT_MS } from '../../shared/timing.js';
+import { GROUP_TURN_IDLE_TIMEOUT_MS } from '../../shared/timing.js';
 import {
   BUILTIN_NOTE,
   PERMISSION_RULES_PATH,
@@ -528,10 +528,8 @@ app.get("/api/remote-approve/:token", (req, res) => {
       behavior: decision,
       ...(decision === 'deny' ? { reasonCode: 'user_rejected' as const } : {}),
     };
-    // P2：v2 的 run 与 registry 各管各的活会话，requestId 全局唯一，按顺序试即可
-    const hitAgent =
-      getEngineService()?.respondPermissionAnywhere(hit.requestId, remoteDecision) ??
-      registry.resolvePermissionAnywhere(hit.requestId, remoteDecision);
+    // P6：审批只有一个出口 —— v2 的 run（registry 兜底已删除）
+    const hitAgent = getEngineService()?.respondPermissionAnywhere(hit.requestId, remoteDecision);
     if (!hitAgent) {
       res.status(404).send(page('请求已处理', '这条审批请求已被答复（本机应用内或另一条链接），无需重复处理'));
       return;
@@ -585,10 +583,8 @@ app.post("/api/permission-response", (req, res) => {
     }
   }
 
-  // P2：先问 v2 引擎（ACP 走新执行层），没命中再问旧注册表
-  const hit =
-    getEngineService()?.respondPermissionAnywhere(requestId.trim(), decision) ??
-    registry.resolvePermissionAnywhere(requestId.trim(), decision);
+  // P6：审批只有一个出口 —— v2 的 run（registry 兜底已删除）
+  const hit = getEngineService()?.respondPermissionAnywhere(requestId.trim(), decision);
 
   if (!hit) {
     console.log(`[Permission] Request not found: ${requestId}`);
@@ -1034,38 +1030,18 @@ app.post("/api/chat", async (req, res) => {
   // 客户端真正断开 —— 实测会导致每次对话刚开始就被误判为「客户端断开」，
   // 子进程当场被杀、一个字都吐不出来。
   const ac = new AbortController();
-  /**
-   * 断线宽限（E5）。
-   *
-   * 以前客户端一断就立刻杀子进程 —— 于是「网络抖一下」等于「这次回答作废」。
-   * 现在留 20 秒：前端可以用 `GET /api/runs/:id/stream?after=N` 接回来，
-   * 期间事件一直进 runHub 的缓冲。宽限期内没人接才真的中止。
-   * H-04：宽限值已搬 shared/timing.ts（REATTACH_GRACE_MS），群聊/工作流两处
-   * 内联 20_000 也统一引用它——登记册「同语义不同形态」冲突项。
-   */
+  // P6：断线宽限（E5 的 20 秒 REATTACH_GRACE）已删除 —— v2 的 run 归 RunService
+  // 管，连接断开只退订，任务照常跑完。
   // P2/P3：v2 的 run 在本函数后面才建，这里先用一个可写引用占位。
   let portRun: PortRunHandle | null = null;
 
   res.on('close', () => {
     if (res.writableEnded) return;
     clientGone = true;
-    // P2/P3：v2 的 Run 生命周期与连接无关（方案 §3-4）。断开只影响「有没有人在看」，
-    // 任务照常跑完 —— 这里**不**起中止计时。前端重连走
-    // GET /api/v2/runs/:id/stream?after=N 从库里回放。
-    if (portRun) {
-      console.log(`[Chat] 客户端断开：v2 run ${portRun.runId} 与连接无关，保持运行`);
-      return;
-    }
-    console.log(`[Chat] 客户端断开，${REATTACH_GRACE_MS / 1000}s 内可重连`);
-    const timer = setTimeout(() => {
-      if (runHub.subscriberCount(runId) > 0) return; // 已经有人接回去了
-      if (!ac.signal.aborted) {
-        console.log(`[Chat] 重连窗口结束，中止 ${agentId}`);
-        ac.abort();
-        registry.abort(agentId, session!.id);
-      }
-    }, REATTACH_GRACE_MS);
-    timer.unref?.();
+    // P6：v2 的 Run 生命周期与连接无关（方案 §3-4）。断开只影响「有没有人在看」，
+    // 任务照常跑完 —— 这里**不**起中止计时（旧的 REATTACH_GRACE 宽限已删除）。
+    // 前端重连走 GET /api/v2/runs/:id/stream?after=N 从库里回放。
+    console.log(`[Chat] 客户端断开：run ${portRun?.runId ?? runId} 与连接无关，保持运行`);
   });
 
   /**
@@ -1093,10 +1069,9 @@ app.post("/api/chat", async (req, res) => {
   // 而「停止」的语义是「现在就别跑了」——子进程继续跑等于继续花用户的额度。
   runHub.setAbortHandler(runId, () => {
     if (!ac.signal.aborted) ac.abort();
-    // P2/P3：v2 的 run 要显式 cancel（abort 只让本函数停止等待事件，
-    // 任务本身归 RunService 管）。两件事都做，语义才和「点停止」一致。
+    // P6：v2 的 run 要显式 cancel（abort 只让本函数停止等待事件，
+    // 任务本身归 RunService 管）。
     portRun?.cancel();
-    registry.abort(agentId, session!.id);
   });
   const projector = new RunProjector({
     runId,
@@ -1159,15 +1134,12 @@ app.post("/api/chat", async (req, res) => {
   let donePayload: { durationMs?: number; cost?: number; tokens?: number } | null = null;
   let hadError = false;
 
-  // ── 重做 P2/P3：ACP / Codex 通道在 OPC_ENGINE=v2 下走新执行层 ─────────────
+  // ── P6：v2 是唯一执行路径 ────────────────────────────────────────────────
   //
-  // 只换**事件源**：下面的投影 / 落库 / SSE / 心跳一行不动。这样改动面很小，
-  // 不会把已经稳定的投影层再改一遍。
+  // 只换**事件源**：下面的投影 / 落库 / SSE / 心跳一行不动。
   //
-  // 唯一不接管的情况：开关没开（默认态）。
-  // P5：带 provider 的模型路由已搬进 AcpPort（session/set_config_option，
-  // 归属/方言/凭据三道闸与 v1 同一套），不再是落回 v1 的理由。
-  const engineSvc = getEngineService();
+  // 端口建不出来就是硬错（下面 `!stream` 分支如实报错），**不再静默落回
+  // registry.stream** —— 那正是「以为在验 v2、其实在跑 v1」的来源。
   const portDef = findDef(agentId);
   const portRoute = parseModelRouteValue(selectedModel);
   const allowedTools = allowedToolsFor(scenarioId, session.scenario_id);
@@ -1196,6 +1168,9 @@ app.post("/api/chat", async (req, res) => {
     history: chatHistory,
   };
   // P5：端口选择收敛到 port-factory，群聊/工作流与单聊共用同一份判据
+  // P6：引擎实例理论上不会为空（registerEngine 无条件执行）；为空说明启动链路坏了，
+  // 走下面 `!stream` 的硬错分支，不再回退 v1。
+  const engineSvc = getEngineService();
   const port = engineSvc && portDef ? createPort(portDef, allowedTools) : null;
   if (engineSvc && portDef && port) {
     portRun = startPortRun(engineSvc, {
@@ -1210,43 +1185,20 @@ app.post("/api/chat", async (req, res) => {
       // P5：定时任务的预算交给 supervisor（断连接不再等于中止 run）
       ...(budgetMs ? { options: { budgetMs } } : {}),
     });
-    console.log(`[Chat] 走新执行层 ${portDef.descriptor.kind}/${portDef.sdk?.provider ?? '-'} run=${portRun.runId}`);
+    console.log(`[Chat] 走执行层 ${portDef.descriptor.kind}/${portDef.sdk?.provider ?? '-'} run=${portRun.runId}`);
   }
 
-  const stream = portRun
-    ? portRun.stream
-    : registry.stream(agentId, {
-    sessionId: session.id,
-    prompt: promptForAgent,
-    systemPrompt,
-    // A63：生效顺序 请求体 > 会话里存的值 > 后端进程目录。
-    // 中间那一级是这轮补上的：前端每轮都会带 session.cwd，但万一哪个客户端
-    // （或重新生成一类的内部路径）没带，会话里 PATCH 过的工作目录仍然该生效，
-    // 而不是悄悄退回后端进程目录 —— 那正是「会话里改了工作区却不生效」的 bug。
-    cwd: cwd || session.cwd || process.cwd(),
-    // A98：记忆作用域**不做回落** —— 只认会话自己绑定的目录。
-    // 上面那行为了工具能跑会退到 process.cwd()，但记忆不能跟着退：
-    // 否则没绑目录的纯问答会话会吃进「后端进程所在仓库」的项目记忆。
-    memoryCwd: session.cwd || undefined,
-    model: selectedModel,
-    // A62：档位值。老会话分支已经把本次请求 patch 进 session 了
-    // （`session = { ...session, ...patch }`），所以这里读 session 即最新值；
-    // 新会话分支则读请求体。`|| undefined` 把 '' → undefined，
-    // 免得给 CLI 传一个空串档位。
-    reasoningEffort: (session.reasoning_effort ?? undefined) || undefined,
-    resumeToken,
-    // A208：只有无状态 HTTP 适配器会用；CLI 适配器忽略
-    history: chatHistory,
-    // A123：生效顺序与 cwd / 档位一致 —— 请求体 > 会话里存的值 > 'default'。
-    // 中间那一级是这轮补上的：以前这一档只活在请求体里，而前端读的是会话对象，
-    // 于是「芯片显示全放行、发出去的是 default」—— 会话里存了也没人看。
-    permissionMode: effectivePermissionMode,
-    allowedTools: allowedToolsFor(scenarioId, session.scenario_id),
-    signal: ac.signal,
-  });
+  const stream = portRun ? portRun.stream : null;
 
   if (!stream) {
-    res.write(`data: ${JSON.stringify({ type: "error", message: `Agent ${agentId} 不可用` })}\n\n`);
+    // P6：不再有「静默落回 v1」这条路，所以这里必须说清是哪一环没建起来。
+    const why = !engineSvc
+      ? '执行层未注册（服务端启动异常）'
+      : !portDef
+        ? `Agent ${agentId} 未注册`
+        : `Agent ${agentId} 没有可用的执行端口（${portDef.descriptor.kind}）`;
+    console.error(`[Chat] 拒绝执行：${why}`);
+    res.write(`data: ${JSON.stringify({ type: "error", message: why })}\n\n`);
     res.write(`data: ${JSON.stringify({ type: "done" })}\n\n`);
     /* 必须补一条 run_end。
        上面 writeEvents(init) 已经把 run_start 发出去了，runHub 里这条 run 因此
@@ -2506,21 +2458,12 @@ app.post("/api/group-chat", async (req, res) => {
     /** 成员展示名（note 与交接物里都用人话；查不到就退回 id） */
     const displayNameOf = (id: string) => registry.get(id)?.name || id;
 
-    // P5：v2 下每一棒的生命周期归 RunSupervisor，与界面连接无关——断开只
-    // 退订，不中止。只有 v1（开关关闭）才保留 20s 断线宽限后 abort 的旧语义。
+    // P6：每一棒的生命周期归 RunSupervisor，与界面连接无关——断开只退订，
+    // 不中止（旧的 20s 断线宽限已删除）。
     const ac = new AbortController();
-    const engineOn = !!getEngineService();
     res.on('close', () => {
-      if (res.writableEnded || engineOn) return;
-      console.log(`[GroupChat] 客户端断开，20s 内可重连`);
-      const timer = setTimeout(() => {
-        const reattached = [...turn.activeRuns].some(id => runHub.subscriberCount(id) > 0);
-        if (reattached || ac.signal.aborted) return;
-        console.log(`[GroupChat] 重连窗口结束，中止 ${members.length} 个成员`);
-        ac.abort();
-        for (const id of members) registry.abort(id, session!.id);
-      }, REATTACH_GRACE_MS);
-      timer.unref?.();
+      if (res.writableEnded) return;
+      console.log('[GroupChat] 客户端断开：run 与连接无关，保持运行');
     });
 
     /**
@@ -2945,17 +2888,10 @@ app.post("/api/workflow/run", async (req, res) => {
   };
 
   const ac = new AbortController();
-  // P5：同群聊——v2 下 run 与连接无关，断开不中止；v1 保留旧宽限语义
-  const workflowEngineOn = !!getEngineService();
+  // P6：同群聊——run 与连接无关，断开不中止（旧的宽限已删除）
   res.on('close', () => {
-    if (res.writableEnded || workflowEngineOn) return;
-    const timer = setTimeout(() => {
-      if (ac.signal.aborted) return;
-      console.log('[Workflow] 重连窗口结束，中止');
-      ac.abort();
-      for (const id of members) registry.abort(id, session.id);
-    }, REATTACH_GRACE_MS);
-    timer.unref?.();
+    if (res.writableEnded) return;
+    console.log('[Workflow] 客户端断开：run 与连接无关，保持运行');
   });
 
   // 触发词写明了这是工作流：A39 沉淀时能区分「一句话」和「一整段流程」

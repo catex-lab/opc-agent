@@ -139,59 +139,34 @@ function makeStore(): { db: DatabaseSync; store: RunStore } {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// [0] 开关：默认关闭，关闭时零副作用
+// [0] 注册入口：v2 是唯一执行路径，开关已退役
 // ════════════════════════════════════════════════════════════════════════════
 
 async function sectionSwitch(): Promise<void> {
-  console.log('\n[0] OPC_ENGINE 开关：默认关闭，关闭时连表都不建');
-  const { isEngineV2Enabled, registerEngine } = await import('../server/engine/index.js');
+  console.log('\n[0] 引擎注册：无开关，注册即生效（v2 唯一执行路径）');
+  const mod = await import('../server/engine/index.js');
+  const { registerEngine } = mod;
 
-  say('未设置时关闭', isEngineV2Enabled({}) === false);
-  say('空串关闭', isEngineV2Enabled({ OPC_ENGINE: '' }) === false);
-  say('"1" 不算打开（防误开）', isEngineV2Enabled({ OPC_ENGINE: '1' }) === false);
-  say('"true" 不算打开', isEngineV2Enabled({ OPC_ENGINE: 'true' }) === false);
-  say('显式 v2 才打开', isEngineV2Enabled({ OPC_ENGINE: 'v2' }) === true);
-  say('大小写与空白容错', isEngineV2Enabled({ OPC_ENGINE: ' V2 ' }) === true);
+  // 反向探针：开关一旦被加回来，这条立刻红 —— 它正是「静默落回 v1」的来源。
+  say('开关已退役（不再导出 isEngineV2Enabled）', !('isEngineV2Enabled' in mod));
+  say('开关环境变量常量已删除', !('ENGINE_SWITCH_ENV' in mod));
 
-  const hasRunsTable = (db: DatabaseSync): boolean => {
-    const row = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='runs'").get() as
+  const hasTable = (db: DatabaseSync, name: string): boolean => {
+    const row = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name) as
       | { name?: string }
       | undefined;
     return !!row?.name;
   };
 
-  // 关闭态：不建表、不注册路由
+  // 不给任何环境变量也必须注册（v1 时代这里会返回 null）
   {
     const db = new DatabaseSync(':memory:');
-    const prev = process.env.OPC_ENGINE;
-    delete process.env.OPC_ENGINE;
     const app = express();
     const svc = registerEngine(app, { db });
-    say('关闭时 registerEngine 返回 null', svc === null);
-    say('关闭时不建 runs 表（零副作用）', !hasRunsTable(db));
-    if (prev !== undefined) process.env.OPC_ENGINE = prev;
-  }
-
-  // 打开态：建表 + 返回 service
-  {
-    const db = new DatabaseSync(':memory:');
-    const prev = process.env.OPC_ENGINE;
-    process.env.OPC_ENGINE = 'v2';
-    try {
-      const app = express();
-      const svc = registerEngine(app, { db });
-      say('打开时返回 RunService', svc !== null);
-      say('打开时建好 runs / run_events 表', hasRunsTable(db) && (() => {
-        const row = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='run_events'").get() as
-          | { name?: string }
-          | undefined;
-        return !!row?.name;
-      })());
-      say('打开时复用传入的同一个 DatabaseSync', svc?.get('nope') === null);
-    } finally {
-      if (prev === undefined) delete process.env.OPC_ENGINE;
-      else process.env.OPC_ENGINE = prev;
-    }
+    say('无环境变量也返回 RunService', svc !== null && svc !== undefined);
+    say('注册即建 runs 表', hasTable(db, 'runs'));
+    say('注册即建 run_events 表', hasTable(db, 'run_events'));
+    say('复用传入的同一个 DatabaseSync', svc.get('nope') === null);
   }
 }
 
@@ -1796,10 +1771,14 @@ function sectionGroupRuns(): void {
     ].every(k => factory.includes(k)));
   say('端口工厂显式排除 bidi CLI', /!def\.cli\.bidi/.test(factory));
 
-  // 断线宽限：v2 下不注册 abort（开关判断在两处 close 回调里）
-  const engineOnCount = (chat.match(/engineOn|workflowEngineOn/g) ?? []).length;
-  say('单聊/群聊/工作流三处断线宽限都按 v2 开关短路',
-    engineOnCount >= 3, `命中=${engineOnCount}`);
+  // P6：三处断线宽限（单聊/群聊/工作流）已删除 —— v2 下断开只退订，不中止。
+  // 反向探针：谁把 REATTACH_GRACE_MS 或开关短路加回 chat.ts，这两条立刻红。
+  const graceHits = (chat.match(/REATTACH_GRACE_MS/g) ?? []).length;
+  say('三处断线宽限已删除（chat.ts 不再引用 REATTACH_GRACE_MS）', graceHits === 0, `命中=${graceHits}`);
+  const engineOnHits = (chat.match(/engineOn|workflowEngineOn/g) ?? []).length;
+  say('v1 兜底分支已删除（无 engineOn 开关短路）', engineOnHits === 0, `命中=${engineOnHits}`);
+  // 肯定式对照：单聊主路径必须真的走端口（否则上面两条在「整个函数删掉」时也会绿）
+  say('单聊主路径仍由 startPortRun 驱动', /portRun = startPortRun\(engineSvc/.test(chat));
 
   // 肯定式对照：源码确实是「剥注释后」的 TS，不是空串（否则上面的 ! 断言恒真）
   say('对照：turn-runner 剥注释后仍有可执行代码', runner.length > 2000, `len=${runner.length}`);
