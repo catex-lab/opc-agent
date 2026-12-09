@@ -971,6 +971,328 @@ async function sectionAcpPort(): Promise<void> {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
+// [12] CodexAppServerPort：Codex 走 app-server（假服务端，不碰真 codex）
+// ════════════════════════════════════════════════════════════════════════════
+
+/**
+ * 为什么用假服务端而不是真 `codex app-server`：
+ *   · 真机要 OpenAI 凭据与额度（实测本机账号已触达用量上限，turn 直接 failed）；
+ *   · 「审批往返」「turn/interrupt」「willRetry」这些分支在真机上无法稳定复现。
+ * 假服务端的线格式与真实服务逐条对齐（JSONL、响应只有 id/result、无 jsonrpc
+ * 字段），字段名全部来自 `codex app-server generate-ts` 的生成物。
+ */
+async function sectionCodexPort(): Promise<void> {
+  console.log('\n[12] CodexAppServerPort：Codex app-server 通道（假服务端）');
+  const fake = path.resolve(process.cwd(), 'scripts/fixtures/fake-codex-appserver.mjs');
+  if (!fs.existsSync(fake)) {
+    say('假 Codex app-server 存在', false, fake);
+    return;
+  }
+  const { CodexAppServerPort } = await import('../server/engine/ports/codex-appserver.js');
+  const { spawn } = await import('node:child_process');
+  type Def = import('../server/agents/definitions.js').AgentDefinition;
+
+  const fakeDef = (): Def =>
+    ({
+      descriptor: { id: 'codex', name: 'Codex', kind: 'sdk', command: 'codex' },
+      sdk: { provider: 'codex' },
+    }) as unknown as Def;
+
+  // 刻意不落 .tmp/：那里膨胀后会让项目内 Edit/Write 报 ModifyBackup 超时
+  const mkDir = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'codex-fake-'));
+  const makePort = (dir: string, env: Record<string, string> = {}, opts: Record<string, unknown> = {}) =>
+    new CodexAppServerPort(fakeDef(), {
+      ...opts,
+      spawnChild: () =>
+        spawn(process.execPath, [fake], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: { ...process.env, FAKE_CODEX_DIR: dir, ...env },
+        }),
+    });
+  const requests = (dir: string) => readJsonl(path.join(dir, 'requests.jsonl'));
+  const methods = (dir: string) =>
+    requests(dir)
+      .filter(r => typeof r.method === 'string' && r.id !== undefined)
+      .map(r => String(r.method));
+  const drain = async (iter: AsyncIterable<AgentEvent>, limit = 80): Promise<AgentEvent[]> => {
+    const out: AgentEvent[] = [];
+    for await (const ev of iter) {
+      out.push(ev);
+      if (out.length > limit) break;
+    }
+    return out;
+  };
+
+  // 12-1 能力声明：只报拿得到证据的
+  {
+    const port = makePort(mkDir());
+    const caps = port.capabilities();
+    say('声明支持按 threadId 接回（loadSession）', caps.loadSession === true);
+    say('声明支持追加系统提示（developerInstructions）', caps.appendSystemPrompt === true);
+    say('如实声明不支持内联图片（协议只有 url / path）', caps.images === false);
+    say('如实声明不支持资源块', caps.resources === false);
+    say('默认审批策略下如实声明 approval=none', caps.approval === 'none', caps.approval);
+    const interactive = makePort(mkDir(), {}, { approvalPolicy: 'on-request' });
+    say('显式打开 on-request 时才声明 interactive', interactive.capabilities().approval === 'interactive');
+  }
+
+  // 12-2 握手：initialize → thread/start，resumeToken 就是 threadId
+  {
+    const dir = mkDir();
+    const port = makePort(dir);
+    const session = await port.open({ sessionId: 's-cx-1', cwd: process.cwd() });
+    const ms = methods(dir);
+    say('握手先 initialize 再 thread/start',
+      ms[0] === 'initialize' && ms.includes('thread/start'), ms.join(','));
+    say('resumeToken 就是 thread.id', session.resumeToken() === 'thread-fake-1', String(session.resumeToken()));
+    await session.close();
+    await port.waitForExit();
+    say('close() 后子进程真的退出', true);
+  }
+
+  // 12-3 续接：带 resumeToken 走 thread/resume，不再新建
+  {
+    const dir = mkDir();
+    const port = makePort(dir);
+    const session = await port.open({ sessionId: 's-cx-2', cwd: process.cwd(), resumeToken: 'prev-thread' });
+    const ms = methods(dir);
+    say('带 resumeToken 时走 thread/resume', ms.includes('thread/resume'), ms.join(','));
+    say('接回后不再 thread/start', !ms.includes('thread/start'), ms.join(','));
+    say('接回后 resumeToken 保持为原线程', session.resumeToken() === 'prev-thread', String(session.resumeToken()));
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 12-4 接不回就退回新建（不假装接上了）
+  {
+    const dir = mkDir();
+    const port = makePort(dir, { FAKE_CODEX_MODE: 'resume-fail' });
+    const session = await port.open({ sessionId: 's-cx-3', cwd: process.cwd(), resumeToken: 'gone' });
+    const ms = methods(dir);
+    say('thread/resume 失败后退回 thread/start',
+      ms.includes('thread/resume') && ms.includes('thread/start'), ms.join(','));
+    say('退回后用新线程 id', session.resumeToken() === 'thread-fake-1', String(session.resumeToken()));
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 12-5 系统追加走 developerInstructions（追加语义，不传 baseInstructions）
+  {
+    const dir = mkDir();
+    const port = makePort(dir);
+    const session = await port.open({
+      sessionId: 's-cx-4',
+      cwd: process.cwd(),
+      systemAppend: 'SYS-APPEND',
+    });
+    const params = requests(dir).find(r => r.method === 'thread/start')?.params as
+      | Record<string, unknown>
+      | undefined;
+    say('系统追加落到 developerInstructions', params?.developerInstructions === 'SYS-APPEND', String(params?.developerInstructions));
+    say('绝不传 baseInstructions（那是整体替换原生提示）', params?.baseInstructions === undefined);
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 12-6 事件映射：增量正文 / 工具 / 思考摘要 / done
+  {
+    const dir = mkDir();
+    const port = makePort(dir);
+    const session = await port.open({ sessionId: 's-cx-5', cwd: process.cwd() });
+    const events = await drain(session.send([{ type: 'text', text: 'hi' }], new AbortController().signal));
+    const types = events.map(e => e.type);
+    const text = events
+      .filter(e => e.type === 'text')
+      .map(e => (e as { content: string }).content)
+      .join('');
+    say('正文是真增量（多条 delta 拼成整句）', text === '你好，这是假服务端', JSON.stringify(text));
+    say('收到 init 且带续接令牌',
+      events.some(e => e.type === 'init' && (e as { resumeToken?: string }).resumeToken === 'thread-fake-1'));
+    say('工具开始/结束各一条（shell）',
+      types.filter(t => t === 'tool').length === 1 && types.includes('tool_result'), types.join(','));
+    say('命令输出只出现一次（增量与 completed 的整段不重复发）',
+      types.filter(t => t === 'tool_output').length === 1,
+      `n=${types.filter(t => t === 'tool_output').length}`);
+    say('思考内容只出现一次（同样不重复）',
+      types.filter(t => t === 'thinking').length === 1,
+      `n=${types.filter(t => t === 'thinking').length}`);
+    say('思考摘要按 summary 标注（不冒充原始思维链）',
+      events.some(e => e.type === 'thinking' && (e as { format?: string }).format === 'summary'));
+    say('收到 done', types.includes('done'), types.join(','));
+    say('没有 error 事件', !types.includes('error'), types.join(','));
+    const turnStart = requests(dir).find(r => r.method === 'turn/start')?.params as
+      | { input?: Array<{ type?: string; text?: string; text_elements?: unknown[] }> }
+      | undefined;
+    say('turn/start 的 input 是协议要求的 UserInput（带 text_elements）',
+      turnStart?.input?.[0]?.type === 'text' && Array.isArray(turnStart?.input?.[0]?.text_elements),
+      JSON.stringify(turnStart?.input?.[0]));
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 12-6b 兜底：服务端不发增量时，用 item/completed 里的整段补上
+  {
+    const dir = mkDir();
+    const port = makePort(dir, { FAKE_CODEX_MODE: 'no-delta' });
+    const session = await port.open({ sessionId: 's-cx-5b', cwd: process.cwd() });
+    const events = await drain(session.send([{ type: 'text', text: 'hi' }], new AbortController().signal));
+    const out = events.filter(e => e.type === 'tool_output') as Array<{ content?: string }>;
+    say('无增量时命令输出由 completed 兜底（仍有一条）', out.length === 1, `n=${out.length}`);
+    say('兜底内容就是 aggregatedOutput', out[0]?.content === 'hi\n', JSON.stringify(out[0]?.content));
+    say('无增量时思考内容由 completed 兜底',
+      events.filter(e => e.type === 'thinking').length === 1,
+      `n=${events.filter(e => e.type === 'thinking').length}`);
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 12-7 审批往返：requestApproval → permission_request → 答复 → 继续
+  {
+    const dir = mkDir();
+    const port = makePort(dir, { FAKE_CODEX_MODE: 'approval' }, { approvalPolicy: 'on-request' });
+    const session = await port.open({ sessionId: 's-cx-6', cwd: process.cwd() });
+    const iter = session.send([{ type: 'text', text: 'go' }], new AbortController().signal)[Symbol.asyncIterator]();
+    const seen: AgentEvent[] = [];
+    let perm: { requestId: string; toolName?: string } | null = null;
+    for (let i = 0; i < 15; i += 1) {
+      const step = await iter.next();
+      if (step.done) break;
+      seen.push(step.value);
+      if (step.value.type === 'permission_request') {
+        perm = step.value as { requestId: string; toolName?: string };
+        break;
+      }
+    }
+    say('收到 permission_request', !!perm, `tool=${perm?.toolName}`);
+    say('审批事件带工具名（shell）', perm?.toolName === 'shell', String(perm?.toolName));
+    const ok = perm ? session.respondPermission(perm.requestId, { behavior: 'allow' }) : false;
+    say('答复命中待处理请求', ok);
+    for (;;) {
+      const step = await iter.next();
+      if (step.done) break;
+      seen.push(step.value);
+      if (seen.length > 60) break;
+    }
+    say('答复后本轮正常收尾（done）', seen.some(e => e.type === 'done'), seen.map(e => e.type).join(','));
+    await runDelay(300);
+    const reply = requests(dir).find(r => r.approvalResult);
+    const decision = (reply?.approvalResult as { decision?: string } | undefined)?.decision;
+    say('回给 app-server 的是 accept', decision === 'accept', String(decision));
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 12-8 拒绝档：allow_always → acceptForSession，deny → decline
+  {
+    const dir = mkDir();
+    const port = makePort(dir, { FAKE_CODEX_MODE: 'approval' }, { approvalPolicy: 'on-request' });
+    const session = await port.open({ sessionId: 's-cx-7', cwd: process.cwd() });
+    const iter = session.send([{ type: 'text', text: 'go' }], new AbortController().signal)[Symbol.asyncIterator]();
+    let perm: { requestId: string } | null = null;
+    for (let i = 0; i < 15; i += 1) {
+      const step = await iter.next();
+      if (step.done) break;
+      if (step.value.type === 'permission_request') {
+        perm = step.value as { requestId: string };
+        break;
+      }
+    }
+    session.respondPermission(perm!.requestId, { behavior: 'allow', optionId: 'allow_always' });
+    for (let i = 0; i < 40; i += 1) {
+      const step = await iter.next();
+      if (step.done) break;
+    }
+    await runDelay(300);
+    const decision = (requests(dir).find(r => r.approvalResult)?.approvalResult as { decision?: string } | undefined)?.decision;
+    say('「本会话始终允许」映射成 acceptForSession', decision === 'acceptForSession', String(decision));
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 12-9 失败路径：turn/completed status=failed → error，不发 done
+  {
+    const dir = mkDir();
+    const port = makePort(dir, { FAKE_CODEX_MODE: 'fail' });
+    const session = await port.open({ sessionId: 's-cx-8', cwd: process.cwd() });
+    const events = await drain(session.send([{ type: 'text', text: 'go' }], new AbortController().signal));
+    const types = events.map(e => e.type);
+    const err = events.find(e => e.type === 'error') as { message?: string } | undefined;
+    say('失败轮次产出 error 事件', !!err, types.join(','));
+    say('错误文案来自 turn.error.message', String(err?.message ?? '').includes('额度不足'), String(err?.message));
+    say('失败轮次不发 done（避免假成功）', !types.includes('done'), types.join(','));
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 12-10 willRetry 的错误只是叙述，不判死这一轮
+  {
+    const dir = mkDir();
+    const port = makePort(dir, { FAKE_CODEX_MODE: 'retry' });
+    const session = await port.open({ sessionId: 's-cx-9', cwd: process.cwd() });
+    const events = await drain(session.send([{ type: 'text', text: 'go' }], new AbortController().signal));
+    const types = events.map(e => e.type);
+    say('willRetry 的 error 降级成 note', types.includes('note') && !types.includes('error'), types.join(','));
+    say('重试后本轮仍正常收尾（done）', types.includes('done'), types.join(','));
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 12-11 中止：signal 触发 → 发 turn/interrupt
+  {
+    const dir = mkDir();
+    const port = makePort(dir, { FAKE_CODEX_MODE: 'hang' });
+    const session = await port.open({ sessionId: 's-cx-10', cwd: process.cwd() });
+    const ac = new AbortController();
+    const iter = session.send([{ type: 'text', text: 'go' }], ac.signal)[Symbol.asyncIterator]();
+    await iter.next(); // 至少拿到 init
+    ac.abort();
+    for (let i = 0; i < 10; i += 1) {
+      const step = await iter.next();
+      if (step.done) break;
+    }
+    // 请求是写进子进程 stdin 的，落盘要过一根管道：给夹具一点真实时间
+    await runDelay(300);
+    say('中止后向 app-server 发了 turn/interrupt',
+      methods(dir).includes('turn/interrupt'), methods(dir).join(','));
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 12-12 端到端：supervise + 真子进程 + runs 表落 resume_token
+  {
+    const dir = mkDir();
+    const { store } = makeStore();
+    const service = new RunService(store, { idleMs: 60_000 });
+    const port = makePort(dir);
+    const started = service.start({
+      sessionId: 's-cx-e2e',
+      agentId: 'codex',
+      port,
+      open: { sessionId: 's-cx-e2e', cwd: process.cwd() },
+      input: [{ type: 'text', text: 'hello' }],
+    });
+    const out = await outcomeOf(started.done, 20_000);
+    say('端到端跑完（supervise 包住真子进程）', out?.state === 'completed', `${out?.state}/${out?.errorClass ?? '-'}`);
+    const row = store.get(started.runId);
+    say('resume_token 落库（下次能 thread/resume 接回）',
+      row?.resumeToken === 'thread-fake-1', String(row?.resumeToken));
+    say('事件已落库可回放', (row?.lastEventSeq ?? 0) >= 2, `seq=${row?.lastEventSeq}`);
+    await port.waitForExit();
+  }
+
+  // 12-13 静态：新端口零计时器（[1] 段整体扫过，这里点名钉一次）
+  {
+    const file = path.resolve(process.cwd(), 'server/engine/ports/codex-appserver.ts');
+    const src = stripComments(fs.readFileSync(file, 'utf8'));
+    say('端口源码里没有 setTimeout / setInterval',
+      !/\bsetTimeout\s*\(/.test(src) && !/\bsetInterval\s*\(/.test(src));
+    // 肯定式对照：同一份源码里确实有我们期待的东西（否则「没扫到」可能是读错了文件）
+    say('对照：同一份源码里确实有 turn/start 与 turn/interrupt',
+      src.includes("'turn/start'") && src.includes("'turn/interrupt'"));
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
 // [10] 反向探针：真退版本
 // ════════════════════════════════════════════════════════════════════════════
 
@@ -1031,6 +1353,55 @@ function sectionReverseProbe(): void {
     process.removeListener('exit', restore);
   }
   say('源码已逐字节还原', restored);
+
+  // ── 探针 2：Codex 端口的两个不变量 ────────────────────────────────────────
+  //
+  // 为什么还要第二个：上面那条只证明「审批暂停计时」这一条判据真的会红。
+  // [12] 段是 P3 新加的，必须同样证明它会红 —— 否则新增的 45 项全绿可能只是
+  // 因为断言写成了恒真。这里退两个**语义不同**的地方：
+  //   ① 去掉增量去重 → 同一段输出出现两次（12-6 的「只出现一次」必须红）；
+  //   ② 去掉 developerInstructions → 系统追加丢失（12-5 必须红）。
+  const codexPath = path.resolve(process.cwd(), 'server/engine/ports/codex-appserver.ts');
+  const codexOriginal = fs.readFileSync(codexPath, 'utf8');
+  const dedupeLine = 'if (typeof params.itemId === \'string\') deltaItems.add(params.itemId);';
+  const appendLine =
+    '...(ctx.systemAppend?.trim() ? { developerInstructions: ctx.systemAppend.trim() } : {}),';
+  let codexMutated = codexOriginal;
+  const codexMissing: string[] = [];
+  for (const from of [dedupeLine, appendLine]) {
+    if (!codexMutated.includes(from)) codexMissing.push(from.slice(0, 40));
+    codexMutated = codexMutated.split(from).join('');
+  }
+  if (codexMissing.length || codexMutated === codexOriginal) {
+    say('Codex 探针锚点全部存在（端口改动后本段必须同步更新）', false, codexMissing.join(' / ') || '无变化');
+    return;
+  }
+
+  let codexRestored = false;
+  const restoreCodex = (): void => {
+    if (codexRestored) return;
+    fs.writeFileSync(codexPath, codexOriginal, 'utf8');
+    codexRestored = fs.readFileSync(codexPath, 'utf8') === codexOriginal;
+  };
+  process.once('exit', restoreCodex);
+  try {
+    fs.writeFileSync(codexPath, codexMutated, 'utf8');
+    const child = spawnSync(process.execPath, ['--import', 'tsx', fileURLToPath(import.meta.url), '--only=codex'], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 180_000,
+      env: { ...process.env, OPC_ENGINE_PROBE_CHILD: '1' },
+    });
+    const out = `${child.stdout ?? ''}${child.stderr ?? ''}`;
+    const redOnDedupe = /✗ 命令输出只出现一次/.test(out);
+    const redOnAppend = /✗ 系统追加落到 developerInstructions/.test(out);
+    say('探针有效：去掉增量去重后 [12] 真变红', child.status !== 0 && redOnDedupe, `exit=${child.status}`);
+    say('探针有效：去掉系统追加后 [12] 真变红', child.status !== 0 && redOnAppend, `exit=${child.status}`);
+  } finally {
+    restoreCodex();
+    process.removeListener('exit', restoreCodex);
+  }
+  say('Codex 端口源码已逐字节还原', codexRestored);
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -1052,6 +1423,7 @@ async function main(): Promise<void> {
   if (want('mutex')) await sectionMutex();
   if (want('routes')) await sectionRoutes();
   if (want('acp')) await sectionAcpPort();
+  if (want('codex')) await sectionCodexPort();
   if (want('probe')) sectionReverseProbe();
 
   console.log('');

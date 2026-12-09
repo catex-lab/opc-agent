@@ -1,10 +1,13 @@
 /**
- * 重做 P2：把一条 ACP run 包成 `AsyncIterable<AgentEvent>`。
+ * 重做 P2/P3：把一条 run 包成 `AsyncIterable<AgentEvent>`。
  *
  * 为什么需要这层：`routes/chat.ts` 的执行链已经是「拿到事件流 → 投影成 block
- * → 写 SSE」，那段投影/落库/心跳有几百行且与通道无关。P2 只换**事件源**：
- * ACP 走 v2 的 Run，其它通道仍走 registry。这样一次改动只碰 5 行，不会把
+ * → 写 SSE」，那段投影/落库/心跳有几百行且与通道无关。换引擎只换**事件源**：
+ * 新执行层走 v2 的 Run，其它通道仍走 registry。这样一次改动只碰几行，不会把
  * 已经稳定的投影层再改一遍。
+ *
+ * 为什么与通道无关：入参只要 `AgentPort`。ACP（P2）与 Codex app-server（P3）
+ * 共用同一个包装 —— 多写一份只会让「断开只退订」这条语义分叉。
  *
  * 与旧路径的语义差异（方案 §3-4）：
  *   · 消费方中途停止迭代（客户端断开）**只退订**，run 照常跑完；
@@ -15,7 +18,7 @@ import { isTerminal } from './run-machine.js';
 import type { RunService } from './service.js';
 import type { PromptBlock, RunOutcome } from './types.js';
 
-export interface AcpRunInput {
+export interface PortRunInput {
   sessionId: string;
   agentId: string;
   port: import('./types.js').AgentPort;
@@ -23,7 +26,7 @@ export interface AcpRunInput {
   input: PromptBlock[];
 }
 
-export interface AcpRunHandle {
+export interface PortRunHandle {
   runId: string;
   /** 事件流：先回放已落库的，再接实时；迭代结束 = 这一轮结束 */
   stream: AsyncIterable<AgentEvent>;
@@ -32,7 +35,7 @@ export interface AcpRunHandle {
   done: Promise<RunOutcome>;
 }
 
-export function startAcpRun(service: RunService, input: AcpRunInput): AcpRunHandle {
+export function startPortRun(service: RunService, input: PortRunInput): PortRunHandle {
   const started = service.start({
     sessionId: input.sessionId,
     agentId: input.agentId,
