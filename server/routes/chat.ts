@@ -57,6 +57,8 @@ import { findDef } from '../agents/definitions.js';
 import { getEngineService } from '../engine/index.js';
 import { AcpPort } from '../engine/ports/acp.js';
 import { CodexAppServerPort } from '../engine/ports/codex-appserver.js';
+import { WorkbuddySdkPort, ClaudeSdkPort } from '../engine/ports/sdk.js';
+import { loadAnswerLanguage } from '../answer-language.js';
 import { startPortRun, type PortRunHandle } from '../engine/port-run.js';
 import { parseModelRouteValue } from '../../shared/model-route.js';
 import { RunProjector } from '../agents/projector.js';
@@ -1167,6 +1169,12 @@ app.post("/api/chat", async (req, res) => {
     permissionMode: effectivePermissionMode,
     resumeToken,
     systemAppend: systemPrompt,
+    // 注册表原本在 registry.stream 里算回答语言；端口要自己装配原生提示，
+    // 所以在这里用同一份判据（loadAnswerLanguage）算一次，不能漏。
+    answerLanguage: loadAnswerLanguage(),
+    // A98：记忆作用域只认会话绑定的目录，不跟随 cwd 回落
+    memoryCwd: session.cwd || undefined,
+    allowedTools: allowedTools,
   };
   if (engineSvc && portDef && !portRoute?.providerId) {
     if (portDef.descriptor.kind === 'acp') {
@@ -1188,6 +1196,24 @@ app.post("/api/chat", async (req, res) => {
         input: [{ type: 'text', text: promptForAgent }],
       });
       console.log(`[Chat] P3：Codex 通道走 app-server 执行层 run=${portRun.runId}`);
+    } else if (portDef.sdk?.provider === 'tencent') {
+      portRun = startPortRun(engineSvc, {
+        sessionId: session.id,
+        agentId,
+        port: new WorkbuddySdkPort(portDef),
+        open: openForPort,
+        input: [{ type: 'text', text: promptForAgent }],
+      });
+      console.log(`[Chat] P3：WorkBuddy SDK 走新执行层 run=${portRun.runId}`);
+    } else if (portDef.sdk?.provider === 'claude') {
+      portRun = startPortRun(engineSvc, {
+        sessionId: session.id,
+        agentId,
+        port: new ClaudeSdkPort(portDef),
+        open: openForPort,
+        input: [{ type: 'text', text: promptForAgent }],
+      });
+      console.log(`[Chat] P3：Claude SDK 走新执行层 run=${portRun.runId}`);
     }
   }
 

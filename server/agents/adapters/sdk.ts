@@ -123,7 +123,7 @@ export function classifySdkProbeFailure(
  * 现在：本项目的人设 / 记忆 / 扩展 / 回答语言一律**追加**；拼出来为空就不传，
  * CLI 用自己的原生系统提示。原则见重做方案 §3「只追加，不替换」。
  */
-function asAppendPrompt(text: string | undefined): { append: string } | undefined {
+export function asAppendPrompt(text: string | undefined): { append: string } | undefined {
   const t = (text ?? '').trim();
   return t ? { append: t } : undefined;
 }
@@ -180,7 +180,7 @@ function cliOverride(): string | undefined {
  * 注意：`Options.env`（one-shot）类型是 `Record<string, string>` 不收
  * undefined，所以用解构剔除而不是塞 undefined —— 两条路径行为一致。
  */
-function withoutLocalToken(env: Record<string, string>): Record<string, string> {
+export function withoutLocalToken(env: Record<string, string>): Record<string, string> {
   const { [OPC_LOCAL_TOKEN_ENV]: _omit, ...rest } = env;
   return rest;
 }

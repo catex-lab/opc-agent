@@ -65,7 +65,13 @@ export interface ApprovalBridgeDeps {
   agentId?: string;
   /** 前端可选的答复档位（WorkBuddy 与 Claude 用同一套 SDK 档位） */
   options: readonly PermissionOption[];
-  /** 等待上限；与前端倒计时一致 */
+  /**
+   * 等待上限；与前端倒计时一致。
+   *
+   * **0 = 不设上限**：不写 `expiresAt`、不给 `PendingReplies` 装定时器，
+   * 界面上显示「无超时」而不是伪造一个倒计时。新执行层（RunSupervisor）
+   * 只按空闲判断活性、审批期间暂停计时，所以必须传 0；v1 仍传 5 分钟。
+   */
   expiresInMs: number;
 }
 
@@ -180,8 +186,9 @@ export function createCanUseToolBridge(
       // 弹窗上要显示「为什么问这一句」，否则用户只看到一堵墙
       risk: verdict.risk,
       rule: verdict.rule,
-      // A132：把服务端的兜底时刻如实带下去，前端才能画倒计时而不是自己猜。
-      expiresAt: Date.now() + expiresInMs,
+      // A132：把真实的兜底时刻带下去；0 = 不设上限时**不写**这个字段，
+      // 否则前端会画出一个「已经过期」的假倒计时。
+      ...(expiresInMs > 0 ? { expiresAt: Date.now() + expiresInMs } : {}),
       options: [...options],
     });
 

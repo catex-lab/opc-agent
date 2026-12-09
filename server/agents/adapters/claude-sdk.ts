@@ -70,7 +70,7 @@ export class ClaudeSdkMissingError extends Error {
   }
 }
 
-function loadSdk(): Promise<ClaudeSdkModule> {
+export function loadSdk(): Promise<ClaudeSdkModule> {
   if (!sdkPromise) {
     const located = locateClaudeSdk();
     if (!located) {

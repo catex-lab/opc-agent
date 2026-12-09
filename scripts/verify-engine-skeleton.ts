@@ -1293,6 +1293,205 @@ async function sectionCodexPort(): Promise<void> {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
+// [13] SDK 端口：WorkBuddy / Claude（假会话，不发真实模型请求）
+// ════════════════════════════════════════════════════════════════════════════
+
+/**
+ * 为什么用假会话：SDK 端口的价值是「翻译 + 零计时」，用真模型跑只能证明
+ * 网络通。这里把 `sessionFactory` / `queryFactory` 换成夹具，直接钉住
+ * 选项形状（append 而非 replace、无 maxTurns）、审批不设超时、result 收尾。
+ */
+async function sectionSdkPorts(): Promise<void> {
+  console.log('\n[13] SDK 端口：WorkBuddy / Claude（假会话，零网络）');
+  const { WorkbuddySdkPort, ClaudeSdkPort } = await import('../server/engine/ports/sdk.js');
+  type Def = import('../server/agents/definitions.js').AgentDefinition;
+  const defFor = (id: string, provider: string): Def =>
+    ({ descriptor: { id, name: id, kind: 'sdk', command: id }, sdk: { provider } }) as unknown as Def;
+
+  const drain = async (iter: AsyncIterable<AgentEvent>, limit = 60): Promise<AgentEvent[]> => {
+    const out: AgentEvent[] = [];
+    for await (const ev of iter) {
+      out.push(ev);
+      if (out.length > limit) break;
+    }
+    return out;
+  };
+
+  // 13-1 能力声明
+  {
+    const wb = new WorkbuddySdkPort(defFor('workbuddy', 'tencent'));
+    const cl = new ClaudeSdkPort(defFor('claude', 'claude'));
+    say('WorkBuddy 声明原生追加系统提示', wb.capabilities().appendSystemPrompt === true);
+    say('Claude 声明原生追加系统提示', cl.capabilities().appendSystemPrompt === true);
+    say('两条 SDK 通道都声明可交互审批',
+      wb.capabilities().approval === 'interactive' && cl.capabilities().approval === 'interactive');
+    say('两条通道都如实声明不支持内联图片',
+      wb.capabilities().images === false && cl.capabilities().images === false);
+  }
+
+  // 13-2 WorkBuddy：选项形状（原生优先）+ 事件收尾
+  {
+    const calls: Array<{ options: Record<string, unknown>; resumeFrom: string | null }> = [];
+    const sent: string[] = [];
+    let interrupted = 0;
+    let canUseTool: ((...a: unknown[]) => Promise<unknown>) | null = null;
+    const fakeSession = {
+      sessionId: 'cli-session-1',
+      setCanUseTool: (fn: (...a: unknown[]) => Promise<unknown>) => {
+        canUseTool = fn;
+      },
+      send: async (p: string) => {
+        sent.push(p);
+      },
+      stream: async function* () {
+        yield { type: 'system', subtype: 'init', session_id: 'cli-session-2' };
+        yield { type: 'assistant', message: { content: [{ type: 'text', text: '你好' }] } };
+        yield { type: 'result', subtype: 'success' };
+      },
+      interrupt: async () => {
+        interrupted += 1;
+      },
+      close: async () => {},
+    };
+    const port = new WorkbuddySdkPort(defFor('workbuddy', 'tencent'), {
+      sessionFactory: (options, resumeFrom) => {
+        calls.push({ options, resumeFrom });
+        return fakeSession as never;
+      },
+    });
+    const session = await port.open({
+      sessionId: 's-sdk-1',
+      cwd: process.cwd(),
+      systemAppend: 'SYS-APPEND',
+      answerLanguage: 'zh',
+      resumeToken: 'prev-cli',
+    });
+    const ac = new AbortController();
+    const events = await drain(session.send([{ type: 'text', text: 'hi' }], ac.signal));
+    const opts = calls[0]?.options ?? {};
+    const sp = opts.systemPrompt as { append?: string } | undefined;
+    say('系统追加用 {append}，不整体替换原生提示', typeof sp?.append === 'string', JSON.stringify(sp));
+    say('追加内容含人设、并经回答语言层加工', String(sp?.append ?? '').includes('SYS-APPEND'), String(sp?.append).slice(0, 60));
+    say('不传 maxTurns（P0-B2：不人为截断复杂任务）', opts.maxTurns === undefined);
+    say('打开 includePartialMessages（正文逐块到达）', opts.includePartialMessages === true);
+    say('带 resumeToken 时走 resumeSession', calls[0]?.resumeFrom === 'prev-cli', String(calls[0]?.resumeFrom));
+    say('init 只推一条（端口与映射器不重复推）',
+      events.filter(e => e.type === 'init').length === 1,
+      `n=${events.filter(e => e.type === 'init').length}`);
+    say('init 带 SDK 会话 id 作为续接令牌',
+      events.some(e => e.type === 'init' && (e as { resumeToken?: string }).resumeToken === 'cli-session-1'),
+      JSON.stringify(events.find(e => e.type === 'init')));
+    say('收到正文', events.some(e => e.type === 'text'), events.map(e => e.type).join(','));
+    say('result 收尾为 done、无 error',
+      events.some(e => e.type === 'done') && !events.some(e => e.type === 'error'),
+      events.map(e => e.type).join(','));
+    say('resumeToken() 跟随 CLI 回报更新', session.resumeToken() === 'cli-session-2', String(session.resumeToken()));
+    say('本轮 canUseTool 已装到会话上（fail-closed 占位被覆盖）', canUseTool !== null);
+    await session.cancel();
+    say('cancel() 调了 SDK interrupt', interrupted === 1, `n=${interrupted}`);
+    await session.close();
+  }
+
+  // 13-3 WorkBuddy：审批往返，且**没有 expiresAt**（新引擎不设上限）
+  {
+    let captured: Record<string, unknown> | null = null;
+    let approve: ((...a: unknown[]) => Promise<unknown>) | null = null;
+    // 夹具必须等审批答完再发 result：否则这一轮已经收尾，replies.clear()
+    // 会在前端答复之前把待处理项兑现掉，测出来的是夹具竞态而不是端口缺陷。
+    let releaseApproval!: () => void;
+    const approvalDone = new Promise<void>(resolve => {
+      releaseApproval = resolve;
+    });
+    const fakeSession = {
+      sessionId: 'cli-perm-1',
+      setCanUseTool: (fn: (...a: unknown[]) => Promise<unknown>) => {
+        approve = fn;
+      },
+      send: async () => {},
+      stream: async function* () {
+        yield { type: 'system', subtype: 'init', session_id: 'cli-perm-1' };
+        await approvalDone;
+        yield { type: 'result', subtype: 'success' };
+      },
+      interrupt: async () => {},
+      close: async () => {},
+    };
+    const port = new WorkbuddySdkPort(defFor('workbuddy', 'tencent'), {
+      sessionFactory: () => fakeSession as never,
+    });
+    const session = await port.open({ sessionId: 's-sdk-2', cwd: process.cwd() });
+    const iter = session.send([{ type: 'text', text: 'go' }], new AbortController().signal)[Symbol.asyncIterator]();
+    const first = await iter.next();
+    say('拿到 init（会话已就绪）', !first.done && first.value.type === 'init');
+    // 直接调用 SDK 侧的 canUseTool：这就是工具请求进入权限桥的入口
+    const pending = approve!('Bash', { command: 'echo hi' }, { toolUseID: 'tu-1' });
+    // 权限请求通过 sink 推到事件队列：多读几条直到拿到
+    let perm: { requestId: string } | null = null;
+    for (let i = 0; i < 5; i += 1) {
+      const step = await iter.next();
+      if (step.done) break;
+      captured = step.value as unknown as Record<string, unknown>;
+      if (step.value.type === 'permission_request') {
+        perm = step.value as { requestId: string };
+        break;
+      }
+    }
+    say('权限桥产出 permission_request', !!perm, JSON.stringify(captured));
+    say('审批事件不带 expiresAt（无超时，不画假倒计时）',
+      captured !== null && !('expiresAt' in captured), JSON.stringify(captured));
+    const ok = perm ? session.respondPermission(perm.requestId, { behavior: 'allow' }) : false;
+    say('答复命中待处理请求', ok);
+    const verdict = await pending as { behavior?: string };
+    say('答复兑现为 allow', verdict?.behavior === 'allow', JSON.stringify(verdict));
+    releaseApproval();
+    while (!(await iter.next()).done) { /* drain */ }
+    await session.close();
+  }
+
+  // 13-4 Claude：preset 追加 + resume + result 收尾
+  {
+    const calls: Array<Record<string, unknown>> = [];
+    const port = new ClaudeSdkPort(defFor('claude', 'claude'), {
+      queryFactory: options => {
+        calls.push(options);
+        return (async function* () {
+          yield { type: 'system', subtype: 'init', session_id: 'claude-session-9' };
+          yield { type: 'result', subtype: 'success' };
+        })() as AsyncIterable<Record<string, unknown>>;
+      },
+    });
+    const session = await port.open({
+      sessionId: 's-claude-1',
+      cwd: process.cwd(),
+      systemAppend: 'SYS-APPEND',
+      resumeToken: 'prev-claude',
+    });
+    const events = await drain(session.send([{ type: 'text', text: 'hi' }], new AbortController().signal));
+    const opts = calls[0] ?? {};
+    const sp = opts.systemPrompt as { type?: string; preset?: string; append?: string } | undefined;
+    say('Claude 用 preset + append（不替换原生工具规范）',
+      sp?.type === 'preset' && sp?.preset === 'claude_code' && String(sp?.append ?? '').includes('SYS-APPEND'),
+      JSON.stringify(sp));
+    say('Claude 带 resume 令牌', opts.resume === 'prev-claude', String(opts.resume));
+    say('Claude 打开 includePartialMessages', opts.includePartialMessages === true);
+    say('Claude 从 init 消息更新续接令牌', session.resumeToken() === 'claude-session-9', String(session.resumeToken()));
+    say('Claude result 收尾为 done、无 error',
+      events.some(e => e.type === 'done') && !events.some(e => e.type === 'error'),
+      events.map(e => e.type).join(','));
+    await session.close();
+  }
+
+  // 13-5 静态：SDK 端口零计时器（肯定式对照见 Codex 段同一判据）
+  {
+    const file = path.resolve(process.cwd(), 'server/engine/ports/sdk.ts');
+    const src = stripComments(fs.readFileSync(file, 'utf8'));
+    say('SDK 端口源码里没有 setTimeout / setInterval',
+      !/\bsetTimeout\s*\(/.test(src) && !/\bsetInterval\s*\(/.test(src));
+    say('对照：审批桥确实传了 expiresInMs: 0', /expiresInMs:\s*0/.test(src));
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
 // [10] 反向探针：真退版本
 // ════════════════════════════════════════════════════════════════════════════
 
@@ -1402,6 +1601,39 @@ function sectionReverseProbe(): void {
     process.removeListener('exit', restoreCodex);
   }
   say('Codex 端口源码已逐字节还原', codexRestored);
+
+  // ── 探针 3：SDK 端口的「审批不设上限」──────────────────────────────────────
+  const sdkPath = path.resolve(process.cwd(), 'server/engine/ports/sdk.ts');
+  const sdkOriginal = fs.readFileSync(sdkPath, 'utf8');
+  const noExpiryLine = 'expiresInMs: 0,';
+  if (!sdkOriginal.includes(noExpiryLine)) {
+    say('SDK 探针锚点存在（端口改动后本段必须同步更新）', false, noExpiryLine);
+    return;
+  }
+  const sdkMutated = sdkOriginal.replace(noExpiryLine, 'expiresInMs: 300000,');
+  let sdkRestored = false;
+  const restoreSdk = (): void => {
+    if (sdkRestored) return;
+    fs.writeFileSync(sdkPath, sdkOriginal, 'utf8');
+    sdkRestored = fs.readFileSync(sdkPath, 'utf8') === sdkOriginal;
+  };
+  process.once('exit', restoreSdk);
+  try {
+    fs.writeFileSync(sdkPath, sdkMutated, 'utf8');
+    const child = spawnSync(process.execPath, ['--import', 'tsx', fileURLToPath(import.meta.url), '--only=sdk'], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 180_000,
+      env: { ...process.env, OPC_ENGINE_PROBE_CHILD: '1' },
+    });
+    const out = `${child.stdout ?? ''}${child.stderr ?? ''}`;
+    say('探针有效：恢复 5 分钟审批超时后 [13] 真变红',
+      child.status !== 0 && /✗ 审批事件不带 expiresAt/.test(out), `exit=${child.status}`);
+  } finally {
+    restoreSdk();
+    process.removeListener('exit', restoreSdk);
+  }
+  say('SDK 端口源码已逐字节还原', sdkRestored);
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -1424,6 +1656,7 @@ async function main(): Promise<void> {
   if (want('routes')) await sectionRoutes();
   if (want('acp')) await sectionAcpPort();
   if (want('codex')) await sectionCodexPort();
+  if (want('sdk')) await sectionSdkPorts();
   if (want('probe')) sectionReverseProbe();
 
   console.log('');

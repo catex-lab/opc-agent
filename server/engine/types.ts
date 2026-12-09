@@ -10,6 +10,8 @@
  *      但端口不响应会留下孤儿进程）。
  */
 import type { AgentEvent, PermissionDecision, PermissionMode } from '../agents/types.js';
+import type { AnswerLanguage } from '../../shared/answer-language.js';
+import type { ScenarioTool } from '../../shared/scenarios.js';
 import type { DiagnosticClass } from '../../shared/diagnostics.js';
 
 /** Run 状态机（见 run-machine.ts 的合法迁移表）。 */
@@ -60,6 +62,15 @@ export interface OpenContext {
   resumeToken?: string | null;
   /** 本项目的人设/记忆/扩展/语言——**只追加**，为空则完全走原生 */
   systemAppend?: string;
+  /** 本轮回答语言。SDK 端口按 `withAnswerLanguage` 追加，不替换原生提示 */
+  answerLanguage?: AnswerLanguage;
+  /**
+   * 记忆作用域。**只认会话自己绑定的目录，不跟随 cwd 回落** ——
+   * 否则没绑目录的问答会话会吃进后端进程所在仓库的项目记忆。
+   */
+  memoryCwd?: string;
+  /** 场景工具白名单（排他语义）。SDK 端口的权限桥要用 */
+  allowedTools?: ScenarioTool[];
   /**
    * 本轮监管信号：中止时端口必须尽快停手（握手阶段也一样）。
    * Supervisor 的空闲判断触发中止时，靠它把「卡在 initialize / session/new

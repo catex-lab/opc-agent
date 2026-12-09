@@ -1,0 +1,477 @@
+/**
+ * 重做 P3：SDK 通道（WorkBuddy / Claude）的新执行层端口。
+ *
+ * ## 与旧适配器（`agents/adapters/sdk.ts` / `claude-sdk.ts`）的分工
+ *
+ * 旧适配器把「会话池 + 首字护栏 + 审批 5 分钟超时 + turnRecovery + 预热」
+ * 和执行本身搅在一处。端口**只留翻译**：
+ *   · 复用纯映射器 `mapSdkMessage` / `mapClaudeSdkMessage` / `createCanUseToolBridge`；
+ *   · 复用原生提示装配（`withMemoryContext` → `withExtensionsContext` →
+ *     `withAnswerLanguage` → `{append}` / `{preset, append}`）——只追加，不替换；
+ *   · 不写任何 setTimeout / setInterval：活性只由 RunSupervisor 按空闲判断，
+ *     审批期间暂停计时。审批桥传 `expiresInMs: 0`，UI 显示「无超时」。
+ *
+ * ## 会话形态差异
+ *
+ * WorkBuddy 的 `unstable_v2_*Session` 是**有状态会话**：open() 建会话，
+ * send() 每轮 `send(prompt)` + `stream()`；resumeToken 就是 `sessionId`。
+ * Claude 的 `query()` 是**按轮次调用**：options 里带 `resume`，新 session id
+ * 从 `system/init` 消息里读；没有会话对象可复用，close() 只是断引用。
+ *
+ * ## 删除项（相对 v1）
+ *
+ * `FirstTokenGuard` / `firstTokenGuardStream` / `turnRecovery` 的 SDK 分支 /
+ * `PERMISSION_TIMEOUT`（5 分钟）/ `PendingReplies` 的审批定时器。
+ * 这些在 v1 路径上仍保留给 P5 之前的落回，但新端口一行都不用。
+ */
+import { randomUUID } from 'node:crypto';
+import type {
+  CanUseTool,
+  SdkSession,
+} from '@tencent-ai/agent-sdk';
+import { unstable_v2_createSession, unstable_v2_resumeSession } from '@tencent-ai/agent-sdk';
+import type { AgentDefinition } from '../../agents/definitions.js';
+import type { AgentEvent, PermissionDecision, SendContext } from '../../agents/types.js';
+import { PendingReplies } from '../../agents/channel.js';
+import { asAppendPrompt, mapSdkMessage, withoutLocalToken, type TurnState } from '../../agents/adapters/sdk.js';
+import {
+  mapClaudeSdkMessage,
+  loadSdk as loadClaudeSdk,
+} from '../../agents/adapters/claude-sdk.js';
+import { createCanUseToolBridge } from '../../agents/adapters/sdkApproval.js';
+import { createStreamTextState } from '../../agents/adapters/streamText.js';
+import { withMemoryContext } from '../../memory.js';
+import { withAnswerLanguage } from '../../answer-language.js';
+import { withExtensionsContext } from '../../extensions/inject.js';
+import { resolveSdkRuntime } from '../../agents/sdkRuntime.js';
+import { applyWorkbuddyProfile } from '../../agents/wbProductProfile.js';
+import { kbMcpServerSpec, KB_MCP_SERVER_NAME } from '../../kb/tool.js';
+import { SDK_PERMISSION_OPTIONS, type PermissionOption } from '../../../shared/permissions.js';
+import {
+  PortError,
+  type AgentPort,
+  type OpenContext,
+  type PortCapabilities,
+  type PortSession,
+  type PromptBlock,
+} from '../types.js';
+
+// ── 共用小件 ────────────────────────────────────────────────────────────────
+
+/** 把 OpenContext 补成适配器纯函数需要的 SendContext（不引入任何计时） */
+function sendCtx(ctx: OpenContext, prompt: string): SendContext {
+  return {
+    sessionId: ctx.sessionId,
+    prompt,
+    systemPrompt: ctx.systemAppend,
+    cwd: ctx.cwd,
+    memoryCwd: ctx.memoryCwd,
+    model: ctx.model,
+    reasoningEffort: ctx.reasoningEffort,
+    resumeToken: ctx.resumeToken,
+    permissionMode: ctx.permissionMode,
+    allowedTools: ctx.allowedTools,
+    answerLanguage: ctx.answerLanguage,
+    signal: ctx.signal,
+  };
+}
+
+function promptText(blocks: PromptBlock[]): string {
+  const parts: string[] = [];
+  for (const b of blocks) {
+    if (b.type === 'text') parts.push(b.text);
+    else if (b.type === 'image') parts.push('[图片已省略：SDK 端口只接受文本提示块]');
+    else parts.push(`[资源已省略：${b.uri}]`);
+  }
+  return parts.join('\n');
+}
+
+/** 极简事件队列：close 之后 push 一律丢弃 */
+class EventQueue implements AsyncIterable<AgentEvent> {
+  private readonly items: AgentEvent[] = [];
+  private waiter: (() => void) | null = null;
+  private closed = false;
+
+  push(ev: AgentEvent): void {
+    if (this.closed) return;
+    this.items.push(ev);
+    this.wake();
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.wake();
+  }
+
+  private wake(): void {
+    const w = this.waiter;
+    this.waiter = null;
+    w?.();
+  }
+
+  async *[Symbol.asyncIterator](): AsyncIterator<AgentEvent> {
+    for (;;) {
+      if (this.items.length) {
+        yield this.items.shift()!;
+        continue;
+      }
+      if (this.closed) return;
+      await new Promise<void>(resolve => {
+        this.waiter = resolve;
+      });
+    }
+  }
+}
+
+/** `createCanUseToolBridge` 只需要 push；给它一个最小结构，避免引入 AsyncQueue 的计时语义 */
+const asSink = (q: EventQueue) => ({ push: (ev: AgentEvent) => q.push(ev) }) as never;
+
+/** 每条 send 一套答复槽：0 = 不装定时器，答复只由前端 POST 或收尾兑现 */
+function makeBridgeDeps(
+  q: EventQueue,
+  replies: PendingReplies<PermissionDecision>,
+  ctx: SendContext,
+  def: AgentDefinition,
+  options: readonly PermissionOption[] = SDK_PERMISSION_OPTIONS
+) {
+  return {
+    queue: asSink(q),
+    replies,
+    memory: { allow: new Set<string>(), deny: new Set<string>() },
+    ctx,
+    sessionId: ctx.sessionId,
+    agentId: def.descriptor.id,
+    options,
+    expiresInMs: 0,
+  };
+}
+
+// ── WorkBuddy / 腾讯 SDK ────────────────────────────────────────────────────
+
+export interface WorkbuddyPortOptions {
+  /** 测试接缝：替换 SDK 会话工厂（闸门用假会话，不发真实请求） */
+  sessionFactory?: (options: Record<string, unknown>, resumeFrom: string | null) => SdkSession;
+}
+
+export class WorkbuddySdkPort implements AgentPort {
+  readonly agentId: string;
+  private readonly def: AgentDefinition;
+  private readonly sessionFactory: NonNullable<WorkbuddyPortOptions['sessionFactory']>;
+
+  constructor(def: AgentDefinition, opts: WorkbuddyPortOptions = {}) {
+    this.agentId = def.descriptor.id;
+    this.def = def;
+    this.sessionFactory =
+      opts.sessionFactory ??
+      ((options, resumeFrom) =>
+        resumeFrom
+          ? unstable_v2_resumeSession(resumeFrom, options as never)
+          : unstable_v2_createSession(options as never));
+  }
+
+  capabilities(): PortCapabilities {
+    return {
+      loadSession: true,
+      images: false,
+      resources: false,
+      // P0-B1：`{ append }` 是原生追加通道
+      appendSystemPrompt: true,
+      approval: 'interactive',
+      mcp: true,
+    };
+  }
+
+  async open(ctx: OpenContext): Promise<PortSession> {
+    // 答复槽属于**会话**，不属于某一轮：respondPermission 是 session 上的方法，
+    // 放在 send() 里会让前端的答复永远找不到对象。
+    const replies = new PendingReplies<PermissionDecision>();
+    const runtime = resolveSdkRuntime(applyWorkbuddyProfile(this.def.sdk, this.agentId));
+    const options: Record<string, unknown> = {
+      ...runtime,
+      env: withoutLocalToken(runtime.env),
+      cwd: ctx.cwd || process.cwd(),
+      model: ctx.model,
+      includePartialMessages: true,
+      systemPrompt: asAppendPrompt(
+        withAnswerLanguage(
+          withExtensionsContext(withMemoryContext(ctx.systemAppend || '', ctx.memoryCwd), this.agentId),
+          ctx.answerLanguage
+        )
+      ),
+      permissionMode: ctx.permissionMode || 'default',
+      mcpServers: {
+        [KB_MCP_SERVER_NAME]: kbMcpServerSpec(ctx.sessionId, this.agentId),
+      },
+      // fail-closed：每轮 send 前会被本轮 canUseTool 覆盖
+      canUseTool: (async () => ({ behavior: 'deny', message: '权限处理器未就绪' })) as CanUseTool,
+    };
+
+    let session: SdkSession;
+    let token = ctx.resumeToken || null;
+    try {
+      session = this.sessionFactory(options, token);
+    } catch {
+      // 续接构造失败就新建 —— 丢上下文也比不可用强
+      token = null;
+      session = this.sessionFactory(options, null);
+    }
+
+    const port = this;
+    return {
+      async *send(input: PromptBlock[], signal: AbortSignal): AsyncIterable<AgentEvent> {
+        const q = new EventQueue();
+        const local = sendCtx(ctx, promptText(input));
+        const canUseTool = createCanUseToolBridge(
+          makeBridgeDeps(q, replies, local, port.def)
+        ) as CanUseTool;
+        session.setCanUseTool(canUseTool);
+
+        q.push({
+          type: 'init',
+          sessionId: ctx.sessionId,
+          model: ctx.model,
+          resumeToken: session.sessionId,
+          source: 'native',
+        });
+
+        const onAbort = (): void => {
+          void session.interrupt().catch(() => {});
+          replies.clear(ctx.sessionId);
+          q.push({ type: 'note', text: '已请求取消本轮', level: 'warn' });
+        };
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+
+        const st: TurnState = { currentToolId: null, openTools: [], started: Date.now() };
+        // 映射器遇到 system/init 也会推一条 init。端口已经先推过一条，
+        // 这里吞掉重复的，但把 CLI 回报的真实会话 id 留在 token 上。
+        const sink = (ev: AgentEvent): void => {
+          if (ev.type === 'init') {
+            if (ev.resumeToken) token = ev.resumeToken;
+            return;
+          }
+          q.push(ev);
+        };
+        const mappedSink = { push: sink } as never;
+        let finished: 'result' | 'error' | null = null;
+        void (async () => {
+          try {
+            await session.send(local.prompt);
+            const iterator = (session.stream() as AsyncIterable<unknown>)[Symbol.asyncIterator]();
+            for (;;) {
+              if (signal.aborted) break;
+              const step = await iterator.next();
+              if (step.done) break;
+              const m = step.value as Record<string, unknown>;
+              const outcome = mapSdkMessage(m, local, mappedSink, st);
+              if (outcome === 'result') {
+                finished = 'result';
+                break;
+              }
+              if (outcome === 'error') {
+                finished = 'error';
+                break;
+              }
+            }
+            if (finished === null && !signal.aborted) {
+              q.push({ type: 'error', message: 'SDK 会话提前结束，本轮未返回结果' });
+            }
+          } catch (err) {
+            if (!signal.aborted) q.push({ type: 'error', message: (err as Error).message || String(err) });
+          } finally {
+            replies.clear(ctx.sessionId);
+            q.close();
+          }
+        })();
+
+        try {
+          for await (const ev of q) yield ev;
+        } finally {
+          signal.removeEventListener('abort', onAbort);
+        }
+      },
+
+      respondPermission(requestId: string, decision: PermissionDecision): boolean {
+        return replies.settle(requestId, decision);
+      },
+
+      async cancel(): Promise<void> {
+        try {
+          await session.interrupt();
+        } catch {
+          /* 会话可能已退出 */
+        }
+      },
+
+      resumeToken: () => token ?? session.sessionId,
+
+      async close(): Promise<void> {
+        try {
+          await session.close();
+        } catch {
+          /* 会话可能已退出 */
+        }
+      },
+    };
+  }
+}
+
+// ── Claude SDK ──────────────────────────────────────────────────────────────
+
+export interface ClaudePortOptions {
+  /** 测试接缝：替换 `sdk.query()`（闸门用假消息流） */
+  queryFactory?: (options: Record<string, unknown>) => AsyncIterable<Record<string, unknown>>;
+}
+
+export class ClaudeSdkPort implements AgentPort {
+  readonly agentId: string;
+  private readonly def: AgentDefinition;
+  private readonly queryFactory: NonNullable<ClaudePortOptions['queryFactory']>;
+
+  constructor(def: AgentDefinition, opts: ClaudePortOptions = {}) {
+    this.agentId = def.descriptor.id;
+    this.def = def;
+    this.queryFactory =
+      opts.queryFactory ??
+      (options => {
+        // 动态 import 的解析规则与适配器完全一致（打包态不能静态 import）
+        const sdk = loadClaudeSdk();
+        return {
+          async *[Symbol.asyncIterator]() {
+            const mod = await sdk;
+            const stream = mod.query(options as never) as AsyncIterable<Record<string, unknown>>;
+            for await (const msg of stream) yield msg;
+          },
+        };
+      });
+  }
+
+  capabilities(): PortCapabilities {
+    return {
+      loadSession: true,
+      images: false,
+      resources: false,
+      // Claude 原生支持 `{ preset, append }`
+      appendSystemPrompt: true,
+      approval: 'interactive',
+      mcp: true,
+    };
+  }
+
+  async open(ctx: OpenContext): Promise<PortSession> {
+    const port = this;
+    let token: string | null = ctx.resumeToken || null;
+    let closed = false;
+    const replies = new PendingReplies<PermissionDecision>();
+    /** 当前轮的控制器：cancel() 必须能停住正在跑的 query，光靠 signal 不够 */
+    let currentAc: AbortController | null = null;
+
+    return {
+      async *send(input: PromptBlock[], signal: AbortSignal): AsyncIterable<AgentEvent> {
+        if (closed) throw new PortError('Claude 端口已关闭', false);
+        const q = new EventQueue();
+        const local = sendCtx(ctx, promptText(input));
+        const ac = new AbortController();
+        currentAc = ac;
+        const canUseTool = createCanUseToolBridge(
+          makeBridgeDeps(q, replies, local, port.def)
+        ) as CanUseTool;
+
+        const extraPrompt = withAnswerLanguage(
+          withExtensionsContext(withMemoryContext(ctx.systemAppend || '', ctx.memoryCwd), port.agentId),
+          ctx.answerLanguage
+        );
+        const options: Record<string, unknown> = {
+          cwd: ctx.cwd || process.cwd(),
+          prompt: local.prompt,
+          ...(ctx.model ? { model: ctx.model } : {}),
+          ...(token ? { resume: token } : {}),
+          abortController: ac,
+          canUseTool,
+          includePartialMessages: true,
+          mcpServers: {
+            [KB_MCP_SERVER_NAME]: kbMcpServerSpec(ctx.sessionId, port.agentId),
+          },
+          systemPrompt: extraPrompt
+            ? { type: 'preset', preset: 'claude_code', append: extraPrompt }
+            : { type: 'preset', preset: 'claude_code' },
+        };
+
+        q.push({
+          type: 'init',
+          sessionId: ctx.sessionId,
+          model: ctx.model,
+          resumeToken: token,
+          source: 'native',
+        });
+
+        const onAbort = (): void => {
+          ac.abort();
+          replies.clear(ctx.sessionId);
+          q.push({ type: 'note', text: '已请求取消本轮', level: 'warn' });
+        };
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+
+        const stream = createStreamTextState();
+        const started = Date.now();
+        // 同 WorkBuddy：吞掉映射器重复的 init，只取其中的续接令牌
+        const sink = (ev: AgentEvent): void => {
+          if (ev.type === 'init') {
+            if (ev.resumeToken) token = ev.resumeToken;
+            return;
+          }
+          q.push(ev);
+        };
+        const mappedSink = { push: sink } as never;
+        let finished = false;
+        void (async () => {
+          try {
+            for await (const msg of port.queryFactory(options)) {
+              if (signal.aborted) break;
+              const outcome = mapClaudeSdkMessage(msg as never, local, mappedSink, stream);
+              if (outcome === 'result') {
+                finished = true;
+                break;
+              }
+            }
+            // v1 的 claude-sdk.ts 是循环结束再补 done，映射器本身不发。
+            // 漏掉这条，Supervisor 永远收不到终态（只能等空闲窗口），
+            // 前端那句回答也会一直显示「正在处理」。
+            if (finished && !signal.aborted) {
+              q.push({ type: 'done', durationMs: Date.now() - started });
+            }
+          } catch (err) {
+            if (!signal.aborted) q.push({ type: 'error', message: (err as Error).message || String(err) });
+          } finally {
+            replies.clear(ctx.sessionId);
+            q.close();
+          }
+        })();
+
+        try {
+          for await (const ev of q) yield ev;
+        } finally {
+          signal.removeEventListener('abort', onAbort);
+        }
+      },
+
+      respondPermission(requestId: string, decision: PermissionDecision): boolean {
+        return replies.settle(requestId, decision);
+      },
+
+      async cancel(): Promise<void> {
+        // query() 的中断走 options.abortController；不 abort 就会留下孤儿 CLI 进程
+        currentAc?.abort();
+        replies.clear(ctx.sessionId);
+      },
+
+      resumeToken: () => token,
+
+      async close(): Promise<void> {
+        closed = true;
+      },
+    };
+  }
+}
