@@ -34,6 +34,15 @@ export const FIRST_TOKEN_TIMEOUT_DEFAULT_MS = 120_000;
 /** 首字护栏下限：env 调参不许低于此值（防止把护栏调没）。 */
 export const FIRST_TOKEN_TIMEOUT_FLOOR_MS = 15_000;
 
+/**
+ * 首内容等待提示（P6，**只提示、不判死**）。
+ *
+ * v2 不再按首字判死（活性只归 Supervisor 的空闲窗口），但模型侧不返回时
+ * 界面会长时间一个字都没有。这个预算到了就往流里推一条灰色说明，
+ * 让用户知道「还在等、不是卡死了」——不中止任何东西。
+ */
+export const FIRST_CONTENT_NOTE_MS = 60_000;
+
 /** E5 断线宽限窗：客户端断开后留 20s 供 /api/runs/:id/stream?after=N 接回，超窗才 abort。 */
 export const REATTACH_GRACE_MS = 20_000;
 

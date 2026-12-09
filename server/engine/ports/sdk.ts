@@ -25,6 +25,10 @@
  * 这些在 v1 路径上仍保留给 P5 之前的落回，但新端口一行都不用。
  */
 import { randomUUID } from 'node:crypto';
+// P6：首内容等待提示（只提示、不判死）。v2 不再按首字判死，模型迟迟不返回时
+// 界面会长时间空白，这条灰条负责解释「还在等」。
+import { armWaitNote } from '../../agents/waitNote.js';
+import { FIRST_CONTENT_NOTE_MS } from '../../../shared/timing.js';
 import type {
   CanUseTool,
   SdkSession,
@@ -221,6 +225,13 @@ export class WorkbuddySdkPort implements AgentPort {
     return {
       async *send(input: PromptBlock[], signal: AbortSignal): AsyncIterable<AgentEvent> {
         const q = new EventQueue();
+        // P6：只提示、不判死。v2 的活性判断只归 Supervisor 的空闲窗口，
+        // 但模型迟迟不返回时界面会长时间空白 —— 这条灰条负责解释「还在等」。
+        const waitNote = armWaitNote(
+          ev => q.push(ev),
+          `${port.def.descriptor.name} 还没有返回任何内容，仍在等待（免费模型可能排队；最长等到 15 分钟空闲窗口）…`,
+          FIRST_CONTENT_NOTE_MS
+        );
         const local = sendCtx(ctx, promptText(input));
         const canUseTool = createCanUseToolBridge(
           makeBridgeDeps(q, replies, local, port.def)
@@ -251,6 +262,8 @@ export class WorkbuddySdkPort implements AgentPort {
             if (ev.resumeToken) token = ev.resumeToken;
             return;
           }
+          // P6：首个可渲染内容到达 → 撤掉等待提示（一次性）
+          if (ev.type === 'text' || ev.type === 'thinking' || ev.type === 'tool') waitNote.markContent();
           q.push(ev);
         };
         const mappedSink = { push: sink } as never;
@@ -280,6 +293,7 @@ export class WorkbuddySdkPort implements AgentPort {
           } catch (err) {
             if (!signal.aborted) q.push({ type: 'error', message: (err as Error).message || String(err) });
           } finally {
+            waitNote.dispose();
             replies.clear(ctx.sessionId);
             q.close();
           }
@@ -371,6 +385,12 @@ export class ClaudeSdkPort implements AgentPort {
       async *send(input: PromptBlock[], signal: AbortSignal): AsyncIterable<AgentEvent> {
         if (closed) throw new PortError('Claude 端口已关闭', false);
         const q = new EventQueue();
+        // P6：同 WorkBuddy —— 只提示、不判死。
+        const waitNote = armWaitNote(
+          ev => q.push(ev),
+          `${port.def.descriptor.name} 还没有返回任何内容，仍在等待（最长等到 15 分钟空闲窗口）…`,
+          FIRST_CONTENT_NOTE_MS
+        );
         const local = sendCtx(ctx, promptText(input));
         const ac = new AbortController();
         currentAc = ac;
@@ -422,6 +442,8 @@ export class ClaudeSdkPort implements AgentPort {
             if (ev.resumeToken) token = ev.resumeToken;
             return;
           }
+          // P6：首个可渲染内容到达 → 撤掉等待提示（一次性）
+          if (ev.type === 'text' || ev.type === 'thinking' || ev.type === 'tool') waitNote.markContent();
           q.push(ev);
         };
         const mappedSink = { push: sink } as never;
@@ -445,6 +467,7 @@ export class ClaudeSdkPort implements AgentPort {
           } catch (err) {
             if (!signal.aborted) q.push({ type: 'error', message: (err as Error).message || String(err) });
           } finally {
+            waitNote.dispose();
             replies.clear(ctx.sessionId);
             q.close();
           }
