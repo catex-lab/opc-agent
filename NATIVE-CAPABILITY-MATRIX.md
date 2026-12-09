@@ -24,12 +24,17 @@ opencode    /c/Users/83510/AppData/Local/hermes/node/opencode  → 1.19.6 可用
 claude      /c/Users/83510/AppData/Local/hermes/node/claude    ← 垫片坏（EXIT=127）
 codex       /c/Users/83510/AppData/Local/hermes/node/codex     ← 垫片坏（MODULE_NOT_FOUND）
 qwen        /c/Users/83510/.qwen/bin/qwen/qwen                 → 可用
-qoder       /e/AI/Qoder IDE/bin/qoder                          → 可用
+qodercli    /c/Users/83510/.qoder/bin/qodercli/qodercli        → 可用（A 级证据已取）
 kimi        /c/Users/83510/.kimi-code/bin/kimi                  → 可用
 pi          /c/Users/83510/AppData/Local/hermes/node/pi         → 可用
 grok        /c/Users/83510/.grok/bin/grok                       → 可用（未登录）
 hermes      /c/Users/83510/AppData/Local/hermes/bin/hermes      → 可用
 未安装：cursor-agent / zcode / antigravity / trae
+
+⚠️ **判错过一次，记下来**：`command -v qoder` 命中的是
+`/e/AI/Qoder IDE/bin/qoder`（VS Code 内核的 **IDE 启动器**，`--help` 打的是
+`qoder.exe [options] [paths...]`），不是 CLI。真正的 CLI 是 `qodercli`，
+在 `~/.qoder/bin/qodercli/`。**「命令能解析」≠「这是对的那个程序」**。
 ```
 
 ## 2 通道与原生协议
