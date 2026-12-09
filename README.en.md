@@ -23,7 +23,7 @@ OPC Agent puts them into one IM-style interface: every Agent is a contact in the
 - **Multi-Agent orchestration** — single chat and group dispatch on a unified event protocol and block model
 - **Faster first reply** — opening a session pre-warms that Agent's CLI in the background, so the first instruction doesn't wait on a cold start
 - **Cross-Agent knowledge base** — search past sessions by scope (this session / workspace / project / all), with source cards linking back to the original conversation; per-Agent proactive search can be toggled individually
-- **Execution trace** — every tool call inspectable, file changes expandable to line-level diffs; the process collapses into one conclusive summary, short steps auto-collapsed
+- **Execution trace** — a single summary in the message stream states the outcome and total elapsed time; expand it for step-by-step rows in event order, with tool calls and thinking interleaved natively and file changes shown as line-level diffs
 - **Verification loop** — when the Agent claims "done", the app actually re-runs it and reports back
 - **Permission gate** — a global approval center; out-of-bounds operations require human approval, notifications only remind
 - **Run resume** — reconnects resume by `seq`, nothing already produced is lost
@@ -181,4 +181,4 @@ Details in [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## Status
 
-Version `1.0.28` (`v1.0.28` is the latest release; see `CHANGELOG.md`).
+Version `1.0.29` (`v1.0.29` is the latest release; see `CHANGELOG.md`).
