@@ -11,6 +11,12 @@ import type { EventSource } from '../../shared/blocks.js';
 import { codexSandboxFor } from './permissions.js';
 import { mcpArgsFor, skillArgsFor } from '../extensions/distribute.js';
 import { kbMcpArgsFor, KB_MCP_ALLOWED_TOOL_IDS } from '../kb/tool.js';
+/* 下架定义搬到 retired-defs.ts，但 findDef 仍要能解析历史会话里的 id。
+   这里形成循环 import —— 是安全的：retired-defs 只用本文件的类型与四个
+   **函数声明**（geminiApproval / mapPiLine / mapKimiLine /
+   createCodexLineageMapper），它们在 ESM 实例化阶段就已提升，不依赖本文件
+   后置的 const。若哪天要把这四个改成 const 箭头函数，必须先拆到独立模块。 */
+import { RETIRED_RAW_DEFS } from './retired-defs.js';
 
 /**
  * Claude Code 系（claude / cursor-agent）的 stream-json 行映射。
@@ -2735,7 +2741,17 @@ const INSTALL_INFO: Record<string, AgentInstall> = {
  * 合并发生在模块加载时，而不是让每个消费方自己去查 `INSTALL_INFO` ——
  * 否则 registry / HTTP 层 / 验收脚本各查一次，迟早有一处忘掉。
  */
-export const AGENT_DEFS: AgentDefinition[] = RAW_DEFS.map(def => {
+/**
+ * **全量**定义表 = 15 条在用 + 4 条下架。
+ *
+ * 为什么下架条目仍留在 AGENT_DEFS 里：`verify-a150` 钉的是
+ * `registry.list().length === AGENT_DEFS.length - RETIRED_AGENT_IDS.length`，
+ * `verify-a105` 与事件模型闸门也要拿 trae/gemini 的 bin 与映射器做契约断言，
+ * 历史会话还要能解析出名字。**「下架」由 registry 按名单跳过实现，
+ * 不是从这张表里删掉。** 2026-12-09 把四条定义搬到 retired-defs.ts 时
+ * 一度直接从这里移除，结果 verify:ui 断在 verify-event-model —— 记下来。
+ */
+export const AGENT_DEFS: AgentDefinition[] = [...RAW_DEFS, ...RETIRED_RAW_DEFS].map(def => {
   const install = INSTALL_INFO[def.descriptor.id];
   return install
     ? { ...def, descriptor: { ...def.descriptor, install } }
@@ -2806,32 +2822,11 @@ export function allAgentDefs(): AgentDefinition[] {
   return [...AGENT_DEFS, ...customDefs];
 }
 
-/**
- * 下架定义的外部注入点。
- *
- * 为什么用「注册」而不是直接 import：`retired-defs.ts` 需要本文件的类型与
- * 纯映射函数，本文件若反向 import 它就成了循环依赖 —— 而 `findDef` 有几十处
- * 调用点，循环初始化一旦踩到 TDZ 就是全站崩。所以让 `registry.ts`（它本来就
- * 同时依赖两边）在模块加载时注入一次，依赖保持单向。
- *
- * 没被注入时 `findDef` 只是解析不到下架条目（退回裸 id），不会抛错 ——
- * 这比「为了历史名字把整个模块图搅成环」划算。
- */
-let retiredDefs: AgentDefinition[] = [];
-
-/** 由 `registry.ts` 调用一次；重复调用以最后一次为准（测试可用来注入桩） */
-export function registerRetiredDefs(defs: AgentDefinition[]): void {
-  retiredDefs = defs;
-}
-
 export function findDef(id: string): AgentDefinition | undefined {
-  // 自建在前：它的 id 带 `custom-` 前缀，不可能与内置条目撞名
-  return (
-    customDefs.find(d => d.descriptor.id === id) ??
-    AGENT_DEFS.find(d => d.descriptor.id === id) ??
-    // 下架条目也要能解析出名字：历史会话里存的是 id，退化成裸 id 就丢了上下文
-    retiredDefs.find(d => d.descriptor.id === id)
-  );
+  // 自建在前：它的 id 带 `custom-` 前缀，不可能与内置条目撞名。
+  // AGENT_DEFS 含下架条目，所以历史会话里的 id 也能解析出名字。
+  return customDefs.find(d => d.descriptor.id === id)
+    ?? AGENT_DEFS.find(d => d.descriptor.id === id);
 }
 
 /**

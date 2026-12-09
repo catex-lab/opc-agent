@@ -13,7 +13,7 @@ import { RunProjector, type RunMeta } from '../server/agents/projector.js';
 import { applyRunEvent, legacyToBlocks, textOfBlocks, toolCallsOfBlocks } from '../shared/blocks.js';
 import type { AgentEvent } from '../server/agents/types.js';
 import type { Block, RunEvent } from '../shared/blocks.js';
-import { AGENT_DEFS } from '../server/agents/definitions.js';
+import { AGENT_DEFS, findDef } from '../server/agents/definitions.js';
 
 const failures: string[] = [];
 const checks = { total: 0 };
@@ -350,7 +350,11 @@ function assertSeqMonotonic(events: RunEvent[], label: string) {
 // ============= 11. adapter 行映射（真实录制夹具） =============
 
 function mapperOf(id: string) {
-  const def = AGENT_DEFS.find(d => d.descriptor.id === id);
+  /* 必须走 findDef 而不是 AGENT_DEFS.find：gemini 已下架，定义搬到了
+     retired-defs.ts。历史会话仍带这个 agent_id，映射器也仍要守着 ——
+     直接从主表找会得到 undefined，然后 `map!(...)` 在运行时炸成
+     「map is not a function」（2026-12-09 搬迁时踩过）。 */
+  const def = findDef(id);
   return def?.cli?.createMapper?.() ?? def?.cli?.mapLine ?? null;
 }
 

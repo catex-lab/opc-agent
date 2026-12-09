@@ -13,15 +13,21 @@
  *
  * ## 依赖方向（重要）
  *
- * 本文件**单向**依赖 `definitions.ts`，只用它的类型与纯映射函数。
- * `definitions.ts` 不反向 import 本文件 —— 否则 `findDef` 的几十处调用点
- * 会落进循环依赖。接线靠 `registerRetiredDefs()`，由 `registry.ts` 在模块
- * 加载时注入一次。
+ * 本文件与 `definitions.ts` **互相 import**：本文件只用它的类型与四个纯
+ * 映射函数（都是 `function` 声明，ESM 实例化阶段已提升）；`definitions.ts`
+ * 用本文件让 `findDef` 解析历史会话里的下架 id。
+ *
+ * 这处循环是安全的，但有一条硬约束：**那四个函数不许改成 `const` 箭头**。
+ * 箭头函数在求值阶段才初始化，循环 import 时会撞 TDZ。要改就先拆模块。
+ *
+ * 早先用过「registry 注入」方案避开循环，但那要求每个调用 `findDef` 的地方
+ * 都先加载 registry —— `verify-event-model` 直接 import definitions 就红了。
+ * 少一个隐式前提，比少一条 import 更重要。
  *
  * ## 一致性
  *
  * 这里的 id 集合必须与 `RETIRED_AGENT_IDS` 完全相同，由
- * `verify:retired-defs` 断言（防止只改一边）。
+ * `verify-a150-retire` 的 [5] 段断言（防止只改一边）。
  */
 import type { AgentDefinition } from './definitions.js';
 import {

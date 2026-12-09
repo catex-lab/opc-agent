@@ -9,9 +9,8 @@
  * 显式调用 probeAll(true) 才强制刷新。
  */
 
-import { AGENT_DEFS, RETIRED_AGENT_IDS, findDef, eventSourceOf, registerRetiredDefs } from './definitions.js';
+import { AGENT_DEFS, RETIRED_AGENT_IDS, findDef, eventSourceOf } from './definitions.js';
 import type { AgentDefinition } from './definitions.js';
-import { RETIRED_RAW_DEFS } from './retired-defs.js';
 import { createProvider, AcpAdapter } from './adapters/index.js';
 import { probeAcpModels, type AcpModelDiscoveryInfo } from './adapters/acp.js';
 import { flavorFor } from './adapters/acp-flavors.js';
@@ -24,11 +23,6 @@ import { permissionSupportFor } from './permissions.js';
 import { checkAgentUpdate, updateForAgent } from './versionCheck.js';
 import { toAgentInfo, unknownStatus } from './types.js';
 import { normalizeSessionCapabilities } from '../../shared/agent-capabilities.js';
-
-/* 下架定义注入（见 `registerRetiredDefs` 的注释）。
-   必须在本模块任何 `findDef()` 调用之前执行 —— 放在导入区正下方，
-   模块求值到这一行时注册就已完成。 */
-registerRetiredDefs(RETIRED_RAW_DEFS);
 // A160：Agent 自定义 Logo（用户上传）。映射在 data/agent-appearance.json，
 // 不改定义表 —— 恢复默认 = 删映射。
 import { getAgentLogoUrl } from '../avatar-store.js';
