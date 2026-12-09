@@ -39,6 +39,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -172,7 +173,7 @@ function watch(page) {
 
 /** 打开页面并铺好壁纸（必须在 goto 之后：initScript 里 documentElement 还是 null） */
 async function open(page, path) {
-  await page.goto(base + path, { waitUntil: 'networkidle' });
+  await gotoReady(page, base + path);
   await page.waitForTimeout(1100);
   await page.evaluate(wp => {
     document.documentElement.style.backgroundImage = wp;

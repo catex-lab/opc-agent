@@ -21,6 +21,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -140,7 +141,7 @@ await ctx.route('**/api/**', async route => {
   return json({});
 });
 
-await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+await gotoReady(page, base + '/chat/s1');
 await page.waitForTimeout(1200);
 
 console.log('\n[1] 展开轨迹');

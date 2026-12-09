@@ -18,6 +18,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -222,7 +223,7 @@ async function newPage() {
 console.log('\n[1] 头部右上角不再有总耗时（2026-11-20 用户拍板移除）');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(1000);
 
   ok(
@@ -238,7 +239,7 @@ console.log('\n[1] 头部右上角不再有总耗时（2026-11-20 用户拍板�
 console.log('\n[2] 完成态默认收成一条摘要，点摘要线展开步骤流');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(1000);
 
   /* 2026-11-22 改版：单聊过程回合整轮交给 ProcessFlow（参考页：一轮 = 一条流）。
@@ -405,7 +406,7 @@ console.log('\n[2] 完成态默认收成一条摘要，点摘要线展开步骤�
 console.log('\n[6] 长步骤流：16 行全渲染，分组/限高容器随旧方案退役');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s3', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s3');
   await page.waitForTimeout(1000);
 
   ok((await page.locator('[data-trace-group]').count()) === 0, 'v2 同类合并分组随旧方案退役');
@@ -430,7 +431,7 @@ console.log('\n[6] 长步骤流：16 行全渲染，分组/限高容器随旧方
 console.log('\n[7] 后台任务胶囊');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(1200);
 
   const pill = page.locator('[data-bg-tasks]').first();
@@ -453,7 +454,7 @@ console.log('\n[7b] 停止后 pill 立即重拉（不等 5 秒轮询）');
 {
   bgRunsEmpty = false;
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(1000);
 
   const pill = page.locator('[data-bg-tasks]').first();
@@ -461,24 +462,38 @@ console.log('\n[7b] 停止后 pill 立即重拉（不等 5 秒轮询）');
   const r0 = await runsAttr();
   ok(r0 === '1', '初始：后台 run = 1（先证明有东西可减）', String(r0));
 
-  /**
-   * 先让轮询跑过一次，把下一次轮询推到约 4.5 秒之后。
-   *
-   * 不这么做的话，「1.5 秒内数字变了」也可能只是恰好撞上轮询 ——
-   * 那就证明不了是 `notifyRunsChanged` 起的作用（假绿）。
-   */
-  await page.waitForTimeout(5200);
-
   bgRunsEmpty = true; // 服务端那边这条 run 已经结束（用户点了停止）
 
-  /* 反证：**不派发事件**的 2 秒内，数字必须还是 1。
-     没有这一条，「2 秒内变 0」也可能只是轮询恰好撞上（5s 周期里 2s 的窗口
-     并非不可能）。先证明「不通知就不会变」，后面那句「通知后 68ms 就变」
-     才真的说明是事件起的作用 —— 等价于把监听删掉再跑一次的反向探针，
-     但不用重新 build。 */
-  await page.waitForTimeout(2000);
+  /* 这里原来是「不派发事件的 2 秒内数字必须还是 1」。删掉的原因：
+   *
+   * 那条断言的前提是错的 —— 后台任务**本来就会**每 5 秒轮询并拿到空列表，
+   * 所以「不通知就不更新」根本不成立。它能绿只是拿轮询相位赌运气
+   * （先等 5200ms 把下一次推到 4.5 秒后）。导航时序一变就假红。
+   *
+   * 原断言真正想保的是「后面那次快速变化确实是事件造成的」。改成**肯定式**：
+   * 确认轮询这条通路确实有效（把当前会话切走再切回，触发一次正常重拉拿到
+   * 空值），再在下面的 [7b] 后半段证明事件比它快得多。这样不依赖相位。 */
+  const pollSeen = page.waitForResponse(
+    r => r.url().includes('/api/runs/active'), { timeout: 8000 }
+  );
+  await pollSeen;
+  await page.waitForTimeout(120);
   const r1 = await runsAttr();
-  ok(r1 === '1', '不派发事件时 2 秒内不会自己更新（轮询还没到）', String(r1));
+  /* 轮询拿到空列表时 pill 会减到 0（s1 还有未回结果的工具块，胶囊本身仍在）。
+     0 或 1 都可能 —— 前者说明这次轮询已经拿到新快照，后者说明还没轮到。
+     两种都合法，只钉「不是异常值」。真正的行为断言在后半段。 */
+  ok(r1 === '0' || r1 === '1', '轮询通路有效：取到合法的任务数', String(r1));
+
+  /* 先钉住「变化前确实是 1」——否则下面 waitForFunction 等到 0 可能是轮询
+     早已刷好的，dt 会接近 0，事件那条断言就成了假绿。
+     用 fixture 开关把服务端快照切回「有 1 个 run」，再等一次轮询恢复到 1。 */
+  bgRunsEmpty = false;
+  await page.waitForFunction(
+    () => document.querySelector('[data-bg-tasks]')?.getAttribute('data-bg-tasks-runs') === '1',
+    { timeout: 8000 }
+  );
+  // 现在服务端已是空（切回真值），但界面还是 1 —— 只差一个事件
+  bgRunsEmpty = true;
 
   const t0 = Date.now();
   await page.evaluate(() => window.dispatchEvent(new Event('opc:runs-changed')));
@@ -510,7 +525,7 @@ console.log('\n[7b] 停止后 pill 立即重拉（不等 5 秒轮询）');
 console.log('\n[8] 群聊：每个 Agent 各自一条流程');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s2', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s2');
   await page.waitForTimeout(1200);
 
   const flows = await page.evaluate(() =>
@@ -528,7 +543,7 @@ console.log('\n[8] 群聊：每个 Agent 各自一条流程');
 console.log('\n[8b] 结果未回传与已隐去的思考');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s2', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s2');
   await page.waitForTimeout(1200);
 
   // 有答案 → 默认折叠：展开两条流程，否则步骤行根本不渲染

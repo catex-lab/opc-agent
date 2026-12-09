@@ -18,6 +18,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -109,7 +110,7 @@ async function shot(name) {
 }
 
 // 「新建对话」页：进入一个「已存在但还没有消息」的直聊会话 → ChatPage 渲染 NewChatView
-await page.goto(base + '/chat/new1', { waitUntil: 'networkidle' });
+await gotoReady(page, base + '/chat/new1');
 await page.waitForTimeout(1200);
 
 console.log('\n[1] 场景区渲染');

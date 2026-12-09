@@ -16,6 +16,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -131,7 +132,7 @@ console.log('\n[1] 状态圆点：不描边');
   watch(page);
   // 通讯录没有独立路由（只有 / 、/chat/:id 、/settings 三条），必须点导航进去。
   // 先落在会话页（列表里的头像就带状态点），再切到通讯录各取一遍。
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(1200);
 
   // 只收头像上的圆点（AgentAvatar 用绝对定位外切在头像上）。B1 之后
@@ -314,7 +315,7 @@ console.log('\n[2] 板块分割线：取消');
   const ctx = await newContext(28);
   const page = await ctx.newPage();
   watch(page);
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(1200);
 
   const r = await page.evaluate(() => {
@@ -432,7 +433,7 @@ console.log('\n[3] 透明度：全局表面 + 拉到底彻底透明，文字仍�
   const ctxA = await newContext(28);
   const pageA = await ctxA.newPage();
   watch(pageA);
-  await pageA.goto(base + '/chat/s1?glass=1', { waitUntil: 'networkidle' });
+  await gotoReady(pageA, base + '/chat/s1?glass=1');
   await pageA.waitForTimeout(1400);
   const a = await readSurfaces(pageA);
   ok(Math.abs(Number(a.raised) - 0.878) < 0.01, '28% 档：--opc-raised-alpha ≈ 0.878', a.raised);
@@ -446,7 +447,7 @@ console.log('\n[3] 透明度：全局表面 + 拉到底彻底透明，文字仍�
   const ctxB = await newContext(100);
   const pageB = await ctxB.newPage();
   watch(pageB);
-  await pageB.goto(base + '/chat/s1?glass=1', { waitUntil: 'networkidle' });
+  await gotoReady(pageB, base + '/chat/s1?glass=1');
   await pageB.waitForTimeout(1400);
   const b = await readSurfaces(pageB);
   ok(Number(b.chrome) === 0 && Number(b.content) === 0 && Number(b.raised) === 0, '100%：三个 alpha 全部为 0', `${b.chrome}/${b.content}/${b.raised}`);
@@ -463,7 +464,7 @@ console.log('\n[3] 透明度：全局表面 + 拉到底彻底透明，文字仍�
   const ctxC = await newContext(0);
   const pageC = await ctxC.newPage();
   watch(pageC);
-  await pageC.goto(base + '/chat/s1?glass=1', { waitUntil: 'networkidle' });
+  await gotoReady(pageC, base + '/chat/s1?glass=1');
   await pageC.waitForTimeout(1200);
   const c = await readSurfaces(pageC);
   ok(Number(c.chrome) === 1 && Number(c.content) === 1 && Number(c.raised) === 1, '0%：三档都是 1.0（全不透明）', `${c.chrome}/${c.content}/${c.raised}`);
@@ -486,7 +487,7 @@ console.log('\n[4] 鼠标光斑：跟随 / 离开淡出 / 非玻璃模式不亮'
   });
   const page = await ctx.newPage();
   watch(page);
-  await page.goto(base + '/chat/s1?glass=1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1?glass=1');
   await page.waitForTimeout(1200);
 
   const cdp = await ctx.newCDPSession(page);
@@ -595,7 +596,7 @@ console.log('\n[4] 鼠标光斑：跟随 / 离开淡出 / 非玻璃模式不亮'
   const ctx = await newContext(28);
   const page = await ctx.newPage();
   watch(page);
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(1000);
   const cdp = await ctx.newCDPSession(page);
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 700, y: 400, button: 'none' });

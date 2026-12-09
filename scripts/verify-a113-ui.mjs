@@ -18,6 +18,7 @@ import { createServer } from 'node:http';
 import { readFile, readdir, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -279,7 +280,7 @@ const errors = [];
 const failures = [];
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', e => errors.push(String(e)));
-await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+await gotoReady(page, base + '/chat/s1');
 await page.waitForTimeout(1500);
 
 const MENU = '[role="menu"] [role="menuitem"]';

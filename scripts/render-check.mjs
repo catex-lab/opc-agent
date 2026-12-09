@@ -18,6 +18,7 @@ import { createServer } from 'node:http';
 import { readFile, readdir, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -289,7 +290,7 @@ page.on('pageerror', e => errors.push(String(e)));
 
 /** 进页面并等渲染稳定 */
 async function go(path, { dark = false } = {}) {
-  await page.goto(base + path, { waitUntil: 'networkidle' });
+  await gotoReady(page, base + path);
   await page.waitForTimeout(1200);
   if (dark) {
     await page.evaluate(() => document.documentElement.classList.add('dark'));

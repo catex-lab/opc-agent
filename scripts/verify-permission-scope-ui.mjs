@@ -20,6 +20,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -193,7 +194,7 @@ console.log('\n[1] 三个一次点击动作只在双 allow 档都有真档位时
   // SDK 四档 → 画
   {
     const { ctx, page } = await newPage([permissionEvent()]);
-    await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+    await gotoReady(page, base + '/chat/s1');
     await page.waitForTimeout(900);
     await sendMessage(page);
     eq(
@@ -206,7 +207,7 @@ console.log('\n[1] 三个一次点击动作只在双 allow 档都有真档位时
   // CLI 两档 → 不画（协议只有 allow/deny，「永久」无从产生）
   {
     const { ctx, page } = await newPage([permissionEvent({ requestId: 'cli1', options: CLI_OPTIONS, risk: undefined })]);
-    await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+    await gotoReady(page, base + '/chat/s1');
     await page.waitForTimeout(900);
     await sendMessage(page);
     eq(
@@ -223,7 +224,7 @@ console.log('\n[1] 三个一次点击动作只在双 allow 档都有真档位时
   // ACP 单 always 档 → 不画（缺「仅本次」的真档位，动作会是假的）
   {
     const { ctx, page } = await newPage([permissionEvent({ requestId: 'acp1', options: ACP_SINGLE_ALWAYS, risk: 'safe', expiresAt: undefined })]);
-    await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+    await gotoReady(page, base + '/chat/s1');
     await page.waitForTimeout(900);
     await sendMessage(page);
     eq(
@@ -243,7 +244,7 @@ console.log('\n[1] 三个一次点击动作只在双 allow 档都有真档位时
 console.log('\n[2] 无默认选中（P-2）：radiogroup 退役，按钮原生聚焦 + Enter 直触发');
 {
   const { ctx, page, posts } = await newPage([permissionEvent()]);
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
   await sendMessage(page);
 
@@ -276,7 +277,7 @@ console.log('\n[2] 无默认选中（P-2）：radiogroup 退役，按钮原生�
 console.log('\n[3] 「永久允许」的 title 写明边界：可撤销 + 门禁仍在');
 {
   const { ctx, page } = await newPage([permissionEvent()]);
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
   await sendMessage(page);
 
@@ -294,7 +295,7 @@ console.log('\n[4] 点「永久允许」→ 一次点击直接带 persistAgent:t
 {
   {
     const { ctx, page, posts } = await newPage([permissionEvent()]);
-    await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+    await gotoReady(page, base + '/chat/s1');
     await page.waitForTimeout(900);
     await sendMessage(page);
 
@@ -313,7 +314,7 @@ console.log('\n[4] 点「永久允许」→ 一次点击直接带 persistAgent:t
   // 这是一次显式聚焦后的激活，不是文档级快捷键替用户选了最重的一档。
   {
     const { ctx, page, posts } = await newPage([permissionEvent()]);
-    await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+    await gotoReady(page, base + '/chat/s1');
     await page.waitForTimeout(900);
     await sendMessage(page);
 
@@ -331,7 +332,7 @@ console.log('\n[4] 点「永久允许」→ 一次点击直接带 persistAgent:t
 console.log('\n[5] 设置→权限管理：授权行、撤销即消失、空态与边界说明');
 {
   const { ctx, page, deletes } = await newPage([], { grants: true });
-  await page.goto(base + '/settings', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/settings');
   await page.waitForSelector('[data-settings-modal]', { timeout: 8000 });
   await page.locator('[data-settings-section="permission"]').first().click();
   await page.waitForSelector('[data-permission-mgr]', { timeout: 8000 });
@@ -381,7 +382,7 @@ console.log('\n[5] 设置→权限管理：授权行、撤销即消失、空态�
   GRANTS.length = 0;
   {
     const { ctx, page } = await newPage([], { grants: true });
-    await page.goto(base + '/settings', { waitUntil: 'networkidle' });
+    await gotoReady(page, base + '/settings');
     await page.waitForSelector('[data-settings-modal]', { timeout: 8000 });
     await page.locator('[data-settings-section="permission"]').first().click();
     await page.waitForSelector('[data-permission-mgr]', { timeout: 8000 });

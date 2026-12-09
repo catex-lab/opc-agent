@@ -18,6 +18,7 @@ import { createServer } from 'node:http';
 import { readFile, readdir, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -320,7 +321,7 @@ page.on('pageerror', e => errors.push(String(e)));
 
 // ── G1. 关闭按钮位置 ────────────────────────────────────────────────
 try {
-  await page.goto(base + '/settings', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/settings');
   await page.waitForTimeout(1500);
   const m = await page.evaluate(() => {
     const btn = document.querySelector('[data-settings-close]');
@@ -357,7 +358,7 @@ try {
 try {
   // 通讯录是**左侧导航的一项**（NavRail 的 'contacts'），不是路由 ——
   // 直接 goto('/contacts') 只会落到默认的「聊天」栏。
-  await page.goto(base + '/', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/');
   await page.waitForTimeout(1500);
   await page.locator('button[aria-label="通讯录"]').click();
   await page.waitForTimeout(900);

@@ -20,6 +20,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -141,7 +142,7 @@ async function newPage() {
 }
 
 const openSettings = async (page, from = '/chat/s1') => {
-  await page.goto(base + from, { waitUntil: 'networkidle' });
+  await gotoReady(page, base + from);
   await page.waitForTimeout(900);
   await page.locator('button[title="设置"]').first().click();
   await page.waitForSelector('[data-settings-modal]', { timeout: 8000 });
@@ -158,7 +159,7 @@ const pickSection = async (page, key) => {
 console.log('\n[1] 设置是弹窗：主界面在下面，关闭回到来路');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
 
   const before = await page.locator('.tc-list-item').count();
@@ -482,7 +483,7 @@ console.log('\n[5] 自定义 Agent：去小字');
 console.log('\n[8] 聊天空态：只留标题 + 打开通讯录');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/');
   await page.waitForTimeout(900);
 
   const box = await page.evaluate(() => {
@@ -514,7 +515,7 @@ console.log('\n[8] 聊天空态：只留标题 + 打开通讯录');
 console.log('\n[9] 通讯录右侧栏：无小字');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/');
   await page.waitForTimeout(700);
   // 点导航进通讯录
   await page.locator('button[title="通讯录"]').first().click();

@@ -20,6 +20,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 import { resolveChromePath } from './lib/chrome.mjs';
 
 const ROOT = process.cwd();
@@ -137,7 +138,7 @@ async function open(sessionId) {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e.message)));
-  await page.goto(`${base}/chat/${sessionId}`, { waitUntil: 'networkidle' });
+  await gotoReady(page, `${base}/chat/${sessionId}`);
   await page.waitForSelector('[data-msg-list]', { timeout: 15000 });
   return { ctx, page, errors };
 }

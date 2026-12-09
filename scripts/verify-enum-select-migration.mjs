@@ -22,6 +22,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -439,7 +440,7 @@ for (const locale of ['zh', 'en']) {
     if (/\/api\/check-login/.test(url)) return json({ isLoggedIn: false, envConfigured: false, cliConfigured: false, envVars: {} });
     return json({});
   });
-  await page.goto(base + `/chat/${GID}`, { waitUntil: 'networkidle' });
+  await gotoReady(page, base + `/chat/${GID}`);
   await page.waitForTimeout(1200);
   await page.locator('[data-chat-run-trigger]').click();
   await page.waitForTimeout(200);

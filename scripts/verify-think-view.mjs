@@ -22,6 +22,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -189,7 +190,7 @@ const errors = [];
 page.on('pageerror', e => errors.push(String(e.message)));
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 
-await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+await gotoReady(page, base + '/chat/s1');
 await page.waitForTimeout(1200);
 
 const BOOT = await page.evaluate(() => ({
@@ -324,7 +325,7 @@ ok(dark != null && dark.color === dark.token, '深色下思考正文跟随 secon
 // ── [6] 真流式：正文一开始就折叠上面 + 匀速揭示 ─────────────────────
 console.log('\n[6] 真流式：正文开始 → 折叠上面 / 匀速揭示');
 await page.evaluate(() => document.documentElement.classList.remove('dark'));
-await page.reload({ waitUntil: 'networkidle' });
+await gotoReady(page, page.url());
 await page.waitForTimeout(1000);
 await page.fill('textarea', '再看一次磁盘');
 await page.press('textarea', 'Enter');

@@ -15,6 +15,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 import { resolveChromePath } from './lib/chrome.mjs';
 
 const ROOT = process.cwd();
@@ -106,7 +107,7 @@ await ctx.route('**/api/**', async route => {
   return json({});
 });
 
-await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+await gotoReady(page, base + '/chat/s1');
 await page.waitForTimeout(900);
 const diag = await page.evaluate(() => ({
   hasComposer: !!document.querySelector('[data-chat-composer]'),

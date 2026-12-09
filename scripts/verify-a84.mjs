@@ -23,6 +23,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 import { isNearNeutral, NEUTRAL_TOLERANCE } from './lib/neutral-color.mjs';
 
 const ROOT = process.cwd();
@@ -122,7 +123,7 @@ page.on('pageerror', e => errors.push(String(e.message)));
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 
 async function go(path) {
-  await page.goto(base + path, { waitUntil: 'networkidle' });
+  await gotoReady(page, base + path);
   await page.waitForTimeout(900);
   await page.mouse.move(5, 5);
   await page.waitForTimeout(120);

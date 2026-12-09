@@ -21,6 +21,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -192,7 +193,7 @@ async function sendMessage(page) {
 console.log('\n[1] 四档目录 → 拒绝两颗原样 + 三个一次点击动作（无默认选中）');
 {
   const { ctx, page } = await newPage(permissionEvent());
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
   await sendMessage(page);
 
@@ -313,7 +314,7 @@ console.log('\n[3] 一次点击：仅本次 / 本会话 / 永久 各自的请求
   // 仅本次允许 → allow_once，不带 persistAgent
   {
     const { ctx, page, posts } = await newPage(permissionEvent());
-    await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+    await gotoReady(page, base + '/chat/s1');
     await page.waitForTimeout(900);
     await sendMessage(page);
 
@@ -335,7 +336,7 @@ console.log('\n[3] 一次点击：仅本次 / 本会话 / 永久 各自的请求
   // 本会话允许 → allow_always，不落库
   {
     const { ctx, page, posts } = await newPage(permissionEvent());
-    await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+    await gotoReady(page, base + '/chat/s1');
     await page.waitForTimeout(900);
     await sendMessage(page);
 
@@ -354,7 +355,7 @@ console.log('\n[3] 一次点击：仅本次 / 本会话 / 永久 各自的请求
   // 永久允许 → allow_always + persistAgent:true，一次点击直接生效
   {
     const { ctx, page, posts } = await newPage(permissionEvent());
-    await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+    await gotoReady(page, base + '/chat/s1');
     await page.waitForTimeout(900);
     await sendMessage(page);
 
@@ -375,7 +376,7 @@ console.log('\n[3] 一次点击：仅本次 / 本会话 / 永久 各自的请求
 console.log('\n[4] 点「本会话始终拒绝」→ deny + user_denied_always');
 {
   const { ctx, page, posts } = await newPage(permissionEvent({ requestId: 'req-deny' }));
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
   await sendMessage(page);
 
@@ -396,7 +397,7 @@ console.log('\n[4] 点「本会话始终拒绝」→ deny + user_denied_always')
 console.log('\n[5] 服务端没给 options → 只画两档兜底');
 {
   const { ctx, page, posts } = await newPage(permissionEvent({ requestId: 'req-legacy', options: undefined }));
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
   await sendMessage(page);
 
@@ -422,7 +423,7 @@ console.log('\n[5] 服务端没给 options → 只画两档兜底');
 console.log('\n[6] 群聊：卡片与答复口是同一个请求');
 {
   const { ctx, page, posts } = await newPage(permissionEvent({ requestId: 'req-group' }), { group: true, keepOpen: true });
-  await page.goto(base + '/chat/s2', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s2');
   await page.waitForTimeout(1000);
   await sendMessage(page);
 

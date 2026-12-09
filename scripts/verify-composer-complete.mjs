@@ -19,6 +19,7 @@ import { createServer } from 'node:http';
 import { readFile, access } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 import { resolveChromePath } from './lib/chrome.mjs';
 
 const ROOT = process.cwd();
@@ -141,7 +142,7 @@ async function type(value) {
   await page.waitForTimeout(220);
 }
 
-await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+await gotoReady(page, base + '/chat/s1');
 await page.waitForTimeout(900);
 const opened = await page.evaluate(() => ({
   composer: !!document.querySelector('[data-chat-composer]'),
@@ -248,7 +249,7 @@ await page.waitForTimeout(220);
 
 // ── [8] 群聊 @成员 ────────────────────────────────────────────────────
 console.log('\n[8] 群聊 @成员候选');
-await page.goto(base + '/chat/g1', { waitUntil: 'networkidle' });
+await gotoReady(page, base + '/chat/g1');
 await page.waitForTimeout(1100);
 {
   await type('@');

@@ -25,6 +25,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -138,7 +139,7 @@ const norm = c => {
   return `rgba(${p[0]}, ${p[1]}, ${p[2]}, ${Number(a.toFixed(3))})`;
 };
 
-await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+await gotoReady(page, base + '/chat/s1');
 await page.waitForTimeout(1600);
 
 // ── [1] 令牌阶梯 ────────────────────────────────────────────────
@@ -294,7 +295,7 @@ const navActive = await page.evaluate(() => {
 });
 selSamples['导航(当前)'] = navActive;
 
-await page.goto(base + '/settings', { waitUntil: 'networkidle' });
+await gotoReady(page, base + '/settings');
 await page.waitForTimeout(1200);
 const secSel = await page.evaluate(() => {
   const b = document.querySelector('[data-settings-section][aria-current="page"]');

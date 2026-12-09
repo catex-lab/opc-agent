@@ -14,6 +14,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -220,7 +221,7 @@ const PICK_PARAGRAPHS = `
 console.log('\n[1] 红框1：原生事件行不再出现在消息流里');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(1200);
 
   ok((await page.locator('[data-raw-block]').count()) === 0, '没有 [data-raw-block] 节点');
@@ -237,7 +238,7 @@ console.log('\n[1] 红框1：原生事件行不再出现在消息流里');
 console.log('\n[2] 红框2：无总条/导轨/分隔线，整轮收成一条轨迹，旁白随轨迹收起');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(1400);
 
   // 结构上不再有过程流壳
@@ -275,7 +276,7 @@ console.log('\n[2] 红框2：无总条/导轨/分隔线，整轮收成一条轨�
 console.log('\n[3] 红框2：旁白 14px 与答案同档；思考正文是浅灰圆角卡片');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(1200);
 
   const answerSize = await page.evaluate(() => {
@@ -347,7 +348,7 @@ console.log('\n[3] 红框2：旁白 14px 与答案同档；思考正文是浅灰
 console.log('\n[4] 红框3：正文去 emoji、段落两端对齐');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(1400);
 
   const stripped = await page.locator('[data-answer-markdown]').last().getAttribute('data-emoji-stripped');

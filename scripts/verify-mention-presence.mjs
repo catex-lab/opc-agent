@@ -41,6 +41,7 @@ import { createServer } from 'node:http';
 import { readFile, access } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 import { resolveChromePath } from './lib/chrome.mjs';
 
 const ROOT = process.cwd();
@@ -172,7 +173,7 @@ const errors = [];
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', e => errors.push(String(e)));
 
-await page.goto(`${base}/chat/${GID}`, { waitUntil: 'networkidle' });
+await gotoReady(page, `${base}/chat/${GID}`);
 await page.waitForTimeout(2000);
 
 const DEEP_TEXT = () => {

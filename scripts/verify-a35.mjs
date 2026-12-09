@@ -26,6 +26,7 @@ const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
 const OUT = join(ROOT, '.render-check');
 import { resolveChromePath } from './lib/chrome.mjs';
+import { gotoReady } from './lib/goto-ready.mjs';
 const CHROME = resolveChromePath();
 
 const MIME = {
@@ -145,7 +146,7 @@ async function newPage() {
 console.log('\n[1] 会话头部不再有「正在输入…」');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
 
   const text = await page.evaluate(() => document.body.innerText);
@@ -158,7 +159,7 @@ console.log('\n[1] 会话头部不再有「正在输入…」');
 console.log('\n[2] 消息头部：logo + Agent 名，正文另起一行');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
 
   const geo = await page.evaluate(() => {
@@ -192,7 +193,7 @@ console.log('\n[2] 消息头部：logo + Agent 名，正文另起一行');
 console.log('\n[3] 执行过程：步骤时间线，不再是卡片');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
 
   // 2026-11-22：单聊过程回合整轮交给 ProcessFlow，旧 `[data-trace-summary]` /
@@ -233,7 +234,7 @@ console.log('\n[3] 执行过程：步骤时间线，不再是卡片');
 console.log('\n[4] 模型 / 权限选择器：点击不描边');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
 
   const read = () => page.evaluate(() => {
@@ -267,7 +268,7 @@ console.log('\n[4] 模型 / 权限选择器：点击不描边');
 console.log('\n[5] 输入框附件：菜单 / chip / 清空');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
 
   const toggle = page.locator('[data-attach-toggle]');
@@ -312,7 +313,7 @@ console.log('\n[5] 输入框附件：菜单 / chip / 清空');
 console.log('\n[5b] 附件随消息发出（端到端）');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
 
   await page.setInputFiles('[data-attach-input="file"]', ATTACH_FILE);
@@ -355,7 +356,7 @@ console.log('\n[5b] 附件随消息发出（端到端）');
 console.log('\n[5c] A93：粘贴剪贴板图片');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
 
   /* 输入区现在是原生 textarea，粘贴监听直接挂在它身上；合成事件仍需
@@ -396,7 +397,7 @@ console.log('\n[5c] A93：粘贴剪贴板图片');
 console.log('\n[5d] Phase 2：超长文本粘贴折叠为片段卡');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(800);
   const LONG = Array.from({ length: 40 }, (_, i) => `line-${i}-${'x'.repeat(50)}`).join('\n');
   const dispatched = await page.evaluate(text => {
@@ -432,7 +433,7 @@ console.log('\n[5d] Phase 2：超长文本粘贴折叠为片段卡');
 console.log('\n[5e] Phase 2：拖入文件与工作区路径');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(800);
   const entered = await page.evaluate(() => {
     const root = document.querySelector('[data-chat-composer]');
@@ -480,7 +481,7 @@ console.log('\n[5e] Phase 2：拖入文件与工作区路径');
 console.log('\n[5f] Phase 2：附件超限给出明确提示');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(800);
   await page.evaluate(() => {
     const root = document.querySelector('[data-chat-composer]');
@@ -500,7 +501,7 @@ console.log('\n[5f] Phase 2：附件超限给出明确提示');
 console.log('\n[6] 右键选区：拦下原生菜单并浮出工具条');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
 
   const res = await page.evaluate(() => {
@@ -560,7 +561,7 @@ console.log('\n[7] 滑杆：默认刻度 + 拖动数值 + 统一恢复默认');
   await ctx.addInitScript(() => {
     localStorage.setItem('opc.glow', JSON.stringify({ enabled: true, size: null, brightness: null }));
   });
-  await page.goto(base + '/settings?glass=1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/settings?glass=1');
   await page.waitForTimeout(900);
   // A28 之后设置默认落在「我的资料」，透明度与光斑滑杆在「外观」分区。
   await page.locator('[data-settings-section="appearance"]').first().click();
@@ -639,7 +640,7 @@ console.log('\n[7] 滑杆：默认刻度 + 拖动数值 + 统一恢复默认');
 console.log('\n[8] 群设置：危险操作竖排且跟随内容滚动');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s2', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s2');
   await page.waitForTimeout(1000);
 
   // 成员栏的移出按钮要在**打开群设置之前**数：面板打开时成员栏让位

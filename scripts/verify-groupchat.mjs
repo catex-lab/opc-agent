@@ -27,6 +27,7 @@ import { createServer } from 'node:http';
 import { readFile, access } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 import { resolveChromePath } from './lib/chrome.mjs';
@@ -181,7 +182,7 @@ const DEEP_TEXT = () => {
   return walk(document.body, []).join(' ');
 };
 
-await page.goto(`${base}/chat/${GID}`, { waitUntil: 'networkidle' });
+await gotoReady(page, `${base}/chat/${GID}`);
 await page.waitForTimeout(2000);
 
 // ── [1] 群聊头部 ────────────────────────────────────────────────────

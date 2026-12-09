@@ -31,6 +31,7 @@ import { readFile, mkdir, access } from 'node:fs/promises';
 import { constants as FS } from 'node:fs';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -186,7 +187,7 @@ async function applyProbe(page) {
 
 /** 进入会话（输入区只有选中会话后才渲染） */
 async function gotoSession(page) {
-  await page.goto(base + '/', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/');
   await page.waitForTimeout(700);
   await page.locator('[data-conversation-item="s1"]').click();
   /**
@@ -206,7 +207,7 @@ async function gotoSession(page) {
 }
 
 async function gotoAbout(page) {
-  await page.goto(base + '/settings', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/settings');
   await page.waitForSelector('[data-settings-modal]', { timeout: 8000 });
   await page.locator('[data-settings-section="about"]').first().click();
   await page.waitForTimeout(500);

@@ -23,6 +23,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -190,7 +191,7 @@ async function shot(name) {
   console.log(`  · 截图 ${name}.png`);
 }
 
-await page.goto(base + '/chat/img1', { waitUntil: 'networkidle' });
+await gotoReady(page, base + '/chat/img1');
 // 等图片加载状态稳定（成功那张 onLoad、失败那张 onError）
 await page.waitForTimeout(2000);
 

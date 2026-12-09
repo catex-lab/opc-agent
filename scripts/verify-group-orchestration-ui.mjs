@@ -14,6 +14,7 @@ import { createServer } from 'node:http';
 import { readFile, access } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const { resolveChromePath } = await import('./lib/chrome.mjs');
@@ -185,7 +186,7 @@ const domOrderOf = selector => page.locator(selector).evaluateAll(
   els => els.map(el => el.getAttribute('data-sortable-item'))
 );
 
-await page.goto(`${base}/chat/${GID}`, { waitUntil: 'networkidle' });
+await gotoReady(page, `${base}/chat/${GID}`);
 await page.waitForTimeout(1800);
 
 console.log('\n[1] 工作区从群设置挪到头部');
@@ -586,7 +587,7 @@ ok(chip1Text.includes('需求拆解') && chip1Text.includes('1'),
 
 console.log('\n[8] 并行隔离：非 git 目录置灰 +「去绑定」展开工作目录面板');
 mockCwdIsGit = false;
-await page.reload({ waitUntil: 'networkidle' });
+await gotoReady(page, page.url());
 await page.locator('[data-chat-worktree]').waitFor({ state: 'visible', timeout: 8000 });
 ok(
   (await page.locator('[data-chat-worktree]').getAttribute('data-chat-worktree-available')) === '0',

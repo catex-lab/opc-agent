@@ -22,6 +22,7 @@ import { createServer } from 'node:http';
 import { readFile, access } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const { resolveChromePath } = await import('./lib/chrome.mjs');
@@ -141,7 +142,7 @@ const ok = (cond, name, detail = '') => {
   else { fail++; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ''}`); }
 };
 
-await page.goto(`${base}/chat/${GID}`, { waitUntil: 'networkidle' });
+await gotoReady(page, `${base}/chat/${GID}`);
 await page.waitForTimeout(2200);
 
 console.log('\n[1] 打开任务分区（审查区在它底部）');

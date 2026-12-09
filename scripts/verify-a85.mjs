@@ -43,6 +43,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -186,7 +187,7 @@ page.on('pageerror', e => errors.push(String(e.message)));
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 
 async function go(path) {
-  await page.goto(base + path, { waitUntil: 'networkidle' });
+  await gotoReady(page, base + path);
   await page.waitForTimeout(900);
 }
 

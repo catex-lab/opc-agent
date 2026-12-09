@@ -16,6 +16,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -187,7 +188,7 @@ console.log('\n[1] 审批卡内嵌在消息流（输入框完整可见），长�
       expiresAt: Date.now() + 5 * 60 * 1000,
     },
   ]);
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
   await sendMessage(page);
 
@@ -295,7 +296,7 @@ console.log('\n[2] 切走会话后：卡留在自己的会话流里，列表用�
       expiresAt: Date.now() + 5 * 60 * 1000,
     },
   ]);
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
   await sendMessage(page);
 
@@ -333,7 +334,7 @@ console.log('\n[3] 两条待授权并存，后来的不顶掉前面的');
     expiresAt: Date.now() + 5 * 60 * 1000,
   });
   const { ctx, page, posts } = await newPage([mk('q1', 'npm run build'), mk('q2', 'npm test')]);
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
   await sendMessage(page);
 
@@ -362,7 +363,7 @@ console.log('\n[4] 快捷键：Esc 不发答复，Enter 才是「仅本次允许
       expiresAt: Date.now() + 5 * 60 * 1000,
     },
   ]);
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
   await sendMessage(page);
 
@@ -399,7 +400,7 @@ console.log('\n[5] 点消息区不会「关掉」审批卡（没有「点外面�
       expiresAt: Date.now() + 5 * 60 * 1000,
     },
   ]);
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
   await sendMessage(page);
 
@@ -432,7 +433,7 @@ console.log('\n[6] ACP 无 expiresAt → 「等待你的决定」（P-3）；404
       options: [{ id: 'o1', kind: 'allow_always', label: '允许' }],
     },
   ]);
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
   await sendMessage(page);
   const text = await page.locator('[data-permission-card="acp1"]').innerText();
@@ -451,7 +452,7 @@ console.log('\n[6] ACP 无 expiresAt → 「等待你的决定」（P-3）；404
       expiresAt: Date.now() + 5 * 60 * 1000,
     },
   ], { ackStatus: 404 });
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(900);
   await sendMessage(page);
 

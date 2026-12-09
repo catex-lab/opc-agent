@@ -15,6 +15,7 @@ import { createServer } from 'node:http';
 import { readFile, readdir, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -132,7 +133,7 @@ async function newPage() {
 console.log('\n[1] 响应式收口：长代码行不再撑宽整列');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(1200);
 
   const overflow = await page.evaluate(() => {
@@ -177,7 +178,7 @@ console.log('\n[1] 响应式收口：长代码行不再撑宽整列');
 console.log('\n[2] 代码块：A55 后按钮精简');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(1200);
 
   ok(await page.locator('[aria-label="好评"]').count() === 0, '「好评」按钮已移除');
@@ -250,7 +251,7 @@ console.log('\n[2] 代码块：A55 后按钮精简');
 console.log('\n[3] 选区工具条：复制 / 引用');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(1200);
 
   const selectText = async () => {
@@ -350,7 +351,7 @@ console.log('\n[4] 打包产物不再含「深度求索」');
 console.log('\n[4b] Agent 资料页正文列宽 760px');
 {
   const { ctx, page } = await newPage();
-  await page.goto(base + '/', { waitUntil: 'networkidle' });
+  await gotoReady(page, base + '/');
   await page.locator('[data-nav-rail] button[aria-label="通讯录"]').click();
   await page.waitForSelector('[data-agent-row]', { timeout: 10000 });
   await page.locator('[data-agent-row]').first().click();

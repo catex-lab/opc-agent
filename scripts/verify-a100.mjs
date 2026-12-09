@@ -15,6 +15,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -135,7 +136,7 @@ await ctx.route('**/api/**', async route => {
   return json({});
 });
 
-await page.goto(base + '/chat/s1', { waitUntil: 'networkidle' });
+await gotoReady(page, base + '/chat/s1');
 await page.waitForTimeout(1200);
 
 console.log('\n[1] 提示条出现');
@@ -165,7 +166,7 @@ ok((await page.locator('[data-dangling]').count()) === 0, '点击后收起');
 
 console.log('\n[5] 没有 dangling 时不出现');
 withDangling = false;
-await page.reload({ waitUntil: 'networkidle' });
+await gotoReady(page, page.url());
 await page.waitForTimeout(1000);
 ok((await page.locator('[data-dangling]').count()) === 0, '正常会话不显示（不常驻假警报）');
 

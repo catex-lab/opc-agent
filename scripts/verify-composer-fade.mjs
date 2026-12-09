@@ -34,6 +34,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir, access } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 import { resolveChromePath } from './lib/chrome.mjs';
 
 const ROOT = process.cwd();
@@ -187,7 +188,7 @@ for (const theme of ['light', 'dark']) {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
-  await page.goto(`${base}/chat/${SID}`, { waitUntil: 'networkidle' });
+  await gotoReady(page, `${base}/chat/${SID}`);
   await page.waitForSelector('.tcv2-inputwrap', { timeout: 8000 });
   await page.waitForSelector('[data-mention-name]', { timeout: 8000 });
   await page.waitForTimeout(800);

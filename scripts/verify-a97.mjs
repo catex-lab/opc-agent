@@ -21,6 +21,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -244,7 +245,7 @@ async function expandAudit() {
 }
 
 async function open(sessionId) {
-  await page.goto(`${base}/chat/${sessionId}`, { waitUntil: 'networkidle' });
+  await gotoReady(page, `${base}/chat/${sessionId}`);
   await page.waitForTimeout(700);
   await expandAudit();
 }
@@ -253,7 +254,7 @@ const panel = () => page.locator('[data-verify-status]').first();
 
 // ── [0] D1：两条状态行并成一条「本轮核对」 ─────────────────────
 console.log('\n[0] D1：验证与文件核对并成一条');
-await page.goto(`${base}/chat/s1`, { waitUntil: 'networkidle' });
+await gotoReady(page, `${base}/chat/s1`);
 await page.waitForTimeout(700);
 ok((await page.locator('[data-round-audit-bar]').count()) === 1, '只有一条核对行');
 ok(

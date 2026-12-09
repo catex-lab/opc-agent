@@ -20,6 +20,7 @@ import { createServer } from 'node:http';
 import { readFile, access } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const { resolveChromePath } = await import('./lib/chrome.mjs');
@@ -137,7 +138,7 @@ async function drag(handleSelector, targetSelector, orderSelector) {
   return { ok: true, over, during };
 }
 
-await page.goto(`${base}/chat/${GID}`, { waitUntil: 'networkidle' });
+await gotoReady(page, `${base}/chat/${GID}`);
 await page.waitForTimeout(1800);
 
 console.log('\n[1] 打开编排弹窗');

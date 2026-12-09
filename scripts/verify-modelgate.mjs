@@ -17,6 +17,7 @@ import { createServer } from 'node:http';
 import { readFile, access } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 import { resolveChromePath } from './lib/chrome.mjs';
@@ -119,7 +120,7 @@ const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok, detail }); console.log(`  ${ok ? '✓' : '✗'} ${name}${detail ? ' — ' + detail : ''}`); };
 
 console.log('\n[1] 自管模型的 Agent（hermes，models 为空）');
-await page.goto(`${base}/chat/g-hermes`, { waitUntil: 'networkidle' });
+await gotoReady(page, `${base}/chat/g-hermes`);
 await page.waitForTimeout(1400);
 {
   const badge = await page.locator('text=自动匹配模型').count();
@@ -143,7 +144,7 @@ await page.waitForTimeout(1400);
 }
 
 console.log('\n[2] 有模型列表的 Agent（workbuddy）');
-await page.goto(`${base}/chat/g-wb`, { waitUntil: 'networkidle' });
+await gotoReady(page, `${base}/chat/g-wb`);
 await page.waitForTimeout(1400);
 {
   const badge = await page.locator('text=自动匹配模型').count();
@@ -240,7 +241,7 @@ console.log('\n[2b] 模型浮层规格（标题栏 / 行内 ✓ / 底部通栏�
 }
 
 console.log('\n[3] unreachable 状态在资料页的呈现');
-await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+await gotoReady(page, `${base}/`);
 await page.waitForTimeout(600);
 const openBtn = page.locator("text=打开通讯录").first(); const oc = await openBtn.count(); console.log("  打开通讯录按钮:", oc); if (oc) await openBtn.click(); await page.waitForTimeout(1400);
 {

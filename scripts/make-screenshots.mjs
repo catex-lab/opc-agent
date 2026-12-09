@@ -14,6 +14,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { gotoReady } from './lib/goto-ready.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -286,7 +287,7 @@ async function newPage(initScript, { theme = 'light' } = {}) {
 
 /** 等页面真的画完：网络静默 + 再给一拍给 CSS 过渡 */
 async function settle(page, url) {
-  await page.goto(base + url, { waitUntil: 'networkidle' });
+  await gotoReady(page, base + url);
   await page.waitForTimeout(900);
 }
 
