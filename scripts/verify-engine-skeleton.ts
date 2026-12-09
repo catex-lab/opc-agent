@@ -1771,6 +1771,16 @@ function sectionGroupRuns(): void {
     ].every(k => factory.includes(k)));
   say('端口工厂显式排除 bidi CLI', /!def\.cli\.bidi/.test(factory));
 
+  /* Windows 垫片：Node 20+ 对 `.cmd` 直接 spawn 会同步抛 EINVAL（CVE-2024-27980
+     的硬化）。CLI 端口必须先解析成「node <真实入口>」再 spawn —— 这条一旦被
+     改回 `spawn(bin, ...)`，opencode 这类只装了 `.cmd` 的 Agent 会立刻
+     「启动失败：spawn EINVAL」，而单测全绿。 */
+  const cliPortSrc = fs.readFileSync(path.resolve(process.cwd(), 'server/engine/ports/cli.ts'), 'utf8');
+  say('CLI 端口用 resolveAnyLaunchTarget 解析垫片', /resolveAnyLaunchTarget\(bin\)/.test(cliPortSrc));
+  say('CLI 端口 spawn 的是 target.command（不是裸 bin）', /spawn\(target\.command/.test(cliPortSrc));
+  say('CLI 端口把 target.prefixArgs 前置进 argv', /\.\.\.target\.prefixArgs/.test(cliPortSrc));
+  say('CLI 端口合并 target.env（Electron 垫片需要 ELECTRON_RUN_AS_NODE）', /\.\.\.\(target\.env \?\? \{\}\)/.test(cliPortSrc));
+
   // P6：三处断线宽限（单聊/群聊/工作流）已删除 —— v2 下断开只退订，不中止。
   // 反向探针：谁把 REATTACH_GRACE_MS 或开关短路加回 chat.ts，这两条立刻红。
   const graceHits = (chat.match(/REATTACH_GRACE_MS/g) ?? []).length;

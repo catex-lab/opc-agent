@@ -34,7 +34,7 @@ import {
   terminateGracefully,
   TERM_GRACE_MS,
 } from '../../agents/adapters/cli.js';
-import { findExecutable, killProcessTree } from '../../agents/probe.js';
+import { findExecutable, isUnresolvedShim, killProcessTree, resolveAnyLaunchTarget } from '../../agents/probe.js';
 import { withAnswerLanguagePrefix } from '../../answer-language.js';
 import {
   PortError,
@@ -136,14 +136,29 @@ export class CliPort implements AgentPort {
           q.close();
           return (yield* q);
         }
+        /* Windows 的 npm 垫片：`opencode` 在 PATH 上只有 `.cmd`（外加一个无扩展名的
+           bash 脚本），Node 20+ 对 `.cmd` 直接 spawn 会**同步抛 EINVAL**
+           （CVE-2024-27980 的硬化）。必须先解析成「node <真实入口>」再 spawn ——
+           与 v1 `agents/adapters/cli.ts` 共用同一个解析器，否则同一条 CLI 在 v1 能跑、
+           在 v2 报「启动失败：spawn EINVAL」。 */
+        const target = resolveAnyLaunchTarget(bin);
+        if (isUnresolvedShim(target, bin)) {
+          q.push({
+            type: 'error',
+            message: `${port.agentId} 的启动垫片无法解析（${bin}）：请在设置里改用可执行文件的完整路径`,
+          });
+          q.close();
+          return (yield* q);
+        }
         const env: Record<string, string> = {
           ...(childEnv() as Record<string, string>),
+          ...(target.env ?? {}),
           OPC_KB_SESSION_ID: ctx.sessionId,
         };
         try {
           child = port.opts.spawnChild
             ? port.opts.spawnChild(args, env)
-            : spawn(bin, args, {
+            : spawn(target.command, [...target.prefixArgs, ...args], {
                 cwd: sc.cwd,
                 env,
                 shell: false,
