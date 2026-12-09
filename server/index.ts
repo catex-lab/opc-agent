@@ -327,6 +327,60 @@ const PORT = process.env.PORT !== undefined ? Number(process.env.PORT) : 3000;
 app.use("/api/avatars", express.json({ limit: "4mb" }));
 app.use(express.json());
 
+// ── 审计修复：Host / Origin 校验（无论是否启用 token 都生效）──────────────
+//
+// 服务虽只绑回环，但浏览器里的恶意网页可借 DNS 重绑定（evil.com → 127.0.0.1）
+// 以同源身份访问本 API；dev / 浏览器模式下又没有 token 兜底，等于可远程
+// 驱动 Agent CLI。这里：
+//   · Host 必须是回环名（127.0.0.1 / localhost / [::1]，任意端口）——重绑定
+//     请求的 Host 是攻击者域名，直接 403；
+//   · 带 Origin 的请求，Origin 也必须是回环（或 Electron 的 file:/null）——
+//     挡掉跨站表单 / fetch 的写操作。
+// 需要从别的主机名访问时（例如自定义 OPC_HOST），可用 OPC_ALLOWED_HOSTS
+// 追加逗号分隔的主机名。
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+const EXTRA_ALLOWED_HOSTS = new Set(
+  (process.env.OPC_ALLOWED_HOSTS || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+);
+function hostnameOf(hostHeader: string): string {
+  const h = hostHeader.trim().toLowerCase();
+  if (h.startsWith("[")) return h.slice(0, h.indexOf("]") + 1);
+  return h.split(":")[0];
+}
+function isAllowedHostname(name: string): boolean {
+  return LOOPBACK_HOSTS.has(name) || EXTRA_ALLOWED_HOSTS.has(name);
+}
+app.use((req, res, next) => {
+  const host = req.headers.host;
+  if (!host || !isAllowedHostname(hostnameOf(host))) {
+    return res.status(403).json({ error: "forbidden host" });
+  }
+  const origin = req.headers.origin;
+  // opaque origin（sandbox iframe 的 `null`、Electron 的 `file:`）分不清是本机
+  // 页面还是跨站页面：只读请求保持放行，写操作必须有本机 token 兜底才继续
+  //（真正校验在下面的 token 中间件）。dev 模式没有 token ⇒ null/file: 写一律
+  // 403 —— 这正是 DNS 重绑定 / sandbox iframe 驱动 Agent CLI 的那条路。
+  const isOpaqueOrigin = origin === "null" || (!!origin && origin.startsWith("file:"));
+  if (isOpaqueOrigin && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    const tokenEnabled = !!process.env[OPC_LOCAL_TOKEN_ENV];
+    const hasTokenHeader = !!req.header(OPC_TOKEN_HEADER);
+    if (!tokenEnabled || !hasTokenHeader) {
+      return res.status(403).json({ error: "forbidden opaque origin" });
+    }
+  }
+  if (origin && origin !== "null" && !origin.startsWith("file:")) {
+    let ok = false;
+    try {
+      ok = isAllowedHostname(new URL(origin).hostname.toLowerCase().replace(/^(::1)$/, "[::1]"));
+    } catch {}
+    if (!ok) return res.status(403).json({ error: "forbidden origin" });
+  }
+  next();
+});
+
 // ── 本机 token 鉴权（M01 / 设计 §7.5，必须在所有路由注册之前）──────────────
 //
 // 只有当环境带 OPC_LOCAL_TOKEN 时才启用 —— 也就是「harness 子进程被 main

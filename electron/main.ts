@@ -1013,8 +1013,12 @@ async function createWindow() {
   void initCdpEndpoint().then(() => refreshCdpDescriptor(''));
 
   // 外链交给系统浏览器，不在应用内开新窗口
+  // 审计修复：与 opc:open-external 同口径，只放行 http/https，
+  // 防止 window.open('file://…' / 自定义协议) 绕过 A174 的协议收敛。
   mainWindow.webContents.setWindowOpenHandler(({ url: target }) => {
-    void shell.openExternal(target);
+    const safe = normalizeBrowserUrl(target);
+    if (safe) void shell.openExternal(safe);
+    else console.warn('[Main] 拒绝打开非 http(s) 外链:', String(target).slice(0, 200));
     return { action: 'deny' };
   });
 
