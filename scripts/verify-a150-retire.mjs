@@ -19,6 +19,7 @@
  * 运行：npx tsx scripts/verify-a150-retire.mjs（需先 npm run build）
  */
 import net from 'node:net';
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright-core';
@@ -259,6 +260,31 @@ try {
   const empty = await page.locator('[data-get-agents-empty]').count();
   ok(rows.length > 0 || empty > 0, '[4] 获取 Agent 页不是空壳（肯定式）', `${rows.length} 行 / empty=${empty}`);
   ok(pageErrors.length === 0, '[4] 首页与获取页都没有未捕获异常', pageErrors.slice(0, 2).join(' | '));
+
+  /* [5] 定义搬家之后的一致性（2026-12-09）。
+     下架定义已从 definitions.ts 搬到 retired-defs.ts，于是「哪些 id 下架」
+     这件事有了**两个**事实源：RETIRED_AGENT_IDS（字符串数组）与
+     RETIRED_RAW_DEFS（完整定义）。只改一边就会出现两种静默故障：
+       · 名单多一个 → 定义没搬走，主文件里留一条谁也到不了的死代码；
+       · 定义多一个 → 名单没加，那条 Agent 会重新出现在名册里。
+     这里用静态比对钉住，不 import 模块（避免把 DB 初始化拖进本闸门）。 */
+  const defSrc = fs.readFileSync(path.join(ROOT, 'server/agents/definitions.ts'), 'utf8');
+  const retiredSrc = fs.readFileSync(path.join(ROOT, 'server/agents/retired-defs.ts'), 'utf8');
+  const idsBlock = defSrc.match(/RETIRED_AGENT_IDS[^=]*=\s*\[([\s\S]*?)\]/);
+  const idsInList = idsBlock ? [...idsBlock[1].matchAll(/'([^']+)'/g)].map(m => m[1]).sort() : [];
+  const idsInDefs = [...retiredSrc.matchAll(/^ {6}id: '([^']+)'/gm)].map(m => m[1]).sort();
+  ok(idsInList.length > 0, '[5] 能读出 RETIRED_AGENT_IDS', idsInList.join(',') || '(空)');
+  ok(
+    idsInList.join(',') === idsInDefs.join(','),
+    '[5] RETIRED_AGENT_IDS 与 RETIRED_RAW_DEFS 集合一致',
+    `名单=${idsInList.join(',')} 定义=${idsInDefs.join(',')}`
+  );
+  /* 反向探针：主文件里不该再出现这些 id 的定义块。
+     只钉「名单里有」不够 —— 定义没删干净时两边集合仍可能一致。 */
+  const leaked = RETIRED_IDS.filter(id =>
+    new RegExp(`^ {6}id: '${id}'`, 'm').test(defSrc)
+  );
+  ok(leaked.length === 0, '[5] definitions.ts 已无下架条目的定义块', leaked.join(',') || 'none');
 } finally {
   await browser?.close().catch(() => {});
   killTree(child);
