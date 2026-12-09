@@ -112,8 +112,21 @@ export function classifySdkProbeFailure(
   return 'probe-failed';
 } 
 
-const DEFAULT_SYSTEM_PROMPT =
-  '你是一个专业的 AI 助手，善于帮助用户解决各种问题。请用简洁清晰的方式回答。';
+/**
+ * 重做 P0-B1：WorkBuddy（CodeBuddy）内置的编程 Agent 提示词必须保留。
+ *
+ * SDK 语义（lib/session.js / query.js / process-transport.js 已核对）：`systemPrompt`
+ * 传 **string = 整体替换**（`--system-prompt`），传 **`{ append }` = 追加**
+ * （`--append-system-prompt`）。旧实现传 string，缺省值还是一句「你是一个专业的
+ * AI 助手…」——等于把 CodeBuddy 的工具使用 / 改代码 / 自检提示整段换掉。
+ *
+ * 现在：本项目的人设 / 记忆 / 扩展 / 回答语言一律**追加**；拼出来为空就不传，
+ * CLI 用自己的原生系统提示。原则见重做方案 §3「只追加，不替换」。
+ */
+function asAppendPrompt(text: string | undefined): { append: string } | undefined {
+  const t = (text ?? '').trim();
+  return t ? { append: t } : undefined;
+}
 
 // ============= A107：会话池 =============
 //
@@ -227,7 +240,7 @@ interface SessionSlot {
  *  **不传则完全不碰扩展层**，保持 `verify-a107` 那条纯函数断言（不读库、不碰 fs）
  *  仍然成立。 */
 export function configKeyOf(ctx: SendContext, agentId?: string): string {
-  const base = withMemoryContext(ctx.systemPrompt || DEFAULT_SYSTEM_PROMPT, ctx.memoryCwd);
+  const base = withMemoryContext(ctx.systemPrompt || '', ctx.memoryCwd);
   // A209：回答语言也进指纹 —— 用户改了档位之后，长驻会话必须重建才能吃到新指令，
   // 否则要等下一个结构变更（表现是「改了设置，旧会话还按老语言答」）。
   const sys = withAnswerLanguage(
@@ -880,17 +893,21 @@ export class SdkAdapter implements AgentProvider {
       cwd: ctx.cwd || process.cwd(),
       model: ctx.model,
       ...(fallback ? { fallbackModel: fallback } : {}),
-      maxTurns: 10,
+      // 重做 P0-B2：不再传 maxTurns（旧值 10 会把复杂任务强行截断）。
+      // 不传 = SDK 不加 --max-turns，与官方客户端一致。
       // P1：正文/思考要逐块到达，不能等整条 assistant 消息。
       includePartialMessages: true,
       // A38/A98：提示词装配与 one-shot 路径完全一致（记忆层在这里注入）
       // A209：回答语言追加在最末，用户人设与项目记忆保持在前
-      systemPrompt: withAnswerLanguage(
-        withExtensionsContext(
-          withMemoryContext(ctx.systemPrompt || DEFAULT_SYSTEM_PROMPT, ctx.memoryCwd),
-          this.descriptor.id
-        ),
-        ctx.answerLanguage
+      // P0-B1：以 append 形式交给 SDK，保留 CodeBuddy 原生系统提示
+      systemPrompt: asAppendPrompt(
+        withAnswerLanguage(
+          withExtensionsContext(
+            withMemoryContext(ctx.systemPrompt || '', ctx.memoryCwd),
+            this.descriptor.id
+          ),
+          ctx.answerLanguage
+        )
       ),
       permissionMode: ctx.permissionMode || 'default',
       // A176：腾讯 SDK 同样按 mcpServers 起知识库 stdio server，
@@ -1264,14 +1281,16 @@ export class SdkAdapter implements AgentProvider {
           cwd: ctx.cwd || process.cwd(),
           model: ctx.model,
           ...(fallback ? { fallbackModel: fallback } : {}),
-          maxTurns: 10,
+          // 重做 P0-B2：同池路径，不再限制步数
           includePartialMessages: true,
-          systemPrompt: withAnswerLanguage(
-            withExtensionsContext(
-              withMemoryContext(ctx.systemPrompt || DEFAULT_SYSTEM_PROMPT, ctx.memoryCwd),
-              this.descriptor.id
-            ),
-            ctx.answerLanguage
+          systemPrompt: asAppendPrompt(
+            withAnswerLanguage(
+              withExtensionsContext(
+                withMemoryContext(ctx.systemPrompt || '', ctx.memoryCwd),
+                this.descriptor.id
+              ),
+              ctx.answerLanguage
+            )
           ),
           permissionMode: ctx.permissionMode || 'default',
           canUseTool,

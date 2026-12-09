@@ -74,7 +74,8 @@ declare module '@tencent-ai/agent-sdk' {
      */
     fallbackModel?: string;
     maxTurns?: number;
-    systemPrompt?: string;
+    /** P0-B1：string = 整体替换（--system-prompt）；{ append } = 追加（--append-system-prompt） */
+    systemPrompt?: string | { append: string };
     permissionMode?: string;
     canUseTool?: CanUseTool;
     /** 上一次调用拿到的 session id，用于续接上下文 */
@@ -170,7 +171,8 @@ declare module '@tencent-ai/agent-sdk' {
     cwd?: string;
     model?: string;
     maxTurns?: number;
-    systemPrompt?: string;
+    /** P0-B1：string = 整体替换（--system-prompt）；{ append } = 追加（--append-system-prompt） */
+    systemPrompt?: string | { append: string };
     permissionMode?: string;
     canUseTool?: CanUseTool;
     /**
@@ -197,7 +199,8 @@ declare module '@tencent-ai/agent-sdk' {
       cwd?: string;
       model?: string;
       maxTurns?: number;
-      systemPrompt?: string;
+      /** P0-B1：string = 整体替换（--system-prompt）；{ append } = 追加（--append-system-prompt） */
+      systemPrompt?: string | { append: string };
       permissionMode?: string;
       canUseTool?: CanUseTool;
       environment?: 'external' | 'internal' | (string & {});

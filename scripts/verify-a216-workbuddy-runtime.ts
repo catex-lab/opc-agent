@@ -165,7 +165,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-a216-'));
   ok(!('environment' in rt), '★ 运行时不再给 CLI 一个不存在的 environment');
 
   // A231：设置源与 UA 覆盖（SDK 默认 none 屏蔽登录态；SDK UA 被网关 401）
-  eq(rt.settingSources.join(','), 'user', '★ A231 会话子进程显式给 settingSources=user（SDK 默认 none）');
+  eq(rt.settingSources.join(','), 'user,project,local', '★ A231/P0-B3 会话子进程显式给 settingSources=user,project,local（与 CLI 原生默认一致；SDK 默认 none）');
   ok(
     rt.env.CODEBUDDY_CUSTOM_HEADERS?.includes('CodeBuddy Code/') &&
       !rt.env.CODEBUDDY_CUSTOM_HEADERS.includes('Agent SDK'),

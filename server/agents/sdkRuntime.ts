@@ -40,8 +40,10 @@ export interface SdkRuntime {
    * CLI「看不见登录态」：官方模型一律 `Authentication required`，自定义模型
    * 不受影响（key 来自 config 目录的 models.json，不走设置源）。
    *
-   * 只开 `user`：登录态 + 用户全局设置与桌面端对齐；不带 project/local，
-   * 避免会话 cwd 下的项目级设置静默改写 OPC 的对话行为。
+   * 重做 P0-B3（12-09 用户拍板）：改为 `user,project,local`，与 CLI 原生默认一致。
+   * 旧口径只开 `user`，代价是项目规则 / 项目级 MCP / Agent / 技能在 OPC 里全不生效，
+   * 与官方客户端行为不一致。取舍：项目级设置会影响 OPC 内的会话行为——这正是
+   * 「原生优先」原则要的结果（重做方案 §3）。
    */
   settingSources: Array<'user' | 'project' | 'local'>;
 }
@@ -171,8 +173,8 @@ export function resolveSdkRuntime(spec?: SdkSpec): SdkRuntime {
     ...(plan.environment ? { environment: plan.environment } : {}),
     ...(plan.endpoint ? { endpoint: plan.endpoint } : {}),
     env,
-    // A231：见 SdkRuntime.settingSources 注释。SDK 不传时写死 none，必须显式给。
-    settingSources: ['user'],
+    // A231 / P0-B3：见 SdkRuntime.settingSources 注释。SDK 不传时写死 none，必须显式给。
+    settingSources: ['user', 'project', 'local'],
   };
 }
 
