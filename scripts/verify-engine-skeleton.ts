@@ -1812,6 +1812,20 @@ function sectionGroupRuns(): void {
   say('群聊/工作流的 turn-runner 都收到 budgetMs',
     (chat.match(/\.\.\.\(budgetMs\s*\?\s*\{\s*budgetMs\s*\}/g) ?? []).length >= 2);
   say('turn-runner 把 budgetMs 透传 supervisor', /budgetMs:\s*deps\.budgetMs/.test(runner));
+
+  // P5 过渡链路：v2 下投影层仍把 RunEvent 写进 runHub，前端重连端点
+  // /api/runs/:id/stream 读的就是它。这一条必须在「删 runHub」之前保持——
+  // 谁要是误把前端切到只发 AgentEvent 的 v2 端点，重连会直接断。
+  say('单聊 v2 路径仍写 runHub（publishRunEvent）',
+    /publishRunEvent\(event\)/.test(chat));
+  say('turn-runner 投影层仍写 runHub（publishRunEvent）',
+    /publishRunEvent\(e\)/.test(runner));
+  say('前端重连仍走 v1 端点（runHub 的 RunEvent 格式，勿误切 v2）',
+    (() => {
+      const useChat = fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useChat.ts'), 'utf8');
+      const useGroup = fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useGroupChat.ts'), 'utf8');
+      return /\/api\/runs\/\$\{runId\}\/stream/.test(useChat) && /\/api\/runs\/\$\{r\.runId\}\/stream/.test(useGroup);
+    })());
 }
 
 // ════════════════════════════════════════════════════════════════════════════
