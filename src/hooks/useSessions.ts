@@ -181,18 +181,49 @@ export function useSessions() {
           note: m.note || undefined,
         }));
 
-        setSessions(prev => prev.map(s =>
-          s.id === sessionId
-            ? {
-                ...s,
-                messages,
-                // A100：后端算好的「上一轮没有产出回复」。只在拿到响应时更新，
-                // 不做本地推断 —— 前端看不到别的标签页是否正在跑这一轮。
-                dangling: data.dangling ?? null,
-                cwdIsGit: typeof data.cwdIsGit === 'boolean' ? data.cwdIsGit : s.cwdIsGit,
-              }
-            : s
-        ));
+        setSessions(prev => prev.map(s => {
+          if (s.id !== sessionId) return s;
+
+          /* 服务端返回的是「已落库的历史」，不等于「用户此刻应该看到的全部」。
+             本地尾部还可能挂着服务端还不知道的消息：刚发出去的提问 + 正在流的
+             那条回答（`sendMessage` 的乐观气泡）。
+
+             这里原来是**整表替换**，于是出现一条竞态：新建会话时
+             `POST /api/sessions` 建完壳 → 导航 → 本函数的 GET 发出 →
+             `sendMessage` 同步补上乐观气泡 → **GET 先返回**（服务端此时
+             还没跑完 `/api/chat` 的落库）→ 空/旧快照把气泡整片覆盖。
+             用户看到的就是「按了回车，连自己那句话都不见了，过一会儿答案
+             才突然吐出来」；而且随后 SSE 是按旧 id patch 的，节点已不存在，
+             只能等下一次整表刷新才显示。
+
+             修法：以服务端快照为历史基准，只把「快照里没有、且位于本地
+             最后一条已知消息之后」的尾部保留下来。真正的历史仍以服务端为准
+             （删掉的消息不会赖着），在飞的那一轮不会被抹掉。 */
+          const known = new Set(messages.map(m => m.id));
+          let lastKnown = -1;
+          for (let i = s.messages.length - 1; i >= 0; i -= 1) {
+            if (known.has(s.messages[i].id)) {
+              lastKnown = i;
+              break;
+            }
+          }
+          const tail = s.messages.slice(lastKnown + 1).filter(m => {
+            /* 服务端自己生成 user 消息 id（不是前端那个临时 id），所以同一条
+               提问会在两边各有一份。内容相同就不再重复渲染 —— 否则合并之后
+               用户会看到自己连问了两遍。 */
+            if (m.role !== 'user') return true;
+            return !messages.some(sm => sm.role === 'user' && sm.content === m.content);
+          });
+
+          return {
+            ...s,
+            messages: tail.length ? [...messages, ...tail] : messages,
+            // A100：后端算好的「上一轮没有产出回复」。只在拿到响应时更新，
+            // 不做本地推断 —— 前端看不到别的标签页是否正在跑这一轮。
+            dangling: data.dangling ?? null,
+            cwdIsGit: typeof data.cwdIsGit === 'boolean' ? data.cwdIsGit : s.cwdIsGit,
+          };
+        }));
         markLoaded(sessionId);
       } else {
         markLoaded(sessionId);
