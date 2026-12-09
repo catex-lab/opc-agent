@@ -170,6 +170,30 @@ try {
   ok((await request(tp, { headers: { host: 'LAN-PC' } })).status === 403,
     '[2-4] 白名单外的 hostname 仍 403');
 
+  // ── [2b] A228 远程审批豁免：外部 Host + 无 token 也能到业务层 ───────────────
+  const RA = '/api/remote-approve/' + 'a'.repeat(32);
+  for (const [label, port] of [['dev', dp], ['token', tp]]) {
+    const r = await request(port, { url: RA, headers: { host: 'opc.tunnel.example.com' } });
+    ok(r.status !== 403 && r.status !== 401,
+      `[2b-1/${label}] 隧道 Host 打开审批链接到达业务层（非 401/403）`, `${r.status} ${r.body.slice(0, 80)}`);
+  }
+  {
+    const r = await request(tp, { method: 'POST', url: RA, headers: { host: 'opc.tunnel.example.com' } });
+    ok(r.status === 403, '[2b-2] 审批路径的 POST 不豁免 → 403', `${r.status}`);
+  }
+  {
+    const r = await request(tp, { url: '/api/remote-approve/abc', headers: { host: 'opc.tunnel.example.com' } });
+    ok(r.status === 403, '[2b-3] 非 32 位 hex token 不豁免 → 403', `${r.status}`);
+  }
+  {
+    const r = await request(tp, { url: RA + '/../../sessions', headers: { host: 'opc.tunnel.example.com' } });
+    ok(r.status === 403, '[2b-4] 借审批前缀穿越到其它路径不豁免 → 403', `${r.status}`);
+  }
+  {
+    const r = await request(tp, { url: '/api/sessions', headers: { host: 'opc.tunnel.example.com' } });
+    ok(r.status === 403, '[2b-5] 其它 API 用隧道 Host 仍 403（豁免只限审批）', `${r.status}`);
+  }
+
   // ── [3] 变异探针：旧逻辑必须被本闸门判红 ──────────────────────────────────
   mutant = http.createServer((req, res) => {
     const host = (req.headers.host || '').toLowerCase().split(':')[0];

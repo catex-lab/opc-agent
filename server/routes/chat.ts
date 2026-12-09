@@ -487,7 +487,10 @@ app.post("/api/notify/test", async (req, res) => {
 // （手机浏览器打开要给人看一个结果，JSON 没有这个体验）。
 app.get("/api/remote-approve/:token", (req, res) => {
   const token = String(req.params.token ?? '');
-  const decision = req.query.decision === 'deny' ? 'deny' : 'allow';
+  // notify.ts 铸造的 allow / deny 链接都**不带** ?decision=，决策由 token 本身决定。
+  // 旧代码缺省按 allow 解读，导致「拒绝」链接必然撞下面的成对校验 → 400，
+  // 远程拒绝从未生效。现在：显式带了 decision 才参与成对校验，否则以 token 为准。
+  const explicit = req.query.decision === 'deny' ? 'deny' : req.query.decision === 'allow' ? 'allow' : null;
   const page = (title: string, detail: string) =>
     `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f5f5f5">` +
@@ -500,7 +503,8 @@ app.get("/api/remote-approve/:token", (req, res) => {
       return;
     }
     // token 与 decision 是成对铸造的：allow 链接只允许 allow——防止「点错链接前改参数」
-    if (hit.decision !== decision) {
+    const decision = hit.decision;
+    if (explicit && explicit !== decision) {
       res.status(400).send(page('链接与操作不符', '这条链接只对应一种操作，请使用卡片里的对应按钮'));
       return;
     }

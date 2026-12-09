@@ -353,7 +353,17 @@ function hostnameOf(hostHeader: string): string {
 function isAllowedHostname(name: string): boolean {
   return LOOPBACK_HOSTS.has(name) || EXTRA_ALLOWED_HOSTS.has(name);
 }
+// A228 远程审批：IM 卡片里的链接经隧道 / 反代（externalBaseUrl）或局域网 IP
+// 打开，Host 必然不是回环，也带不了 x-opc-token。它自带鉴权 —— 一次性的
+// 128 位随机 token（notify.ts mintToken），只能 GET 兑现一次。因此对
+// **严格匹配**的 `GET/HEAD /api/remote-approve/<32位hex>` 同时豁免 Host 校验
+// 与本机 token 中间件；其余路径照旧。用原始 req.path，不解码不归一。
+const REMOTE_APPROVE_RE = /^\/api\/remote-approve\/[0-9a-f]{32}$/;
+function isRemoteApproveRequest(method: string, fullPath: string): boolean {
+  return (method === "GET" || method === "HEAD") && REMOTE_APPROVE_RE.test(fullPath);
+}
 app.use((req, res, next) => {
+  if (isRemoteApproveRequest(req.method, req.path)) return next();
   const host = req.headers.host;
   if (!host || !isAllowedHostname(hostnameOf(host))) {
     return res.status(403).json({ error: "forbidden host" });
@@ -405,6 +415,7 @@ if (localToken) {
     // 用原始的 req.path（不解码、不归一）：百分号编码的穿越不匹配文件名白名单，
     // 自然落回「要 token」。
     if (isHeaderlessAssetRequest(req.method, '/api' + req.path)) return next();
+    if (isRemoteApproveRequest(req.method, '/api' + req.path)) return next();
     const got = req.header(OPC_TOKEN_HEADER);
     if (got) {
       const gotHash = crypto.createHash('sha256').update(got).digest();
