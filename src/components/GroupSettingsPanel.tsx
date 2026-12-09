@@ -171,6 +171,33 @@ export function GroupSettingsPanel({
   const [editingRemark, setEditingRemark] = useState(false);
   const [remarkDraft, setRemarkDraft] = useState('');
   const settledRef = useRef(false);
+  /**
+   * 「输入框真的被聚焦过」标记：只有聚焦之后再失焦才算一次编辑完成。
+   * 没有它，挂载瞬间的焦点抖动（按钮点击的焦点转移余波）会被当成用户已编辑。
+   */
+  const nicknameFocusedRef = useRef(false);
+  const remarkFocusedRef = useRef(false);
+  const nicknameInputRef = useRef<HTMLInputElement>(null);
+  const remarkInputRef = useRef<HTMLInputElement>(null);
+
+  /**
+   * 延迟一帧再 focus。
+   *
+   * 不能用 JSX 的 `autoFocus`：点按钮时浏览器正在处理按钮的焦点转移，
+   * input 挂载瞬间的 autoFocus 会被那次转移覆盖 —— 实测 input 只有 blur、
+   * **没有 focus**，14~23ms 后就被 onBlur 保存并卸载，用户根本打不了字。
+   * 用 effect 在下一帧再 focus，时序确定。
+   */
+  useEffect(() => {
+    if (!editingNickname) return;
+    const id = requestAnimationFrame(() => nicknameInputRef.current?.focus());
+    return () => cancelAnimationFrame(id);
+  }, [editingNickname]);
+  useEffect(() => {
+    if (!editingRemark) return;
+    const id = requestAnimationFrame(() => remarkInputRef.current?.focus());
+    return () => cancelAnimationFrame(id);
+  }, [editingRemark]);
 
   const [notifyOpen, setNotifyOpen] = useState(false);
   const notifyRef = useRef<HTMLDivElement>(null);
@@ -256,10 +283,25 @@ export function GroupSettingsPanel({
     return () => clearTimeout(t);
   }, [open]);
 
-  // Esc 关闭；打开时把焦点放到关闭按钮上，屏幕阅读器不会迷失
+  /**
+   * 打开时把焦点放到关闭按钮上，屏幕阅读器不会迷失。
+   *
+   * ⚠️ 这个 effect **只能依赖 `open`**，不能把 `onClose` 也放进来。
+   * ChatPage 传的是 `onClose={() => setSettingsOpen(false)}`（每次渲染新函数），
+   * 一旦依赖它，父组件任何一次重渲染（后台轮询 / 别的 state 更新）都会重跑
+   * 本 effect、把焦点从正在输入的昵称框抢回关闭按钮。后果极难定位：
+   * 用户 fill 完按 Enter，Enter 落到关闭按钮上 —— 面板关了、输入框「消失」。
+   * 2026-12-10 实测：独立诊断脚本（无父组件重渲染）全绿，完整 p7 闸门红，
+   * 差异就在这里。聚焦是一次性的进场动作，不是 onClose 的副作用。
+   */
   useEffect(() => {
     if (!open) return;
     closeRef.current?.focus();
+  }, [open]);
+
+  /** Esc 关闭单独挂。重新注册监听器很廉价，且绝不会碰输入框的焦点。 */
+  useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -343,12 +385,14 @@ export function GroupSettingsPanel({
   const startEditNickname = () => {
     setNicknameDraft(nickname);
     settledRef.current = false;
+    nicknameFocusedRef.current = false;
     setEditingNickname(true);
   };
 
   const startEditRemark = () => {
     setRemarkDraft(remark);
     settledRef.current = false;
+    remarkFocusedRef.current = false;
     setEditingRemark(true);
   };
 
@@ -822,7 +866,8 @@ export function GroupSettingsPanel({
           <div className="px-4 pb-4">
             {editingNickname ? (
               <input
-                autoFocus
+                ref={nicknameInputRef}
+                onFocus={() => { nicknameFocusedRef.current = true; }}
                 value={nicknameDraft}
                 onChange={e => setNicknameDraft(e.target.value)}
                 onKeyDown={e => {
@@ -835,7 +880,10 @@ export function GroupSettingsPanel({
                     saveNickname(false);
                   }
                 }}
-                onBlur={() => saveNickname(true)}
+                onBlur={() => {
+                  if (!nicknameFocusedRef.current) return;
+                  saveNickname(true);
+                }}
                 aria-label={t('groupSettings.nickname')}
                 placeholder={t('groupSettings.nicknamePlaceholder')}
                 className="w-full rounded-lg px-3 py-2 text-body outline-none"
@@ -869,7 +917,8 @@ export function GroupSettingsPanel({
           <div className="px-4 pb-4">
             {editingRemark ? (
               <input
-                autoFocus
+                ref={remarkInputRef}
+                onFocus={() => { remarkFocusedRef.current = true; }}
                 value={remarkDraft}
                 onChange={e => setRemarkDraft(e.target.value)}
                 onKeyDown={e => {
@@ -882,7 +931,10 @@ export function GroupSettingsPanel({
                     saveRemark(false);
                   }
                 }}
-                onBlur={() => saveRemark(true)}
+                onBlur={() => {
+                  if (!remarkFocusedRef.current) return;
+                  saveRemark(true);
+                }}
                 aria-label={t('groupSettings.remark')}
                 placeholder={t('groupSettings.remarkPlaceholder')}
                 className="w-full rounded-lg px-3 py-2 text-body outline-none"

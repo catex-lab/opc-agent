@@ -78,6 +78,17 @@ const MESSAGES = [
   },
 ];
 
+/**
+ * 消息夹具是**有状态的**：DELETE 之后 GET 必须返回空，否则「清空」只是
+ * 界面上的一次闪现 —— 后台轮询一旦触发 fetchSessions（它会清空
+ * useSessions 的 attemptedLoads），GET 又把原始消息灌回来，断言就成了
+ * 赌轮询相位的偶发红。真实后端不会有这种「删完又复活」，夹具也不能有。
+ * `go()` 重新进页面时重置，给后续段落一个干净起点。
+ */
+let messages = [];
+const resetMessages = () => { messages = [...MESSAGES]; };
+resetMessages();
+
 const failures = [];
 const checks = { total: 0 };
 /** 让 /api/sessions/:id 晚点回（>0 时生效），用来观测「消息还在路上」那一帧 */
@@ -124,12 +135,15 @@ await ctx.route('**/api/**', async route => {
   }
   if (url.includes('/api/chat')) return route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: {"type":"done"}\n' });
   if (url.includes('/api/permission-response')) return json({ ok: true });
-  if (/\/api\/sessions\/g1\/messages/.test(url)) return json({ success: true, deleted: 3 });
+  if (/\/api\/sessions\/g1\/messages/.test(url)) {
+    messages = []; // DELETE 真的删掉：之后 GET 不能再把旧消息吐回来
+    return json({ success: true, deleted: 3 });
+  }
   if (/\/api\/sessions\/[^/]+$/.test(url)) {
     const id = url.split('/api/sessions/')[1].split('?')[0];
     // 让「消息还没回来」这个瞬间可以被稳定观测（见 [7] 屏闪断言）
     if (messageDelay > 0) await new Promise(r => setTimeout(r, messageDelay));
-    return json({ session: SESSIONS.find(s => s.id === id) ?? SESSIONS[0], messages: MESSAGES.filter(m => m.session_id === id) });
+    return json({ session: SESSIONS.find(s => s.id === id) ?? SESSIONS[0], messages: messages.filter(m => m.session_id === id) });
   }
   if (/\/api\/agents\/probe/.test(url)) return json({ agents: AGENTS });
   if (/\/api\/agents(\?|$)/.test(url)) return json({ agents: AGENTS });
@@ -175,6 +189,7 @@ async function glassOf(selector, label) {
 }
 
 async function go(path) {
+  resetMessages(); // 重新进页面 = 干净起点（见 messages 声明处的说明）
   await gotoReady(page, base + path);
   await page.waitForTimeout(1000);
 }
@@ -505,13 +520,19 @@ await page.waitForTimeout(250);
   }
   await shot('verify-p7-clear-confirm');
   await dialog.getByRole('button', { name: '删除', exact: true }).click();
-  await page.waitForTimeout(500);
-  ok((await page.getByText('拉个群').count()) === 0, '确认后消息真的清空');
+  /* 清空接口是异步的：等消息真的从 DOM 消失，而不是固定 500ms。
+     原来靠 networkidle 的额外网络静默兜底；迁到 gotoReady 后要显式等。 */
+  const cleared = await page.waitForFunction(
+    () => !document.body.innerText.includes('拉个群'),
+    undefined,
+    { timeout: 5000 }
+  ).then(() => true).catch(() => false);
+  ok(cleared, '确认后消息真的清空');
   ok((await page.locator('[data-group-settings]').getAttribute('data-open')) === 'true', '面板仍然开着（不必反复打开）');
 }
 
-// 重进一次会话，再走退出群聊（清空后消息接口仍返回夹具，重新填充也无妨）
-await page.reload({ waitUntil: 'networkidle' });
+// 重进一次会话，再走退出群聊（夹具已被 DELETE 置空，不会再填回来）
+await gotoReady(page, page.url());
 await page.waitForTimeout(800);
 await page.locator('[data-chat-more]').click();
 await page.waitForTimeout(450);
@@ -685,8 +706,13 @@ messageDelay = 0;
 // ============= [8] 设置页 → 消息 / 通讯录：不再重挂会话页 ==============
 console.log('\n[8] 设置页切回消息 / 通讯录：会话页不该被挂载');
 await gotoReady(page, base + '/chat/g1');
-await page.waitForTimeout(600);
-ok((await page.locator('[data-chat-page]').count()) === 1, '前提：会话页已挂载');
+/* 迁到 gotoReady 后不能再赌固定 600ms：会话页要等 session + messages
+   两轮 API 才挂载，负载高时会超过这个窗口。断言本身就等这个条件。 */
+const chatMounted = await page.locator('[data-chat-page]').first()
+  .waitFor({ state: 'attached', timeout: 5000 })
+  .then(() => true)
+  .catch(() => false);
+ok(chatMounted, '前提：会话页已挂载');
 
 /** 装一个「数会话页挂载次数」的观察器，用来抓「挂上又立刻卸掉」的抖动 */
 async function watchChatMounts() {
