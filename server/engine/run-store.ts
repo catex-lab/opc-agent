@@ -115,7 +115,15 @@ export class RunStore {
     this.db
       .prepare(
         `INSERT INTO runs (id, session_id, agent_id, status, started_at, engine, state, attempts, last_event_seq, last_activity_at)
-         VALUES (?, ?, ?, 'running', ?, 'v2', 'queued', 0, 0, ?)`
+         VALUES (?, ?, ?, 'running', ?, 'v2', 'queued', 0, 0, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           engine = 'v2',
+           status = 'running',
+           state = 'queued',
+           attempts = 0,
+           last_event_seq = 0,
+           last_activity_at = excluded.last_activity_at,
+           started_at = excluded.started_at`
       )
       .run(id, sessionId, agentId, iso, iso);
   }

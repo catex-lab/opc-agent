@@ -19,6 +19,8 @@ import type { RunService } from './service.js';
 import type { PromptBlock, RunOutcome } from './types.js';
 
 export interface PortRunInput {
+  /** 复用聊天侧已经发给前端的 runId —— 两本台账必须是同一个 id，否则重连查不到 */
+  runId?: string;
   sessionId: string;
   agentId: string;
   port: import('./types.js').AgentPort;
@@ -37,6 +39,7 @@ export interface PortRunHandle {
 
 export function startPortRun(service: RunService, input: PortRunInput): PortRunHandle {
   const started = service.start({
+    ...(input.runId ? { runId: input.runId } : {}),
     sessionId: input.sessionId,
     agentId: input.agentId,
     port: input.port,

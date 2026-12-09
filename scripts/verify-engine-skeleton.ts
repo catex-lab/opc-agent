@@ -1673,6 +1673,58 @@ async function sectionCliHttpPorts(): Promise<void> {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
+// [15] P5：两本台账统一 runId（前端重连的前提）
+// ════════════════════════════════════════════════════════════════════════════
+
+async function sectionLedgerUnify(): Promise<void> {
+  console.log('\n[15] P5：runHub 与 RunStore 共用同一个 runId');
+  const { startPortRun } = await import('../server/engine/port-run.js');
+  const fixedId = 'chat-run-id-1';
+
+  // 15-1 先有 v1 台账行（db.markRunStarted 的效果），再建 v2 行不能撞主键
+  {
+    const { db, store } = makeStore();
+    db.prepare(
+      `INSERT INTO runs (id, session_id, agent_id, status, started_at, finished_at)
+       VALUES (?, ?, ?, 'running', ?, NULL)`
+    ).run(fixedId, 's-1', 'mock', new Date().toISOString());
+    let threw = '';
+    try {
+      store.create(fixedId, 's-1', 'mock');
+    } catch (err) {
+      threw = (err as Error).message;
+    }
+    say('已有 run 台账行时建 v2 行不撞主键', threw === '', threw);
+    const row = store.get(fixedId);
+    say('同一行被接管为 v2', row?.engine === 'v2' || (db.prepare('SELECT engine FROM runs WHERE id=?').get(fixedId) as { engine?: string })?.engine === 'v2');
+    const count = (db.prepare('SELECT COUNT(*) AS n FROM runs WHERE id=?').get(fixedId) as { n: number }).n;
+    say('没有产生第二行', count === 1, `n=${count}`);
+  }
+
+  // 15-2 startPortRun 显式指定 runId：store 里查的就是这个 id
+  {
+    const { store } = makeStore();
+    const service = new RunService(store, { idleMs: 60_000 });
+    const port = new MockPort({
+      script: [{ emit: text('hi') }, { emit: { type: 'done' } as AgentEvent }],
+      sleep: () => new Promise<void>(r => setImmediate(r)),
+    });
+    const started = startPortRun(service, {
+      runId: fixedId,
+      sessionId: 's-2',
+      agentId: 'mock',
+      port,
+      open: openCtx('ledger'),
+      input,
+    });
+    say('startPortRun 返回调用方指定的 runId', started.runId === fixedId, started.runId);
+    const out = await outcomeOf(started.done, 10_000);
+    say('端到端仍正常完成', out?.state === 'completed', `${out?.state}/${out?.errorClass ?? '-'}`);
+    say('事件落在同一个 runId 下', (store.get(fixedId)?.lastEventSeq ?? 0) >= 2, `seq=${store.get(fixedId)?.lastEventSeq}`);
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
 // [10] 反向探针：真退版本
 // ════════════════════════════════════════════════════════════════════════════
 
@@ -1848,6 +1900,39 @@ function sectionReverseProbe(): void {
     process.removeListener('exit', restoreCliPort);
   }
   say('CLI 端口源码已逐字节还原', cliRestored);
+
+  // ── 探针 5：v2 接管已有台账行（不能 DO NOTHING）────────────────────────────
+  const storePath = path.resolve(process.cwd(), 'server/engine/run-store.ts');
+  const storeOriginal = fs.readFileSync(storePath, 'utf8');
+  const conflictLine = 'ON CONFLICT(id) DO UPDATE SET';
+  if (!storeOriginal.includes(conflictLine)) {
+    say('台账探针锚点存在（run-store 改动后本段必须同步更新）', false, conflictLine);
+    return;
+  }
+  const storeMutated = storeOriginal.replace(conflictLine, 'ON CONFLICT(id) DO NOTHING --');
+  let storeRestored = false;
+  const restoreStore = (): void => {
+    if (storeRestored) return;
+    fs.writeFileSync(storePath, storeOriginal, 'utf8');
+    storeRestored = fs.readFileSync(storePath, 'utf8') === storeOriginal;
+  };
+  process.once('exit', restoreStore);
+  try {
+    fs.writeFileSync(storePath, storeMutated, 'utf8');
+    const child = spawnSync(process.execPath, ['--import', 'tsx', fileURLToPath(import.meta.url), '--only=ledger'], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 180_000,
+      env: { ...process.env, OPC_ENGINE_PROBE_CHILD: '1' },
+    });
+    const out = `${child.stdout ?? ''}${child.stderr ?? ''}`;
+    say('探针有效：改成 DO NOTHING 后 [15] 真变红',
+      child.status !== 0 && /✗ 同一行被接管为 v2/.test(out), `exit=${child.status}`);
+  } finally {
+    restoreStore();
+    process.removeListener('exit', restoreStore);
+  }
+  say('run-store.ts 已逐字节还原', storeRestored);
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -1872,6 +1957,7 @@ async function main(): Promise<void> {
   if (want('codex')) await sectionCodexPort();
   if (want('sdk')) await sectionSdkPorts();
   if (want('clihttp')) await sectionCliHttpPorts();
+  if (want('ledger')) await sectionLedgerUnify();
   if (want('probe')) sectionReverseProbe();
 
   console.log('');

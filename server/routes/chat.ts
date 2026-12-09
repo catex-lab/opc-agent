@@ -1183,6 +1183,8 @@ app.post("/api/chat", async (req, res) => {
   if (engineSvc && portDef && !portRoute?.providerId) {
     if (portDef.descriptor.kind === 'acp') {
       portRun = startPortRun(engineSvc, {
+        // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
+        runId,
         sessionId: session.id,
         agentId,
         port: new AcpPort(portDef, { allowTools: allowedTools }),
@@ -1193,6 +1195,8 @@ app.post("/api/chat", async (req, res) => {
       console.log(`[Chat] P2：ACP 通道走新执行层 run=${portRun.runId}`);
     } else if (portDef.sdk?.provider === 'codex') {
       portRun = startPortRun(engineSvc, {
+        // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
+        runId,
         sessionId: session.id,
         agentId,
         port: new CodexAppServerPort(portDef, { allowTools: allowedTools }),
@@ -1202,6 +1206,8 @@ app.post("/api/chat", async (req, res) => {
       console.log(`[Chat] P3：Codex 通道走 app-server 执行层 run=${portRun.runId}`);
     } else if (portDef.sdk?.provider === 'tencent') {
       portRun = startPortRun(engineSvc, {
+        // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
+        runId,
         sessionId: session.id,
         agentId,
         port: new WorkbuddySdkPort(portDef),
@@ -1211,6 +1217,8 @@ app.post("/api/chat", async (req, res) => {
       console.log(`[Chat] P3：WorkBuddy SDK 走新执行层 run=${portRun.runId}`);
     } else if (portDef.sdk?.provider === 'claude') {
       portRun = startPortRun(engineSvc, {
+        // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
+        runId,
         sessionId: session.id,
         agentId,
         port: new ClaudeSdkPort(portDef),
@@ -1220,6 +1228,8 @@ app.post("/api/chat", async (req, res) => {
       console.log(`[Chat] P3：Claude SDK 走新执行层 run=${portRun.runId}`);
     } else if (portDef.descriptor.kind === 'http' && portDef.http) {
       portRun = startPortRun(engineSvc, {
+        // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
+        runId,
         sessionId: session.id,
         agentId,
         port: new HttpPort(portDef),
@@ -1230,6 +1240,8 @@ app.post("/api/chat", async (req, res) => {
     } else if (portDef.descriptor.kind === 'cli' && portDef.cli && !portDef.cli.bidi) {
       // bidi（claude CLI）的控制协议尚未迁入，落回 v1；v2 下它本来走 SDK 端口
       portRun = startPortRun(engineSvc, {
+        // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
+        runId,
         sessionId: session.id,
         agentId,
         port: new CliPort(portDef),
