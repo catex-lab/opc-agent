@@ -194,6 +194,8 @@ import { registerCustomAgentRoutes } from "./routes/custom-agents.js";
 import { registerModelRouteRoutes } from "./routes/model-routes.js";
 import { registerChatRoutes, type ChatRoutesDeps } from "./routes/chat.js";
 import { registerVendorComponentRoutes } from "./routes/vendor-components.js";
+// 重做 P1：新执行层（OPC_ENGINE=v2 时才注册 /api/v2/runs/*，默认关闭）
+import { registerEngine } from "./engine/index.js";
 import { buildMcpConfig, safeAgentId } from "./extensions/distribute.js";
 import { applyDrift as extApplyDrift, scanDrift as extScanDrift } from "./extensions/drift.js";
 import {
@@ -908,6 +910,12 @@ const CHAT_ROUTES_DEPS: ChatRoutesDeps = {
 registerChatRoutes(app, CHAT_ROUTES_DEPS);
 
 registerImageRoutes(app);
+
+// ============= 新执行层（P1，默认关闭）=============
+// 只有 OPC_ENGINE=v2 时才注册 /api/v2/runs/*（台账 / SSE 回放 / 停止 / 审批）。
+// 关闭时 registerEngine 立即返回 null：不建表、不碰数据库，v1 行为一字不变。
+// 开关与 v1 并存的窗口到 P5 结束（届时删 v1 路径与本开关）。
+registerEngine(app, { db: db.getDb() });
 
 // ============= 静态资源：打包后由本进程直接托管前端 =============
 //

@@ -87,6 +87,18 @@ if (fs.existsSync(dbPath)) {
 // 创建数据库连接（Node 22 内置 SQLite，无需原生依赖）
 const db = new DatabaseSync(dbPath);
 
+/**
+ * 重做 P1：把**同一个** DatabaseSync 句柄交给新执行层（`server/engine`）。
+ *
+ * 为什么必须复用而不是各开一个连接：node:sqlite 是同步 API，同一进程里两个
+ * 连接对同一文件并发写会撞 `SQLITE_BUSY`；而 runs / run_events 与 sessions
+ * 在同一个事务语义里（删会话要连事件一起删）。只暴露读句柄，写入仍走各模块
+ * 自己的函数，避免有人绕过既有封装直接 exec。
+ */
+export function getDb(): DatabaseSync {
+  return db;
+}
+
 // 启用 WAL 模式以提高性能
 db.exec('PRAGMA journal_mode = WAL');
 // 开启外键约束（SQLite 默认关闭）

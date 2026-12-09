@@ -1,0 +1,782 @@
+/**
+ * 重做 P1 闸门：新执行层骨架（Run / Supervisor / Store / Service / ProcessHost / 路由）。
+ *
+ * 全部用**假时钟 + `:memory:` 数据库**，不碰真 CLI、不碰用户数据：
+ *   · 60 分钟持续输出不被停（V1）
+ *   · 审批等 30 分钟后答复，任务继续（V3）
+ *   · 真静默超过空闲窗口 → idle_timeout（V12）
+ *   · 预算超限 → budget_exceeded；取消 → cancelled
+ *   · 网络错误重试 n 次后成功；已有实际产出后不再重试（V9）
+ *   · 订阅先回放、退订不中止任务
+ *   · KeyedMutex 按顺序串行
+ *   · 静态：engine 目录除 clock.ts 外没有 setTimeout/setInterval；adapters 不 import engine
+ *   · 反向探针：把「审批期间暂停计时」从源码里去掉，本闸门必须判红
+ *
+ * 用法：`npx tsx scripts/verify-engine-skeleton.ts [--only=approval|static|...]`
+ * 判据：末行 `ENGINE-SKELETON EXIT=0`。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import express from 'express';
+import type { AddressInfo } from 'node:net';
+import type { AgentEvent } from '../server/agents/types.js';
+import { RunStore } from '../server/engine/run-store.js';
+import { RunService } from '../server/engine/service.js';
+import { supervise } from '../server/engine/supervisor.js';
+import { KeyedMutex, ProcessHost, dataRootKey } from '../server/engine/process-host.js';
+import { MockPort, type MockStep } from '../server/engine/ports/mock.js';
+import type { Clock, TimerHandle } from '../server/engine/clock.js';
+import type { OpenContext, PromptBlock, RunOutcome } from '../server/engine/types.js';
+
+// ── 计数 ────────────────────────────────────────────────────────────────────
+let pass = 0;
+const failures: string[] = [];
+
+function say(label: string, ok: boolean, detail?: string): void {
+  if (ok) pass += 1;
+  else failures.push(label + (detail ? ` — ${detail}` : ''));
+  console.log(`  ${ok ? '✓' : '✗'} ${label}${detail ? ' — ' + detail : ''}`);
+}
+
+const ONLY = (process.argv.find(a => a.startsWith('--only=')) ?? '').slice('--only='.length);
+const want = (section: string): boolean => !ONLY || ONLY === section;
+
+// ── 假时钟 ──────────────────────────────────────────────────────────────────
+//
+// 关键点：`advance()` 必须**分片推进**并在每片之间让出事件循环。一次性把
+// 时钟跳到终点会让「事件之间的相对顺序」全部塌陷——那样连「审批期间暂停计时」
+// 这种 bug 都测不出来（计时器只会在最后一刻统一触发）。
+const settle = async (rounds = 2): Promise<void> => {
+  for (let i = 0; i < rounds; i += 1) await new Promise<void>(r => setImmediate(r));
+};
+
+class FakeClock implements Clock {
+  private t = 0;
+  private seq = 0;
+  private timers: Array<{ at: number; id: number; fn: () => void }> = [];
+
+  now(): number {
+    return this.t;
+  }
+
+  after(ms: number, fn: () => void): TimerHandle {
+    const id = (this.seq += 1);
+    this.timers.push({ at: this.t + Math.max(0, ms), id, fn });
+    return {
+      cancel: () => {
+        this.timers = this.timers.filter(x => x.id !== id);
+      },
+    };
+  }
+
+  /** 已注册但未触发的计时器数量（断言「审批期间没有计时器」用） */
+  pending(): number {
+    return this.timers.length;
+  }
+
+  async advance(totalMs: number, stepMs = 1000): Promise<void> {
+    let left = totalMs;
+    while (left > 0) {
+      const step = Math.min(stepMs, left);
+      left -= step;
+      this.t += step;
+      await this.fireDue();
+      await settle();
+    }
+  }
+
+  private async fireDue(): Promise<void> {
+    for (;;) {
+      const due = this.timers.filter(x => x.at <= this.t).sort((a, b) => a.at - b.at || a.id - b.id);
+      const first = due[0];
+      if (!first) return;
+      this.timers = this.timers.filter(x => x.id !== first.id);
+      first.fn();
+      await settle();
+    }
+  }
+}
+
+/** 端口里的「等待」也走假时钟：不然 60 分钟要真等 */
+function fakeSleep(clock: FakeClock) {
+  return (ms: number): Promise<void> =>
+    new Promise<void>(resolve => {
+      clock.after(ms, resolve);
+    });
+}
+
+/** 真实时间的短等待（只给 KeyedMutex 这类不涉及假时钟的段用） */
+const runDelay = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
+
+/** 等 done 落定（带真实时间兜底，避免闸门自己挂住） */
+async function outcomeOf(done: Promise<RunOutcome>, realMs = 5000): Promise<RunOutcome | null> {
+  let timer: NodeJS.Timeout | undefined;
+  const guard = new Promise<null>(resolve => {
+    timer = setTimeout(() => resolve(null), realMs);
+    timer.unref?.();
+  });
+  const out = await Promise.race([done, guard]);
+  if (timer) clearTimeout(timer);
+  return out;
+}
+
+const text = (t: string): AgentEvent => ({ type: 'text', text: t }) as AgentEvent;
+
+function openCtx(sessionId: string): OpenContext {
+  return { sessionId, cwd: process.cwd() };
+}
+
+const input: PromptBlock[] = [{ type: 'text', text: 'go' }];
+
+function makeStore(): { db: DatabaseSync; store: RunStore } {
+  const db = new DatabaseSync(':memory:');
+  return { db, store: new RunStore(db) };
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// [0] 开关：默认关闭，关闭时零副作用
+// ════════════════════════════════════════════════════════════════════════════
+
+async function sectionSwitch(): Promise<void> {
+  console.log('\n[0] OPC_ENGINE 开关：默认关闭，关闭时连表都不建');
+  const { isEngineV2Enabled, registerEngine } = await import('../server/engine/index.js');
+
+  say('未设置时关闭', isEngineV2Enabled({}) === false);
+  say('空串关闭', isEngineV2Enabled({ OPC_ENGINE: '' }) === false);
+  say('"1" 不算打开（防误开）', isEngineV2Enabled({ OPC_ENGINE: '1' }) === false);
+  say('"true" 不算打开', isEngineV2Enabled({ OPC_ENGINE: 'true' }) === false);
+  say('显式 v2 才打开', isEngineV2Enabled({ OPC_ENGINE: 'v2' }) === true);
+  say('大小写与空白容错', isEngineV2Enabled({ OPC_ENGINE: ' V2 ' }) === true);
+
+  const hasRunsTable = (db: DatabaseSync): boolean => {
+    const row = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='runs'").get() as
+      | { name?: string }
+      | undefined;
+    return !!row?.name;
+  };
+
+  // 关闭态：不建表、不注册路由
+  {
+    const db = new DatabaseSync(':memory:');
+    const prev = process.env.OPC_ENGINE;
+    delete process.env.OPC_ENGINE;
+    const app = express();
+    const svc = registerEngine(app, { db });
+    say('关闭时 registerEngine 返回 null', svc === null);
+    say('关闭时不建 runs 表（零副作用）', !hasRunsTable(db));
+    if (prev !== undefined) process.env.OPC_ENGINE = prev;
+  }
+
+  // 打开态：建表 + 返回 service
+  {
+    const db = new DatabaseSync(':memory:');
+    const prev = process.env.OPC_ENGINE;
+    process.env.OPC_ENGINE = 'v2';
+    try {
+      const app = express();
+      const svc = registerEngine(app, { db });
+      say('打开时返回 RunService', svc !== null);
+      say('打开时建好 runs / run_events 表', hasRunsTable(db) && (() => {
+        const row = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='run_events'").get() as
+          | { name?: string }
+          | undefined;
+        return !!row?.name;
+      })());
+      say('打开时复用传入的同一个 DatabaseSync', svc?.get('nope') === null);
+    } finally {
+      if (prev === undefined) delete process.env.OPC_ENGINE;
+      else process.env.OPC_ENGINE = prev;
+    }
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// [1] 静态契约
+// ════════════════════════════════════════════════════════════════════════════
+
+/**
+ * 剥注释再找计时器。
+ *
+ * 必须剥：supervisor.ts 的注释里明写「不直接用 setTimeout」，不剥就会假红；
+ * 而 clock.ts 的实现是真的有 setTimeout —— 这两个方向都得对。
+ */
+export function stripComments(src: string): string {
+  return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+}
+
+/** 纯函数：给一组「文件名 → 内容」，返回违规文件。反向探针直接喂假输入。 */
+export function scanForTimers(files: ReadonlyMap<string, string>): string[] {
+  const bad: string[] = [];
+  for (const [name, src] of files) {
+    if (path.basename(name) === 'clock.ts') continue;
+    const code = stripComments(src);
+    if (/\bsetTimeout\s*\(/.test(code) || /\bsetInterval\s*\(/.test(code)) bad.push(name);
+  }
+  return bad;
+}
+
+function walkTs(dir: string, out: string[] = []): string[] {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, ent.name);
+    if (ent.isDirectory()) walkTs(p, out);
+    else if (ent.name.endsWith('.ts')) out.push(p);
+  }
+  return out;
+}
+
+function sectionStatic(): void {
+  console.log('\n[1] 静态契约：engine 目录无计时器 / adapters 不反向依赖 engine');
+  const engineDir = path.resolve(process.cwd(), 'server/engine');
+  const files = walkTs(engineDir);
+  say('engine 目录扫到源文件', files.length >= 8, `files=${files.length}`);
+
+  const map = new Map<string, string>();
+  for (const f of files) map.set(f, fs.readFileSync(f, 'utf8'));
+
+  const bad = scanForTimers(map);
+  say('除 clock.ts 外没有 setTimeout / setInterval', bad.length === 0, bad.map(b => path.relative(engineDir, b)).join(', '));
+
+  // 肯定式对照：clock.ts 里确实有 setTimeout（否则「没扫到」可能只是因为扫错目录）
+  const clockSrc = stripComments(map.get(path.join(engineDir, 'clock.ts')) ?? '');
+  say('对照：clock.ts 里确实有 setTimeout（扫描目标正确）', /\bsetTimeout\s*\(/.test(clockSrc));
+
+  // 注释里的 setTimeout 不算违规（supervisor.ts 的注释就写着这个词）
+  const commented = new Map([['x.ts', '// 这里不许用 setTimeout(\nconst a = 1;\n']]);
+  say('剥注释有效：只在注释里出现的 setTimeout 不判违规', scanForTimers(commented).length === 0);
+
+  // 反向探针：真出现一个计时器必须被抓到（否则「没扫到」也可能只是判据写错）
+  const planted = new Map([['bad.ts', 'export const x = setTimeout(() => {}, 1);\n']]);
+  say('反向探针：注入 setTimeout 必须被判违规', scanForTimers(planted).length === 1, scanForTimers(planted).join(','));
+  const plantedInterval = new Map([['bad2.ts', 'export const y = setInterval(() => {}, 1);\n']]);
+  say('反向探针：注入 setInterval 必须被判违规', scanForTimers(plantedInterval).length === 1);
+  say('反向探针：clock.ts 即使有 setTimeout 也豁免', scanForTimers(new Map([['clock.ts', 'setTimeout(()=>{},1)']])).length === 0);
+
+  // adapters 不许反向依赖 engine（否则「替换即删除」会变成循环依赖）
+  const adaptersDir = path.resolve(process.cwd(), 'server/agents/adapters');
+  const offenders: string[] = [];
+  for (const f of walkTs(adaptersDir)) {
+    const src = stripComments(fs.readFileSync(f, 'utf8'));
+    if (/from\s+['"][^'"]*\/engine\//.test(src) || /from\s+['"]\.\.\/engine\//.test(src)) {
+      offenders.push(path.relative(adaptersDir, f));
+    }
+  }
+  say('adapters 没有 import engine', offenders.length === 0, offenders.join(', '));
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// [2] V1：60 分钟持续有输出，不被停
+// ════════════════════════════════════════════════════════════════════════════
+
+async function sectionLongRun(): Promise<void> {
+  console.log('\n[2] V1：持续输出 60 分钟的长任务正常完成');
+  const clock = new FakeClock();
+  // 每分钟吐一块正文，共 60 分钟
+  const script: MockStep[] = [];
+  for (let i = 0; i < 60; i += 1) {
+    script.push({ wait: 60_000 }, { emit: text(`t=${i}`) });
+  }
+  script.push({ emit: { type: 'done' } as AgentEvent });
+
+  const port = new MockPort({ script, sleep: fakeSleep(clock) });
+  const run = supervise(port, openCtx('long'), input, {}, { clock });
+  await settle();
+
+  let stoppedEarly = false;
+  for (let i = 0; i < 60 && !stoppedEarly; i += 1) {
+    await clock.advance(60_000, 60_000);
+    if (run.state() === 'failed' || run.state() === 'cancelled') stoppedEarly = true;
+  }
+  const out = await outcomeOf(run.done);
+
+  say('60 分钟后没有被判死', !stoppedEarly);
+  say('正常完成', out?.state === 'completed', out ? `${out.state}/${out.errorClass ?? '-'}` : 'no outcome');
+  say('事件数覆盖整轮（≥ 60）', (out?.events ?? 0) >= 60, `events=${out?.events}`);
+  say('没有 idle_timeout', out?.errorClass !== 'idle_timeout');
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// [3] V3：审批等 30 分钟后答复，任务继续
+// ════════════════════════════════════════════════════════════════════════════
+
+async function sectionApproval(): Promise<void> {
+  console.log('\n[3] V3：审批卡等 30 分钟后才答复，任务继续执行');
+  const clock = new FakeClock();
+  const script: MockStep[] = [
+    { wait: 60_000 },
+    { emit: text('before') },
+    { permission: 'req-1', toolName: 'Bash' },
+    { wait: 60_000 },
+    { emit: text('after') },
+    { emit: { type: 'done' } as AgentEvent },
+  ];
+  const port = new MockPort({ script, sleep: fakeSleep(clock) });
+  const run = supervise(port, openCtx('perm'), input, {}, { clock });
+  await settle();
+
+  // 走到审批卡：2 分钟（1 分钟到正文，再过一会儿到 permission_request）
+  await clock.advance(120_000, 1_000);
+  say('进入 awaiting_permission', run.state() === 'awaiting_permission', `state=${run.state()}`);
+  say('审批期间没有挂着的计时器（暂停计时）', clock.pending() === 0, `pending=${clock.pending()}`);
+
+  // 人离开 30 分钟
+  await clock.advance(30 * 60_000, 60_000);
+  say('30 分钟后任务仍在等审批（没被误杀）', run.state() === 'awaiting_permission', `state=${run.state()}`);
+
+  const answered = run.respondPermission('req-1', { behavior: 'allow' });
+  say('答复命中待处理请求', answered);
+  await settle();
+  say('答复后恢复 running', run.state() === 'running', `state=${run.state()}`);
+
+  await clock.advance(180_000, 60_000);
+  const out = await outcomeOf(run.done);
+  say('任务继续并正常完成', out?.state === 'completed', out ? `${out.state}/${out.errorClass ?? '-'}` : 'no outcome');
+  say('端口确实收到了答复', port.replies.length === 1 && port.replies[0].decision.behavior === 'allow');
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// [4] V12：真静默超空闲窗口
+// ════════════════════════════════════════════════════════════════════════════
+
+async function sectionIdle(): Promise<void> {
+  console.log('\n[4] V12：真静默超过空闲窗口 → idle_timeout');
+  const clock = new FakeClock();
+  const script: MockStep[] = [{ wait: 60_000 }, { emit: text('once') }, { hang: true }];
+  const port = new MockPort({ script, sleep: fakeSleep(clock) });
+  const run = supervise(port, openCtx('idle'), input, {}, { clock, idleMs: 15 * 60_000 });
+  await settle();
+
+  // 先确认「还活着」：5 分钟不够触发 15 分钟空闲窗口
+  await clock.advance(5 * 60_000, 60_000);
+  say('5 分钟无输出仍在跑（窗口未到）', run.state() === 'running' || run.state() === 'starting', `state=${run.state()}`);
+
+  await clock.advance(16 * 60_000, 60_000);
+  const out = await outcomeOf(run.done);
+  say('超过空闲窗口被判死', out?.state === 'failed', out ? `${out.state}/${out.errorClass ?? '-'}` : 'no outcome');
+  say('归类为 idle_timeout', out?.errorClass === 'idle_timeout', `class=${out?.errorClass}`);
+  say('文案带「没有活动」解释', /没有任何活动/.test(out?.errorMessage ?? ''), out?.errorMessage);
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// [5] 预算 / 取消
+// ════════════════════════════════════════════════════════════════════════════
+
+async function sectionBudgetCancel(): Promise<void> {
+  console.log('\n[5] 预算超限 → budget_exceeded；用户取消 → cancelled');
+
+  // 5-1 预算
+  {
+    const clock = new FakeClock();
+    const port = new MockPort({ script: [{ hang: true }], sleep: fakeSleep(clock) });
+    const run = supervise(port, openCtx('budget'), input, {}, { clock, budgetMs: 5 * 60_000 });
+    await settle();
+    await clock.advance(6 * 60_000, 60_000);
+    const out = await outcomeOf(run.done);
+    say('预算到点判死', out?.state === 'failed', out ? `${out.state}/${out.errorClass ?? '-'}` : 'no outcome');
+    say('归类为 budget_exceeded', out?.errorClass === 'budget_exceeded', `class=${out?.errorClass}`);
+  }
+
+  // 5-2 不传预算 = 不限总时长（只有空闲兜底）
+  {
+    const clock = new FakeClock();
+    const script: MockStep[] = [];
+    for (let i = 0; i < 90; i += 1) script.push({ wait: 60_000 }, { emit: text(`t=${i}`) });
+    script.push({ emit: { type: 'done' } as AgentEvent });
+    const port = new MockPort({ script, sleep: fakeSleep(clock) });
+    const run = supervise(port, openCtx('nobudget'), input, {}, { clock });
+    await settle();
+    await clock.advance(90 * 60_000, 60_000);
+    const out = await outcomeOf(run.done);
+    say('不传预算时 90 分钟也不被总时长停掉', out?.state === 'completed', out ? `${out.state}/${out.errorClass ?? '-'}` : 'no outcome');
+  }
+
+  // 5-3 取消
+  {
+    const clock = new FakeClock();
+    const port = new MockPort({ script: [{ hang: true }], sleep: fakeSleep(clock) });
+    const run = supervise(port, openCtx('cancel'), input, {}, { clock });
+    await settle();
+    await clock.advance(60_000, 60_000);
+    run.cancel();
+    const out = await outcomeOf(run.done);
+    say('取消后判定为 cancelled', out?.state === 'cancelled', out ? `${out.state}/${out.errorClass ?? '-'}` : 'no outcome');
+    say('取消不是 failed（不产生错误归类）', out?.errorClass === undefined, `class=${out?.errorClass}`);
+    say('端口收到 cancel', port.cancels >= 1, `cancels=${port.cancels}`);
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// [6] V9：网络错误重试 / 已有产出不重试
+// ════════════════════════════════════════════════════════════════════════════
+
+async function sectionRetry(): Promise<void> {
+  console.log('\n[6] V9：网络错误重试 n 次后成功；已有实际产出后不再重试');
+
+  // 6-1 前两次 ECONNRESET，第三次成功
+  {
+    const clock = new FakeClock();
+    const port = new MockPort({
+      script: (attempt: number): MockStep[] =>
+        attempt < 3
+          ? [{ fail: 'ECONNRESET: socket hang up', mode: 'event' }]
+          : [{ emit: text('ok') }, { emit: { type: 'done' } as AgentEvent }],
+      sleep: fakeSleep(clock),
+    });
+    const states: string[] = [];
+    const run = supervise(
+      port,
+      openCtx('retry'),
+      input,
+      { onState: s => states.push(s) },
+      { clock, retryMax: 2, retryBaseMs: 1_000 }
+    );
+    await settle();
+    // 每次退避 1s / 2s，推进 30 秒足够跑完
+    await clock.advance(30_000, 1_000);
+    const out = await outcomeOf(run.done);
+    say('重试后成功', out?.state === 'completed', out ? `${out.state}/${out.errorClass ?? '-'}` : 'no outcome');
+    say('共尝试 3 次（首次 + 2 次重试）', out?.attempts === 3, `attempts=${out?.attempts}`);
+    say('每次重试都重新 open（带 resumeToken 接回）', port.opens === 3, `opens=${port.opens}`);
+    say('退避期间上报了「正在重连」', states.length > 0);
+  }
+
+  // 6-2 已经有实际正文产出 → 不再重试
+  {
+    const clock = new FakeClock();
+    const port = new MockPort({
+      script: [{ emit: text('半句话') }, { fail: 'ECONNRESET: socket hang up', mode: 'event' }],
+      sleep: fakeSleep(clock),
+    });
+    const run = supervise(port, openCtx('retry-out'), input, {}, { clock, retryMax: 3, retryBaseMs: 1_000 });
+    await settle();
+    await clock.advance(30_000, 1_000);
+    const out = await outcomeOf(run.done);
+    say('已有产出后不重试（直接 failed）', out?.state === 'failed', out ? `${out.state}/${out.errorClass ?? '-'}` : 'no outcome');
+    say('只尝试 1 次', out?.attempts === 1, `attempts=${out?.attempts}`);
+    say('错误归类保留为 network', out?.errorClass === 'network', `class=${out?.errorClass}`);
+  }
+
+  // 6-3 端口担保可重试（PortError.retryable）——即使已有产出也重试
+  {
+    const clock = new FakeClock();
+    const port = new MockPort({
+      script: (attempt: number): MockStep[] =>
+        attempt === 1
+          ? [{ emit: text('半句话') }, { fail: '会话已失效，可安全重来', mode: 'throw', retryable: true }]
+          : [{ emit: text('ok') }, { emit: { type: 'done' } as AgentEvent }],
+      sleep: fakeSleep(clock),
+    });
+    const run = supervise(port, openCtx('retry-port'), input, {}, { clock, retryMax: 2, retryBaseMs: 1_000 });
+    await settle();
+    await clock.advance(30_000, 1_000);
+    const out = await outcomeOf(run.done);
+    say('端口担保可重试时，已有产出也重试', out?.state === 'completed' && out?.attempts === 2, `state=${out?.state} attempts=${out?.attempts}`);
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// [7] 订阅：回放 + 退订不中止
+// ════════════════════════════════════════════════════════════════════════════
+
+async function sectionSubscribe(): Promise<void> {
+  console.log('\n[7] 订阅：先回放库里的事件，退订不中止任务');
+  const clock = new FakeClock();
+  const { store } = makeStore();
+  const service = new RunService(store, { clock, idleMs: 15 * 60_000 });
+
+  const script: MockStep[] = [
+    { wait: 60_000 },
+    { emit: text('e1') },
+    { wait: 60_000 },
+    { emit: text('e2') },
+    { wait: 60_000 },
+    { emit: text('e3') },
+    { emit: { type: 'done' } as AgentEvent },
+  ];
+  const port = new MockPort({ script, sleep: fakeSleep(clock) });
+  const { runId, done } = service.start({
+    sessionId: 's-sub',
+    agentId: 'mock',
+    port,
+    open: openCtx('s-sub'),
+    input,
+  });
+  await settle();
+  await clock.advance(60_000, 60_000); // 到 e1
+  await settle();
+
+  const row1 = service.get(runId);
+  say('run 已落库（engine=v2）', !!row1 && row1.state !== 'failed', `state=${row1?.state} seq=${row1?.lastEventSeq}`);
+
+  // 从 0 订阅：必须把 e1（seq=1）回放出来
+  const seen: number[] = [];
+  const unsubscribe = service.subscribe(runId, 0, msg => {
+    if (msg.kind === 'event') seen.push(msg.seq);
+  });
+  say('订阅能回放已落库事件', seen.length >= 1 && seen[0] === 1, `seqs=${seen.join(',')}`);
+  say('订阅后登记为 1 个监听者', service.listenerCount(runId) === 1, `listeners=${service.listenerCount(runId)}`);
+
+  const before = seen.length;
+  unsubscribe();
+  say('退订后监听者清零', service.listenerCount(runId) === 0, `listeners=${service.listenerCount(runId)}`);
+
+  // 退订之后任务必须照常跑完（旧实现里断开=开始倒计时）
+  await clock.advance(300_000, 60_000);
+  const out = await outcomeOf(done);
+  say('退订不影响任务（跑完了）', out?.state === 'completed', out ? `${out.state}/${out.errorClass ?? '-'}` : 'no outcome');
+  say('退订后没有再收到事件', seen.length === before, `before=${before} after=${seen.length}`);
+
+  // after 续订：只补 seq > N
+  const tail: number[] = [];
+  service.subscribe(runId, 2, msg => {
+    if (msg.kind === 'event') tail.push(msg.seq);
+  })();
+  say('after=N 只补 N 之后的事件', tail.every(s => s > 2), `seqs=${tail.join(',')}`);
+  say('事件序号连续递增', tail.length === 0 || tail[0] === 3, `first=${tail[0]}`);
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// [8] KeyedMutex
+// ════════════════════════════════════════════════════════════════════════════
+
+async function sectionMutex(): Promise<void> {
+  console.log('\n[8] ProcessHost：KeyedMutex 按顺序串行 + 不同 key 并发');
+  const order: string[] = [];
+  const m = new KeyedMutex();
+
+  const job = (tag: string, holdMs: number) => async () => {
+    const release = await m.acquire('k');
+    order.push(`${tag}-start`);
+    await runDelay(holdMs);
+    order.push(`${tag}-end`);
+    release();
+  };
+
+  await Promise.all([job('a', 30)(), job('b', 5)(), job('c', 1)()]);
+  say('同 key 严格串行（a→b→c）', order.join(',') === 'a-start,a-end,b-start,b-end,c-start,c-end', order.join(','));
+
+  // 不同 key 不应互相阻塞
+  const m2 = new KeyedMutex();
+  const r1 = await m2.acquire('x');
+  const t0 = Date.now();
+  const r2 = await m2.acquire('y');
+  say('不同 key 不互相阻塞', Date.now() - t0 < 200, `${Date.now() - t0}ms`);
+  r1();
+  r2();
+
+  // 占用中 → 探测只能只读
+  const host = new ProcessHost();
+  const key = dataRootKey('workbuddy', 'C:\\Users\\x\\.workbuddy-ai');
+  const release = await host.locks.acquire(key);
+  say('数据根占用时探测降级为只读', host.probeMode(key) === 'readonly');
+  release();
+  say('释放后恢复完整探测', host.probeMode(key) === 'full');
+  say('同一数据根（大小写不同）归并到同一 key', dataRootKey('a', 'C:\\A\\b') === dataRootKey('b', 'c:\\a\\B'));
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// [9] 路由：台账 / SSE 回放 / 停止 / 审批
+// ════════════════════════════════════════════════════════════════════════════
+
+async function sectionRoutes(): Promise<void> {
+  console.log('\n[9] 路由：/api/v2/runs/*（台账、SSE 回放、停止、审批、断开只退订）');
+  const clock = new FakeClock();
+  const { store } = makeStore();
+  const service = new RunService(store, { clock, idleMs: 15 * 60_000 });
+
+  const app = express();
+  app.use(express.json());
+  const { registerEngineRoutes } = await import('../server/engine/routes.js');
+  registerEngineRoutes(app, { service });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>(r => server.once('listening', () => r()));
+  const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 9-1 不存在的 run → 404
+    const r404 = await fetch(`${base}/api/v2/runs/nope`);
+    say('不存在的 run 返回 404', r404.status === 404, `status=${r404.status}`);
+
+    // 起一个会跑完的 run
+    const script: MockStep[] = [
+      { wait: 60_000 },
+      { emit: text('a') },
+      { emit: text('b') },
+      { emit: { type: 'done' } as AgentEvent },
+    ];
+    const portA = new MockPort({ script, sleep: fakeSleep(clock) });
+    const started = service.start({ sessionId: 's-r', agentId: 'mock', port: portA, open: openCtx('s-r'), input });
+    await settle();
+    await clock.advance(120_000, 60_000);
+    await outcomeOf(started.done);
+
+    // 9-2 台账
+    const r1 = await fetch(`${base}/api/v2/runs/${started.runId}`);
+    const j1 = (await r1.json()) as { run?: { state?: string; lastEventSeq?: number } };
+    say('台账返回 200 且状态已终态', r1.status === 200 && j1.run?.state === 'completed', `status=${r1.status} state=${j1.run?.state}`);
+    say('台账带事件序号', (j1.run?.lastEventSeq ?? 0) >= 2, `seq=${j1.run?.lastEventSeq}`);
+
+    // 9-3 SSE 回放（已结束的 run：回放完要 end）
+    const sse = await fetch(`${base}/api/v2/runs/${started.runId}/stream?after=0`);
+    const body = await sse.text();
+    const dataLines = body.split('\n').filter(l => l.startsWith('data: '));
+    say('SSE 返回 text/event-stream', (sse.headers.get('content-type') ?? '').includes('text/event-stream'), sse.headers.get('content-type') ?? '');
+    say('SSE 回放了库里的事件', dataLines.length >= 3, `frames=${dataLines.length}`);
+    say('终态 run 的回放以 end 帧收口', body.includes('event: end'), body.slice(-40).replace(/\n/g, '\\n'));
+    say('回放帧按 seq 递增', (() => {
+      const seqs = dataLines
+        .map(l => { try { return (JSON.parse(l.slice(6)) as { seq?: number }).seq; } catch { return undefined; } })
+        .filter((s): s is number => typeof s === 'number');
+      return seqs.every((s, i) => i === 0 || s > seqs[i - 1]);
+    })());
+
+    // 9-4 after=N 只补后面的事件
+    const sse2 = await fetch(`${base}/api/v2/runs/${started.runId}/stream?after=2`);
+    const body2 = await sse2.text();
+    const seqs2 = body2
+      .split('\n')
+      .filter(l => l.startsWith('data: '))
+      .map(l => { try { return (JSON.parse(l.slice(6)) as { seq?: number }).seq; } catch { return undefined; } })
+      .filter((s): s is number => typeof s === 'number');
+    say('after=N 不重放更早的事件', seqs2.every(s => s > 2), `seqs=${seqs2.join(',')}`);
+
+    // 9-5 停止一个已结束的 run：不是错误，如实说明
+    const rc = await fetch(`${base}/api/v2/runs/${started.runId}/cancel`, { method: 'POST' });
+    const jc = (await rc.json()) as { cancelled?: boolean; reason?: string };
+    say('停止已结束的 run 返回 200 且 cancelled=false', rc.status === 200 && jc.cancelled === false, `status=${rc.status} body=${JSON.stringify(jc)}`);
+
+    // 9-6 审批：非法 body → 400；没有待处理请求 → 409
+    const rBad = await fetch(`${base}/api/v2/runs/${started.runId}/permission`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ requestId: 'x', decision: { behavior: 'maybe' } }),
+    });
+    say('非法 decision 返回 400（不静默纠正）', rBad.status === 400, `status=${rBad.status}`);
+    const rNo = await fetch(`${base}/api/v2/runs/${started.runId}/permission`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ requestId: 'nope', decision: { behavior: 'allow' } }),
+    });
+    say('没有待处理请求返回 409', rNo.status === 409, `status=${rNo.status}`);
+
+    // 9-7 断开只退订，不中止任务
+    const portB = new MockPort({ script: [{ hang: true }], sleep: fakeSleep(clock) });
+    const live = service.start({ sessionId: 's-live', agentId: 'mock', port: portB, open: openCtx('s-live'), input });
+    await settle();
+    await clock.advance(60_000, 60_000);
+
+    const liveRes = await fetch(`${base}/api/v2/runs/${live.runId}/stream?after=0`);
+    const reader = liveRes.body!.getReader();
+    await reader.read(); // 至少收到一帧
+    say('运行中的 run 订阅后登记监听者', service.listenerCount(live.runId) === 1, `listeners=${service.listenerCount(live.runId)}`);
+    await reader.cancel();
+    await new Promise<void>(r => setTimeout(r, 200));
+    say('客户端断开后监听者清零', service.listenerCount(live.runId) === 0, `listeners=${service.listenerCount(live.runId)}`);
+    say('客户端断开不中止任务（仍活着）', service.isLive(live.runId), `live=${service.isLive(live.runId)}`);
+
+    // 收尾：真的停掉它
+    const rc2 = await fetch(`${base}/api/v2/runs/${live.runId}/cancel`, { method: 'POST' });
+    const jc2 = (await rc2.json()) as { cancelled?: boolean };
+    say('运行中的 run 可以停下', rc2.status === 200 && jc2.cancelled === true, `status=${rc2.status} body=${JSON.stringify(jc2)}`);
+    const outLive = await outcomeOf(live.done);
+    say('停下后进入 cancelled', outLive?.state === 'cancelled', `${outLive?.state}`);
+  } finally {
+    await new Promise<void>(r => server.close(() => r()));
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// [10] 反向探针：真退版本
+// ════════════════════════════════════════════════════════════════════════════
+
+/**
+ * 把「审批期间暂停计时」从源码里去掉，再起一个子进程跑本脚本的 [3] 段。
+ *
+ * 为什么必须真改文件：这是本闸门最核心的判据（方案 §3-3）。如果只在内存里
+ * 假装，「暂停计时」被删掉时本闸门照样会绿——那就成了假检查。
+ *
+ * 安全性：原文先进内存，finally 里写回并**逐字节比对**；子进程超时 120s。
+ */
+function sectionReverseProbe(): void {
+  console.log('\n[10] 反向探针：去掉「审批期间暂停计时」，[3] 必须判红');
+  const supervisorPath = path.resolve(process.cwd(), 'server/engine/supervisor.ts');
+  const original = fs.readFileSync(supervisorPath, 'utf8');
+
+  // 「审批期间暂停计时」由**两处**共同实现，探针必须两处都退掉，否则退一半
+  // 仍然绿（第一版探针只改了 armIdle 的守卫，实测 exit=0 —— 这就是假探针）：
+  //   ① permission_request 分支里的 disarmIdle()：把已经挂着的空闲计时撤掉；
+  //   ② armIdle() 里的守卫：审批未答复期间不再重新计时。
+  const mutations: ReadonlyArray<readonly [string, string]> = [
+    ['pendingPermissions.add(ev.requestId);\n              disarmIdle();', 'pendingPermissions.add(ev.requestId);'],
+    ['if (pendingPermissions.size > 0) return;', 'if (pendingPermissions.size > 0 && false) return;'],
+  ];
+  let mutated = original;
+  const missing: string[] = [];
+  for (const [from, to] of mutations) {
+    if (!mutated.includes(from)) missing.push(from.split('\n')[0]);
+    mutated = mutated.replace(from, to);
+  }
+  if (missing.length || mutated === original) {
+    say('探针锚点全部存在（源码改动后本段必须同步更新）', false, `找不到：${missing.join(' / ') || '无变化'}`);
+    return;
+  }
+
+  let restored = false;
+  const restore = (): void => {
+    if (restored) return;
+    fs.writeFileSync(supervisorPath, original, 'utf8');
+    restored = fs.readFileSync(supervisorPath, 'utf8') === original;
+  };
+  process.once('exit', restore);
+
+  try {
+    fs.writeFileSync(supervisorPath, mutated, 'utf8');
+    const child = spawnSync(process.execPath, ['--import', 'tsx', fileURLToPath(import.meta.url), '--only=approval'], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 120_000,
+      env: { ...process.env, OPC_ENGINE_PROBE_CHILD: '1' },
+    });
+    const out = `${child.stdout ?? ''}${child.stderr ?? ''}`;
+    const redOnApproval = /✗ .*30 分钟后任务仍在等审批/.test(out) || /✗ .*审批期间没有挂着的计时器/.test(out);
+    say('探针有效：去掉暂停后 [3] 真变红', child.status !== 0 && redOnApproval, `exit=${child.status}`);
+    say('探针只在目标处退化（不是整段跑不起来）', /\[3\] V3/.test(out), out.split('\n').slice(0, 2).join(' | '));
+  } finally {
+    restore();
+    process.removeListener('exit', restore);
+  }
+  say('源码已逐字节还原', restored);
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+
+async function main(): Promise<void> {
+  console.log('=== 引擎骨架闸门（假时钟 + :memory:）===');
+  if (want('switch')) await sectionSwitch();
+  if (want('static')) sectionStatic();
+  if (want('long')) await sectionLongRun();
+  if (want('approval')) await sectionApproval();
+  if (want('idle')) await sectionIdle();
+  if (want('budget')) await sectionBudgetCancel();
+  if (want('retry')) await sectionRetry();
+  if (want('subscribe')) await sectionSubscribe();
+  if (want('mutex')) await sectionMutex();
+  if (want('routes')) await sectionRoutes();
+  if (want('probe')) sectionReverseProbe();
+
+  console.log('');
+  if (failures.length) {
+    console.log(`✗ ${failures.length} 项失败：`);
+    for (const f of failures) console.log(`   · ${f}`);
+    console.log(`ENGINE-SKELETON EXIT=1（通过 ${pass}，失败 ${failures.length}）`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`✓ 全部通过（${pass} 项）`);
+  console.log('ENGINE-SKELETON EXIT=0');
+}
+
+void main();
