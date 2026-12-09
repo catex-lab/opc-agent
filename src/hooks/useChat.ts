@@ -57,6 +57,20 @@ interface UseChatOptions {
   setCurrentSessionId: (id: string | null) => void;
   setSessions: React.Dispatch<React.SetStateAction<Session[]>>;
   /**
+   * V4 修复（2026-12-09 真机验收）：这个会话的历史消息是否已经落定。
+   *
+   * 刷新后要在历史之上挂「接回这一轮」的占位气泡，必须等 `GET /api/sessions/:id`
+   * 回来之后再挂 —— 反过来会被后到的历史覆盖掉，界面就变成「有 run 没气泡」。
+   */
+  isMessagesLoaded?: (sessionId: string) => boolean;
+  /**
+   * 强制重拉某个会话的消息（绕过 useSessions 的「每会话只拉一次」去重）。
+   *
+   * run 结束时服务端才把助手消息落库，本地占位气泡必须被服务端真值覆盖，
+   * 否则正文会缺尾 / 出现两条（占位 + 真值）。
+   */
+  reloadSessionMessages?: (sessionId: string) => Promise<void> | void;
+  /**
    * P1：服务端把「这一轮真正生效的模型」盖章回来时通知上层回显。
    *
    * 为什么不让 `useChat` 自己改 `selectedModel`：这个 hook 拿不到那个 state
@@ -250,6 +264,8 @@ export function useChat(options: UseChatOptions) {
     setCurrentSessionId,
     setSessions,
     onModelResolved,
+    isMessagesLoaded,
+    reloadSessionMessages,
   } = options;
 
   /**
@@ -1128,6 +1144,145 @@ export function useChat(options: UseChatOptions) {
       choice === 'skip' ? 'skip' : choice
     );
   }, [resumePrompt, sendMessage]);
+
+  /**
+   * V4 修复（2026-12-09 真机验收）：刷新 / 关窗重开后，接回**本会话**还在跑的那一轮。
+   *
+   * 修之前只有「发送链内部」的断线重连（见 sendMessage 里的 `stream?after=lastSeq`），
+   * 而那个分支依赖闭包里的 `runId` / `lastSeq` —— 页面一刷新全部丢失。真机实测：
+   * 正文到 429 字时按 F5，16 秒内界面停在 363 字不动、连停止键都没有；服务端
+   * 其实还在跑（`/api/runs/active` 里 grok 那条 still running），跑完之后也要
+   * **再手动刷一次**才看到完整历史。根因是前端挂载时从不问「我这个会话有没有
+   * 在跑的 run」——`useBackgroundTasks` 的轮询恰好带着 `?exclude=<当前会话>`，
+   * 等于自己的 run 永远查不到。
+   *
+   * 现在的路径：挂载 → 按 sessionId 查活跃 run → 挂占位气泡 → 订阅
+   * `/api/runs/:id/stream?after=0` 从头回放 → run_end 后用服务端历史覆盖本地。
+   * 走的是 v1 那个重放端点（方案决策 2：删 runHub 之前不切 v2 端点）。
+   */
+  const resumedRunsRef = useRef<Set<string>>(new Set());
+
+  const resumeActiveRun = useCallback(async (sid: string) => {
+    if (!sid) return;
+    // 本会话已经有一轮在发（正常发送链）：不要抢，否则会出现两条流写同一条气泡
+    if (turnsRef.current.has(sid)) return;
+
+    try {
+      const res = await api.get(`/api/runs/active?sessionId=${encodeURIComponent(sid)}`);
+      if (!res.ok) return;
+      const body = await res.json().catch(() => null);
+      const run = Array.isArray(body?.runs) ? body.runs[0] : null;
+      if (!run?.runId) return;
+
+      const key = `${sid}:${run.runId}`;
+      if (resumedRunsRef.current.has(key)) return;
+      resumedRunsRef.current.add(key);
+
+      // 再确认一次：上面那次 await 期间用户可能已经自己发了一条
+      if (turnsRef.current.has(sid)) return;
+
+      // 先等历史落定，再挂占位气泡（顺序反了会被后到的历史覆盖）
+      await reloadSessionMessages?.(sid);
+      if (turnsRef.current.has(sid)) return;
+
+      const messageId = `resume-${run.runId}`;
+      const placeholder: Message = {
+        id: messageId,
+        role: 'assistant',
+        content: '',
+        timestamp: new Date(),
+        isStreaming: true,
+        blocks: [],
+      };
+      setSessions(prev => prev.map(s => (
+        s.id !== sid
+          ? s
+          : { ...s, messages: [...s.messages.filter(m => m.id !== messageId), placeholder] }
+      )));
+
+      const controller = new AbortController();
+      const turn: Turn = {
+        controller,
+        runId: run.runId,
+        stopped: false,
+        sessionId: sid,
+        messageId,
+      };
+      turnsRef.current.set(sid, turn);
+      setRunningIds(prev => (prev.includes(sid) ? prev : [...prev, sid]));
+      notifyRunsChanged();
+
+      const blocks: Block[] = [];
+      let rafId: number | null = null;
+      const patch = (p: Partial<Message>) => {
+        setSessions(prev => prev.map(s => (
+          s.id !== sid
+            ? s
+            : { ...s, messages: s.messages.map(m => (m.id === messageId ? { ...m, ...p } : m)) }
+        )));
+      };
+      const flush = () => {
+        rafId = null;
+        patch({
+          blocks: [...blocks],
+          content: textOfBlocks(blocks),
+          toolCalls: toolCallsOfBlocks(blocks),
+          thinking: thinkingOfBlocks(blocks) || undefined,
+        });
+      };
+      const schedule = () => {
+        if (rafId == null) rafId = requestAnimationFrame(flush);
+      };
+      // 停止键要能在接回来的这一轮上生效（stopActiveTurn → seal）
+      turn.seal = () => {
+        if (sealOpenBlocks(blocks)) flush();
+      };
+
+      let ended = false;
+      const resp = await api.stream(
+        `/api/runs/${encodeURIComponent(run.runId)}/stream?after=0`,
+        { signal: controller.signal }
+      );
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      await readSseStream(resp, (data: any) => {
+        if (data?.type === 'run_end' || data?.type === 'done') {
+          ended = true;
+          flush();
+          patch({ isStreaming: false });
+          return;
+        }
+        if (applyRunEvent(blocks, data as RunEvent)) schedule();
+      }, { onChunk: () => {} });
+      // 流自然结束（服务端在 run_end 后 end()）= 这一轮结束
+      ended = true;
+      flush();
+      patch({ isStreaming: false });
+    } catch (error) {
+      // 接不回（404 / 网络抖动）：静默退回「只看历史」，不贴错误气泡 ——
+      // 用户没发起任何操作，弹一条失败只会吓人。下一次挂载会再试。
+      console.warn('[Chat] 接回在跑的 run 失败：', error);
+    } finally {
+      const held = turnsRef.current.get(sid);
+      if (held && held.messageId.startsWith('resume-')) {
+        turnsRef.current.delete(sid);
+        setRunningIds(prev => prev.filter(id => id !== sid));
+      }
+      notifyRunsChanged();
+      // 用服务端真值覆盖本地占位：这一轮结束后助手消息已落库，
+      // 覆盖才能保证「正文不丢、不重复、块顺序对」。
+      await reloadSessionMessages?.(sid);
+    }
+  }, [reloadSessionMessages, setSessions]);
+
+  /**
+   * 挂载 / 切会话时接一次。必须等历史消息落定（`isMessagesLoaded`），
+   * 否则占位气泡会被随后返回的历史覆盖 —— 那正是「有 run 没气泡」的假象。
+   */
+  useEffect(() => {
+    if (!currentSessionId) return;
+    if (isMessagesLoaded && !isMessagesLoaded(currentSessionId)) return;
+    void resumeActiveRun(currentSessionId);
+  }, [currentSessionId, isMessagesLoaded, resumeActiveRun]);
 
   // A132：`resolvePermission` 与 `permissionRequest` 都搬走了。
   // 答复的唯一出口是 `permissionStore.answer()`（它做送达判定：只有 200 才摘卡），

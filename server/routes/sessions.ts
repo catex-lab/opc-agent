@@ -16,7 +16,9 @@ import * as db from '../db.js';
 import { getOrCreateProject, getSessionProject } from '../db.js';
 import { projectIdForCwd } from '../project-ownership.js';
 import { registry } from '../agents/registry.js';
-import { agentAcceptsModel } from '../agents/definitions.js';
+import { agentAcceptsModel, findDef } from '../agents/definitions.js';
+import { getEngineService } from '../engine/index.js';
+import { createPort } from '../engine/port-factory.js';
 import type { PermissionMode } from '../agents/types.js';
 import { runHub } from '../run-hub.js';
 import * as groupReview from '../group-review.js';
@@ -220,6 +222,19 @@ function prewarmForSession(session: {
   try {
     if ((session.kind ?? 'direct') !== 'direct') return;
     if (!session.agent_id) return;
+    /**
+     * v2 接管的通道**不许**再走 v1 预热（2026-12-09 真机验收抓到的锁冲突）。
+     *
+     * 两套实现会 resume **同一个** SDK 会话 id：v1 的池化预热先
+     * `unstable_v2_resumeSession()` 把 `@tencent-ai/agent-sdk` 的进程内会话锁
+     * 拿在手里，v2 端口再 resume 同一个 id 就直接抛
+     * `Session <id> is already in use` —— 而且这把锁是模块级 Set，进程不重启
+     * 不会释放，于是这个会话**后续每一条消息都失败**。
+     *
+     * 判据与 `/api/chat` 选端口完全同源（同一个 createPort），不另立一套。
+     */
+    const def = findDef(session.agent_id);
+    if (getEngineService() && def && createPort(def)) return;
     registry.prewarm(session.agent_id, {
       sessionId: session.id,
       // 预热不发送任何内容，prompt 只是结构占位

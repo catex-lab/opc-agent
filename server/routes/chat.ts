@@ -2125,9 +2125,21 @@ app.put("/api/permission-rules", (req, res) => {
   }
 });
 
+/**
+ * 还在跑的 run 清单。
+ *
+ * 两个查询参数，语义互斥：
+ *   - `sessionId=`：只要**这个会话**的（V4 修复用）。刷新后前端要靠它找回
+ *     自己这一轮，否则界面既没有正文也没有停止键 —— 而 `exclude=` 恰好
+ *     把当前会话排除掉了，等于「自己的 run 永远查不到」。
+ *   - `exclude=`：排除某个会话（后台任务胶囊用，提示**别的**会话在跑）。
+ */
 app.get("/api/runs/active", (req, res) => {
   const exclude = typeof req.query.exclude === "string" ? req.query.exclude : "";
-  const runs = runHub.activeRuns().filter(r => r.sessionId !== exclude);
+  const sessionId = typeof req.query.sessionId === "string" ? req.query.sessionId : "";
+  let runs = runHub.activeRuns();
+  if (sessionId) runs = runs.filter(r => r.sessionId === sessionId);
+  else if (exclude) runs = runs.filter(r => r.sessionId !== exclude);
   res.json({ runs });
 });
 

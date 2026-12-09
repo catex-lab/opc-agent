@@ -1271,6 +1271,17 @@ const RAW_DEFS: AgentDefinition[] = [
      *     国际站，模型清单与 WorkBuddy 桌面端对不上。
      */
     sdk: {
+      /**
+       * P5 补口（2026-12-09 真机验收发现）：这一项**必须**写。
+       *
+       * `engine/port-factory.ts` 选端口的判据是 `def.sdk?.provider === 'tencent'`，
+       * 缺这一项时 `createPort()` 返回 null → 整条 WorkBuddy 通道静默落回 v1
+       * （20s 断线宽限、首字护栏、runHub MAX_AGE 全都还在生效），
+       * 而日志里只会看到「走新执行层 cli/acp」，不会报任何错。
+       * 真机证据：刷新后 `[Chat] 重连窗口结束，中止 workbuddy`，v2 run 表里没有
+       * workbuddy 的行。别删。
+       */
+      provider: 'tencent',
       environment: 'internal',
       endpoint: 'https://www.workbuddy.cn',
       configDir: '~/.workbuddy',

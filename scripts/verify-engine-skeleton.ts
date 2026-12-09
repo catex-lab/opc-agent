@@ -1829,6 +1829,67 @@ function sectionGroupRuns(): void {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
+// [17] P5 补口：端口覆盖率（不许有 Agent 静默落回 v1）
+// ════════════════════════════════════════════════════════════════════════════
+
+/**
+ * 真机验收 2026-12-09 抓到的缺陷：`port-factory` 的分支写好了，但
+ * `definitions.ts` 里 workbuddy 的 `sdk` 块**没有 `provider`** ⇒
+ * `createPort()` 返回 null ⇒ 整条通道静默落回 v1，日志只显示
+ * 「走新执行层 cli/acp」，不报任何错。V4（刷新接回）因此在 WorkBuddy 上
+ * 永远不可能通过，而 P5「六条通道都走 Run」的结论是假的。
+ *
+ * 这条闸门钉的是**不变量**而不是某个字面量：凡是声明了 kind 的 Agent，
+ * 都必须能被端口工厂选到一个端口；只有显式 bidi CLI 允许落回 v1。
+ */
+async function sectionPortCoverage(): Promise<void> {
+  console.log('\n[17] 端口覆盖率：每个 Agent 都要能选到端口');
+  // 动态 import：本文件顶层 import 会在 main() 设置 OPC_DATA_DIR 之前执行，
+  // 而 definitions/port-factory 会经 ports 打开数据库 —— 必须等临时目录设好。
+  const { AGENT_DEFS, RETIRED_AGENT_IDS } = await import('../server/agents/definitions.js');
+  const { createPort } = await import('../server/engine/port-factory.js');
+
+  const retired = new Set(RETIRED_AGENT_IDS as readonly string[]);
+  const live = AGENT_DEFS.filter(d => !retired.has(d.descriptor.id));
+
+  const missing = live
+    .filter(d => {
+      const kind = d.descriptor.kind;
+      // bidi CLI 是刻意落回 v1 的（claude 走 ClaudeSdkPort，见 port-factory 注释）
+      if (kind === 'cli' && d.cli?.bidi) return false;
+      return createPort(d) === null;
+    })
+    .map(d => d.descriptor.id);
+  say('所有启用中的 Agent 都能选到端口（无静默落回 v1）',
+    missing.length === 0, missing.length ? `落回 v1：${missing.join(', ')}` : `${live.length} 个全覆盖`);
+
+  const wb = live.find(d => d.descriptor.id === 'workbuddy');
+  say('workbuddy 声明了 sdk.provider=tencent',
+    wb?.sdk?.provider === 'tencent', `实际=${wb?.sdk?.provider ?? '(none)'}`);
+  say('workbuddy 选到 WorkbuddySdkPort',
+    !!wb && createPort(wb)?.constructor?.name === 'WorkbuddySdkPort',
+    `实际=${wb ? (createPort(wb)?.constructor?.name ?? 'null') : 'def 缺失'}`);
+
+  // 前端接回链路：V4 的根因是「挂载时从不问本会话有没有在跑的 run」
+  const chat = stripComments(fs.readFileSync(path.resolve(process.cwd(), 'server/routes/chat.ts'), 'utf8'));
+  say('/api/runs/active 支持按 sessionId 查（不只 exclude）',
+    /req\.query\.sessionId/.test(chat) && /r\.sessionId === sessionId/.test(chat));
+
+  const useChatSrc = stripComments(fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useChat.ts'), 'utf8'));
+  say('useChat 挂载时按 sessionId 找回在跑的 run',
+    /api\/runs\/active\?sessionId=/.test(useChatSrc) && /resumeActiveRun/.test(useChatSrc));
+  say('接回流走 v1 重放端点（after=0，勿切 v2 端点）',
+    /\/api\/runs\/\$\{encodeURIComponent\(run\.runId\)\}\/stream\?after=0/.test(useChatSrc));
+
+  // v1 预热与 v2 端口会 resume 同一个 SDK 会话 id，SDK 的锁是进程级 Set，
+  // 撞上就 `Session <id> is already in use` 且**永不释放**（真机实测：该会话
+  // 之后每条消息都失败）。所以 v2 接管时必须跳过 v1 预热。
+  const sessionsSrc = stripComments(fs.readFileSync(path.resolve(process.cwd(), 'server/routes/sessions.ts'), 'utf8'));
+  say('v2 接管时跳过 v1 预热（避免同一 SDK 会话被锁两次）',
+    /getEngineService\(\)\s*&&\s*def\s*&&\s*createPort\(def\)/.test(sessionsSrc));
+}
+
+// ════════════════════════════════════════════════════════════════════════════
 // [10] 反向探针：真退版本
 // ════════════════════════════════════════════════════════════════════════════
 
@@ -2168,6 +2229,7 @@ async function main(): Promise<void> {
   if (want('clihttp')) await sectionCliHttpPorts();
   if (want('ledger')) await sectionLedgerUnify();
   if (want('groupruns')) sectionGroupRuns();
+  if (want('ports')) await sectionPortCoverage();
   if (want('probe')) sectionReverseProbe();
 
   console.log('');

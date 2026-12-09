@@ -456,6 +456,9 @@ function AppContent() {
     setCurrentSessionId,
     setSessions,
     onModelResolved: handleModelResolved,
+    // V4：刷新后接回本会话在跑的 run 需要这两项（等历史落定 + run_end 后覆盖）
+    isMessagesLoaded,
+    reloadSessionMessages,
   });
 
   /**
