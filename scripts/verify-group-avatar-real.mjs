@@ -225,7 +225,10 @@ try {
     if (r.status() >= 400) badResponses.push(`${r.status()} ${new URL(r.url()).pathname}`);
   });
 
-  await page.goto(`${WEB}/chat/${SID}`, { waitUntil: 'networkidle' });
+  // 不用 networkidle：本应用有 SSE 长连接，整链并发下网络永远不会「空闲」，
+  // 30s 超时红的不是产品而是闸门自己（12-09 整链实证）。DOM 就绪 + 等锚点即可。
+  await page.goto(`${WEB}/chat/${SID}`, { waitUntil: 'domcontentloaded' });
+  await page.locator('[data-chat-page]').waitFor({ state: 'attached' });
   await page.waitForTimeout(1500);
   const chatPageOpened = (await page.locator('[data-chat-page]').count()) === 1;
   ok(chatPageOpened, '会话页打开',
@@ -300,7 +303,8 @@ try {
     fileRes.headers.get('content-type') ?? '');
 
   console.log('\n[4] 刷新后还在（专打 hydrateGroupAvatars 冲掉镜像的回归）');
-  await page.reload({ waitUntil: 'networkidle' });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('[data-chat-page]').waitFor({ state: 'attached' });
   await page.waitForTimeout(2000);
   const afterReload = await page.evaluate(id => {
     const raw = localStorage.getItem('opc:sessionFlags');
