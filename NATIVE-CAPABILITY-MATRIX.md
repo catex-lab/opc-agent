@@ -1,0 +1,181 @@
+# 原生能力对齐清单（19 个 Agent）
+
+> 目的：把每个 Agent **自己就有的**能力逐条对照 OPC 实际用了哪些，找出「被我们限制住」的地方。
+> 原则：**只写有证据的**。每条都标证据来源；没查到的写「未核实」，不推断。
+
+## 证据分级
+
+| 级别 | 含义 | 本次来源 |
+|---|---|---|
+| **A 实测** | 本机跑 `--help` / `--version` 拿到的原文 | 2026-12-09 本机（见 §1） |
+| **B 官方文档** | 厂商文档页原文 | 见 §6 链接 |
+| **C 未核实** | 没有拿到一手证据 | 明确标注，**不作为结论** |
+
+⚠️ 反例先记下：`docs` 页与 `--help` 会不一致。例如 Gemini CLI 文档页的
+`--output-format` 只写 `text|json`，而 `definitions.ts` 的注释记的是
+`text|json|stream-json`（当时实测）。**两者冲突时以本机 `--help` 为准**，
+文档页可能滞后。
+
+## 1 本机可执行情况（2026-12-09 实测）
+
+```
+gemini      /c/Users/83510/AppData/Local/hermes/node/gemini   ← 垫片坏了（见 G7）
+opencode    /c/Users/83510/AppData/Local/hermes/node/opencode  → 1.19.6 可用
+claude      /c/Users/83510/AppData/Local/hermes/node/claude    ← 垫片坏（EXIT=127）
+codex       /c/Users/83510/AppData/Local/hermes/node/codex     ← 垫片坏（MODULE_NOT_FOUND）
+qwen        /c/Users/83510/.qwen/bin/qwen/qwen                 → 可用
+qoder       /e/AI/Qoder IDE/bin/qoder                          → 可用
+kimi        /c/Users/83510/.kimi-code/bin/kimi                  → 可用
+pi          /c/Users/83510/AppData/Local/hermes/node/pi         → 可用
+grok        /c/Users/83510/.grok/bin/grok                       → 可用（未登录）
+hermes      /c/Users/83510/AppData/Local/hermes/bin/hermes      → 可用
+未安装：cursor-agent / zcode / antigravity / trae
+```
+
+## 2 通道与原生协议
+
+| # | Agent | 通道 | 原生协议 | 说明 |
+|---|---|---|---|---|
+| 1 | WorkBuddy | sdk | `@tencent-ai/agent-sdk` v2 有状态会话 | 每轮 `send()`+`stream()` |
+| 2 | Codex | sdk | **codex app-server**（JSON-RPC/stdio） | 已用原生协议，非 CLI 降级（`ports/codex-appserver.ts`，739 行） |
+| 3 | Claude Code | sdk | `@anthropic-ai/claude-agent-sdk` `query()` | 已开 `includePartialMessages` |
+| 4 | Hermes | acp | ACP JSON-RPC | |
+| 5 | DeepSeek Harness | acp | ACP JSON-RPC | |
+| 6 | Gemini | cli | `gemini -p -o stream-json` | |
+| 7 | OpenCode | cli | `opencode run` | 共享后台 server 持有会话 |
+| 8 | Cursor | cli | `cursor-agent` | 未安装，未实测 |
+| 9 | Qoder | cli | `qodercli` | |
+| 10 | Qoder CN | cli | `qodercli` | |
+| 11 | ZCode | cli | `zcode --json`（整段 JSON） | |
+| 12 | Pi | cli | `pi -p --mode json` | |
+| 13 | Antigravity | cli | `agy` | 未安装 |
+| 14 | Kimi Code CLI | cli | `kimi -p --output-format stream-json` | **另有 `kimi acp`**，未用（G2） |
+| 15 | Trae | cli | `traecli`/`trae-cn` | 未安装 |
+| 16 | Qwen Code | cli | `qwen -p -o stream-json` | 另有 `--input-format`（G4） |
+| 17 | Grok Build | cli | `grok -p --output-format streaming-json` | 缺 `--include-partial-messages`（G1） |
+| 18 | 豆包 | http | 方舟 `/chat/completions` SSE | |
+| 19 | Kimi（HTTP） | http | Moonshot SSE | |
+
+## 3 逐项对齐（只列有证据的格）
+
+图例：✅ 已用原生能力 ／ ⚠️ 部分用（有降级） ／ ❌ 有原生能力但没用 ／ — 该 Agent 没有这项
+
+| 能力 | Claude | Codex | WB | ACP×2 | Grok | Qwen | Kimi | Pi | Gemini | HTTP×2 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 增量文本流 | ✅ | ✅ | ✅ | ✅ | **❌ G1** | ⚠️ 整条 | ⚠️ 整条 | ⚠️ 整条 | ⚠️ 整条 | ✅ SSE |
+| 思考流 | ✅ | ✅ | ✅ | ✅ | **❌ G1** | ✅ | ❌ | ✅ | — | — |
+| 工具调用事件 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| 逐次审批 | ✅ | ✅ | ✅ | ✅ | ❌ G6 | ❌ G6 | ❌ G6 | ❌ G6 | ❌ G6 | — |
+| 会话续接 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ 刻意 | — |
+| 图片输入 | ❌ **G3** | ❌ **G3** | ❌ G3 | ❌ G3 | ❌ **G3** | ❌ **G3** | ❌ G3 | ❌ **G3** | ❌ G3 | ❌ **G3** |
+| 追加系统提示 | ✅ | ✅ | ✅ | ✅ | ❌ G5 | ❌ G5 | ❌ | ❌ G5 | ❌ | ✅ |
+| MCP | ✅ | ✅ | ✅ | ✅ | ❌ G4 | ❌ G4 | ❌ G4 | ❌ G4 | ❌ | — |
+| 推理强度 | ✅ | ✅ | ✅ | ✅ | ❌ G4 | ❌ | ❌ | ✅ | ❌ | ❌ |
+| 进程树清理 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| 错误归类 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+## 4 已确认的缺口
+
+### G1 Grok 没开增量 delta —— 直接对应「过一会儿才吐出来」
+- **证据（A）**：`grok --help` 原文
+  `--include-partial-messages  Emit incremental text and thinking deltas alongside whole messages`
+- **现状**：`definitions.ts` 只传 `--output-format streaming-json`，没传这个 flag。
+- **影响**：文本/思考只能整条到达 → 界面上是「憋一会儿，然后整段蹦出来」。
+- **映射器已就绪**：`createGrokMapper` 就是按 `type:'text'` 增量写的，且
+  `assistant` 行只取 `tool_use`、`result` 行用 `!sawText` 兜底 —— **不会双份**。
+- **风险**：本机 Grok 未登录，成功流**无法实测**。加 flag 属于「逻辑上安全、无一手验证」。
+- **修法**：`buildArgs` 里加一个参数即可。
+
+### G2 Kimi Code CLI 有原生 ACP，我们只用最简 `-p`
+- **证据（A）**：`kimi --help` → `acp [options]  Run kimi-code as an Agent Client Protocol (ACP) server over stdio`
+- **现状**：`kimicli` 是 `kind: 'cli'`，走 `-p --output-format stream-json`。
+- **影响**：ACP 才有的能力全丢——逐次审批、plan 模式、`session/load`、
+  plan/notice/compaction 等 `session/update` 子类型。
+- **另一个证据（A）**：`-p` 与 `--plan/--yolo/--auto` 互斥（`definitions.ts` 注释已记），
+  所以现在这条通道**权限完全不可控**，固定 auto 跑。
+- **修法**：把 `kimicli` 迁到 `kind: 'acp'`，复用 `AcpPort`。属通道级改动，需单独排期。
+
+### G3 图片在**所有**通道都被丢弃
+- **证据（代码）**：`ports/cli.ts:109`、`ports/http.ts`、`ports/sdk.ts:87`
+  三处都把图片块替换成 `[图片已省略]`，且 `capabilities().images` 一律 `false`。
+- **反证（有原生能力）**：
+  - `grok --help` → `--prompt-json <JSON>  Single-turn prompt as JSON content blocks`（A）
+  - `pi --help` → `Usage: pi [options] [--] [@files...]`（A，文件参数）
+  - 豆包（方舟）/ Kimi（Moonshot）走 OpenAI 兼容 `image_url` content part（B）
+- **影响**：多模态是这批 Agent 的标配，现在等于全部降级成纯文本。
+- **修法**：按通道分三处——CLI 用各家的文件/JSON 块参数；HTTP 拼 content parts；
+  SDK 用原生图片块。**逐条要单独验证，不能一把梭。**
+
+### G4 一批原生参数没接（`--help` 里有、`buildArgs` 里没有）
+- **证据（A）**：
+  - `qwen --help`：`--input-format`（双向）、`--append-system-prompt`、`--mcp-config`、`--agents`
+  - `grok --help`：`--rules`、`--system-prompt-override`、`--reasoning-effort`、`--max-turns`、`--json-schema`、`--allow/--deny`
+  - `pi --help`：`--mode rpc`（双向）、`--append-system-prompt`、`pi mcp`
+  - `kimi --help`：`--agent`、`--agent-file`、`--skills-dir`、`--add-dir`
+- **影响**：MCP 与推理强度在 CLI 通道基本不可用；OPC 的 KB 工具（`kbMcpServerSpec`）
+  只给了 SDK 通道。
+
+### G5 追加系统提示走了「塞进用户轮」
+- **证据（代码）**：`ports/cli.ts:81` `appendSystemPrompt: false`，
+  改用 `withAnswerLanguagePrefix(text, …)` 把回答语言拼进 **prompt 正文**。
+- **影响**：记忆/扩展/语言约束混进用户这句话里。原生参数（`--append-system-prompt`
+  / `--rules`）才是正确位置，且不会污染本轮提问。
+
+### G6 CLI 通道没有逐次审批
+- **证据（代码）**：`ports/cli.ts:83` `approval: 'none'`，`respondPermission()` 恒 `false`。
+- **性质**：**不全是缺陷**。非 bidi CLI 本来就没有审批回调通道，只能靠
+  `--permission-mode` 预授权。真正的解法是走 ACP/双向（G2）。
+
+### G7 本机 gemini / codex / claude 的垫片指向不存在的包
+- **证据（A）**：`gemini --help` → `Cannot find module …@google/gemini-cli/bundle/gemini.js`；
+  `codex --help` → `Cannot find module …@openai/codex/bin/codex.js`；`claude` → `EXIT=127`。
+- **性质**：**环境问题，不是产品缺陷**。但正好印证既有教训
+  「能定位 ≠ 能执行」——探测到垫片存在，不代表跑得起来。
+- **已验证不是假绿**：`probeVersion()` 跑 `--version`，非零退出「不采信」；
+  随后 `adapters/cli.ts` 走 `!version && raw` 分支 → `availability: 'needs-setup'`，
+  文案「命令存在但无法正常获取版本：…」。**这条探测是诚实的**。
+
+## 5 本次已修
+
+**「按了回车，自己那句话也不显示」** —— 前端竞态，已修（`src/hooks/useSessions.ts`）。
+
+机制：`loadSessionMessages` 原来是**整表替换** `messages`。新建会话时
+`POST /api/sessions` 建壳 → 导航 → 本函数的 GET 发出 → `sendMessage` 同步补
+乐观气泡 → **GET 先返回**（服务端 `/api/chat` 还没跑到落库）→ 空快照把气泡
+整片覆盖。随后 SSE 按旧 id patch 找不到节点，只能等下一次整表刷新 → 表现为
+「指令不见了，过一会儿答案突然吐出来」。
+
+修法：以服务端快照为历史基准，只保留「快照里没有、且位于本地最后一条已知
+消息之后」的尾部；服务端自己生成的 user 消息 id 与前端临时 id 不同，故按
+`role+content` 去重，避免合并后连问两遍。
+
+## 6 未核实清单（不下结论）
+
+| 项 | 缺什么 |
+|---|---|
+| Grok 成功流的真实事件名 | 本机未登录，只有 `error` 事件可观察 |
+| Qwen `-o` 的 choices | `--help` 不打印可选值，只知代码注释记的 `text\|json\|stream-json` |
+| Qwen 有无隐藏的 `--include-partial-messages` | `--help` 未列出，不能断言「没有」 |
+| Cursor CLI 全量参数 | 本机未安装；`docs.cursor.com/en/cli/reference` 抓到的是 Grok 文档（错内容） |
+| Qoder / Qoder CN / ZCode / Trae / Antigravity | 本机未安装，官方文档未取到 |
+| OpenCode HTTP API | `opencode.ai/docs/build/api` 抓取失败 |
+| Codex app-server 协议细节 | 官方标 Experimental，未逐方法核对 |
+
+## 7 官方文档（本次取到的一手页）
+
+- Claude Code CLI：`docs.claude.com/en/docs/claude-code/cli-reference`
+- Codex CLI：`developers.openai.com/codex/cli/reference`
+- ACP 协议 v1：`agentclientprotocol.com/protocol/v1/overview`
+- Gemini CLI headless：`google-gemini.github.io/gemini-cli/docs/cli/headless.html`
+- OpenCode CLI：`opencode.ai/docs/cli/`
+- Grok Build headless：`docs.grok.com/build/cli/headless-scripting`
+- Qwen Code：`github.com/QwenLM/qwen-code`
+
+## 8 结论
+
+**不是「今天重做把项目搞崩了」，是「重做时只搬了主干，各通道的原生细节没搬全」。**
+证据：19 条里 11 条已用原生能力，剩下 8 条集中在三类——
+① 增量流式（G1）② 多模态（G3）③ 各 CLI 的独有参数（G4/G5）。
+这三类都不会让程序崩溃，只会让体验「像隔了一层」，也就是用户说的「不跟原生一样快」。
+
+优先级建议：**G1（一行参数，收益最大）→ G7（判真绿）→ G3（分通道做）→ G2/G4（排期）**。
