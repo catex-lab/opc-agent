@@ -16,6 +16,7 @@
 import type { AgentEvent } from '../agents/types.js';
 import { isTerminal } from './run-machine.js';
 import type { RunService } from './service.js';
+import type { SuperviseOptions } from './supervisor.js';
 import type { PromptBlock, RunOutcome } from './types.js';
 
 export interface PortRunInput {
@@ -26,6 +27,8 @@ export interface PortRunInput {
   port: import('./types.js').AgentPort;
   open: import('./types.js').OpenContext;
   input: PromptBlock[];
+  /** 本次 run 的监管参数（群聊把 idleMs 覆盖透传给 supervisor） */
+  options?: SuperviseOptions;
 }
 
 export interface PortRunHandle {
@@ -45,6 +48,7 @@ export function startPortRun(service: RunService, input: PortRunInput): PortRunH
     port: input.port,
     open: input.open,
     input: input.input,
+    ...(input.options ? { options: input.options } : {}),
   });
 
   async function* events(): AsyncGenerator<AgentEvent> {

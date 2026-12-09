@@ -53,13 +53,9 @@ import { beginRunTiming, isFirstContentEvent, noteFirstContent, takeRunTiming } 
 import { takePendingPermissionMeta } from '../agents/permissionMeta.js';
 import { registry } from '../agents/registry.js';
 import { findDef } from '../agents/definitions.js';
-// 重做 P2/P3：ACP 与 Codex 通道在 OPC_ENGINE=v2 下走新执行层（只换事件源）
+// 重做 P2/P3/P5：端口选择收敛到 port-factory，只换事件源
 import { getEngineService } from '../engine/index.js';
-import { AcpPort } from '../engine/ports/acp.js';
-import { CodexAppServerPort } from '../engine/ports/codex-appserver.js';
-import { WorkbuddySdkPort, ClaudeSdkPort } from '../engine/ports/sdk.js';
-import { CliPort } from '../engine/ports/cli.js';
-import { HttpPort } from '../engine/ports/http.js';
+import { createPort } from '../engine/port-factory.js';
 import { loadAnswerLanguage } from '../answer-language.js';
 import { startPortRun, type PortRunHandle } from '../engine/port-run.js';
 import { parseModelRouteValue } from '../../shared/model-route.js';
@@ -1181,76 +1177,20 @@ app.post("/api/chat", async (req, res) => {
     // 只有无状态的 HTTP 端口消费；CLI/SDK 有自己的会话文件，不灌第二份历史
     history: chatHistory,
   };
-  if (engineSvc && portDef) {
-    if (portDef.descriptor.kind === 'acp') {
-      portRun = startPortRun(engineSvc, {
-        // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
-        runId,
-        sessionId: session.id,
-        agentId,
-        port: new AcpPort(portDef, { allowTools: allowedTools }),
-        open: openForPort,
-        // ACP 端口按能力声明把块降级（图片/资源不支持时降成一行说明）
-        input: [{ type: 'text', text: promptForAgent }],
-      });
-      console.log(`[Chat] P2：ACP 通道走新执行层 run=${portRun.runId}`);
-    } else if (portDef.sdk?.provider === 'codex') {
-      portRun = startPortRun(engineSvc, {
-        // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
-        runId,
-        sessionId: session.id,
-        agentId,
-        port: new CodexAppServerPort(portDef, { allowTools: allowedTools }),
-        open: openForPort,
-        input: [{ type: 'text', text: promptForAgent }],
-      });
-      console.log(`[Chat] P3：Codex 通道走 app-server 执行层 run=${portRun.runId}`);
-    } else if (portDef.sdk?.provider === 'tencent') {
-      portRun = startPortRun(engineSvc, {
-        // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
-        runId,
-        sessionId: session.id,
-        agentId,
-        port: new WorkbuddySdkPort(portDef),
-        open: openForPort,
-        input: [{ type: 'text', text: promptForAgent }],
-      });
-      console.log(`[Chat] P3：WorkBuddy SDK 走新执行层 run=${portRun.runId}`);
-    } else if (portDef.sdk?.provider === 'claude') {
-      portRun = startPortRun(engineSvc, {
-        // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
-        runId,
-        sessionId: session.id,
-        agentId,
-        port: new ClaudeSdkPort(portDef),
-        open: openForPort,
-        input: [{ type: 'text', text: promptForAgent }],
-      });
-      console.log(`[Chat] P3：Claude SDK 走新执行层 run=${portRun.runId}`);
-    } else if (portDef.descriptor.kind === 'http' && portDef.http) {
-      portRun = startPortRun(engineSvc, {
-        // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
-        runId,
-        sessionId: session.id,
-        agentId,
-        port: new HttpPort(portDef),
-        open: openForPort,
-        input: [{ type: 'text', text: promptForAgent }],
-      });
-      console.log(`[Chat] P4：HTTP 直连走新执行层 run=${portRun.runId}`);
-    } else if (portDef.descriptor.kind === 'cli' && portDef.cli && !portDef.cli.bidi) {
-      // bidi（claude CLI）的控制协议尚未迁入，落回 v1；v2 下它本来走 SDK 端口
-      portRun = startPortRun(engineSvc, {
-        // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
-        runId,
-        sessionId: session.id,
-        agentId,
-        port: new CliPort(portDef),
-        open: openForPort,
-        input: [{ type: 'text', text: promptForAgent }],
-      });
-      console.log(`[Chat] P4：CLI 通道走新执行层 run=${portRun.runId}`);
-    }
+  // P5：端口选择收敛到 port-factory，群聊/工作流与单聊共用同一份判据
+  const port = engineSvc && portDef ? createPort(portDef, allowedTools) : null;
+  if (engineSvc && portDef && port) {
+    portRun = startPortRun(engineSvc, {
+      // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
+      runId,
+      sessionId: session.id,
+      agentId,
+      port,
+      open: openForPort,
+      // ACP 端口按能力声明把块降级（图片/资源不支持时降成一行说明）
+      input: [{ type: 'text', text: promptForAgent }],
+    });
+    console.log(`[Chat] 走新执行层 ${portDef.descriptor.kind}/${portDef.sdk?.provider ?? '-'} run=${portRun.runId}`);
   }
 
   const stream = portRun
@@ -2531,11 +2471,12 @@ app.post("/api/group-chat", async (req, res) => {
     /** 成员展示名（note 与交接物里都用人话；查不到就退回 id） */
     const displayNameOf = (id: string) => registry.get(id)?.name || id;
 
-    // 客户端断开 → 宽限 20 秒后中止**所有**正在跑的成员（群聊可能同时有多个子进程）。
-    // 宽限期内前端可以用各 run 的重放端点接回来（E5），期间事件不会丢。
+    // P5：v2 下每一棒的生命周期归 RunSupervisor，与界面连接无关——断开只
+    // 退订，不中止。只有 v1（开关关闭）才保留 20s 断线宽限后 abort 的旧语义。
     const ac = new AbortController();
+    const engineOn = !!getEngineService();
     res.on('close', () => {
-      if (res.writableEnded) return;
+      if (res.writableEnded || engineOn) return;
       console.log(`[GroupChat] 客户端断开，20s 内可重连`);
       const timer = setTimeout(() => {
         const reattached = [...turn.activeRuns].some(id => runHub.subscriberCount(id) > 0);
@@ -2964,8 +2905,10 @@ app.post("/api/workflow/run", async (req, res) => {
   };
 
   const ac = new AbortController();
+  // P5：同群聊——v2 下 run 与连接无关，断开不中止；v1 保留旧宽限语义
+  const workflowEngineOn = !!getEngineService();
   res.on('close', () => {
-    if (res.writableEnded) return;
+    if (res.writableEnded || workflowEngineOn) return;
     const timer = setTimeout(() => {
       if (ac.signal.aborted) return;
       console.log('[Workflow] 重连窗口结束，中止');

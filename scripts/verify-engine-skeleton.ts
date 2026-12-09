@@ -1760,6 +1760,51 @@ async function sectionLedgerUnify(): Promise<void> {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
+// [16] P5：群聊/工作流的一棒走 Run（turn-runner 重做保留编排）
+// ════════════════════════════════════════════════════════════════════════════
+
+/**
+ * 静态钉住「一棒也是 Run」的四个不变量。为什么不用真群聊 e2e：那条链要
+ * 真子进程 + 编排 + SSE，慢且脆；而这四条是这次迁移的**接口契约**，
+ * 一旦被改回 v1 就必须红。真机群聊留在 V1–V8 人工验收。
+ */
+function sectionGroupRuns(): void {
+  console.log('\n[16] P5：群聊/工作流的一棒走 Run');
+  const runnerPath = path.resolve(process.cwd(), 'server/turn-runner.ts');
+  const factoryPath = path.resolve(process.cwd(), 'server/engine/port-factory.ts');
+  const chatPath = path.resolve(process.cwd(), 'server/routes/chat.ts');
+  const runner = stripComments(fs.readFileSync(runnerPath, 'utf8'));
+  const factory = stripComments(fs.readFileSync(factoryPath, 'utf8'));
+  const chat = stripComments(fs.readFileSync(chatPath, 'utf8'));
+
+  say('turn-runner 引 engine 与端口工厂',
+    /getEngineService/.test(runner) && /createPort/.test(runner) && /startPortRun/.test(runner));
+  say('turn-runner 一棒复用 runId 启动 Run',
+    /portRunRef\s*=\s*startPortRun/.test(runner) && /\brunId,/.test(runner));
+  say('空闲判据透传给 supervisor（idleMs）',
+    /options:\s*\{\s*idleMs:/.test(runner));
+  say('turn-runner 不再自建空闲计时器（无 setInterval）',
+    !/\bsetInterval\s*\(/.test(runner));
+  say('停止同时按 v1 与 v2 两段（cancel + registry.abort）',
+    /portRunRef\?\.cancel\(\)/.test(runner) && /registry\.abort/.test(runner));
+
+  // 端口工厂：六条选择分支都在，bidi 显式排除
+  say('端口工厂覆盖 acp/codex/tencent/claude/http/cli',
+    ['kind === \'acp\'', 'provider === \'codex\'', 'provider === \'tencent\'',
+      'provider === \'claude\'', 'kind === \'http\'', 'kind === \'cli\'',
+    ].every(k => factory.includes(k)));
+  say('端口工厂显式排除 bidi CLI', /!def\.cli\.bidi/.test(factory));
+
+  // 断线宽限：v2 下不注册 abort（开关判断在两处 close 回调里）
+  const engineOnCount = (chat.match(/engineOn|workflowEngineOn/g) ?? []).length;
+  say('单聊/群聊/工作流三处断线宽限都按 v2 开关短路',
+    engineOnCount >= 3, `命中=${engineOnCount}`);
+
+  // 肯定式对照：源码确实是「剥注释后」的 TS，不是空串（否则上面的 ! 断言恒真）
+  say('对照：turn-runner 剥注释后仍有可执行代码', runner.length > 2000, `len=${runner.length}`);
+}
+
+// ════════════════════════════════════════════════════════════════════════════
 // [10] 反向探针：真退版本
 // ════════════════════════════════════════════════════════════════════════════
 
@@ -2006,6 +2051,40 @@ function sectionReverseProbe(): void {
     process.removeListener('exit', restoreAcp);
   }
   say('ports/acp.ts 已逐字节还原', acpRestored);
+
+  // ── 探针 7：turn-runner 不再启动 v2 Run → [16] 必须判红 ──────────────────
+  const runnerPath = path.resolve(process.cwd(), 'server/turn-runner.ts');
+  const runnerOriginal = fs.readFileSync(runnerPath, 'utf8');
+  const runAnchor = 'portRunRef = startPortRun(engineSvc, {';
+  if (!runnerOriginal.includes(runAnchor)) {
+    say('群聊迁 Run 探针锚点存在（turn-runner 改动后本段必须同步更新）', false, runAnchor);
+    return;
+  }
+  // 退化成「永远不启动 v2」——等价于把群聊改回 v1，[16] 必须红
+  const runnerMutated = runnerOriginal.replace(runAnchor, 'portRunRef = null && startPortRun(engineSvc, {');
+  let runnerRestored = false;
+  const restoreRunner = (): void => {
+    if (runnerRestored) return;
+    fs.writeFileSync(runnerPath, runnerOriginal, 'utf8');
+    runnerRestored = fs.readFileSync(runnerPath, 'utf8') === runnerOriginal;
+  };
+  process.once('exit', restoreRunner);
+  try {
+    fs.writeFileSync(runnerPath, runnerMutated, 'utf8');
+    const child = spawnSync(process.execPath, ['--import', 'tsx', fileURLToPath(import.meta.url), '--only=groupruns'], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 120_000,
+      env: { ...process.env, OPC_ENGINE_PROBE_CHILD: '1' },
+    });
+    const out = `${child.stdout ?? ''}${child.stderr ?? ''}`;
+    say('探针有效：群聊不启动 v2 Run 后 [16] 真变红',
+      child.status !== 0 && /✗ turn-runner 一棒复用 runId 启动 Run/.test(out), `exit=${child.status}`);
+  } finally {
+    restoreRunner();
+    process.removeListener('exit', restoreRunner);
+  }
+  say('turn-runner.ts 已逐字节还原', runnerRestored);
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -2031,6 +2110,7 @@ async function main(): Promise<void> {
   if (want('sdk')) await sectionSdkPorts();
   if (want('clihttp')) await sectionCliHttpPorts();
   if (want('ledger')) await sectionLedgerUnify();
+  if (want('groupruns')) sectionGroupRuns();
   if (want('probe')) sectionReverseProbe();
 
   console.log('');

@@ -24,6 +24,11 @@ import { runProfileOf } from './agents/capability.js';
 import { resolveStoredModelForAgent } from './model-routing.js';
 import type { PermissionMode } from './agents/definitions.js';
 import { publishRunEvent, runHub } from './run-hub.js';
+import { getEngineService } from './engine/index.js';
+import { createPort } from './engine/port-factory.js';
+import { startPortRun } from './engine/port-run.js';
+import { loadAnswerLanguage } from './answer-language.js';
+import { findDef } from './agents/definitions.js';
 import { isInternalPhase, type AgentTurnResult, type TurnPhase } from './orchestrator.js';
 import { distillSkill } from './skill-distill.js';
 import { buildKbInjection, type KbInjection } from './kb/inject.js';
@@ -34,8 +39,8 @@ import { errorTextOfBlocks, textOfBlocks, toolCallsOfBlocks, type RunEvent } fro
 import { maybeReprobeOnAuthError } from './agents/auth-recovery.js';
 
 export interface TurnRunnerDeps {
-  /** 所属会话（只需要三个字段，但整个 session 对象传进来也行） */
-  session: { id: string; model?: string | null; scenario_id?: string | null };
+  /** 所属会话（只需这几个字段，但整个 session 对象传进来也行） */
+  session: { id: string; model?: string | null; scenario_id?: string | null; cwd?: string | null };
   /** 本次请求指定的模型；缺省时逐 Agent 解析 */
   model?: string;
   /** 工作目录。缺省退到 process.cwd()，与历史行为一致 */
@@ -230,6 +235,11 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
       // 用的是同一个网关但不同模型，折叠成一个档就分不清是谁的问题。
       capabilities: runProfileOf(agentId, resolvedModel),
     });
+    // P5：v2 run 在本函数后面才创建，abort handler 先持有可写引用。
+    // 点停止时 v1 registry.abort 与 v2 portRun.cancel 都要调 —— 前者停编排，
+    // 后者停 RunService 里的进程；只调一个会留下「停了但还在跑」的假成功。
+    let portRunRef: ReturnType<typeof startPortRun> | null = null;
+
     if (!internal) {
       runHub.create(runId);
       activeRuns.add(runId);
@@ -244,6 +254,7 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
       // abortTurn 负责让编排引擎别再往下派发。
       runHub.setAbortHandler(runId, () => {
         deps.abortTurn?.();
+        portRunRef?.cancel();
         registry.abort(agentId, session.id);
       });
     }
@@ -275,30 +286,42 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
         : null;
     const promptForAgent = kbInjection ? `${kbInjection.promptPrefix}\n\n${prompt}` : prompt;
 
-    // ── A244 闸门②：单棒空闲超时 ────────────────────────────────────
-    // 一棒超过 idleTimeoutMs 没有任何事件（首字、正文、工具都算事件）就中止它。
-    // 只杀这一棒（registry.abort 按 agentId+session 定位），不牵连同轮其他成员。
-    const idleMs = deps.idleTimeoutMs ?? 0;
-    let lastEventAt = Date.now();
-    let idleTimer: ReturnType<typeof setInterval> | null = null;
-    const armIdleWatch = () => {
-      if (!idleMs || idleTimer) return;
-      idleTimer = setInterval(() => {
-        if (Date.now() - lastEventAt <= idleMs) return;
-        if (!errorMsg) errorMsg = `空闲超时：${Math.round(idleMs / 60000)} 分钟内没有任何事件，已中止这一棒`;
-        console.error(`[Turn] ${agentId} ${errorMsg}`);
-        registry.abort(agentId, session.id);
-      }, 10_000);
-      idleTimer.unref?.();
-    };
-    const disarmIdleWatch = () => {
-      if (idleTimer) {
-        clearInterval(idleTimer);
-        idleTimer = null;
-      }
-    };
+    // P5：A244 闸门②的单棒空闲判断已迁到 RunSupervisor（唯一活性出口）。
+    // 本文件不再有 setInterval —— 空闲窗口由 deps.idleTimeoutMs → options.idleMs
+    // 透传；审批暂停、重试退避也统一在那里。落回 v1 路径的棒由旧适配器自己管。
 
-    const stream = registry.stream(agentId, {
+    // P5：端口选择收敛到 port-factory —— 与单聊同一份判据，群聊/工作流
+    // 的一棒也是一个 Run。OpenContext 的 cwd 按槽位取（A225 隔离），
+    // 回答语言沿用 A209 的判据（内部 route 阶段钉 auto，不掺语言指令）。
+    const engineSvc = getEngineService();
+    const def = findDef(agentId);
+    const port = engineSvc && def && !internal ? createPort(def, allowedToolsFor(deps.scenarioId || undefined, session.scenario_id)) : null;
+    const memberCwd = deps.cwdFor?.(agentId, slot?.memberId) || deps.cwd || process.cwd();
+    if (engineSvc && port) {
+      portRunRef = startPortRun(engineSvc, {
+        runId,
+        sessionId: session.id,
+        agentId,
+        port,
+        open: {
+          sessionId: session.id,
+          cwd: memberCwd,
+          model: resolvedModel,
+          reasoningEffort: deps.reasoningEffort,
+          permissionMode: deps.permissionMode || 'default',
+          memoryCwd: session.cwd || undefined,
+          allowedTools: allowedToolsFor(deps.scenarioId || undefined, session.scenario_id),
+          answerLanguage: internal ? 'auto' : loadAnswerLanguage(),
+        },
+        input: [{ type: 'text', text: promptForAgent }],
+        // P5：群聊的空闲判据从本文件的 setInterval 迁到 supervisor；
+        // env 覆盖（OPC_GROUP_IDLE_TIMEOUT_MS）通过 idleMs 保留，语义不变。
+        ...(deps.idleTimeoutMs ? { options: { idleMs: deps.idleTimeoutMs } } : {}),
+      });
+    }
+    const stream: AsyncIterable<import('./agents/types.js').AgentEvent> | null = portRunRef
+      ? portRunRef.stream
+      : registry.stream(agentId, {
       sessionId: session.id,
       prompt: promptForAgent,
       // 逐个成员解析模型：每个 Agent 的模型命名空间都不同，
@@ -306,7 +329,7 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
       model: resolvedModel,
       // A225：群聊隔离时每个成员各用各的检出；未命中回落共享目录
       // 二期：先按槽位找（同一 Agent 两槽位各一份检出），再退回按 Agent 找
-      cwd: deps.cwdFor?.(agentId, slot?.memberId) || deps.cwd || process.cwd(),
+      cwd: memberCwd,
       reasoningEffort: deps.reasoningEffort,
       permissionMode: deps.permissionMode || 'default',
       // 群聊/工作流同样受场景白名单约束：进了群不等于放开
@@ -334,7 +357,6 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
       const early = projector.finish('error');
       emit([...early.closes, early.end]);
     } else {
-      armIdleWatch();
       // run_start 额外带上 phase/round：前端据此把「路由/执行/汇总」区分开。
       // 二期再带 memberId：同一 Agent 在两个槽位发言时，气泡标签要靠它区分。
       emit(
@@ -353,7 +375,6 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
           // A217：零产出恢复的控制事件。群聊/工作流这条路径本来就不落
           // sdk_session_id（没有半空令牌要清），也不该把它交给投影器。
           if (ev.type === 'init' && ev.invalidateResumeToken) continue;
-          lastEventAt = Date.now();
           if (ev.type === 'done') {
             turnDone = { durationMs: ev.durationMs, cost: ev.cost, tokens: ev.tokens };
           }
@@ -374,8 +395,6 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
         registry.recordError(agentId, errorMsg ?? '未知错误');
         maybeReprobeOnAuthError(agentId, errorMsg ?? '');
         emit(projector.push({ type: 'error', message: errorMsg ?? '未知错误' }));
-      } finally {
-        disarmIdleWatch();
       }
     }
 
