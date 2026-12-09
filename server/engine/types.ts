@@ -1,0 +1,109 @@
+/**
+ * 重做 P1：新执行层的类型契约（重做方案 §4.3）。
+ *
+ * 三条铁律（违反即评审打回）：
+ *   1. AgentPort / PortSession 只做**翻译**：不带计时器、不判活、不重试——这些只在
+ *      RunSupervisor 里做一次。
+ *   2. 原生优先：OpenContext.systemAppend 只能**追加**到 Agent 原生系统提示后；
+ *      端口不许替换原生提示、不许私加步数/时长上限。
+ *   3. send() 必须响应 signal：signal 中止后尽快结束迭代（Supervisor 另有 race 兜底，
+ *      但端口不响应会留下孤儿进程）。
+ */
+import type { AgentEvent, PermissionDecision, PermissionMode } from '../agents/types.js';
+import type { DiagnosticClass } from '../../shared/diagnostics.js';
+
+/** Run 状态机（见 run-machine.ts 的合法迁移表）。 */
+export type RunState =
+  | 'queued'
+  | 'starting'
+  | 'running'
+  | 'awaiting_permission'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted';
+
+/** 失败归类：七类诊断 + 引擎自身的几种终止原因。 */
+export type RunErrorClass =
+  | DiagnosticClass
+  | 'idle_timeout'
+  | 'budget_exceeded'
+  | 'port_error'
+  | 'empty';
+
+/** 多模态提示块：端口按 capabilities() 声明决定能送哪些。 */
+export type PromptBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mimeType: string; data: string }
+  | { type: 'resource'; uri: string; mimeType?: string; text?: string };
+
+/** 端口的**原生**能力声明（拿不到证据就填 false，不许猜）。 */
+export interface PortCapabilities {
+  /** 能否按 resumeToken 接回上一个会话（ACP session/load、SDK resume…） */
+  loadSession: boolean;
+  images: boolean;
+  resources: boolean;
+  /** 能否把 systemAppend 追加到原生系统提示（否则引擎拼进首轮提示） */
+  appendSystemPrompt: boolean;
+  /** interactive = 会发 permission_request 并等待答复；none = 不支持逐次审批 */
+  approval: 'interactive' | 'none';
+  mcp: boolean;
+}
+
+export interface OpenContext {
+  sessionId: string;
+  cwd?: string;
+  model?: string;
+  reasoningEffort?: string;
+  permissionMode?: PermissionMode;
+  /** 上一次的原生续接令牌；端口支持 loadSession 时用它接回上下文 */
+  resumeToken?: string | null;
+  /** 本项目的人设/记忆/扩展/语言——**只追加**，为空则完全走原生 */
+  systemAppend?: string;
+}
+
+export interface PortSession {
+  /** 发送一轮；事件流以 done 或 error 结束。**不许**在内部设计时器。 */
+  send(input: PromptBlock[], signal: AbortSignal): AsyncIterable<AgentEvent>;
+  /** 答复一条 permission_request；返回是否命中待处理请求 */
+  respondPermission(requestId: string, decision: PermissionDecision): boolean;
+  /** 中止当前轮：优先协议级取消，进程树兜底由 ProcessHost 负责 */
+  cancel(): Promise<void>;
+  /** 当前原生续接令牌（没有就 null） */
+  resumeToken(): string | null;
+  /** 释放本轮对会话的占用（池化端口可以不真正关进程） */
+  close(): Promise<void>;
+}
+
+export interface AgentPort {
+  readonly agentId: string;
+  capabilities(): PortCapabilities;
+  open(ctx: OpenContext): Promise<PortSession>;
+}
+
+/**
+ * 端口抛出的结构化错误。`retryable = true` 表示**端口担保**重来是安全的
+ * （例如能按 resumeToken 接回、不会重复执行工具）；引擎才会在已有产出后仍重试。
+ */
+export class PortError extends Error {
+  readonly retryable: boolean;
+  readonly diagnostic?: DiagnosticClass;
+  constructor(message: string, retryable: boolean, diagnostic?: DiagnosticClass) {
+    super(message);
+    this.name = 'PortError';
+    this.retryable = retryable;
+    if (diagnostic) this.diagnostic = diagnostic;
+  }
+}
+
+/** 一次受监管运行的最终结果。 */
+export interface RunOutcome {
+  state: 'completed' | 'failed' | 'cancelled';
+  errorClass?: RunErrorClass;
+  errorMessage?: string;
+  /** 实际尝试次数（含重试） */
+  attempts: number;
+  /** 收到的 Agent 事件总数 */
+  events: number;
+  resumeToken: string | null;
+}

@@ -47,3 +47,22 @@ export const REATTACH_GRACE_MS = 20_000;
  * 在这里读 env 等于把前端打死（实测：dev 下 ReferenceError 全页白屏）。
  */
 export const GROUP_TURN_IDLE_TIMEOUT_MS = 15 * 60_000;
+
+// ── 重做 P1：新执行层（server/engine）唯一的活性 / 重试时序 ─────────────────
+//
+// 原则（重做方案 §3/§4.2）：只按**空闲**判死；**等待审批期间暂停计时**；默认
+// **没有总时长上限**（定时任务自带预算，由调用方传入）。可恢复错误先指数退避
+// 重试。P2 起各通道散落的计时器逐个删除，改由这里的值统一驱动。
+// 只放常量，不读 env（本文件会被前端打包，理由同上）。
+
+/** 引擎空闲窗口：这么久没有任何 Agent 事件才判死。沿用 11-21 拍板的 15 分钟。 */
+export const ENGINE_IDLE_TIMEOUT_MS = 15 * 60_000;
+
+/** 可恢复错误（网络类、端口声明可重试）的最大重试次数（不含首次）。 */
+export const ENGINE_RETRY_MAX = 3;
+
+/** 重试退避基数：第 n 次重试等待 base × 2^(n-1)。 */
+export const ENGINE_RETRY_BASE_MS = 2_000;
+
+/** 重试退避上限。 */
+export const ENGINE_RETRY_MAX_DELAY_MS = 30_000;
