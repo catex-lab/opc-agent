@@ -968,6 +968,41 @@ async function sectionAcpPort(): Promise<void> {
     say('订阅能从库回放整轮事件', replayed.length >= 2, `n=${replayed.length}`);
     await port.waitForExit();
   }
+
+  // 11-12 带 provider 的模型路由：现场发现的路由要经归属闸后显式下发（P5）
+  {
+    const dir = mkDir();
+    const port = makePort(dir, { FAKE_ACP_CONFIG_MODELS: '1' });
+    const route = {
+      modelId: 'deepseek-v4-flash',
+      providerId: 'sensenova',
+      origin: 'user',
+    } as import('../../shared/model-route.js').ModelRoute;
+    const session = await port.open({ sessionId: 's-acp-route', cwd: process.cwd(), modelRoute: route });
+    const setCalls = requests(dir).filter(r => r.method === 'session/set_config_option');
+    say('provider 路由触发 session/set_config_option', setCalls.length === 1, `n=${setCalls.length}`);
+    say('下发的 configId 是 model', setCalls[0]?.params?.configId === 'model', JSON.stringify(setCalls[0]?.params ?? {}));
+    say('下发的值是 ["provider","model"] 原文',
+      setCalls[0]?.params?.value === JSON.stringify(['sensenova', 'deepseek-v4-flash']),
+      String(setCalls[0]?.params?.value));
+    await session.close();
+    await port.waitForExit();
+
+    // 归属闸：不认的 provider 必须报错（不能静默用默认模型回「成功」）
+    const dir2 = mkDir();
+    const port2 = makePort(dir2, { FAKE_ACP_CONFIG_MODELS: '1' });
+    const unknown = {
+      modelId: 'secret-model', providerId: 'not-discovered', origin: 'user',
+    } as import('../../shared/model-route.js').ModelRoute;
+    let rejected = false;
+    try {
+      await port2.open({ sessionId: 's-acp-badroute', cwd: process.cwd(), modelRoute: unknown });
+    } catch {
+      rejected = true;
+    }
+    say('不认的 provider 路由被归属闸拒绝', rejected);
+    await port2.waitForExit();
+  }
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -1933,6 +1968,44 @@ function sectionReverseProbe(): void {
     process.removeListener('exit', restoreStore);
   }
   say('run-store.ts 已逐字节还原', storeRestored);
+
+  // ── 探针 6：ACP 端口不显式下发 provider 路由 → [11] 必须判红 ──────────────
+  const acpPath = path.resolve(process.cwd(), 'server/engine/ports/acp.ts');
+  const acpOriginal = fs.readFileSync(acpPath, 'utf8');
+  // 只退化「下发动作」，保留归属闸：否则「不认的路由被拒」那条测试不再抛错，
+  // 子进程会挂在 waitForExit() 上直到超时（exit=null 的假红），判据不够干净。
+  const routeAnchor = `        await wire.request(application.method, {
+          sessionId,
+          ...application.params,
+        });`;
+  if (!acpOriginal.includes(routeAnchor)) {
+    say('ACP 路由探针锚点存在（acp.ts 改动后本段必须同步更新）', false, routeAnchor);
+    return;
+  }
+  const acpMutated = acpOriginal.replace(routeAnchor, '        // [probe] 下发被退化');
+  let acpRestored = false;
+  const restoreAcp = (): void => {
+    if (acpRestored) return;
+    fs.writeFileSync(acpPath, acpOriginal, 'utf8');
+    acpRestored = fs.readFileSync(acpPath, 'utf8') === acpOriginal;
+  };
+  process.once('exit', restoreAcp);
+  try {
+    fs.writeFileSync(acpPath, acpMutated, 'utf8');
+    const child = spawnSync(process.execPath, ['--import', 'tsx', fileURLToPath(import.meta.url), '--only=acp'], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 180_000,
+      env: { ...process.env, OPC_ENGINE_PROBE_CHILD: '1' },
+    });
+    const out = `${child.stdout ?? ''}${child.stderr ?? ''}`;
+    say('探针有效：去掉 provider 下发后 [11] 真变红',
+      child.status !== 0 && /✗ provider 路由触发 session\/set_config_option/.test(out), `exit=${child.status}`);
+  } finally {
+    restoreAcp();
+    process.removeListener('exit', restoreAcp);
+  }
+  say('ports/acp.ts 已逐字节还原', acpRestored);
 }
 
 // ════════════════════════════════════════════════════════════════════════════

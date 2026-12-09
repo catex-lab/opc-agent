@@ -8,6 +8,8 @@
  *   FAKE_ACP_LOAD_FAIL   =1 时 session/load 回错误（验「接不回来就退回新建」）
  *   FAKE_ACP_PERMISSION  =1 时 session/prompt 里先发一条 session/request_permission，
  *                        等答复到达后才回 prompt 结果
+ *   FAKE_ACP_CONFIG_MODELS =1 时 session/new 回一份带 provider 分组的 configOptions
+ *                        （模拟 DSH 现场发现的路由），验端口的显式下发
  *
  * 刻意不实现 fs / terminal（我们声明为 false），收到就回 -32601。
  */
@@ -21,6 +23,7 @@ const loadFails = process.env.FAKE_ACP_LOAD_FAIL === '1';
 const wantPermission = process.env.FAKE_ACP_PERMISSION === '1';
 /** =1 时 prompt 只发一条 chunk 就永不回包（验「中止」路径） */
 const hangPrompt = process.env.FAKE_ACP_HANG_PROMPT === '1';
+const configModels = process.env.FAKE_ACP_CONFIG_MODELS === '1';
 
 const send = obj => process.stdout.write(JSON.stringify(obj) + '\n');
 const log = obj => {
@@ -81,9 +84,23 @@ function handle(msg) {
       });
       return;
 
-    case 'session/new':
-      send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'fake-sess-1' } });
+    case 'session/new': {
+      const result = { sessionId: 'fake-sess-1' };
+      if (configModels) {
+        // DSH 实测形状：model 配置项下按 provider 分组，叶子 value 是
+        // ["providerId","modelId"] 的 JSON 数组字符串。
+        result.configOptions = [{
+          id: 'model',
+          name: 'model',
+          options: [{
+            group: 'sensenova',
+            options: [{ name: 'deepseek-v4-flash', value: JSON.stringify(['sensenova', 'deepseek-v4-flash']) }],
+          }],
+        }];
+      }
+      send({ jsonrpc: '2.0', id: msg.id, result });
       return;
+    }
 
     case 'session/load':
       if (loadFails) {
@@ -114,6 +131,11 @@ function handle(msg) {
         return;
       }
       answerPrompt(msg.id);
+      return;
+
+    case 'session/set_config_option':
+      // 真实 ACP Agent（DSH）确认模型切换成功；回显参数便于断言下发内容
+      send({ jsonrpc: '2.0', id: msg.id, result: { configId: msg.params?.configId, value: msg.params?.value } });
       return;
 
     default:

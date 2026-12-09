@@ -22,12 +22,18 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { AgentEvent, PermissionDecision } from '../../agents/types.js';
 import type { AgentDefinition } from '../../agents/definitions.js';
-import { acpSpawnSpec, mapUpdate, selectAcpOption } from '../../agents/adapters/acp.js';
+import { acpSpawnSpec, extractAcpModels, mapUpdate, selectAcpOption } from '../../agents/adapters/acp.js';
 import { flavorFor, type AcpFlavor, type Json } from '../../agents/adapters/acp-flavors.js';
 import { decideAcpToolAccess } from '../../agents/toolPolicy.js';
 import { hasAgentGrant } from '../../permission-grants.js';
 import { kbMcpServerSpec, KB_MCP_SERVER_NAME } from '../../kb/tool.js';
 import { killProcessTree } from '../../agents/probe.js';
+import { modelRoutesForAgent } from '../../modelRoutes.js';
+import { hasCredentialRef } from '../../credential-ref.js';
+import {
+  applyModelRoute,
+  resolveModelRoute,
+} from '../../model-route-resolution.js';
 import { normalizePermissionOptions, type PermissionOption } from '../../../shared/permissions.js';
 import type { ScenarioTool } from '../../../shared/scenarios.js';
 import { PortError, type AgentPort, type OpenContext, type PortCapabilities, type PortSession, type PromptBlock } from '../types.js';
@@ -244,11 +250,48 @@ export class AcpPort implements AgentPort {
           sessionId = null;
         }
       }
+      // ACP 现场发现的路由（DSH 的 configOptions）——v1 在 session/new 响应里
+      // 抽这份事实供归属闸用；端口同样要收，否则用户选了现场发现的 provider
+      // 路由会被「不在台账」误拒。与 v1 一致：只有新建会话时才有这份事实。
+      const discoveredRoutes: import('../../../shared/model-route.js').ModelRoute[] = [];
       if (!sessionId) {
         const created = (await wire.request('session/new', { cwd, mcpServers })) as Json;
         sessionId = String(created?.sessionId ?? '');
         if (!sessionId) throw new PortError('ACP session/new 没有返回 sessionId', false);
+        discoveredRoutes.push(...extractAcpModels(created, this.flavor).routes);
       }
+
+      // 带 provider 的模型路由：session/new 之后显式下发（DSH 实测认
+      // session/set_config_option）。与 v1 acp.ts 同一套三道闸：归属、方言、
+      // 凭据；任一不过就报错而非静默用默认模型回「成功」。裸模型名不进这里，
+      // 继续交给 Agent 自己决定（Hermes 既有行为不变）。
+      if (ctx.modelRoute?.providerId) {
+        const resolved = resolveModelRoute(ctx.modelRoute, {
+          agentId: this.agentId,
+          availableRoutes: [
+            ...discoveredRoutes,
+            ...modelRoutesForAgent(this.agentId),
+          ],
+          supportedDialects: ['acp-config'],
+          credentialAvailable: hasCredentialRef,
+        });
+        if (!resolved.ok) {
+          throw new PortError(`模型路由未生效：${resolved.message}`, false);
+        }
+        const application = applyModelRoute(resolved.route, 'acp-config');
+        if (application.dialect !== 'acp-config') {
+          throw new PortError(`模型路由方言错误：${application.dialect}`, false);
+        }
+        await wire.request(application.method, {
+          sessionId,
+          ...application.params,
+        });
+      }
+    } catch (err) {
+      // 握手失败（含模型路由归属闸拒绝）：进程必须跟着收掉。
+      // 只抛错不 kill 会留下孤儿进程——下一次 open 又拉起一个，越堆越多。
+      this.kill();
+      throw err;
     } finally {
       // 握手结束就摘掉：这一轮的活性由 send() 里的 signal 监听接手
       ctx.signal?.removeEventListener('abort', onHandshakeAbort);

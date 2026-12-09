@@ -71,6 +71,14 @@ export interface OpenContext {
   memoryCwd?: string;
   /** 场景工具白名单（排他语义）。SDK / CLI 端口要用 */
   allowedTools?: ScenarioTool[];
+  /**
+   * 带 provider 的模型路由（DSH 的 `["provider","model"]` 形式）。
+   *
+   * 裸模型名仍走 `model`；只有这一字段非空时端口才做显式下发（ACP 是
+   * session/set_config_option）。归属/方言/凭据三道闸由调用方预先过完，
+   * 端口只负责翻译 —— 判活与重试不在这里。
+   */
+  modelRoute?: import('../../shared/model-route.js').ModelRoute;
   /** 已按 token 预算整理好的历史对话；只有无状态的 HTTP 端口消费 */
   history?: Array<{ role: string; content: string }>;
   /**

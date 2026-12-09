@@ -1155,10 +1155,9 @@ app.post("/api/chat", async (req, res) => {
   // 只换**事件源**：下面的投影 / 落库 / SSE / 心跳一行不动。这样改动面很小，
   // 不会把已经稳定的投影层再改一遍。
   //
-  // 两个刻意不接管的情况（都会落回 v1，行为与今天完全一致）：
-  //   1. 开关没开 —— 默认态；
-  //   2. 这一轮指定了**带 provider 的模型路由** —— 路由下发（set_config_option）
-  //      还没搬进端口，硬接管会让「用户选的模型」被静默忽略。宁可留在 v1。
+  // 唯一不接管的情况：开关没开（默认态）。
+  // P5：带 provider 的模型路由已搬进 AcpPort（session/set_config_option，
+  // 归属/方言/凭据三道闸与 v1 同一套），不再是落回 v1 的理由。
   const engineSvc = getEngineService();
   const portDef = findDef(agentId);
   const portRoute = parseModelRouteValue(selectedModel);
@@ -1177,10 +1176,12 @@ app.post("/api/chat", async (req, res) => {
     // A98：记忆作用域只认会话绑定的目录，不跟随 cwd 回落
     memoryCwd: session.cwd || undefined,
     allowedTools: allowedTools,
+    // P5：provider 路由交给端口显式下发（ACP session/set_config_option）
+    modelRoute: portRoute ?? undefined,
     // 只有无状态的 HTTP 端口消费；CLI/SDK 有自己的会话文件，不灌第二份历史
     history: chatHistory,
   };
-  if (engineSvc && portDef && !portRoute?.providerId) {
+  if (engineSvc && portDef) {
     if (portDef.descriptor.kind === 'acp') {
       portRun = startPortRun(engineSvc, {
         // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
