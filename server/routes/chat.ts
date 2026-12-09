@@ -53,6 +53,11 @@ import { beginRunTiming, isFirstContentEvent, noteFirstContent, takeRunTiming } 
 import { takePendingPermissionMeta } from '../agents/permissionMeta.js';
 import { registry } from '../agents/registry.js';
 import { findDef } from '../agents/definitions.js';
+// 重做 P2：ACP 通道在 OPC_ENGINE=v2 下走新执行层（只换事件源）
+import { getEngineService } from '../engine/index.js';
+import { AcpPort } from '../engine/ports/acp.js';
+import { startAcpRun, type AcpRunHandle } from '../engine/acp-run.js';
+import { parseModelRouteValue } from '../../shared/model-route.js';
 import { RunProjector } from '../agents/projector.js';
 import { scoreAgentSkills } from '../agents/types.js';
 import { resolveStoredModelForAgent } from '../model-routing.js';
@@ -508,10 +513,14 @@ app.get("/api/remote-approve/:token", (req, res) => {
       res.status(400).send(page('链接与操作不符', '这条链接只对应一种操作，请使用卡片里的对应按钮'));
       return;
     }
-    const hitAgent = registry.resolvePermissionAnywhere(hit.requestId, {
+    const remoteDecision = {
       behavior: decision,
       ...(decision === 'deny' ? { reasonCode: 'user_rejected' as const } : {}),
-    });
+    };
+    // P2：v2 的 run 与 registry 各管各的活会话，requestId 全局唯一，按顺序试即可
+    const hitAgent =
+      getEngineService()?.respondPermissionAnywhere(hit.requestId, remoteDecision) ??
+      registry.resolvePermissionAnywhere(hit.requestId, remoteDecision);
     if (!hitAgent) {
       res.status(404).send(page('请求已处理', '这条审批请求已被答复（本机应用内或另一条链接），无需重复处理'));
       return;
@@ -565,7 +574,10 @@ app.post("/api/permission-response", (req, res) => {
     }
   }
 
-  const hit = registry.resolvePermissionAnywhere(requestId.trim(), decision);
+  // P2：先问 v2 引擎（ACP 走新执行层），没命中再问旧注册表
+  const hit =
+    getEngineService()?.respondPermissionAnywhere(requestId.trim(), decision) ??
+    registry.resolvePermissionAnywhere(requestId.trim(), decision);
 
   if (!hit) {
     console.log(`[Permission] Request not found: ${requestId}`);
@@ -1017,9 +1029,19 @@ app.post("/api/chat", async (req, res) => {
    * H-04：宽限值已搬 shared/timing.ts（REATTACH_GRACE_MS），群聊/工作流两处
    * 内联 20_000 也统一引用它——登记册「同语义不同形态」冲突项。
    */
+  // P2：v2 的 run 在本函数后面才建，这里先用一个可写引用占位。
+  let acpRun: AcpRunHandle | null = null;
+
   res.on('close', () => {
     if (res.writableEnded) return;
     clientGone = true;
+    // P2：v2 的 Run 生命周期与连接无关（方案 §3-4）。断开只影响「有没有人在看」，
+    // 任务照常跑完 —— 这里**不**起中止计时。前端重连走
+    // GET /api/v2/runs/:id/stream?after=N 从库里回放。
+    if (acpRun) {
+      console.log(`[Chat] 客户端断开：v2 run ${acpRun.runId} 与连接无关，保持运行`);
+      return;
+    }
     console.log(`[Chat] 客户端断开，${REATTACH_GRACE_MS / 1000}s 内可重连`);
     const timer = setTimeout(() => {
       if (runHub.subscriberCount(runId) > 0) return; // 已经有人接回去了
@@ -1057,6 +1079,9 @@ app.post("/api/chat", async (req, res) => {
   // 而「停止」的语义是「现在就别跑了」——子进程继续跑等于继续花用户的额度。
   runHub.setAbortHandler(runId, () => {
     if (!ac.signal.aborted) ac.abort();
+    // P2：v2 的 run 要显式 cancel（abort 只让本函数停止等待事件，
+    // 任务本身归 RunService 管）。两件事都做，语义才和「点停止」一致。
+    acpRun?.cancel();
     registry.abort(agentId, session!.id);
   });
   const projector = new RunProjector({
@@ -1120,7 +1145,44 @@ app.post("/api/chat", async (req, res) => {
   let donePayload: { durationMs?: number; cost?: number; tokens?: number } | null = null;
   let hadError = false;
 
-  const stream = registry.stream(agentId, {
+  // ── 重做 P2：ACP 通道在 OPC_ENGINE=v2 下走新执行层 ────────────────────────
+  //
+  // 只换**事件源**：下面的投影 / 落库 / SSE / 心跳一行不动。这样 P2 的改动面
+  // 是 5 行，不会把已经稳定的投影层再改一遍。
+  //
+  // 两个刻意不接管的情况（都会落回 v1，行为与今天完全一致）：
+  //   1. 开关没开 —— 默认态；
+  //   2. 这一轮指定了**带 provider 的模型路由** —— 路由下发（set_config_option）
+  //      还没搬进端口，硬接管会让「用户选的模型」被静默忽略。宁可留在 v1。
+  const engineSvc = getEngineService();
+  const acpDef = findDef(agentId);
+  const routeForAcp = parseModelRouteValue(selectedModel);
+  acpRun =
+    engineSvc && acpDef?.descriptor.kind === 'acp' && !routeForAcp?.providerId
+      ? startAcpRun(engineSvc, {
+          sessionId: session.id,
+          agentId,
+          port: new AcpPort(acpDef, {
+            allowTools: allowedToolsFor(scenarioId, session.scenario_id),
+          }),
+          open: {
+            sessionId: session.id,
+            cwd: cwd || session.cwd || process.cwd(),
+            model: selectedModel,
+            reasoningEffort: (session.reasoning_effort ?? undefined) || undefined,
+            permissionMode: effectivePermissionMode,
+            resumeToken,
+            systemAppend: systemPrompt,
+          },
+          // ACP 端口按能力声明把块降级（图片/资源不支持时降成一行说明）
+          input: [{ type: 'text', text: promptForAgent }],
+        })
+      : null;
+  if (acpRun) console.log(`[Chat] P2：ACP 通道走新执行层 run=${acpRun.runId}`);
+
+  const stream = acpRun
+    ? acpRun.stream
+    : registry.stream(agentId, {
     sessionId: session.id,
     prompt: promptForAgent,
     systemPrompt,

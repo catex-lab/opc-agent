@@ -502,31 +502,9 @@ export interface AcpAdapterOptions {
   requestTimeoutMs?: number;
   /** initialize 握手超时毫秒数。缺省 60s。 */
   initTimeoutMs?: number;
-  /**
-   * session/prompt 的绝对上限：即使持续收到 session/update 也最多等这么久。
-   * 缺省 = requestTimeoutMs × 20（产品默认 = 30 分钟，与定时任务 RUN_BUDGET 对齐）。
-   * 防止「活动续期」被一个不停产出却永不结束的轮次变成永不超时。
-   */
-  promptHardCapMs?: number;
   /** C2：测试可注入自定义 flavor；产品走 flavorFor(id) 自动分派 */
   flavor?: AcpFlavor;
 }
-
-/**
- * 一次「有产出但总时长触顶」的 prompt 超时。
- *
- * 与 AcpRequestTimeoutError（= 静默无活动，快速失败）分开：
- * 用户要看的是「这一轮一直在干活，只是太久，请拆任务」，而不是同一句干巴巴的超时。
- */
-export class AcpPromptHardCapError extends Error {
-  constructor(public readonly minutes: number) {
-    super(`ACP 请求超时：session/prompt（已持续产出 ${minutes} 分钟达到单轮上限，请拆分任务）`);
-    this.name = 'AcpPromptHardCapError';
-  }
-}
-
-/** promptHardCapMs 缺省值相对 requestTimeoutMs 的倍数（90s × 20 = 30 分钟）。 */
-const PROMPT_HARD_CAP_FACTOR = 20;
 
 function resolveTimeoutMs(optionValue: number | undefined, fallback: number): number {
   if (typeof optionValue === 'number' && Number.isFinite(optionValue) && optionValue > 0) {
@@ -559,14 +537,6 @@ interface PendingRequest {
   reject: (e: Error) => void;
   timer: NodeJS.Timeout;
   method: string;
-  /** 活动续期：有产出就把窗口往后推，但总时长受 hardDeadline 限制 */
-  renew?: {
-    windowMs: number;
-    hardDeadline: number;
-    startedAt: number;
-    activityCount: number;
-    lastError: Error | null;
-  };
 }
 
 class JsonRpcStdio {
@@ -655,93 +625,26 @@ class JsonRpcStdio {
     const p = this.pending.get(id);
     if (!p) return;
     this.pending.delete(id);
-    p.reject(p.renew?.lastError ?? new AcpRequestTimeoutError(p.method));
+    p.reject(new AcpRequestTimeoutError(p.method));
   }
 
   /**
-   * @param renew 活动续期配置。仅 session/prompt 传——它要等整轮跑完，
-   *   中途的 session/update 证明 agent 还活着，不能按「静默挂死」掐断。
-   *   其余 RPC（initialize / session/new / set_config_option）保持一次性窗口。
+   * 发一条 RPC 并等回包。窗口 = timeoutMs（一次性，不续期）。
+   *
+   * P2 删除：原「活动续期 + 硬上限」在这里维护一个 renew 表，session/update
+   * 到达就把窗口往后推，总时长封顶 30 分钟。那套机制已由新执行层的
+   * RunSupervisor 接管（唯一活性判断，只按空闲，默认无总时长），见
+   * `server/engine/supervisor.ts`。ACP 适配器只在 OPC_ENGINE 关闭时兜底。
    */
-  request(
-    method: string,
-    params: Json,
-    timeoutMs = DEFAULT_REQUEST_TIMEOUT,
-    renew?: { windowMs: number; hardCapMs: number }
-  ): Promise<unknown> {
+  request(method: string, params: Json, timeoutMs = DEFAULT_REQUEST_TIMEOUT): Promise<unknown> {
     if (this.closed) return Promise.reject(new Error('ACP 进程未运行'));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      const startedAt = Date.now();
       const timer = setTimeout(() => this.expire(id), timeoutMs);
       timer.unref?.();
-      this.pending.set(id, {
-        resolve, reject, timer, method,
-        ...(renew ? {
-          renew: {
-            windowMs: renew.windowMs,
-            hardDeadline: startedAt + renew.hardCapMs,
-            startedAt,
-            activityCount: 0,
-            lastError: null as Error | null,
-          },
-        } : {}),
-      });
+      this.pending.set(id, { resolve, reject, timer, method });
       this.write({ jsonrpc: '2.0', id, method, params });
     });
-  }
-
-  /**
-   * 记录一条「这一轮还活着」的活动，重置所有可续期请求的空闲窗口。
-   *
-   * 为什么按 method 而不是按 sessionId：JsonRpcStdio 是通用 stdio JSON-RPC
-   * 客户端，不认识 ACP 的会话语义；调用方（适配器）在确认这条通知属于当前
-   * 会话后才调它。同时只会有一条 session/prompt 在飞（send 是逐轮串行），
-   * 按 method 定位既不误伤别的 RPC，也不引入协议耦合。
-   *
-   * @returns 实际被续期的请求数（0 = 没有可续期的在飞请求）
-   */
-  noteActivity(method: string): number {
-    let touched = 0;
-    const now = Date.now();
-    for (const [id, p] of this.pending) {
-      if (!p.renew || p.method !== method) continue;
-      if (now >= p.renew.hardDeadline) {
-        // 触顶：不再续期，把失败原因升级成「有产出但太久」的诚实文案。
-        // 让当前窗口自然到点，到点时 expire() 会读这个标记报 hard-cap 错误。
-        p.renew.lastError = new AcpPromptHardCapError(
-          Math.max(1, Math.round((now - p.renew.startedAt) / 60000))
-        );
-        touched++;
-        continue;
-      }
-      clearTimeout(p.timer);
-      p.renew.activityCount++;
-      const remaining = p.renew.hardDeadline - now;
-      const win = Math.min(p.renew.windowMs, remaining);
-      const t = setTimeout(() => {
-        // 这个窗口若正好把请求推到硬上限（remaining ≤ windowMs），到点时要报
-        // 「有产出但太久」而不是普通超时——否则用户看到的还是那句无助的超时。
-        if (Date.now() >= p.renew!.hardDeadline) {
-          p.renew!.lastError = new AcpPromptHardCapError(
-            Math.max(1, Math.round((Date.now() - p.renew!.startedAt) / 60000))
-          );
-        }
-        this.expire(id);
-      }, win);
-      t.unref?.();
-      p.timer = t;
-      touched++;
-    }
-    return touched;
-  }
-
-  /** 供闸门读取：当前在飞 prompt 被续期的次数（0 = 从未活动续期）。 */
-  activityCount(method: string): number {
-    for (const p of this.pending.values()) {
-      if (p.renew && p.method === method) return p.renew.activityCount;
-    }
-    return 0;
   }
 
   notify(method: string, params: Json): void {
@@ -770,6 +673,101 @@ class JsonRpcStdio {
   get isClosed(): boolean {
     return this.closed;
   }
+}
+
+// ============= P2：定位与启动（适配器与新执行层端口共用同一套规则） =============
+//
+// 为什么抽成模块级函数而不是留在类里：新执行层的 AcpPort 必须用**同一套**
+// 定位规则与启动参数（IDE 启动器守卫、垫片解析、DSH 的 {exeDir}、env 叠加
+// 次序都在这里）。各写一份必然漂移，而漂移的表现是「端口能起、适配器起不来」
+// 这种最难查的不一致。
+
+/** 快捷方式反推的安装根（ZCode / DSH 这类安装目录自选的桌面应用）。 */
+export function acpShortcutRoot(def: AgentDefinition): string | null {
+  return (
+    (def.shortcutNames ?? [])
+      .map(name => shortcutInstallRoot(name))
+      .find((r): r is string => Boolean(r)) ?? null
+  );
+}
+
+/** engineCandidates 展开 `{root}` 后的文件完整路径（供「文件直接命中」兜底） */
+export function acpEngineFiles(def: AgentDefinition): string[] {
+  const root = acpShortcutRoot(def);
+  return (def.engineCandidates ?? []).map(cand => {
+    const filled = root && cand.includes('{root}') ? cand.replace('{root}', root) : cand;
+    return path.resolve(expandPath(filled));
+  });
+}
+
+/**
+ * 定位 ACP 可执行文件。
+ *
+ * hermes：命令名 + extraPaths 就够（bin 目录固定）。
+ * DSH：桌面版安装目录用户自选、exe 不在 PATH —— 与 CliAdapter 的
+ * searchDirs 同构：extraPaths + engineCandidates 所在目录（{root} 由
+ * 快捷方式反推），最后兜底逐个检查引擎候选文件本身。
+ */
+export function resolveAcpBin(def: AgentDefinition): string | null {
+  const root = acpShortcutRoot(def);
+  const dirs = (def.extraPaths ?? []).map(expandPath);
+  for (const cand of def.engineCandidates ?? []) {
+    const filled = root && cand.includes('{root}') ? cand.replace('{root}', root) : cand;
+    dirs.push(path.dirname(expandPath(filled)));
+  }
+  const hit = findExecutable(def.descriptor.command || 'hermes-acp', dirs);
+  if (hit) return hit;
+  for (const file of acpEngineFiles(def)) {
+    try {
+      if (fs.statSync(file).isFile()) return file;
+    } catch {
+      /* 候选不存在就试下一个 */
+    }
+  }
+  return null;
+}
+
+export interface AcpSpawnSpec {
+  binPath: string;
+  target: LaunchTarget;
+  command: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
+}
+
+/**
+ * 解析出「怎么起这个 ACP Agent」：可执行文件 → 启动目标 → 完整 argv/env。
+ *
+ * A119 的 IDE 启动器守卫必须在这里：ACP 是长连接，接错目标不会「报错」，
+ * 而是拉起一个 IDE 窗口然后 stdin 永远等不到 initialize 应答（表现成握手超时）。
+ */
+export function acpSpawnSpec(def: AgentDefinition): AcpSpawnSpec {
+  const binPath = resolveAcpBin(def);
+  if (!binPath) throw new Error(`未找到 ${def.descriptor.command}`);
+  const target = resolveAnyLaunchTarget(binPath);
+  if (isUnresolvedShim(target, binPath)) {
+    throw new Error('无法解析 ACP 启动垫片（不退回 shell 执行）');
+  }
+  if (isIdeLauncher(target)) {
+    throw new Error(
+      `${binPath} 是 IDE 的命令行入口，不是 ACP agent（它会拉起 IDE 窗口而不是走 stdio 协议）`
+    );
+  }
+  // P4 预备：ACP 旗标（如 gemini 的 --acp）从定义表追加在启动垫片之后。
+  // DSH：args 里可用 `{exeDir}` 引用已解析可执行文件所在目录 —— cli.js
+  // 藏在 app.asar 内，路径随安装目录变，静态写死必漏。
+  const exeDir = path.dirname(binPath);
+  const acpArgs = (def.acp?.args ?? []).map(a => a.replace('{exeDir}', exeDir));
+  // env 叠加次序：process.env → 启动垫片 env → 定义表 acp.env；
+  // deleteEnv 最后剔除（DSH：NODE_OPTIONS 会干扰 exe-as-node 启动）。
+  const env: NodeJS.ProcessEnv = agentChildEnv({
+    ...(target.env ?? {}),
+    ...(def.acp?.env ?? {}),
+    NO_COLOR: '1',
+    FORCE_COLOR: '0',
+  });
+  for (const key of def.acp?.deleteEnv ?? []) delete env[key];
+  return { binPath, target, command: target.command, args: [...target.prefixArgs, ...acpArgs], env };
 }
 
 export class AcpAdapter implements AgentProvider {
@@ -869,8 +867,6 @@ export class AcpAdapter implements AgentProvider {
   private readonly requestTimeoutMs: number;
   /** initialize 握手超时（可注入；默认 60s） */
   private readonly initTimeoutMs: number;
-  /** session/prompt 的绝对上限（活动续期也越不过这道墙） */
-  private readonly promptHardCapMs: number;
   /**
    * 超时自愈的重试预算：硬编码 1 —— 第一次超时杀树重建再试一次，
    * 第二次仍超时就把诚实文案交给用户。
@@ -888,14 +884,6 @@ export class AcpAdapter implements AgentProvider {
     this.flavor = options.flavor ?? flavorFor(def.descriptor.id);
     this.requestTimeoutMs = resolveTimeoutMs(options.requestTimeoutMs, DEFAULT_REQUEST_TIMEOUT);
     this.initTimeoutMs = resolveTimeoutMs(options.initTimeoutMs, INIT_TIMEOUT);
-    // 显式注入优先；否则按 requestTimeoutMs 倍数派生（产品默认 90s × 20 = 30 分钟）。
-    // 闸门注入 1.5s 短超时时，硬上限自动收窄到 30s，测试不必真等 30 分钟。
-    this.promptHardCapMs =
-      typeof options.promptHardCapMs === 'number' &&
-      Number.isFinite(options.promptHardCapMs) &&
-      options.promptHardCapMs > 0
-        ? options.promptHardCapMs
-        : this.requestTimeoutMs * PROMPT_HARD_CAP_FACTOR;
   }
 
   get availableModels() {
@@ -927,48 +915,11 @@ export class AcpAdapter implements AgentProvider {
    * 快捷方式反推的安装根（ZCode / DSH 这类安装目录自选的桌面应用）。
    * 没有 shortcutNames 或反推不到时返回 null。
    */
-  private shortcutRoot(): string | null {
-    return (
-      (this.def.shortcutNames ?? [])
-        .map(name => shortcutInstallRoot(name))
-        .find((r): r is string => Boolean(r)) ?? null
-    );
-  }
-
-  /** engineCandidates 展开 `{root}` 后的文件完整路径（供「文件直接命中」兜底） */
-  private engineFiles(): string[] {
-    const root = this.shortcutRoot();
-    return (this.def.engineCandidates ?? []).map(cand => {
-      const filled = root && cand.includes('{root}') ? cand.replace('{root}', root) : cand;
-      return path.resolve(expandPath(filled));
-    });
-  }
-
   /**
-   * 定位 ACP 可执行文件。
-   *
-   * hermes：命令名 + extraPaths 就够（bin 目录固定）。
-   * DSH：桌面版安装目录用户自选、exe 不在 PATH —— 与 CliAdapter 的
-   * searchDirs 同构：extraPaths + engineCandidates 所在目录（{root} 由
-   * 快捷方式反推），最后兜底逐个检查引擎候选文件本身。
+   * 定位 ACP 可执行文件（实现见模块级 `resolveAcpBin`，端口也要用同一套规则）。
    */
   private resolveBin(): string | null {
-    const root = this.shortcutRoot();
-    const dirs = (this.def.extraPaths ?? []).map(expandPath);
-    for (const cand of this.def.engineCandidates ?? []) {
-      const filled = root && cand.includes('{root}') ? cand.replace('{root}', root) : cand;
-      dirs.push(path.dirname(expandPath(filled)));
-    }
-    const hit = findExecutable(this.def.descriptor.command || 'hermes-acp', dirs);
-    if (hit) return hit;
-    for (const file of this.engineFiles()) {
-      try {
-        if (fs.statSync(file).isFile()) return file;
-      } catch {
-        /* 候选不存在就试下一个 */
-      }
-    }
-    return null;
+    return resolveAcpBin(this.def);
   }
 
   /** 启动 ACP 进程并完成 initialize（幂等；initialize 超时自愈：杀树重建后重试一次） */
@@ -1013,39 +964,13 @@ export class AcpAdapter implements AgentProvider {
 
   /** 单次「spawn + initialize」。失败时回收这次拉起的进程（超时挂死进程不回收 = 每次重试都再拖满超时）。 */
   private async startRpcOnce(): Promise<JsonRpcStdio> {
-    const binPath = this.resolveBin();
-    if (!binPath) throw new Error(`未找到 ${this.def.descriptor.command}`);
-
-    this.target = resolveAnyLaunchTarget(binPath);
-    if (isUnresolvedShim(this.target, binPath)) {
-      throw new Error('无法解析 ACP 启动垫片（不退回 shell 执行）');
-    }
-    // A119：IDE 启动器守卫。ACP 是长连接，接错目标不会「报错」而是
-    // 拉起一个 IDE 窗口然后 stdin 永远等不到 initialize 应答 ——
-    // 表现成握手超时，比 CLI 那边更难定位。见 isIdeLauncher()。
-    if (isIdeLauncher(this.target)) {
-      throw new Error(
-        `${binPath} 是 IDE 的命令行入口，不是 ACP agent（它会拉起 IDE 窗口而不是走 stdio 协议）`
-      );
-    }
-
-    // P4 预备：ACP 旗标（如 gemini 的 --acp）从定义表追加在启动垫片之后。
-    // DSH：args 里可用 `{exeDir}` 引用已解析可执行文件所在目录 —— cli.js
-    // 藏在 app.asar 内，路径随安装目录变，静态写死必漏。
-    const exeDir = path.dirname(binPath);
-    const acpArgs = (this.def.acp?.args ?? []).map(a => a.replace('{exeDir}', exeDir));
-    // env 叠加次序：process.env → 启动垫片 env → 定义表 acp.env；
-    // deleteEnv 最后剔除（DSH：NODE_OPTIONS 会干扰 exe-as-node 启动）。
-    const spawnEnv: NodeJS.ProcessEnv = agentChildEnv({
-      ...(this.target.env ?? {}),
-      ...(this.def.acp?.env ?? {}),
-      NO_COLOR: '1',
-      FORCE_COLOR: '0',
-    });
-    for (const key of this.def.acp?.deleteEnv ?? []) delete spawnEnv[key];
-    const child = spawn(this.target.command, [...this.target.prefixArgs, ...acpArgs], {
+    // 定位与启动参数全部走模块级 acpSpawnSpec（新执行层的 AcpPort 用同一套）：
+    // IDE 启动器守卫、垫片解析、{exeDir} 展开、env 叠加次序都只此一处。
+    const spec = acpSpawnSpec(this.def);
+    this.target = spec.target;
+    const child = spawn(spec.command, spec.args, {
       cwd: process.cwd(),
-      env: spawnEnv,
+      env: spec.env,
       shell: false,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -1175,10 +1100,6 @@ export class AcpAdapter implements AgentProvider {
 
     const queue = this.streams.get(sessionId);
     if (!queue) return;
-
-    // 活动续期：这条通知证明该会话的 agent 还在产出，把 session/prompt
-    // 的空闲窗口往后推。必须先过上面的归属检查——别的会话的通知不能给我续期。
-    this.rpc?.noteActivity('session/prompt');
 
     const ev = mapUpdate(update, this.flavor);
     if (Array.isArray(ev)) ev.forEach(item => queue.push(item));
@@ -1541,10 +1462,9 @@ export class AcpAdapter implements AgentProvider {
           sessionId: acpSessionId,
           prompt: [{ type: 'text', text: buildPrompt(ctx) }],
         },
-        this.requestTimeoutMs,
-        // 有产出就续期：慢任务（工具调用多、思考多轮）不再被固定 90s 误杀；
-        // 完全静默仍按 requestTimeoutMs 快速失败；总时长受 promptHardCapMs 封顶。
-        { windowMs: this.requestTimeoutMs, hardCapMs: this.promptHardCapMs }
+        // P2：不再传活动续期窗口 —— 活性判断只由 RunSupervisor 做（只按空闲、
+        // 默认无总时长）。这里的 requestTimeoutMs 只兜「静默无活动」这一种情况。
+        this.requestTimeoutMs
       )
       .then(res => {
         const usage = (res as Json)?.usage as Json | undefined;

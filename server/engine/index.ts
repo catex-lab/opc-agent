@@ -39,6 +39,18 @@ export function registerEngine(app: Express, opts: EngineOptions): RunService | 
   const store = new RunStore(opts.db);
   const service = new RunService(store, opts.defaults ?? {});
   registerEngineRoutes(app, { service });
+  current = service;
   console.error(`[Engine] ${ENGINE_SWITCH_ENV}=v2 已启用：/api/v2/runs/*（Run 生命周期与界面连接无关）`);
   return service;
+}
+
+/**
+ * 当前生效的引擎实例（开关关闭时为 null）。
+ *
+ * 给「通道已经切到 v2，但入口还在旧路由里」这段过渡期用：chat.ts 用它判断
+ * 这条请求该走 v2 还是 registry。P5 删掉 v1 之后这个方法也会一起消失。
+ */
+let current: RunService | null = null;
+export function getEngineService(): RunService | null {
+  return current;
 }

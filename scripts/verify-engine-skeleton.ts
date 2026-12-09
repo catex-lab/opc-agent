@@ -16,6 +16,7 @@
  * 判据：末行 `ENGINE-SKELETON EXIT=0`。
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -123,7 +124,7 @@ async function outcomeOf(done: Promise<RunOutcome>, realMs = 5000): Promise<RunO
   return out;
 }
 
-const text = (t: string): AgentEvent => ({ type: 'text', text: t }) as AgentEvent;
+const text = (t: string): AgentEvent => ({ type: 'text', content: t });
 
 function openCtx(sessionId: string): OpenContext {
   return { sessionId, cwd: process.cwd() };
@@ -689,6 +690,287 @@ async function sectionRoutes(): Promise<void> {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
+// [11] AcpPort：ACP 通道（假 ACP 服务端）
+// ════════════════════════════════════════════════════════════════════════════
+
+function readJsonl(file: string): Array<Record<string, unknown>> {
+  try {
+    return fs
+      .readFileSync(file, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map(l => JSON.parse(l) as Record<string, unknown>);
+  } catch {
+    return [];
+  }
+}
+
+async function sectionAcpPort(): Promise<void> {
+  console.log('\n[11] AcpPort：ACP 通道（假 ACP 服务端，不碰真 CLI）');
+  const fake = path.resolve(process.cwd(), 'scripts/fixtures/fake-acp-agent.mjs');
+  if (!fs.existsSync(fake)) {
+    say('假 ACP 服务端存在', false, fake);
+    return;
+  }
+  // 动态 import：ports/acp.ts → permission-grants.ts → db.ts 会打开数据库。
+  // 必须等 OPC_DATA_DIR 指到临时目录之后再加载（main() 开头已设置）。
+  const { AcpPort } = await import('../server/engine/ports/acp.js');
+  const { spawn } = await import('node:child_process');
+  type Def = Parameters<typeof AcpPort>[0] extends never ? never : import('../server/agents/definitions.js').AgentDefinition;
+
+  const fakeDef = (): Def =>
+    ({
+      descriptor: { id: 'fake-acp', name: 'Fake ACP', kind: 'acp', command: 'fake-acp' },
+    }) as unknown as Def;
+
+  const mkDir = (): string => fs.mkdtempSync(path.join(process.cwd(), '.tmp', 'acp-'));
+  const makePort = (dir: string, env: Record<string, string> = {}, opts: Record<string, unknown> = {}) =>
+    new AcpPort(fakeDef(), {
+      ...opts,
+      spawnChild: () =>
+        spawn(process.execPath, [fake], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: { ...process.env, FAKE_ACP_DIR: dir, ...env },
+        }),
+    });
+  const requests = (dir: string) => readJsonl(path.join(dir, 'requests.jsonl'));
+  const methods = (dir: string) => requests(dir).filter(r => typeof r.method === 'string' && r.id !== undefined).map(r => String(r.method));
+  const drain = async (iter: AsyncIterable<AgentEvent>, limit = 50): Promise<AgentEvent[]> => {
+    const out: AgentEvent[] = [];
+    for await (const ev of iter) {
+      out.push(ev);
+      if (out.length > limit) break;
+    }
+    return out;
+  };
+
+  // 11-1 能力：握手前一律 false，握手后按 agentCapabilities 报告
+  {
+    const dir = mkDir();
+    const port = makePort(dir);
+    const before = port.capabilities();
+    say('握手前不猜能力（loadSession/images/resources 全 false）',
+      before.loadSession === false && before.images === false && before.resources === false);
+    say('ACP 声明不支持「追加系统提示」（没有这个通道）', before.appendSystemPrompt === false);
+    say('审批是可交互的', before.approval === 'interactive');
+
+    const session = await port.open({ sessionId: 's-acp-1', cwd: process.cwd() });
+    const after = port.capabilities();
+    say('握手后按 Agent 声明报告（loadSession/image/resources）',
+      after.loadSession && after.images && after.resources,
+      `load=${after.loadSession} img=${after.images} res=${after.resources}`);
+    say('新建会话走 session/new', methods(dir).includes('session/new'), methods(dir).join(','));
+    say('resumeToken 就是 ACP 的 sessionId', session.resumeToken() === 'fake-sess-1', String(session.resumeToken()));
+    await session.close();
+    await port.waitForExit();
+    say('close() 后子进程真的退出', true);
+  }
+
+  // 11-2 续接：支持 loadSession 时走 session/load，不再新建
+  {
+    const dir = mkDir();
+    const port = makePort(dir);
+    const session = await port.open({ sessionId: 's-acp-2', cwd: process.cwd(), resumeToken: 'prev-sess' });
+    const ms = methods(dir);
+    say('带 resumeToken 时走 session/load', ms.includes('session/load'), ms.join(','));
+    say('接回后不再 session/new', !ms.includes('session/new'), ms.join(','));
+    say('resumeToken 保持为原会话', session.resumeToken() === 'prev-sess', String(session.resumeToken()));
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 11-3 接不回就退回新建（不假装接上了）
+  {
+    const dir = mkDir();
+    const port = makePort(dir, { FAKE_ACP_LOAD_FAIL: '1' });
+    const session = await port.open({ sessionId: 's-acp-3', cwd: process.cwd(), resumeToken: 'gone' });
+    const ms = methods(dir);
+    say('session/load 失败后退回 session/new', ms.includes('session/load') && ms.includes('session/new'), ms.join(','));
+    say('退回后用的是新会话 id', session.resumeToken() === 'fake-sess-1', String(session.resumeToken()));
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 11-4 不支持 loadSession 的 Agent：不发 session/load
+  {
+    const dir = mkDir();
+    const port = makePort(dir, { FAKE_ACP_CAPS: 'minimal' });
+    const session = await port.open({ sessionId: 's-acp-4', cwd: process.cwd(), resumeToken: 'prev' });
+    const ms = methods(dir);
+    say('未声明 loadSession 时不发 session/load', !ms.includes('session/load'), ms.join(','));
+    say('能力声明如实为 false', port.capabilities().loadSession === false);
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 11-5 事件映射：session/update → text，prompt 结束 → done
+  {
+    const dir = mkDir();
+    const port = makePort(dir);
+    const session = await port.open({ sessionId: 's-acp-5', cwd: process.cwd() });
+    const ac = new AbortController();
+    const events = await drain(session.send([{ type: 'text', text: 'hi' }], ac.signal));
+    const types = events.map(e => e.type);
+    const text = events.find(e => e.type === 'text') as { content?: string } | undefined;
+    say('收到 text 事件（mapUpdate 翻译了 session/update）', text?.content === 'hello from fake acp', text?.content);
+    say('收到 done 事件', types.includes('done'), types.join(','));
+    say('没有 error 事件', !types.includes('error'), types.join(','));
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 11-6 审批往返：permission_request → 答复 → 继续
+  {
+    const dir = mkDir();
+    const port = makePort(dir, { FAKE_ACP_PERMISSION: '1' });
+    const session = await port.open({ sessionId: 's-acp-6', cwd: process.cwd() });
+    const ac = new AbortController();
+    const iter = session.send([{ type: 'text', text: 'go' }], ac.signal)[Symbol.asyncIterator]();
+    const seen: AgentEvent[] = [];
+    let perm: { requestId: string; toolName?: string } | null = null;
+    for (let i = 0; i < 10; i += 1) {
+      const step = await iter.next();
+      if (step.done) break;
+      seen.push(step.value);
+      if (step.value.type === 'permission_request') {
+        perm = step.value as { requestId: string; toolName?: string };
+        break;
+      }
+    }
+    say('收到 permission_request', !!perm, `tool=${perm?.toolName}`);
+    say('审批事件带工具名（Bash）', perm?.toolName === 'Bash', String(perm?.toolName));
+
+    const ok = perm ? session.respondPermission(perm.requestId, { behavior: 'allow' }) : false;
+    say('答复命中待处理请求', ok);
+    for (;;) {
+      const step = await iter.next();
+      if (step.done) break;
+      seen.push(step.value);
+      if (seen.length > 30) break;
+    }
+    const types = seen.map(e => e.type);
+    say('答复后本轮正常收尾（done）', types.includes('done'), types.join(','));
+    const reply = requests(dir).find(r => r.id === 900 && r.result);
+    const outcome = (reply?.result as { outcome?: { outcome?: string; optionId?: string } })?.outcome;
+    say('回给 ACP 的是「选中 allow 那一档」', outcome?.outcome === 'selected' && outcome?.optionId === 'opt-allow', JSON.stringify(outcome));
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 11-7 场景白名单：不满足直接拒绝，不弹卡
+  {
+    const dir = mkDir();
+    const port = makePort(dir, { FAKE_ACP_PERMISSION: '1' }, { allowTools: [] });
+    const session = await port.open({ sessionId: 's-acp-7', cwd: process.cwd() });
+    const ac = new AbortController();
+    const events = await drain(session.send([{ type: 'text', text: 'go' }], ac.signal));
+    say('白名单为空时不产生 permission_request', !events.some(e => e.type === 'permission_request'), events.map(e => e.type).join(','));
+    const reply = requests(dir).find(r => r.id === 900 && r.result);
+    const outcome = (reply?.result as { outcome?: { outcome?: string; optionId?: string } })?.outcome;
+    say('直接回了拒绝档（opt-deny）', outcome?.optionId === 'opt-deny', JSON.stringify(outcome));
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 11-8 多模态：按 promptCapabilities 决定发块还是降级
+  {
+    const dirFull = mkDir();
+    const portFull = makePort(dirFull);
+    const s1 = await portFull.open({ sessionId: 's-acp-8a', cwd: process.cwd() });
+    await drain(s1.send([
+      { type: 'text', text: '看图' },
+      { type: 'image', mimeType: 'image/png', data: 'AAA' },
+      { type: 'resource', uri: 'file:///a.txt', text: 'R' },
+    ], new AbortController().signal));
+    const promptFull = (requests(dirFull).find(r => r.method === 'session/prompt')?.params as { prompt?: Array<{ type?: string }> })?.prompt ?? [];
+    say('声明支持时图片作为 image 块送达', promptFull.some(b => b.type === 'image'), promptFull.map(b => b.type).join(','));
+    say('声明支持时资源作为 resource 块送达', promptFull.some(b => b.type === 'resource'), promptFull.map(b => b.type).join(','));
+    await s1.close();
+    await portFull.waitForExit();
+
+    const dirMin = mkDir();
+    const portMin = makePort(dirMin, { FAKE_ACP_CAPS: 'minimal' });
+    const s2 = await portMin.open({ sessionId: 's-acp-8b', cwd: process.cwd() });
+    await drain(s2.send([
+      { type: 'text', text: '看图' },
+      { type: 'image', mimeType: 'image/png', data: 'AAA' },
+    ], new AbortController().signal));
+    const promptMin = (requests(dirMin).find(r => r.method === 'session/prompt')?.params as { prompt?: Array<{ type?: string; text?: string }> })?.prompt ?? [];
+    say('未声明 image 时降级成一行说明（不丢块、不整轮失败）',
+      !promptMin.some(b => b.type === 'image') && promptMin.some(b => String(b.text ?? '').includes('图片已省略')),
+      promptMin.map(b => b.type).join(','));
+    await s2.close();
+    await portMin.waitForExit();
+  }
+
+  // 11-9 系统追加只注入一次
+  {
+    const dir = mkDir();
+    const port = makePort(dir);
+    const session = await port.open({ sessionId: 's-acp-9', cwd: process.cwd(), systemAppend: 'SYS-APPEND' });
+    await drain(session.send([{ type: 'text', text: 'first' }], new AbortController().signal));
+    await drain(session.send([{ type: 'text', text: 'second' }], new AbortController().signal));
+    const prompts = requests(dir)
+      .filter(r => r.method === 'session/prompt')
+      .map(r => ((r.params as { prompt?: Array<{ type?: string; text?: string }> }).prompt ?? []));
+    say('第一轮带系统追加', prompts[0]?.[0]?.text === 'SYS-APPEND', JSON.stringify(prompts[0]?.[0]));
+    say('第二轮不再重复注入（不每轮污染上下文）',
+      prompts.length >= 2 && !prompts[1]?.some(b => String(b.text ?? '').includes('SYS-APPEND')),
+      JSON.stringify(prompts[1]?.[0]));
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 11-10 中止：signal 触发 → 发 session/cancel
+  {
+    const dir = mkDir();
+    // prompt 永不回包：否则假服务端秒回，abort 根本来不及插进去
+    const port = makePort(dir, { FAKE_ACP_HANG_PROMPT: '1' });
+    const session = await port.open({ sessionId: 's-acp-10', cwd: process.cwd() });
+    const ac = new AbortController();
+    const iter = session.send([{ type: 'text', text: 'go' }], ac.signal)[Symbol.asyncIterator]();
+    await iter.next(); // 至少拿到一条
+    ac.abort();
+    for (let i = 0; i < 10; i += 1) {
+      const step = await iter.next();
+      if (step.done) break;
+    }
+    // 通知是写进子进程 stdin 的，落盘要过一根管道：给夹具一点真实时间
+    await runDelay(300);
+    const notified = requests(dir).some(r => r.method === 'session/cancel');
+    say('中止后向 ACP 发了 session/cancel', notified, requests(dir).map(r => String(r.method ?? 'resp')).join(','));
+    await session.close();
+    await port.waitForExit();
+  }
+
+  // 11-11 端到端：supervise + 真子进程 + runs 表落 resume_token
+  {
+    const dir = mkDir();
+    const { store } = makeStore();
+    const service = new RunService(store, { idleMs: 60_000 });
+    const port = makePort(dir);
+    const started = service.start({
+      sessionId: 's-acp-e2e',
+      agentId: 'fake-acp',
+      port,
+      open: { sessionId: 's-acp-e2e', cwd: process.cwd() },
+      input: [{ type: 'text', text: 'hello' }],
+    });
+    const out = await outcomeOf(started.done, 20_000);
+    say('端到端跑完（supervise 包住真子进程）', out?.state === 'completed', `${out?.state}/${out?.errorClass ?? '-'}`);
+    const row = store.get(started.runId);
+    say('resume_token 落库（下次能 session/load 接回）', row?.resumeToken === 'fake-sess-1', String(row?.resumeToken));
+    say('事件已落库可回放', (row?.lastEventSeq ?? 0) >= 2, `seq=${row?.lastEventSeq}`);
+    const replayed: number[] = [];
+    service.subscribe(started.runId, 0, m => {
+      if (m.kind === 'event') replayed.push(m.seq);
+    })();
+    say('订阅能从库回放整轮事件', replayed.length >= 2, `n=${replayed.length}`);
+    await port.waitForExit();
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
 // [10] 反向探针：真退版本
 // ════════════════════════════════════════════════════════════════════════════
 
@@ -755,6 +1037,10 @@ function sectionReverseProbe(): void {
 
 async function main(): Promise<void> {
   console.log('=== 引擎骨架闸门（假时钟 + :memory:）===');
+  // [11] 会经 ports/acp.ts → permission-grants.ts 打开数据库。先指到临时目录，
+  // 否则闸门会读写用户真实的 data/chat.db（这是不该发生的事）。
+  // 无条件覆盖：闸门绝不读写用户真实的 data/chat.db，哪怕外部环境设了它。
+  process.env.OPC_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-engine-'));
   if (want('switch')) await sectionSwitch();
   if (want('static')) sectionStatic();
   if (want('long')) await sectionLongRun();
@@ -765,6 +1051,7 @@ async function main(): Promise<void> {
   if (want('subscribe')) await sectionSubscribe();
   if (want('mutex')) await sectionMutex();
   if (want('routes')) await sectionRoutes();
+  if (want('acp')) await sectionAcpPort();
   if (want('probe')) sectionReverseProbe();
 
   console.log('');

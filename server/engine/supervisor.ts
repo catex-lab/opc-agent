@@ -251,7 +251,9 @@ export function supervise(
       try {
         let s = currentSession();
         if (!s) {
-          s = await raceAbort(port.open({ ...open, resumeToken }), ac.signal);
+          // signal 交给端口：卡在握手（initialize / session/new）时也能被中止，
+          // 否则 abort 只是「引擎不再等」，进程会留在那里。
+          s = await raceAbort(port.open({ ...open, resumeToken, signal: ac.signal }), ac.signal);
           session = s;
         }
         setState('running');

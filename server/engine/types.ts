@@ -60,6 +60,12 @@ export interface OpenContext {
   resumeToken?: string | null;
   /** 本项目的人设/记忆/扩展/语言——**只追加**，为空则完全走原生 */
   systemAppend?: string;
+  /**
+   * 本轮监管信号：中止时端口必须尽快停手（握手阶段也一样）。
+   * Supervisor 的空闲判断触发中止时，靠它把「卡在 initialize / session/new
+   * 的端口」拉回来 —— 没有它，abort 只是让引擎不再等，进程会留在那儿。
+   */
+  signal?: AbortSignal;
 }
 
 export interface PortSession {

@@ -1,0 +1,106 @@
+/**
+ * 重做 P2：把一条 ACP run 包成 `AsyncIterable<AgentEvent>`。
+ *
+ * 为什么需要这层：`routes/chat.ts` 的执行链已经是「拿到事件流 → 投影成 block
+ * → 写 SSE」，那段投影/落库/心跳有几百行且与通道无关。P2 只换**事件源**：
+ * ACP 走 v2 的 Run，其它通道仍走 registry。这样一次改动只碰 5 行，不会把
+ * 已经稳定的投影层再改一遍。
+ *
+ * 与旧路径的语义差异（方案 §3-4）：
+ *   · 消费方中途停止迭代（客户端断开）**只退订**，run 照常跑完；
+ *   · 停不停由 `cancel()`（用户点停止）或 Agent 自己结束决定。
+ */
+import type { AgentEvent } from '../agents/types.js';
+import { isTerminal } from './run-machine.js';
+import type { RunService } from './service.js';
+import type { PromptBlock, RunOutcome } from './types.js';
+
+export interface AcpRunInput {
+  sessionId: string;
+  agentId: string;
+  port: import('./types.js').AgentPort;
+  open: import('./types.js').OpenContext;
+  input: PromptBlock[];
+}
+
+export interface AcpRunHandle {
+  runId: string;
+  /** 事件流：先回放已落库的，再接实时；迭代结束 = 这一轮结束 */
+  stream: AsyncIterable<AgentEvent>;
+  /** 用户点停止（不是断开） */
+  cancel(): void;
+  done: Promise<RunOutcome>;
+}
+
+export function startAcpRun(service: RunService, input: AcpRunInput): AcpRunHandle {
+  const started = service.start({
+    sessionId: input.sessionId,
+    agentId: input.agentId,
+    port: input.port,
+    open: input.open,
+    input: input.input,
+  });
+
+  async function* events(): AsyncGenerator<AgentEvent> {
+    const queue = new EventQueue();
+    // subscribe 是同步的：它先把库里已有的事件回放给 listener，再接实时。
+    // 所以「start 之后、订阅之前」产生的事件不会丢。
+    const unsubscribe = service.subscribe(started.runId, 0, msg => {
+      if (msg.kind === 'event') queue.push(msg.event);
+      else if (isTerminal(msg.state)) queue.close();
+    });
+    try {
+      for await (const ev of queue) yield ev;
+    } finally {
+      // 消费方提前退出（客户端断开 / 上层 break）= 只是「不看了」。
+      // 绝不在这里 cancel：任务生命周期与连接无关（方案 §3-4）。
+      unsubscribe();
+      queue.close();
+    }
+  }
+
+  return {
+    runId: started.runId,
+    stream: events(),
+    cancel: () => void service.cancel(started.runId),
+    done: started.done,
+  };
+}
+
+/** 极简事件队列（close 之后 push 一律丢弃） */
+class EventQueue implements AsyncIterable<AgentEvent> {
+  private readonly items: AgentEvent[] = [];
+  private waiter: (() => void) | null = null;
+  private closed = false;
+
+  push(ev: AgentEvent): void {
+    if (this.closed) return;
+    this.items.push(ev);
+    this.wake();
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.wake();
+  }
+
+  private wake(): void {
+    const w = this.waiter;
+    this.waiter = null;
+    w?.();
+  }
+
+  async *[Symbol.asyncIterator](): AsyncIterator<AgentEvent> {
+    for (;;) {
+      if (this.items.length) {
+        yield this.items.shift()!;
+        continue;
+      }
+      if (this.closed) return;
+      await new Promise<void>(resolve => {
+        this.waiter = resolve;
+      });
+    }
+  }
+}

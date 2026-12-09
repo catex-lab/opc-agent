@@ -39,6 +39,8 @@ export interface StartRunInput {
 interface LiveRun {
   run: SupervisedRun;
   listeners: Set<RunListener>;
+  /** 权限答复只带 requestId，路由要靠它回一句「是哪个 Agent 认领的」 */
+  agentId: string;
 }
 
 export class RunService {
@@ -96,7 +98,7 @@ export class RunService {
       { ...this.defaults, ...(input.options ?? {}) }
     );
 
-    this.live.set(runId, { run, listeners });
+    this.live.set(runId, { run, listeners, agentId: input.agentId });
     const done = run.done.then(outcome => {
       this.live.delete(runId);
       listeners.clear();
@@ -141,6 +143,20 @@ export class RunService {
 
   respondPermission(runId: string, requestId: string, decision: PermissionDecision): boolean {
     return this.live.get(runId)?.run.respondPermission(requestId, decision) ?? false;
+  }
+
+  /**
+   * 按 requestId 找活的 run 并答复，返回命中的 agentId（没命中 = null）。
+   *
+   * 为什么需要它：`POST /api/permission-response` 只知道 requestId —— 权限请求
+   * 可能是任何通道发来的，路由没有 runId。旧路径靠 registry 全局扫，v2 路径
+   * 用这个方法扫活着的 run，两边接口形状一致，路由只需按顺序试。
+   */
+  respondPermissionAnywhere(requestId: string, decision: PermissionDecision): string | null {
+    for (const [, live] of this.live) {
+      if (live.run.respondPermission(requestId, decision)) return live.agentId;
+    }
+    return null;
   }
 
   get(runId: string): RunRow | null {
