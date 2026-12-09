@@ -1782,7 +1782,7 @@ function sectionGroupRuns(): void {
   say('turn-runner 一棒复用 runId 启动 Run',
     /portRunRef\s*=\s*startPortRun/.test(runner) && /\brunId,/.test(runner));
   say('空闲判据透传给 supervisor（idleMs）',
-    /options:\s*\{\s*idleMs:/.test(runner));
+    /idleMs:\s*deps\.idleTimeoutMs/.test(runner));
   say('turn-runner 不再自建空闲计时器（无 setInterval）',
     !/\bsetInterval\s*\(/.test(runner));
   say('停止同时按 v1 与 v2 两段（cancel + registry.abort）',
@@ -1802,6 +1802,16 @@ function sectionGroupRuns(): void {
 
   // 肯定式对照：源码确实是「剥注释后」的 TS，不是空串（否则上面的 ! 断言恒真）
   say('对照：turn-runner 剥注释后仍有可执行代码', runner.length > 2000, `len=${runner.length}`);
+
+  // P5 定时任务预算：scheduler → 请求体 → chat 解构 → turn-runner → supervisor
+  const schedulerPath = path.resolve(process.cwd(), 'server/scheduler.ts');
+  const scheduler = stripComments(fs.readFileSync(schedulerPath, 'utf8'));
+  say('scheduler 请求体带 budgetMs', /budgetMs:\s*RUN_BUDGET_MS/.test(scheduler));
+  say('chat 解构 budgetMs 并解析',
+    /budgetMs:\s*rawBudgetMs/.test(chat) && /parseBudgetMs\(rawBudgetMs\)/.test(chat));
+  say('群聊/工作流的 turn-runner 都收到 budgetMs',
+    (chat.match(/\.\.\.\(budgetMs\s*\?\s*\{\s*budgetMs\s*\}/g) ?? []).length >= 2);
+  say('turn-runner 把 budgetMs 透传 supervisor', /budgetMs:\s*deps\.budgetMs/.test(runner));
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -2085,6 +2095,39 @@ function sectionReverseProbe(): void {
     process.removeListener('exit', restoreRunner);
   }
   say('turn-runner.ts 已逐字节还原', runnerRestored);
+
+  // ── 探针 8：scheduler 不再传预算 → [16] 必须判红 ─────────────────────────
+  const schedPath = path.resolve(process.cwd(), 'server/scheduler.ts');
+  const schedOriginal = fs.readFileSync(schedPath, 'utf8');
+  const schedAnchor = 'budgetMs: RUN_BUDGET_MS,';
+  if (!schedOriginal.includes(schedAnchor)) {
+    say('预算探针锚点存在（scheduler 改动后本段必须同步更新）', false, schedAnchor);
+    return;
+  }
+  const schedMutated = schedOriginal.replaceAll(schedAnchor, '// [probe] 预算被退化');
+  let schedRestored = false;
+  const restoreSched = (): void => {
+    if (schedRestored) return;
+    fs.writeFileSync(schedPath, schedOriginal, 'utf8');
+    schedRestored = fs.readFileSync(schedPath, 'utf8') === schedOriginal;
+  };
+  process.once('exit', restoreSched);
+  try {
+    fs.writeFileSync(schedPath, schedMutated, 'utf8');
+    const child = spawnSync(process.execPath, ['--import', 'tsx', fileURLToPath(import.meta.url), '--only=groupruns'], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 120_000,
+      env: { ...process.env, OPC_ENGINE_PROBE_CHILD: '1' },
+    });
+    const out = `${child.stdout ?? ''}${child.stderr ?? ''}`;
+    say('探针有效：scheduler 不传预算后 [16] 真变红',
+      child.status !== 0 && /✗ scheduler 请求体带 budgetMs/.test(out), `exit=${child.status}`);
+  } finally {
+    restoreSched();
+    process.removeListener('exit', restoreSched);
+  }
+  say('scheduler.ts 已逐字节还原', schedRestored);
 }
 
 // ════════════════════════════════════════════════════════════════════════════

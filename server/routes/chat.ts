@@ -152,6 +152,15 @@ const groupChatBusy = new Set<string>();
 const GROUP_MAX_CONCURRENCY = 3;
 
 /**
+ * P5：请求体里的可选时长预算（定时任务用）。只有正整数毫秒才生效；
+ * 老客户端不带、带垃圾值都当「无上限」——上限由用户开启（方案 §3-2），
+ * 不因为一个坏字段就把整轮对话变成 400。
+ */
+function parseBudgetMs(raw: unknown): number | undefined {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : undefined;
+}
+
+/**
  * 清空会话的聊天记录（P7 群设置「删除聊天记录」）。
  *
  * 与 DELETE /api/sessions/:id 的分工：那个是「退出群聊 / 删除会话」，
@@ -674,7 +683,10 @@ app.post("/api/chat", async (req, res) => {
     // 只用于首轮自动注入：选 session 时不注入，project/all 封顶 workspace。
     // 老客户端不带 → inject 沿用 workspace，行为不变。
     kbScope,
+    // P5：定时任务传的总时长预算（毫秒）。普通请求不带 = 无上限。
+    budgetMs: rawBudgetMs,
   } = req.body;
+  const budgetMs = parseBudgetMs(rawBudgetMs);
 
   console.log(`\n[Chat] ========== 新请求 ==========`);
   console.log(`[Chat] Agent: ${agentId}`);
@@ -1189,6 +1201,8 @@ app.post("/api/chat", async (req, res) => {
       open: openForPort,
       // ACP 端口按能力声明把块降级（图片/资源不支持时降成一行说明）
       input: [{ type: 'text', text: promptForAgent }],
+      // P5：定时任务的预算交给 supervisor（断连接不再等于中止 run）
+      ...(budgetMs ? { options: { budgetMs } } : {}),
     });
     console.log(`[Chat] 走新执行层 ${portDef.descriptor.kind}/${portDef.sdk?.provider ?? '-'} run=${portRun.runId}`);
   }
@@ -2254,7 +2268,10 @@ app.post("/api/group-chat", async (req, res) => {
     // hydrateGroupAvatars 会按「库里没有」把镜像清掉 —— 表现为「上传了没生效」。
     groupAvatar,
     groupAvatarImage,
+    // P5：定时任务传的总时长预算（毫秒），透传给每一棒的 supervisor
+    budgetMs: rawBudgetMs,
   } = req.body;
+  const budgetMs = parseBudgetMs(rawBudgetMs);
 
   if (!message) {
     return res.status(400).json({ error: "消息不能为空" });
@@ -2520,6 +2537,8 @@ app.post("/api/group-chat", async (req, res) => {
       // 要跟客户端 watchdog 同文件打包，浏览器里没有 process）。
       maxConcurrency: GROUP_MAX_CONCURRENCY,
       idleTimeoutMs: Number(process.env.OPC_GROUP_IDLE_TIMEOUT_MS) || GROUP_TURN_IDLE_TIMEOUT_MS,
+      // P5：定时任务的预算透传给每一棒的 supervisor
+      ...(budgetMs ? { budgetMs } : {}),
       // A122：界面上的「停止」走这里按下 controller
       abortTurn: () => {
         if (!ac.signal.aborted) ac.abort();
@@ -2870,7 +2889,10 @@ app.post("/api/workflow/run", async (req, res) => {
     systemPrompt,
     title,
     kbScope,
+    // P5：定时任务预算透传给每一棒的 supervisor
+    budgetMs: rawBudgetMs,
   } = req.body ?? {};
+  const budgetMs = parseBudgetMs(rawBudgetMs);
 
   // A244：与群聊同口径——成员去重（重复 id 会让同一 Agent 并发跑两次）
   const members: string[] = [...new Set(
@@ -2934,6 +2956,8 @@ app.post("/api/workflow/run", async (req, res) => {
     kbScope,
     triggerPrompt,
     signal: ac.signal,
+    // P5：定时任务的预算透传给每一棒的 supervisor
+    ...(budgetMs ? { budgetMs } : {}),
     // A122：工作流与群聊同一个停止入口
     abortTurn: () => {
       if (!ac.signal.aborted) ac.abort();

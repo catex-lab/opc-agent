@@ -91,6 +91,11 @@ export interface TurnRunnerDeps {
    */
   idleTimeoutMs?: number;
   /**
+   * P5：定时任务传的总时长预算（毫秒）。透传给每一棒的 supervisor，
+   * 普通群聊不传 = 无上限。断连接不再等于预算耗尽，预算只由引擎计时。
+   */
+  budgetMs?: number;
+  /**
    * A122：中止**整个请求**（群聊/工作流里一次「停止」要停下所有成员）。
    *
    * 与 signal 分开是因为 signal 只读：按 runId 即时中止的钩子必须能真的
@@ -316,7 +321,10 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
         input: [{ type: 'text', text: promptForAgent }],
         // P5：群聊的空闲判据从本文件的 setInterval 迁到 supervisor；
         // env 覆盖（OPC_GROUP_IDLE_TIMEOUT_MS）通过 idleMs 保留，语义不变。
-        ...(deps.idleTimeoutMs ? { options: { idleMs: deps.idleTimeoutMs } } : {}),
+        // 定时任务的预算也在这里一次性交给引擎。
+        ...((deps.idleTimeoutMs || deps.budgetMs)
+          ? { options: { ...(deps.idleTimeoutMs ? { idleMs: deps.idleTimeoutMs } : {}), ...(deps.budgetMs ? { budgetMs: deps.budgetMs } : {}) } }
+          : {}),
       });
     }
     const stream: AsyncIterable<import('./agents/types.js').AgentEvent> | null = portRunRef

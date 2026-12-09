@@ -202,7 +202,11 @@ export function deleteSchedule(id: string): boolean {
 
 /** 正在跑的任务 id：防同一任务重叠（30 分钟预算内下一棒直接跳过） */
 const running = new Set<string>();
-/** 单轮总预算。到点断流 → 既有 20s 宽限 → 中止链（与手发消息同一套善后） */
+/**
+ * 单轮总预算。P5 起通过请求体的 budgetMs 交给 RunSupervisor 真正中止 run——
+ * v2 下断 HTTP 连接不再中止任务（生命周期与连接无关），本地的 setTimeout
+ * 只负责让调度器别一直挂着等流结束，是兜底而非预算判据。
+ */
 const RUN_BUDGET_MS = 30 * 60 * 1000;
 /** 轮询间隔：分钟级任务 20s 足够，也保证「错过窗口」判定足够紧 */
 const TICK_MS = 20_000;
@@ -316,11 +320,15 @@ async function runScheduledTurn(deps: SchedulerDeps, task: ScheduleTask): Promis
             message: task.prompt,
             agentIds: task.agentIds ?? [],
             orchestration: task.orchestration || 'dispatch',
+            // P5：预算交给服务端的 supervisor，断连接不再等于中止
+            budgetMs: RUN_BUDGET_MS,
           }
         : {
             sessionId: task.sessionId,
             message: task.prompt,
             ...(task.agentId ? { agentId: task.agentId } : {}),
+            // P5：同上
+            budgetMs: RUN_BUDGET_MS,
           };
     const res = await fetch(url, {
       method: 'POST',
