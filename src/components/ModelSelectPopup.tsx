@@ -644,17 +644,31 @@ export function ModelSelectPopup({
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate text-body leading-5">{m.name}</span>
+                  {/* 选中行已有 ✓ 与填充色，再挂一整块「最近」文字会白占约 30px，
+                      把最长模型名挤到省略（a141 实测）。保留角标元素（可访问名称 +
+                      title 说明），但压成小圆点；非选中行仍是完整文字角标。 */}
                   {recent.indexOf(m.modelId) >= 0 && (
-                    <span
-                      data-model-recent-tag
-                      className="shrink-0 rounded px-1 text-caption"
-                      style={{
-                        color: 'var(--td-brand-color)',
-                        backgroundColor: 'var(--td-brand-color-light)',
-                      }}
-                    >
-                      最近
-                    </span>
+                    selected ? (
+                      <span
+                        data-model-recent-tag
+                        role="img"
+                        aria-label="最近使用"
+                        title="最近使用"
+                        className="size-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: 'var(--td-brand-color)' }}
+                      />
+                    ) : (
+                      <span
+                        data-model-recent-tag
+                        className="shrink-0 rounded px-1 text-caption"
+                        style={{
+                          color: 'var(--td-brand-color)',
+                          backgroundColor: 'var(--td-brand-color-light)',
+                        }}
+                      >
+                        最近
+                      </span>
+                    )
                   )}
                   {m.tag && (
                     <span

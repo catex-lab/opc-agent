@@ -233,7 +233,11 @@ console.log('\n[6] 前端源码契约');
 const rd = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const app = rd('src/App.tsx');
 const popup = rd('src/components/ModelSelectPopup.tsx');
-const chatInput = rd('src/components/ChatInput.tsx');
+// 2026-12-08 composer 改造（2b39dff）：ChatInput.tsx 只剩一行 re-export，
+// 真正的浮层宿主搬到了 composer/ComposerFooter.tsx（转发放 ChatComposer.tsx）。
+// 读壳子会让下面五条源码契约「整块不存在」地假红。
+const chatComposer = rd('src/components/composer/ChatComposer.tsx');
+const chatInput = rd('src/components/composer/ComposerFooter.tsx');
 const chatPage = rd('src/pages/ChatPage.tsx');
 const types = rd('src/types.ts');
 // F0-02③：agent-config 模型路由已迁 routes/custom-agents.ts
@@ -246,11 +250,14 @@ ok(app.includes('configuredModels={configuredModels}'), '[6] App 把 configuredM
 ok(popup.includes('data-configured-group'), '[6] ModelSelectPopup 有 data-configured-group 独立分组');
 ok(popup.includes('data-configured-selectable="1"'), '[6] ModelSelectPopup 有可点行标记 data-configured-selectable="1"');
 ok(popup.includes('data-configured-model') && popup.includes('data-model-id={m.id}'), '[6] 每行标记 data-configured-model / data-model-id');
-ok(/onClick=\{\(\) => onChange\(m\.id\)\}/.test(popup), '[6] 点击调 onChange(id)');
-ok(popup.includes('!readonly && configuredModels.length > 0'), '[6] readonly / 空分组时不渲染可点分组');
+// 点击出口统一走 selectModel（它再调 onChange），不再在行上直接 onChange。
+ok(/onClick=\{\(\) => selectModel\(m\.id\)\}/.test(popup) && /const selectModel[\s\S]{0,200}onChange\(id\)/.test(popup),
+  '[6] 点击经唯一出口 selectModel 调 onChange(id)');
+ok(popup.includes('!readonly && visibleConfigured.length > 0'), '[6] readonly / 空分组时不渲染可点分组');
 ok(popup.includes('未验证'), '[6] 行标「未验证」');
-ok(chatInput.includes('configuredModels={configuredModels}'), '[6] ChatInput 转发 configuredModels 给浮层');
-ok(chatInput.includes('readonly={!canPickModel && !manualModel}'), '[6] ChatInput 既有 readonly 字面量未改（反向断言）');
+ok(chatInput.includes('configuredModels={configuredModels}'), '[6] 发送区转发 configuredModels 给浮层');
+ok(chatComposer.includes('configuredModels={configuredModels}'), '[6] ChatComposer 转发 configuredModels 给发送区（prop 链不断）');
+ok(chatInput.includes('readonly={!canPickModel && !manualModel}'), '[6] 发送区既有 readonly 字面量未改（反向断言）');
 ok(chatPage.includes('configuredModels={configuredModels}'), '[6] ChatPage 转发，prop 链闭合');
 ok(/export interface CliConfiguredModel \{/.test(types), '[6] types.ts 追加了 CliConfiguredModel');
 const obIdx = chatInput.indexOf('onChange={v => {');

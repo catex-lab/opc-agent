@@ -66,10 +66,46 @@ const MODES: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'bypassPermis
 
 /** 只认代码不认注释：注释里写了 `decideToolAccess()` 不算接线（§30 纪律）。 */
 function stripComments(src: string): string {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    // `[^:]` 守卫 `http://` 这类字符串里的双斜杠。
-    .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+  // 2026-12-08：旧的两条裸正则会把**字符串里**的 `/*` 当注释开头 ——
+  // ComposerFooter 的 `accept="image/*,video/*,..."` 就能吃掉后半份源码，
+  // 于是 `t(config.shortKey)` 在「剥完注释的源码」里凭空消失，四条断言假红。
+  // 改成带引号状态的单遍扫描：字符串/模板里的注释符原样保留，只剥真注释。
+  let out = '';
+  for (let i = 0; i < src.length;) {
+    const c = src[i]!;
+    if (c === "'" || c === '"' || c === '`') {
+      const quote = c;
+      out += c;
+      i++;
+      while (i < src.length) {
+        if (src[i] === '\\') {
+          out += src[i]! + (src[i + 1] ?? '');
+          i += 2;
+          continue;
+        }
+        out += src[i]!;
+        const closed = src[i] === quote;
+        i++;
+        if (closed) break;
+      }
+      continue;
+    }
+    if (c === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2);
+      // 保留换行，别破坏按行锚定的断言。
+      out += '\n';
+      i = end === -1 ? src.length : end + 2;
+      continue;
+    }
+    // `http://` 这类裸文本里的双斜杠不算注释（沿用旧实现的前一位守卫）。
+    if (c === '/' && src[i + 1] === '/' && i > 0 && src[i - 1] !== ':') {
+      while (i < src.length && src[i] !== '\n') i++;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
 }
 
 /** 从 i18n 字典读一个 key 的字面值：只认「独占一行的 'key': 'value'」。 */
@@ -153,7 +189,7 @@ function permissionLabelContract(
   if (!block) return false;
   if (!/t\(config\.shortKey\)/.test(code)) return false;
   for (const m of MODES) {
-    const entry = new RegExp(`'${m}'\\s*:\\s*\\{([\\s\\S]*?)\\n\\s*\\},`).exec(block)?.[1] ?? '';
+    const entry = new RegExp(`(?:'${m}'|${m})\\s*:\\s*\\{([\\s\\S]*?)\\n\\s*\\},`).exec(block)?.[1] ?? '';
     const key = /shortKey:\s*'([^']+)'/.exec(entry)?.[1] ?? '';
     if (!key || i18nValue(zhSrc, key) !== labels[m]) return false;
   }
@@ -164,7 +200,10 @@ function permissionLabelContract(
 const SDK_SRC = readFileSync(new URL('../server/agents/adapters/sdk.ts', import.meta.url), 'utf8');
 const APPROVAL_SRC = readSdkApproval(SDK_SRC);
 const CLI_SRC = readFileSync(new URL('../server/agents/adapters/cli.ts', import.meta.url), 'utf8');
-const CHAT_INPUT_SRC = readFileSync(new URL('../src/components/ChatInput.tsx', import.meta.url), 'utf8');
+// 2026-12-08 composer 改造（2b39dff）：发送区.tsx 只剩 re-export 壳，
+// PERMISSION_MODE_CONFIG 已搬到 composer/ComposerFooter.tsx —— 断言必须读
+// 真正持有配置与渲染调用的那份源码，读壳子会「整块不存在」地假红。
+const COMPOSER_FOOTER_SRC = readFileSync(new URL('../src/components/composer/ComposerFooter.tsx', import.meta.url), 'utf8');
 const ZH_SRC = readFileSync(new URL('../src/i18n/zh.ts', import.meta.url), 'utf8');
 const KB_IDS = kbAllowedIds();
 
@@ -712,27 +751,27 @@ eq(supportLimitation(undefined), '该 Agent 未声明权限强制能力', 'suppo
   const labels = PERMISSION_MODE_LABEL;
   ok(!!labels.plan && !!labels.default && !!labels.acceptEdits && !!labels.bypassPermissions, '四种模式都有中文名');
   ok(
-    permissionLabelContract(CHAT_INPUT_SRC, ZH_SRC, labels),
-    'ChatInput 四档短标签与提示文案同词（走 i18n key，不硬编码中文）',
+    permissionLabelContract(COMPOSER_FOOTER_SRC, ZH_SRC, labels),
+    '发送区 四档短标签与提示文案同词（走 i18n key，不硬编码中文）',
     '配置块 / shortKey / zh 字典 / 渲染调用，任一环断了都要红'
   );
   // 拆细报：红了要能看出是哪一档漂移
-  const configBlock = /const PERMISSION_MODE_CONFIG[^=]*=\s*\{([\s\S]*?)\n\};/.exec(stripComments(CHAT_INPUT_SRC))?.[1] ?? '';
-  ok(configBlock.length > 0, 'ChatInput 里仍有权限模式配置块（防止整块删掉还判绿）');
+  const configBlock = /const PERMISSION_MODE_CONFIG[^=]*=\s*\{([\s\S]*?)\n\};/.exec(stripComments(COMPOSER_FOOTER_SRC))?.[1] ?? '';
+  ok(configBlock.length > 0, '发送区 里仍有权限模式配置块（防止整块删掉还判绿）');
   for (const m of MODES) {
-    const entry = new RegExp(`'${m}'\\s*:\\s*\\{([\\s\\S]*?)\\n\\s*\\},`).exec(configBlock)?.[1] ?? '';
+    const entry = new RegExp(`(?:'${m}'|${m})\\s*:\\s*\\{([\\s\\S]*?)\\n\\s*\\},`).exec(configBlock)?.[1] ?? '';
     const key = /shortKey:\s*'([^']+)'/.exec(entry)?.[1] ?? '';
-    ok(!!key, `ChatInput 的 ${m} 档声明了短标签 i18n key`);
-    eq(key ? i18nValue(ZH_SRC, key) : null, labels[m], `ChatInput 选择器显示「${labels[m]}」，与提示文案同词`);
+    ok(!!key, `发送区 的 ${m} 档声明了短标签 i18n key`);
+    eq(key ? i18nValue(ZH_SRC, key) : null, labels[m], `发送区 选择器显示「${labels[m]}」，与提示文案同词`);
   }
-  ok(/t\(config\.shortKey\)/.test(stripComments(CHAT_INPUT_SRC)), 'ChatInput 渲染时用 t(shortKey) 取词');
+  ok(/t\(config\.shortKey\)/.test(stripComments(COMPOSER_FOOTER_SRC)), '发送区 渲染时用 t(shortKey) 取词');
 
   // ★ 反向探针：字典改词 / 指错 key / 渲染改回硬编码中文，契约都必须变红。
   const brokenLabels: Array<[string, string, string]> = [
-    ['zh 字典里「只读」改了词', CHAT_INPUT_SRC, ZH_SRC.replace("'chat.permission.plan': '只读'", "'chat.permission.plan': '只读模式'")],
-    ['plan 档指到 default 的 key', CHAT_INPUT_SRC.replace("shortKey: 'chat.permission.plan',", "shortKey: 'chat.permission.default',"), ZH_SRC],
-    ['渲染改回硬编码中文（字典改了 UI 不动）', CHAT_INPUT_SRC.replace(/t\(config\.shortKey\)/g, "'只读'"), ZH_SRC],
-    ['配置块被整块删掉', CHAT_INPUT_SRC.replace(/const PERMISSION_MODE_CONFIG[\s\S]*?\n\};/, ''), ZH_SRC],
+    ['zh 字典里「只读」改了词', COMPOSER_FOOTER_SRC, ZH_SRC.replace("'chat.permission.plan': '只读'", "'chat.permission.plan': '只读模式'")],
+    ['plan 档指到 default 的 key', COMPOSER_FOOTER_SRC.replace("shortKey: 'chat.permission.plan',", "shortKey: 'chat.permission.default',"), ZH_SRC],
+    ['渲染改回硬编码中文（字典改了 UI 不动）', COMPOSER_FOOTER_SRC.replace(/t\(config\.shortKey\)/g, "'只读'"), ZH_SRC],
+    ['配置块被整块删掉', COMPOSER_FOOTER_SRC.replace(/const PERMISSION_MODE_CONFIG[\s\S]*?\n\};/, ''), ZH_SRC],
   ];
   for (const [label, input, zh] of brokenLabels) {
     ok(!permissionLabelContract(input, zh, labels), `反向探针：${label} → 文案契约必须变红`);

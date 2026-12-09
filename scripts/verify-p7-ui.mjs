@@ -281,9 +281,18 @@ ok(
 // 面板内容按截图的顺序一件不少。
 // G-2（ui-review）：「消息免打扰」开关删了 —— 与「群消息设置」下拉共用
 // notifyMode，是同一状态的两个控件；G-1：「定时任务」钉底固定栏也在面板里。
-for (const label of ['群头像', '群聊成员', '我在本群的昵称', '群聊备注', '设为置顶', '群消息设置', '删除聊天记录', '退出群聊', '定时任务']) {
+// 2026-12-08：群头像那一行按 12-07 用户反馈去掉了重复文字（571a08f），
+// 不能再拿字面量「群头像」当入口判据 —— 改为钉结构锚点，并配一条否定式
+// 自证「文案确实去重了」（否定式必须配肯定式，否则整块删掉也会假绿）。
+for (const label of ['群聊成员', '我在本群的昵称', '群聊备注', '设为置顶', '群消息设置', '删除聊天记录', '退出群聊', '定时任务']) {
   ok((await panel.getByText(label, { exact: true }).count()) >= 1, `面板含「${label}」`);
 }
+ok((await panel.locator('[data-group-avatar-section]').count()) === 1,
+  '面板含群头像设置区（结构锚点，不靠已删除的重复文案）');
+ok((await panel.locator('[data-group-avatar-entry]').count()) === 1,
+  '群头像是一行设置项（整行即入口）');
+ok((await panel.getByText('群头像', { exact: true }).count()) === 0,
+  '群头像行内不再重复写「群头像」文字（12-07 去重，整块未删）');
 ok((await panel.locator('[data-group-nickname]').count()) === 1, '昵称是可点击的编辑项');
 ok((await panel.locator('[data-group-remark]').count()) === 1, '群聊备注是可点击的编辑项');
 

@@ -354,6 +354,10 @@ console.log('\n[4] 全局扫描：除了选中回显态，图标按钮都不许�
  *   · 排除 `data-allow-fill`：目前只有头像占位与开关轨道这类「图片替身 /
  *     状态轨道」会用到，且必须在代码里显式标注 —— 白名单是**逐点**的，
  *     不是按文件或按前缀。
+ *   · 2026-12-08：排除**禁用态**。composer 改造后发送键在禁用态刻意用
+ *     `--td-bg-color-secondarycontainer` 灰底提示「现在发不了」，它不是
+ *     选中回显，也不是可点的图标按钮。排除后另配一条肯定式：禁用态的
+ *     发送键必须仍带灰底，防止「整颗按钮没了」靠排除蒙混过关。
  */
 const auditPages = ['/chat/s1', '/', '/settings'];
 const violations = [];
@@ -379,6 +383,7 @@ const scanPage = () =>
       return m.length >= 4 ? Number(m[3]) : 1;
     };
     const out = [];
+    const disabledFilled = [];
     for (const el of document.querySelectorAll('button, summary, [role="button"]')) {
       if (!el.getClientRects().length) continue;
       const cs = getComputedStyle(el);
@@ -388,19 +393,25 @@ const scanPage = () =>
       const text = (el.textContent || '').replace(/\s+/g, '');
       if (text) continue; // 有文字的按钮（主按钮 / 胶囊标签）不在本条范围内
       if (!el.querySelector('svg')) continue; // 没有图标也不是「图标按钮」
-      out.push({
+      const item = {
         label: el.getAttribute('aria-label') || el.getAttribute('title') || String(el.className).trim().slice(0, 30),
         bg: cs.backgroundColor,
         html: el.outerHTML.slice(0, 120).replace(/\s+/g, ' '),
-      });
+      };
+      // 禁用态不可点、不是「非选中态」——刻意灰底单列，不进违例。
+      if (el.matches(':disabled')) disabledFilled.push(item);
+      else out.push(item);
     }
-    return out;
+    return { violations: out, disabledFilled };
   });
 
 let audited = 0;
+const disabledFilled = [];
 for (const p of auditPages) {
   await go(p);
-  violations.push(...(await scanPage()).map(v => ({ ...v, page: p })));
+  const first = await scanPage();
+  violations.push(...first.violations.map(v => ({ ...v, page: p })));
+  disabledFilled.push(...first.disabledFilled.map(v => ({ ...v, page: p })));
   audited++;
   // `/` 是会话列表 / 通讯录两栏共用的路由，只扫一次会漏掉通讯录那一栏
   if (p === '/') {
@@ -410,11 +421,19 @@ for (const p of auditPages) {
       await page.waitForTimeout(700);
       await page.mouse.move(5, 5);
       await page.waitForTimeout(150);
-      violations.push(...(await scanPage()).map(v => ({ ...v, page: '/ 通讯录' })));
+      const contacts = await scanPage();
+      violations.push(...contacts.violations.map(v => ({ ...v, page: '/ 通讯录' })));
+      disabledFilled.push(...contacts.disabledFilled.map(v => ({ ...v, page: '/ 通讯录' })));
       audited++;
     }
   }
 }
+
+ok(
+  disabledFilled.some(v => v.label === '发送' && v.page === '/chat/s1'),
+  '肯定对照：禁用态发送键仍保留刻意灰底（排除禁用态不等于整颗按钮没渲染）',
+  disabledFilled.map(v => `${v.page} ${v.label}=${v.bg}`).join(' ; ') || '没有禁用态带底图标按钮'
+);
 
 ok(
   violations.length === 0,

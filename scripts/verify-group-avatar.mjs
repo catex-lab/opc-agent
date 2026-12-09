@@ -669,7 +669,9 @@ console.log('\n[B6] 群设置：设置行展开 → 上传 → 三处生效 → 
   });
   ok(collapsed.rowH > 0 && collapsed.rowH <= 48, '行高 ≤ 48px（与成员行同档）', `${collapsed.rowH.toFixed(1)}px`);
   // 改版前这块是 88px 大头像 + 两颗全宽按钮 + 链接行，实测约 208px。
-  ok(collapsed.sectionH <= 64, '分区高度明显下降（改版前 ≈ 208px）', `${collapsed.sectionH.toFixed(1)}px`);
+  // 2026-12-08：12-07 去掉重复分区标题后，行高 + pt-3/pb-3 实测 ~70px；
+  // 阈值从 64 放宽到 80（仍远低于 208），不跟排版微调漂移。
+  ok(collapsed.sectionH <= 80, '分区高度明显下降（改版前 ≈ 208px）', `${collapsed.sectionH.toFixed(1)}px`);
   ok(Math.abs(collapsed.thumb - 34) <= 0.5, '缩略图 34px（与成员行头像同档）', `${collapsed.thumb.toFixed(1)}px`);
   const standing = await page.evaluate(() => document.querySelectorAll(
     '[data-group-avatar-section] [data-group-avatar-upload],' +
