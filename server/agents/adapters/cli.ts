@@ -107,7 +107,7 @@ const ENV_IDLE_TIMEOUT_MS = Number(process.env.OPC_CLI_IDLE_TIMEOUT_MS) || 0;
  * A106：优雅中止的宽限窗（毫秒）。
  * 先 SIGTERM 让 CLI 自己收尾，宽限到头仍不退才 SIGKILL。
  */
-const TERM_GRACE_MS = 3000;
+export const TERM_GRACE_MS = 3000;
 
 /**
  * A205：终止后的有界收尾窗（毫秒）。

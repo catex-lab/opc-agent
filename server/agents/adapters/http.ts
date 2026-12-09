@@ -131,7 +131,7 @@ export function tunneledTls(
 type SseHandler = (payload: unknown, emit: (ev: AgentEvent) => void) => void;
 
 /** 把 OpenAI 风格的 choices[].delta.content 抽出来 */
-function openaiSse(payload: unknown, emit: (ev: AgentEvent) => void): void {
+export function openaiSse(payload: unknown, emit: (ev: AgentEvent) => void): void {
   const o = payload as {
     choices?: Array<{ delta?: { content?: string | null }; finish_reason?: string | null }>;
     error?: { message?: string };
@@ -145,7 +145,7 @@ function openaiSse(payload: unknown, emit: (ev: AgentEvent) => void): void {
 }
 
 /** Anthropic 的 event/data 两行式：只顺着 data 行解析，type 字段在 data 里 */
-function anthropicSse(payload: unknown, emit: (ev: AgentEvent) => void): void {
+export function anthropicSse(payload: unknown, emit: (ev: AgentEvent) => void): void {
   const o = payload as {
     type?: string;
     delta?: { type?: string; text?: string };
@@ -162,7 +162,7 @@ function anthropicSse(payload: unknown, emit: (ev: AgentEvent) => void): void {
 }
 
 /** Gemini：candidates[].content.parts[].text；出错时顶层是 error */
-function geminiSse(payload: unknown, emit: (ev: AgentEvent) => void): void {
+export function geminiSse(payload: unknown, emit: (ev: AgentEvent) => void): void {
   const o = payload as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     error?: { message?: string; status?: string };
@@ -186,7 +186,7 @@ function geminiSse(payload: unknown, emit: (ev: AgentEvent) => void): void {
  * 结果是一段合法回复被静默吞掉 —— 界面上表现为「调用成功但没有任何输出」，
  * 比报错更难查。这里对三种方言各取一次完整回复。
  */
-function extractWholeText(payload: unknown, dialect: HttpSpec['dialect']): string {
+export function extractWholeText(payload: unknown, dialect: HttpSpec['dialect']): string {
   const o = payload as {
     choices?: Array<{ message?: { content?: string | null } }>;
     content?: Array<{ type?: string; text?: string }>;

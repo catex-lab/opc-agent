@@ -58,6 +58,8 @@ import { getEngineService } from '../engine/index.js';
 import { AcpPort } from '../engine/ports/acp.js';
 import { CodexAppServerPort } from '../engine/ports/codex-appserver.js';
 import { WorkbuddySdkPort, ClaudeSdkPort } from '../engine/ports/sdk.js';
+import { CliPort } from '../engine/ports/cli.js';
+import { HttpPort } from '../engine/ports/http.js';
 import { loadAnswerLanguage } from '../answer-language.js';
 import { startPortRun, type PortRunHandle } from '../engine/port-run.js';
 import { parseModelRouteValue } from '../../shared/model-route.js';
@@ -1175,6 +1177,8 @@ app.post("/api/chat", async (req, res) => {
     // A98：记忆作用域只认会话绑定的目录，不跟随 cwd 回落
     memoryCwd: session.cwd || undefined,
     allowedTools: allowedTools,
+    // 只有无状态的 HTTP 端口消费；CLI/SDK 有自己的会话文件，不灌第二份历史
+    history: chatHistory,
   };
   if (engineSvc && portDef && !portRoute?.providerId) {
     if (portDef.descriptor.kind === 'acp') {
@@ -1214,6 +1218,25 @@ app.post("/api/chat", async (req, res) => {
         input: [{ type: 'text', text: promptForAgent }],
       });
       console.log(`[Chat] P3：Claude SDK 走新执行层 run=${portRun.runId}`);
+    } else if (portDef.descriptor.kind === 'http' && portDef.http) {
+      portRun = startPortRun(engineSvc, {
+        sessionId: session.id,
+        agentId,
+        port: new HttpPort(portDef),
+        open: openForPort,
+        input: [{ type: 'text', text: promptForAgent }],
+      });
+      console.log(`[Chat] P4：HTTP 直连走新执行层 run=${portRun.runId}`);
+    } else if (portDef.descriptor.kind === 'cli' && portDef.cli && !portDef.cli.bidi) {
+      // bidi（claude CLI）的控制协议尚未迁入，落回 v1；v2 下它本来走 SDK 端口
+      portRun = startPortRun(engineSvc, {
+        sessionId: session.id,
+        agentId,
+        port: new CliPort(portDef),
+        open: openForPort,
+        input: [{ type: 'text', text: promptForAgent }],
+      });
+      console.log(`[Chat] P4：CLI 通道走新执行层 run=${portRun.runId}`);
     }
   }
 

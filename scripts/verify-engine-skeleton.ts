@@ -1492,6 +1492,187 @@ async function sectionSdkPorts(): Promise<void> {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
+// [14] CLI / HTTP 端口（假子进程 + 假请求，不碰真实 CLI 与网络）
+// ════════════════════════════════════════════════════════════════════════════
+
+async function sectionCliHttpPorts(): Promise<void> {
+  console.log('\n[14] CLI / HTTP 端口（假子进程 + 假请求）');
+  const { CliPort } = await import('../server/engine/ports/cli.js');
+  const { HttpPort } = await import('../server/engine/ports/http.js');
+  const { EventEmitter } = await import('node:events');
+  const { PassThrough } = await import('node:stream');
+  type Def = import('../server/agents/definitions.js').AgentDefinition;
+
+  const drain = async (iter: AsyncIterable<AgentEvent>, limit = 40): Promise<AgentEvent[]> => {
+    const out: AgentEvent[] = [];
+    for await (const ev of iter) {
+      out.push(ev);
+      if (out.length > limit) break;
+    }
+    return out;
+  };
+
+  // 14-1 CLI：jsonl 解析 / init 来源 / 收尾
+  {
+    const def = {
+      descriptor: { id: 'fake-cli', name: 'Fake', kind: 'cli', command: 'fake' },
+      cli: {
+        bin: 'fake',
+        parse: 'jsonl',
+        buildArgs: (p: string) => ['--prompt', p],
+        mapLine: (o: unknown) => {
+          const t = (o as { text?: string }).text;
+          return t ? ({ type: 'text', content: t } as AgentEvent) : null;
+        },
+        extractResumeToken: (o: unknown) => (o as { token?: string }).token ?? null,
+      },
+    } as unknown as Def;
+    const port = new CliPort(def, {
+      binPath: 'fake-bin',
+      spawnChild: () => {
+        const cp = new EventEmitter() as never as {
+          stdout: PassThrough;
+          stderr: PassThrough;
+          killed: boolean;
+          exitCode: number;
+          kill: () => boolean;
+          emit: (e: string, ...a: unknown[]) => boolean;
+        };
+        cp.stdout = new PassThrough();
+        cp.stderr = new PassThrough();
+        cp.killed = false;
+        cp.exitCode = 0;
+        cp.kill = () => true;
+        queueMicrotask(() => {
+          cp.stdout.write('{"text":"你"}\n');
+          cp.stdout.write('{"text":"好","token":"cli-t-1"}\n');
+          cp.stdout.end();
+          cp.emit('close', 0);
+        });
+        return cp as never;
+      },
+    });
+    say('CLI 有 extractResumeToken 时声明可接回', port.capabilities().loadSession === true);
+    say('CLI 如实声明没有逐次审批', port.capabilities().approval === 'none');
+    say('CLI 如实声明没有原生系统提示追加', port.capabilities().appendSystemPrompt === false);
+    const session = await port.open({ sessionId: 's-cli-1', cwd: process.cwd() });
+    const events = await drain(session.send([{ type: 'text', text: 'hi' }], new AbortController().signal));
+    const types = events.map(e => e.type);
+    say('init 标注为结构化 CLI', events.some(e => e.type === 'init' && (e as { source?: string }).source === 'structured_cli'));
+    say('jsonl 每行映射成 text', events.filter(e => e.type === 'text').length === 2, types.join(','));
+    say('close 后补 done', types.includes('done'), types.join(','));
+    say('从结构化输出提取续接令牌', session.resumeToken() === 'cli-t-1', String(session.resumeToken()));
+    await session.close();
+  }
+
+  // 14-2 CLI：text 解析 + 非零退出如实报错
+  {
+    const def = {
+      descriptor: { id: 'fake-text', name: 'Fake', kind: 'cli', command: 'fake' },
+      cli: {
+        bin: 'fake',
+        parse: 'text',
+        buildArgs: (p: string) => [p],
+      },
+    } as unknown as Def;
+    const make = (code: number) =>
+      new CliPort(def, {
+        binPath: 'fake-bin',
+        spawnChild: () => {
+          const cp = new EventEmitter() as never as {
+            stdout: PassThrough;
+            stderr: PassThrough;
+            killed: boolean;
+            exitCode: number;
+            kill: () => boolean;
+            emit: (e: string, ...a: unknown[]) => boolean;
+          };
+          cp.stdout = new PassThrough();
+          cp.stderr = new PassThrough();
+          cp.killed = false;
+          cp.exitCode = code;
+          cp.kill = () => true;
+          queueMicrotask(() => {
+            if (code === 0) cp.stdout.write('一行输出\n');
+            else cp.stderr.write('boom\n');
+            cp.stdout.end();
+            cp.emit('close', code);
+          });
+          return cp as never;
+        },
+      });
+    const s1 = await make(0).open({ sessionId: 's-cli-2', cwd: process.cwd() });
+    const e1 = await drain(s1.send([{ type: 'text', text: 'hi' }], new AbortController().signal));
+    say('text 解析把每行当正文', e1.some(e => e.type === 'text' && (e as { content: string }).content === '一行输出'));
+    say('text 解析的 init 标为 parsed_text', e1.some(e => e.type === 'init' && (e as { source?: string }).source === 'parsed_text'));
+    await s1.close();
+
+    const s2 = await make(1).open({ sessionId: 's-cli-3', cwd: process.cwd() });
+    const e2 = await drain(s2.send([{ type: 'text', text: 'hi' }], new AbortController().signal));
+    say('非零退出且无产出时如实报错', e2.some(e => e.type === 'error'), e2.map(e => e.type).join(','));
+    await s2.close();
+  }
+
+  // 14-3 HTTP：请求体形状（系统提示/历史/回答语言）+ done
+  {
+    const def = {
+      descriptor: { id: 'fake-http', name: 'Fake', kind: 'http', command: '' },
+      authEnvs: ['FAKE_HTTP_KEY'],
+      http: { dialect: 'openai', url: 'https://example.invalid/v1/chat', defaultModel: 'fake-model' },
+    } as unknown as Def;
+    process.env.FAKE_HTTP_KEY = 'test-key';
+    let captured: { url: string; headers: Record<string, string>; payload: string } | null = null;
+    const port = new HttpPort(def, {
+      requestFactory: async args => {
+        captured = args;
+        args.emit({ type: 'text', content: '你好' });
+      },
+    });
+    say('HTTP 如实声明无续接', port.capabilities().loadSession === false);
+    const session = await port.open({
+      sessionId: 's-http-1',
+      systemAppend: 'SYS-APPEND',
+      history: [{ role: 'user', content: '上一句' }],
+    });
+    const events = await drain(session.send([{ type: 'text', text: 'hi' }], new AbortController().signal));
+    const body = JSON.parse(captured!.payload) as {
+      model: string;
+      messages: Array<{ role: string; content: string }>;
+      stream: boolean;
+    };
+    say('init 报出实际生效的模型', events.some(e => e.type === 'init' && (e as { model?: string }).model === 'fake-model'));
+    say('历史在前、本轮在后（system 消息另置最前）',
+      body.messages[1]?.content === '上一句' && body.messages.at(-1)?.content === 'hi',
+      JSON.stringify(body.messages.map(m => m.role)));
+    say('系统提示作为 system 消息置于最前',
+      body.messages[0]?.role === 'system' && body.messages[0]?.content.includes('SYS-APPEND'),
+      String(body.messages[0]?.role));
+    say('stream=true', body.stream === true);
+    say('带 API Key', captured!.headers.authorization === 'Bearer test-key');
+    say('HTTP 请求完成后补 done', events.some(e => e.type === 'done'), events.map(e => e.type).join(','));
+    say('resumeToken 恒为 null（无状态）', session.resumeToken() === null);
+    await session.close();
+  }
+
+  // 14-4 静态：两条端口零计时器；清理握手仍在（KILL_SETTLE_MS 按用户拍板保留）
+  {
+    for (const [name, marker] of [
+      ['cli', 'terminateGracefully'],
+      ['http', '.destroy('],
+    ] as const) {
+      const file = path.resolve(process.cwd(), `server/engine/ports/${name}.ts`);
+      const src = stripComments(fs.readFileSync(file, 'utf8'));
+      say(`${name} 端口没有活性计时器`,
+        !/\bsetTimeout\s*\(/.test(src) && !/\bsetInterval\s*\(/.test(src));
+      say(`对照：${name} 端口里有 ${marker}`, src.includes(marker));
+    }
+    const cliSrc = fs.readFileSync(path.resolve(process.cwd(), 'server/engine/ports/cli.ts'), 'utf8');
+    say('清理握手 KILL_SETTLE_MS 仍由 terminateGracefully 承担（用户拍板保留）',
+      cliSrc.includes('TERM_GRACE_MS') && cliSrc.includes('terminateGracefully'));
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
 // [10] 反向探针：真退版本
 // ════════════════════════════════════════════════════════════════════════════
 
@@ -1634,6 +1815,39 @@ function sectionReverseProbe(): void {
     process.removeListener('exit', restoreSdk);
   }
   say('SDK 端口源码已逐字节还原', sdkRestored);
+
+  // ── 探针 4：CLI 端口的续接令牌提取 ─────────────────────────────────────────
+  const cliPortPath = path.resolve(process.cwd(), 'server/engine/ports/cli.ts');
+  const cliOriginal = fs.readFileSync(cliPortPath, 'utf8');
+  const tokenLine = '            if (t) token = t;';
+  if (!cliOriginal.includes(tokenLine)) {
+    say('CLI 探针锚点存在（端口改动后本段必须同步更新）', false, tokenLine);
+    return;
+  }
+  const cliMutated = cliOriginal.replace(tokenLine, '            if (false) token = t;');
+  let cliRestored = false;
+  const restoreCliPort = (): void => {
+    if (cliRestored) return;
+    fs.writeFileSync(cliPortPath, cliOriginal, 'utf8');
+    cliRestored = fs.readFileSync(cliPortPath, 'utf8') === cliOriginal;
+  };
+  process.once('exit', restoreCliPort);
+  try {
+    fs.writeFileSync(cliPortPath, cliMutated, 'utf8');
+    const child = spawnSync(process.execPath, ['--import', 'tsx', fileURLToPath(import.meta.url), '--only=clihttp'], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 180_000,
+      env: { ...process.env, OPC_ENGINE_PROBE_CHILD: '1' },
+    });
+    const out = `${child.stdout ?? ''}${child.stderr ?? ''}`;
+    say('探针有效：去掉续接令牌提取后 [14] 真变红',
+      child.status !== 0 && /✗ 从结构化输出提取续接令牌/.test(out), `exit=${child.status}`);
+  } finally {
+    restoreCliPort();
+    process.removeListener('exit', restoreCliPort);
+  }
+  say('CLI 端口源码已逐字节还原', cliRestored);
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -1657,6 +1871,7 @@ async function main(): Promise<void> {
   if (want('acp')) await sectionAcpPort();
   if (want('codex')) await sectionCodexPort();
   if (want('sdk')) await sectionSdkPorts();
+  if (want('clihttp')) await sectionCliHttpPorts();
   if (want('probe')) sectionReverseProbe();
 
   console.log('');

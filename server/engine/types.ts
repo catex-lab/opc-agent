@@ -69,8 +69,10 @@ export interface OpenContext {
    * 否则没绑目录的问答会话会吃进后端进程所在仓库的项目记忆。
    */
   memoryCwd?: string;
-  /** 场景工具白名单（排他语义）。SDK 端口的权限桥要用 */
+  /** 场景工具白名单（排他语义）。SDK / CLI 端口要用 */
   allowedTools?: ScenarioTool[];
+  /** 已按 token 预算整理好的历史对话；只有无状态的 HTTP 端口消费 */
+  history?: Array<{ role: string; content: string }>;
   /**
    * 本轮监管信号：中止时端口必须尽快停手（握手阶段也一样）。
    * Supervisor 的空闲判断触发中止时，靠它把「卡在 initialize / session/new
