@@ -57,6 +57,10 @@ const EVIDENCE: Evidence[] = [
   { id: 'qwen', appendFlag: '--append-system-prompt', effortFlag: '--reasoning-effort', forbidden: [] },
   { id: 'grok', appendFlag: '--rules', effortFlag: '--reasoning-effort', forbidden: ['--include-partial-messages', '--system-prompt-override'] },
   { id: 'opencode', appendFlag: null, effortFlag: '--variant', forbidden: ['--reasoning-effort', '--effort'] },
+  /* agy（Antigravity）：2026-12-10 本机 1.1.20 `agy --help` 原文
+     `--effort  Reasoning effort for the current CLI session (low|medium|high|xhigh|max)`。
+     旧定义只认三档，xhigh / max 被静默吞掉 —— 这条就是为了钉住五档。 */
+  { id: 'antigravity', appendFlag: null, effortFlag: '--effort', forbidden: ['--reasoning-effort', '--append-system-prompt', '--variant', '--rules'] },
   { id: 'zcode', appendFlag: null, effortFlag: null, forbidden: ['--append-system-prompt', '--rules', '--variant', '--reasoning-effort'] },
 ];
 
@@ -181,6 +185,29 @@ console.log('\n[6] v2 CliPort：systemAppend 真的进 buildArgs');
     cli: { bin: 'fake', parse: 'jsonl', buildArgs: (p: string) => [p] },
   } as never);
   ok(noSpec.capabilities().appendSystemPrompt === false, '没声明的 CLI 端口不谎报能力');
+}
+
+console.log('\n[7] agy 权限档位：--mode 只认两个值，bypass 走显式的危险开关');
+{
+  /* `agy --help`：`--mode  Set the agent execution mode for this session
+     (accept-edits, auto, plan)` —— 三个取值，但 `auto` 的语义 help 没写，
+     本机也没有可对照的行为证据，所以不接（见 definitions.ts 的注释）。
+     这里钉的是「接了什么、没接什么」，不是「help 里有什么」。 */
+  const agy = findDef('antigravity')!.cli!;
+  const argOf = (mode: string) => agy.buildArgs(PROMPT, { permissionMode: mode } as never);
+  ok(valueAfter(argOf('plan'), '--mode') === 'plan', 'agy plan → --mode plan', JSON.stringify(argOf('plan')));
+  ok(
+    valueAfter(argOf('acceptEdits'), '--mode') === 'accept-edits',
+    'agy acceptEdits → --mode accept-edits',
+    JSON.stringify(argOf('acceptEdits'))
+  );
+  const bypass = argOf('bypassPermissions');
+  ok(bypass.includes('--dangerously-skip-permissions'), 'agy bypassPermissions → --dangerously-skip-permissions');
+  ok(!bypass.includes('--mode'), 'agy bypass 不混用 --mode（两个开关不叠加）');
+  const dflt = argOf('default');
+  ok(!dflt.includes('--mode') && !dflt.includes('--dangerously-skip-permissions'), 'agy default 不传权限参数（用它的 request-review 默认）');
+  const allModes = ['default', 'acceptEdits', 'plan', 'bypassPermissions'].map(argOf);
+  ok(!allModes.some(a => valueAfter(a, '--mode') === 'auto'), 'agy 不擅自使用语义未核实的 --mode auto');
 }
 
 console.log(`\n${total - failures.length}/${total} 通过`);

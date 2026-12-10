@@ -47,14 +47,14 @@ hermes      /c/Users/83510/AppData/Local/hermes/bin/hermes      → 可用
 | 4 | Hermes | acp | ACP JSON-RPC | |
 | 5 | DeepSeek Harness | acp | ACP JSON-RPC | |
 | 6 | Gemini | cli | `gemini -p -o stream-json` | |
-| 7 | OpenCode | cli | `opencode run` | 共享后台 server 持有会话 |
+| 7 | OpenCode | cli | `opencode run` | 共享后台 server 持有会话；**B3 试过 `serve`+`--attach`，本机 1.19.6 会截断流，未采纳** |
 | 8 | Cursor | cli | `cursor-agent` | 未安装，未实测 |
 | 9 | Qoder | cli | `qodercli` | `~/.qoder/bin/qodercli`（PATH 上的 `qoder` 是 IDE 启动器） |
 | 10 | Qoder CN | cli | `qoderclicn` | 12-10 实测真 CLI 在 `~/.qoder-cn/bin/qoderclicn/`，`--help` 与国际版同构；未登录 |
 | 11 | ZCode | cli | `zcode --json`（整段 JSON） | |
 | 12 | Pi | cli | `pi -p --mode json` | |
-| 13 | Antigravity | cli | `agy` | 未安装 |
-| 14 | Kimi Code CLI | cli | `kimi -p --output-format stream-json` | **另有 `kimi acp`**，未用（G2） |
+| 13 | Antigravity | cli | `agy` | 本机已装 1.1.20：`--effort` 五档（low\|medium\|high\|xhigh\|max）、另有 `agy acp`（未用） |
+| 14 | Kimi Code CLI | acp | `kimi acp`（stdio JSON-RPC） | **B3 已切 ACP**：模型/思考/模式走 configOptions，CLI `-p` 那条与 --plan/--yolo 互斥 |
 | 15 | Trae | cli | `traecli`/`trae-cn` | 未安装 |
 | 16 | Qwen Code | cli | `qwen -p -o stream-json` | 另有 `--input-format`（G4） |
 | 17 | Grok Build | cli | `grok -p --output-format streaming-json` | `streaming-json` = 一行一条 ACP session update；`--include-partial-messages` 只作用于 `streaming-messages-json`（G1 已纠偏） |
@@ -93,14 +93,35 @@ hermes      /c/Users/83510/AppData/Local/hermes/bin/hermes      → 可用
   `assistant` 行只取 `tool_use`、`result` 行用 `!sawText` 兜底 —— **不会双份**。
 - **遗留**：本机 Grok 未登录，成功流仍**无法实测**（未核实清单第 1 条不变）。
 
-### G2 Kimi Code CLI 有原生 ACP，我们只用最简 `-p`
+### G2 Kimi Code CLI 有原生 ACP，我们只用最简 `-p` —— **B3 已结案**
 - **证据（A）**：`kimi --help` → `acp [options]  Run kimi-code as an Agent Client Protocol (ACP) server over stdio`
-- **现状**：`kimicli` 是 `kind: 'cli'`，走 `-p --output-format stream-json`。
+- **原现状**：`kimicli` 是 `kind: 'cli'`，走 `-p --output-format stream-json`。
 - **影响**：ACP 才有的能力全丢——逐次审批、plan 模式、`session/load`、
   plan/notice/compaction 等 `session/update` 子类型。
 - **另一个证据（A）**：`-p` 与 `--plan/--yolo/--auto` 互斥（`definitions.ts` 注释已记），
-  所以现在这条通道**权限完全不可控**，固定 auto 跑。
-- **修法**：把 `kimicli` 迁到 `kind: 'acp'`，复用 `AcpPort`。属通道级改动，需单独排期。
+  所以旧通道**权限完全不可控**，固定 auto 跑。
+- **2026-12-10 已改**：`kimicli` → `kind: 'acp'` + `acp: { args: ['acp'] }` +
+  `modelSelection: 'client'`。实测（本机 2.5.3）：`initialize` 回
+  `sessionCapabilities {list,resume,close,delete,fork,additionalDirectories}`、
+  `promptCapabilities {image, embeddedContext}`；`session/new` 回 3 个 configOption
+  （model 12 项 / thinking off-low-medium-high / mode default-plan-auto-yolo）；
+  `session/prompt` 5.5s 回 `end_turn`，`agent_thought_chunk` ×11 + `agent_message_chunk` ×1。
+- **仍未做**：`mode` 与 OPC 的 permissionMode 还没接线（ACP 侧需要把
+  `session/set_config_option('mode')` 接进权限链路）；`usage` 实测为 null，故未声明。
+
+### B3 试过但**未采纳**：opencode `serve` + `--attach`
+- **动机**：`opencode run --attach <url>` 能挂到常驻 server 上（help 原文
+  `attach to a running opencode server`），看起来能省掉每轮冷启动、并把会话
+  留在 server 侧。
+- **实测（A，本机 1.19.6）**：自起 `opencode serve --port 45991` 成功
+  （日志 `opencode server listening on http://127.0.0.1:45991`，端口 LISTENING），
+  但 `run --attach` 的 JSON 流**被截断**：
+  - 不带 `--attach`：`step_start` / `reasoning`×2 / `text`×2 / `step_finish`（完整）
+  - 带 `--attach`：只有 `step_start`（+1 条 `reasoning`），进程就退出了
+  - 补 `--dir`、开 `--print-logs --log-level INFO` 都一样，server 侧日志无报错
+- **结论**：本机版本上这条通道会**静默丢正文**——比「慢一点」严重得多。
+  保持每次 `run` 自起 server，不切共享 server。等上游修好或改用它的 HTTP API
+  再评估；闸门里不写任何 `--attach` 相关断言（没有可依赖的行为）。
 
 ### G3 图片在**所有**通道都被丢弃
 - **证据（代码）**：`ports/cli.ts:109`、`ports/http.ts`、`ports/sdk.ts:87`

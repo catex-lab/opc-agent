@@ -1034,6 +1034,11 @@ function createAgyMapper(): (obj: unknown) => AgentEvent | AgentEvent[] | null {
  *     `{"role":"tool","tool_call_id":"tc_1","content":"..."}`
  *   所以这里按「role 优先、字段多路兜底」写：认不出就返回 null（静默跳过），
  *   绝不把整行当正文喷到气泡里。**拿到一次真实登录后的完整流之后应回来收紧。**
+ *
+ * ⚠️ 2026-12-10（B3）：kimicli 已改走 ACP（`kimi acp`），**没有任何定义再引用
+ * 这个映射器** —— CLI 那条 `-p --output-format stream-json` 路径已经不在运行
+ * 时使用。保留它只为一件事：老日志/老证据里出现 kimi CLI 行时还能对照。
+ * 不要再往这里加能力；要改 kimi 的行为去 `acp` 那条。
  */
 export function mapKimiLine(obj: unknown): AgentEvent | AgentEvent[] | null {
   const o = obj as any;
@@ -1090,8 +1095,15 @@ export function mapKimiLine(obj: unknown): AgentEvent | AgentEvent[] | null {
 /** pi 的 `--thinking` 取值（`pi --help` 实测：off,minimal,low,medium,high,xhigh,max） */
 const PI_THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
-/** agy 的 `--effort` 取值（官方 headless 文档：low|medium|high，只有三档） */
-const AGY_EFFORT_LEVELS = ['low', 'medium', 'high'];
+/**
+ * agy 的 `--effort` 取值。2026-12-10 本机 1.1.20 `agy --help` 原文：
+ *   `--effort  Reasoning effort for the current CLI session (low|medium|high|xhigh|max)`
+ * 旧版只写三档（low|medium|high）是照早期文档抄的，会把 xhigh / max 静默吞掉
+ * —— 用户选了「极高」结果跑的是默认档，比报错更糟。B3 按 help 原文补齐五档。
+ * 注意这里**没有** minimal / off：模型目录若给了这两档，白名单过滤后不传，
+ * 由 agy 用自己的默认，不谎称已生效。
+ */
+const AGY_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 // ============= 定义表 =============
 
@@ -2305,13 +2317,20 @@ cli: {
         if (ctx.cwd) args.push('--add-dir', ctx.cwd);
 
         if (ctx.model) args.push('--model', ctx.model);
-        // 只有 low/medium/high 三档，其余值不传（传错 agy 直接报 invalid model selection）
+        // 档位：只传 help 里列出的五个值，其余不传（agy 对非法值直接报
+        // invalid model selection，静默降级反而更坏）。清单见 AGY_EFFORT_LEVELS。
         if (ctx.reasoningEffort && AGY_EFFORT_LEVELS.includes(ctx.reasoningEffort)) {
           args.push('--effort', ctx.reasoningEffort);
         }
 
-        // 权限：agy 的 --mode 只有 accept-edits / plan 两个取值；
-        // 「逐次询问」是它的默认（request-review），不需要传参。
+        /* 权限：`agy --help` 原文 `--mode  Set the agent execution mode for this
+           session (accept-edits, auto, plan)` —— 是**三个**取值，旧注释写的
+           「只有 accept-edits / plan 两个」已过期。
+           但 `auto` 不接：help 只给了取值名，没写它到底是「自动批准安全操作」
+           还是「跳过全部审批」，本机也没有可对照的行为证据。拿它去映射
+           bypassPermissions 属于猜，而 `--dangerously-skip-permissions` 的语义
+           是明写的 —— 宁可继续用后者。
+           「逐次询问」仍是它的默认（request-review），不需要传参。 */
         if (ctx.permissionMode === 'plan') args.push('--mode', 'plan');
         else if (ctx.permissionMode === 'acceptEdits') args.push('--mode', 'accept-edits');
         else if (ctx.permissionMode === 'bypassPermissions') {
@@ -2347,7 +2366,7 @@ cli: {
       id: 'kimicli',
       name: 'Kimi Code CLI',
       vendor: 'Moonshot',
-      kind: 'cli',
+      kind: 'acp',
       // 与 kimicode 同族、**不同账号**：这条走 Kimi Code 账号（`~/.kimi-code/config.toml`），
       // 区域读 `~/.kimi-code/region` = "mainland-cn"（官方 `kimi login --region` 两档：
       // "mainland-cn" 对应 kimi.com、"global" 对应 kimi.ai）。
@@ -2355,15 +2374,18 @@ cli: {
       // 而不是给这一条加区域下拉。
       family: 'kimi',
       familyName: 'Kimi',
-      surface: 'cli',
+      surface: 'acp',
       region: 'cn',
       regionName: '中国站',
       authScope: 'kimi-code-cn',
       authScopeName: 'Kimi Code 账号',
       capabilities: ['chat', 'code', 'write', 'tools', 'search'],
-      eventCapabilities: ['tool'],
+      // B3：改走 ACP 后思考是协议原生事件（agent_thought_chunk），不再是 CLI 的
+      // 旁路。usage 没接：实测 session/prompt 回包里的 usage 是 null，
+      // 声明了只会得到一行「0 tokens」的假数据。
+      eventCapabilities: ['thinking', 'tool'],
       description:
-        '月之暗面官方终端编码 Agent（kimi），可读写文件、执行命令、联网检索；与 HTTP 版 Kimi 是两条独立链路',
+        '月之暗面官方终端编码 Agent（kimi），走 ACP（stdio JSON-RPC）接入，可读写文件、执行命令、联网检索；与 HTTP 版 Kimi 是两条独立链路',
       // 复用品牌 logo（与 HTTP 版同一个 Kimi 标记）
       icon: 'kimicode',
       color: '#1783FF',
@@ -2371,31 +2393,23 @@ cli: {
       installHint:
         'irm https://code.kimi.com/kimi-code/install.ps1 | iex（落到 %USERPROFILE%\\.kimi-code\\bin），然后 kimi login 完成登录',
     },
-    cli: {
-      bin: 'kimi',
-      buildArgs: (prompt, ctx) => {
-        // 依据：官方 reference（kimi 命令）+ 本机 2.3.0 `kimi --help` 实测。
-        const args = ['-p', prompt, '--output-format', 'stream-json'];
-        if (ctx.model) args.push('-m', ctx.model);
-        // 续接：--session <id>。⚠️ 与 --continue 互斥，别两个都传。
-        if (ctx.resumeToken) args.push('--session', ctx.resumeToken);
-        // 权限：`-p` **不能**与 --plan / --yolo / --auto 组合（官方 flag 冲突规则），
-        // 非交互模式固定按 auto 权限跑。所以这里一个权限参数都不传 ——
-        // 传了 CLI 会直接拒绝启动，那是更糟的「假保障」。
-        return args;
-      },
-      parse: 'jsonl',
-      mapLine: mapKimiLine,
-      extractResumeToken: obj => {
-        const o = obj as { session_id?: unknown; sessionId?: unknown; session?: { id?: unknown } };
-        const id = o.session_id ?? o.sessionId ?? o.session?.id;
-        return typeof id === 'string' ? id : null;
-      },
-      // 未登录时的真实 stderr（本机实测）：
-      //   No model configured. Run `kimi` and use /login to sign in, then retry
-      // 重试一万次也不会好，直接 fail fast。
-      fatalStderrPattern: /No model configured|use \/login to sign in/i,
+    /* B3：CLI → ACP。`kimi acp` 是官方 ACP stdio server（`kimi acp --help`：
+       "Run kimi-code as an Agent Client Protocol (ACP) server over stdio"），
+       只有 --login / --region 两个选项，模型与会话全走协议。
+
+       为什么换：CLI 的 `-p` 与 --plan/--yolo/--auto **互斥**，非交互模式拿不到
+       权限档位、也拿不到思考事件；ACP 实测（本机 2.5.3）一次 session/new 就回
+       三个 configOption（model 12 项 / thinking 4 档 / mode 4 档），
+       且 agent_thought_chunk 原生流式。这是能力升级，不是换壳。
+
+       已实测：initialize（protocolVersion 1）→ session/new → set_config_option
+       → session/prompt，5.5s 回 end_turn，thought 11 条 + message 1 条。 */
+    acp: {
+      args: ['acp'],
     },
+    // 模型可在会话内切（实测 set_config_option(model) 生效并回新 configOptions）。
+    // 不设这个字段，菜单永远「模型由 Agent 决定」。
+    modelSelection: 'client',
     // 装在 PATH 之外（官方安装器落到 ~/.kimi-code/bin），必须显式加搜索目录
     extraPaths: ['%USERPROFILE%\\.kimi-code\\bin'],
     // 登录态：kimi login（device-code）写入 ~/.kimi-code/credentials/kimi-code.json。

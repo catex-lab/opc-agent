@@ -597,30 +597,19 @@ function asArray(ev: AgentEvent | AgentEvent[] | null): AgentEvent[] {
 }
 
 {
-  const kimi = mapperOf('kimicli');
-  ok(!!kimi, 'kimicli：有行映射器');
-  eq(asArray(kimi!({ role: 'meta', type: 'system.version', version: '2.3.0' })).length, 0, 'kimicli：meta 行不渲染');
-  eq(
-    asArray(kimi!({ role: 'assistant', content: '好' }))[0]?.type === 'text' ? 'text' : '',
-    'text',
-    'kimicli：assistant 正文'
-  );
-  const kimiTool = asArray(
-    kimi!({
-      role: 'assistant',
-      content: '',
-      tool_calls: [{ id: 'tc_1', type: 'function', function: { name: 'Shell', arguments: '{"command":"ls"}' } }],
-    })
-  );
-  eq(kimiTool[0]?.type, 'tool', 'kimicli：tool_calls → tool');
-  eq((kimiTool[0] as any)?.input?.command ?? '', 'ls', 'kimicli：arguments 解析成对象');
-  eq(
-    asArray(kimi!({ role: 'tool', tool_call_id: 'tc_1', content: 'a.txt' }))[0]?.type,
-    'tool_result',
-    'kimicli：tool 消息 → tool_result'
-  );
-  const kimiDef = AGENT_DEFS.find(d => d.descriptor.id === 'kimicli')!;
-  eq(kimiDef.cli!.extractResumeToken?.({ role: 'meta', session_id: 'sess-9' }) ?? '', 'sess-9', 'kimicli：session_id 取续接令牌');
+  /* B3：kimicli 已从 CLI 切到 ACP（`kimi acp`）。原来这段断言的是 CLI 行映射器
+     （meta 行不渲染 / tool_calls → tool / session_id 取续接令牌），那条路径现在
+     不在运行时使用，继续断言只会守住一份死代码。改成钉住「它确实是 ACP、且
+     没有残留的 CLI 规格」—— 有人把它改回 cli 而忘了同步模型发现与权限链路时，
+     这条会先红。
+
+     ACP 侧的行为由 verify:acp-flavor / verify:acp-model-discovery /
+     verify:acp-set-config-option 覆盖，不在这里重复。 */
+  const kimiDef = findDef('kimicli')!;
+  eq(kimiDef.descriptor.kind, 'acp', 'kimicli：走 ACP（B3 协议升级）');
+  eq(kimiDef.cli, undefined, 'kimicli：不再声明 CLI 规格（不允许两条路径并存）');
+  eq((kimiDef.acp?.args ?? []).join(' '), 'acp', 'kimicli：启动参数就是 `kimi acp`');
+  eq(kimiDef.modelSelection, 'client', 'kimicli：模型可在会话内切（set_config_option 已实测）');
 }
 
 // ============= 12. 关键不变量：投影输出喂给前端 reducer，必须与服务端块完全一致 =============

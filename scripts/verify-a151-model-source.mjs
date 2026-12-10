@@ -1013,11 +1013,14 @@ try {
   ok((piModels.models ?? []).every(m => String(m.modelId).includes('/')),
     '[6] pi 的每条都是 provider/model（下拉里给的名字能直接喂给 --model）');
 
-  /* kimicli：没有枚举命令，只读 `~/.kimi-code/config.toml` 的 default_model。
-     只读的边界必须钉住：清单来自配置文件，但我们**不写**这个文件。 */
+  /* kimicli：B3 起走 ACP（`kimi acp`），首选来源是协议 session/new 里的
+     configOptions.model。但 ACP 没连上时（冷启动 / 进程还没起）必须能回落：
+     这里断言的正是**回落档** —— 读 `~/.kimi-code/config.toml` 的 default_model。
+     只读的边界必须钉住：清单来自配置文件，但我们**不写**这个文件。
+     来源优先级见 routes/custom-agents.ts：ACP 上报 > 配置回落 > 手动。 */
   const kimiModels = await json(await fetch(`${fixtureBase}/api/agents/kimicli/models`));
   ok(kimiModels.source === 'agent-config' && !kimiModels.manual,
-    '[6] kimicli 走 agent-config（读配置，不手填）', String(kimiModels.source));
+    '[6] kimicli ACP 未连上时回落 agent-config（读配置，不手填）', String(kimiModels.source));
   ok(kimiModels.defaultModel === 'fixture-kimi-default' &&
      (kimiModels.models ?? []).some(m => m.modelId === 'fixture-kimi-default'),
     '[6] kimicli 读出的就是 config.toml 里的 default_model', String(kimiModels.defaultModel));
