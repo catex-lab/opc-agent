@@ -29,6 +29,27 @@ import { resolveChromePath } from './lib/chrome.mjs';
 import { gotoReady } from './lib/goto-ready.mjs';
 const CHROME = resolveChromePath();
 
+/**
+ * 真就绪等待 —— 替代「gotoReady 之后再睡一会儿」。
+ *
+ * `gotoReady` 只保证导航栏挂载 + 首批 API 回来了；聊天页自己的 composer、
+ * 消息行还要再渲染一拍。固定 sleep 在机器有负载时不够用：a35 曾连续四次运行
+ * 红在**四个不同段落**（附件按钮 count=0 / 右键工具条没出来 / 粘贴片段卡没生成 /
+ * 成员栏移出按钮 count=0）—— 都是「元素还没渲染就先断言」，而不是功能坏了。
+ *
+ * 判据只等「页面骨架到了」，不替断言兜底：元素真的没了仍然会红，只是红在
+ * 「等到超时仍然 0」而不是「早了一拍」。
+ */
+async function waitChatReady(page) {
+  await page.waitForSelector('[data-chat-composer]', { timeout: 20000 });
+  await page.waitForSelector('[data-composer-input]', { timeout: 20000 });
+  await page.waitForFunction(
+    () => (document.querySelector('[data-msg-list]')?.children.length ?? 0) > 0,
+    undefined,
+    { timeout: 20000, polling: 100 }
+  );
+}
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -147,6 +168,7 @@ console.log('\n[1] 会话头部不再有「正在输入…」');
 {
   const { ctx, page } = await newPage();
   await gotoReady(page, base + '/chat/s1');
+  await waitChatReady(page);
   await page.waitForTimeout(900);
 
   const text = await page.evaluate(() => document.body.innerText);
@@ -160,6 +182,7 @@ console.log('\n[2] 消息头部：logo + Agent 名，正文另起一行');
 {
   const { ctx, page } = await newPage();
   await gotoReady(page, base + '/chat/s1');
+  await waitChatReady(page);
   await page.waitForTimeout(900);
 
   const geo = await page.evaluate(() => {
@@ -194,6 +217,7 @@ console.log('\n[3] 执行过程：步骤时间线，不再是卡片');
 {
   const { ctx, page } = await newPage();
   await gotoReady(page, base + '/chat/s1');
+  await waitChatReady(page);
   await page.waitForTimeout(900);
 
   // 2026-11-22：单聊过程回合整轮交给 ProcessFlow，旧 `[data-trace-summary]` /
@@ -235,6 +259,7 @@ console.log('\n[4] 模型 / 权限选择器：点击不描边');
 {
   const { ctx, page } = await newPage();
   await gotoReady(page, base + '/chat/s1');
+  await waitChatReady(page);
   await page.waitForTimeout(900);
 
   const read = () => page.evaluate(() => {
@@ -269,6 +294,7 @@ console.log('\n[5] 输入框附件：菜单 / chip / 清空');
 {
   const { ctx, page } = await newPage();
   await gotoReady(page, base + '/chat/s1');
+  await waitChatReady(page);
   await page.waitForTimeout(900);
 
   const toggle = page.locator('[data-attach-toggle]');
@@ -314,6 +340,7 @@ console.log('\n[5b] 附件随消息发出（端到端）');
 {
   const { ctx, page } = await newPage();
   await gotoReady(page, base + '/chat/s1');
+  await waitChatReady(page);
   await page.waitForTimeout(900);
 
   await page.setInputFiles('[data-attach-input="file"]', ATTACH_FILE);
@@ -357,6 +384,7 @@ console.log('\n[5c] A93：粘贴剪贴板图片');
 {
   const { ctx, page } = await newPage();
   await gotoReady(page, base + '/chat/s1');
+  await waitChatReady(page);
   await page.waitForTimeout(900);
 
   /* 输入区现在是原生 textarea，粘贴监听直接挂在它身上；合成事件仍需
@@ -398,6 +426,7 @@ console.log('\n[5d] Phase 2：超长文本粘贴折叠为片段卡');
 {
   const { ctx, page } = await newPage();
   await gotoReady(page, base + '/chat/s1');
+  await waitChatReady(page);
   await page.waitForTimeout(800);
   const LONG = Array.from({ length: 40 }, (_, i) => `line-${i}-${'x'.repeat(50)}`).join('\n');
   const dispatched = await page.evaluate(text => {
@@ -434,6 +463,7 @@ console.log('\n[5e] Phase 2：拖入文件与工作区路径');
 {
   const { ctx, page } = await newPage();
   await gotoReady(page, base + '/chat/s1');
+  await waitChatReady(page);
   await page.waitForTimeout(800);
   const entered = await page.evaluate(() => {
     const root = document.querySelector('[data-chat-composer]');
@@ -482,6 +512,7 @@ console.log('\n[5f] Phase 2：附件超限给出明确提示');
 {
   const { ctx, page } = await newPage();
   await gotoReady(page, base + '/chat/s1');
+  await waitChatReady(page);
   await page.waitForTimeout(800);
   await page.evaluate(() => {
     const root = document.querySelector('[data-chat-composer]');
@@ -502,7 +533,29 @@ console.log('\n[6] 右键选区：拦下原生菜单并浮出工具条');
 {
   const { ctx, page } = await newPage();
   await gotoReady(page, base + '/chat/s1');
+  await waitChatReady(page);
   await page.waitForTimeout(900);
+
+  /* 正文是 ChatMarkdown 的 shadow DOM 里的异步渲染结果：消息行在 ≠ 正文已渲染。
+     等「shadow 里存在一段 >8 字的文本」再选区，否则会选到空节点、右键不被拦
+     （这条断言曾因此偶发变红，而不是功能坏了）。超时后仍走原断言 → 真缺陷照样红。 */
+  await page
+    .waitForFunction(
+      () => {
+        const host = document.querySelector('.chat-markdown t-chat-md-content');
+        const sr = host && host.shadowRoot;
+        if (!sr) return false;
+        const walker = document.createTreeWalker(sr, NodeFilter.SHOW_TEXT);
+        let node = null;
+        while ((node = walker.nextNode())) {
+          if ((node.textContent || '').trim().length > 8) return true;
+        }
+        return false;
+      },
+      undefined,
+      { timeout: 15000, polling: 100 }
+    )
+    .catch(() => {});
 
   const res = await page.evaluate(() => {
     // 正文在 ChatMarkdown 的 shadow DOM 里，必须选到里面的文本节点 ——
@@ -641,6 +694,7 @@ console.log('\n[8] 群设置：危险操作竖排且跟随内容滚动');
 {
   const { ctx, page } = await newPage();
   await gotoReady(page, base + '/chat/s2');
+  await waitChatReady(page);
   await page.waitForTimeout(1000);
 
   // 成员栏的移出按钮要在**打开群设置之前**数：面板打开时成员栏让位
