@@ -37,7 +37,7 @@ import { unstable_v2_createSession, unstable_v2_resumeSession } from '@tencent-a
 import type { AgentDefinition } from '../../agents/definitions.js';
 import type { AgentEvent, PermissionDecision, SendContext } from '../../agents/types.js';
 import { PendingReplies } from '../../agents/channel.js';
-import { asAppendPrompt, mapSdkMessage, withoutLocalToken, type TurnState } from '../../agents/adapters/sdk.js';
+import { asAppendPrompt, mapSdkMessage, withoutLocalToken, cliOverride, type TurnState } from '../../agents/adapters/sdk.js';
 import {
   mapClaudeSdkMessage,
   loadSdk as loadClaudeSdk,
@@ -209,6 +209,11 @@ export class WorkbuddySdkPort implements AgentPort {
       },
       // fail-closed：每轮 send 前会被本轮 canUseTool 覆盖
       canUseTool: (async () => ({ behavior: 'deny', message: '权限处理器未就绪' })) as CanUseTool,
+      // 验证/CI 注入桩 CLI（OPC_CODEBUDDY_CLI → pathToCodebuddyCode）。
+      // v1 适配器一直有这一行；v2 漏了它，闸门的 SDK 会话会回落到 SDK 内置
+      // 真实 CLI（冷启动 30s+、走真网络），桩的确定性协议完全没参与 ——
+      // A122 停止链路 7 条红全是这个错位的表象。生产环境该变量不存在，不注入。
+      ...(cliOverride() ? { pathToCodebuddyCode: cliOverride() } : {}),
     };
 
     let session: SdkSession;
@@ -247,7 +252,11 @@ export class WorkbuddySdkPort implements AgentPort {
         });
 
         const onAbort = (): void => {
-          void session.interrupt().catch(() => {});
+          void session
+            .interrupt()
+            .catch(() => {
+              /* 会话可能已退出；失败时 supervisor 的 cancel()/close() 兜底 */
+            });
           replies.clear(ctx.sessionId);
           q.push({ type: 'note', text: '已请求取消本轮', level: 'warn' });
         };

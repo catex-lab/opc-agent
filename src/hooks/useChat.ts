@@ -354,6 +354,8 @@ export function useChat(options: UseChatOptions) {
 
     turn.stopped = true;
     if (turn.runId) {
+      // A122：记下「这是用户停的」，挂载/切会话的接回逻辑见到它就跳过
+      userStoppedRunIds.current.add(turn.runId);
       // fire-and-forget：按停止不该被一次网络往返拖住，界面要立刻收。
       // 失败也不管 —— 最坏退回到「断开宽限后中止」，仍然会停。
       api.post(`/api/runs/${turn.runId}/stop`).catch(() => {});
@@ -1174,6 +1176,17 @@ export function useChat(options: UseChatOptions) {
    */
   const resumedRunsRef = useRef<Set<string>>(new Set());
 
+  /**
+   * A122：用户**主动停过**的 run 不许再接回。
+   *
+   * 竞速现场：点停止 → 发送链 finally 摘掉 turnsRef 里的 turn → 挂载/切会话
+   * 的接回 effect 重跑 → `active?sessionId=` 赶在服务端 run_end 落 runHub 之前
+   * 返回 → 把刚停的 run 当成「他处还在跑」，挂占位气泡、拉 `stream?after=0`
+   * 重放 —— 界面表现是停止瞬间闪一个空占位气泡，闸门表现为「停止触发了断线
+   * 重连」。刷新/断线的接回（这个 effect 的本职）不受影响：那条路用户没有停。
+   */
+  const userStoppedRunIds = useRef<Set<string>>(new Set());
+
   const resumeActiveRun = useCallback(async (sid: string) => {
     if (!sid) return;
     // 本会话已经有一轮在发（正常发送链）：不要抢，否则会出现两条流写同一条气泡
@@ -1183,8 +1196,10 @@ export function useChat(options: UseChatOptions) {
       const res = await api.get(`/api/runs/active?sessionId=${encodeURIComponent(sid)}`);
       if (!res.ok) return;
       const body = await res.json().catch(() => null);
-      const run = Array.isArray(body?.runs) ? body.runs[0] : null;
-      if (!run?.runId) return;
+    const run = Array.isArray(body?.runs) ? body.runs[0] : null;
+    if (!run?.runId) return;
+    // 用户刚主动停掉的 run：即便台账还没收尾，也不是「接回来」的对象
+    if (userStoppedRunIds.current.has(run.runId)) return;
 
       const key = `${sid}:${run.runId}`;
       if (resumedRunsRef.current.has(key)) return;

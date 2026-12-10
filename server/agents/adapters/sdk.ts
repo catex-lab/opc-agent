@@ -165,7 +165,7 @@ const SESSION_POOL_ENABLED = process.env.OPC_SDK_SESSION_POOL !== '0';
  * ⚠️ 必须是**运行时读取**——模块级常量会在 import 时固化，验证脚本
  * 在 import 之后才设 env，模块级常量永远读不到。
  */
-function cliOverride(): string | undefined {
+export function cliOverride(): string | undefined {
   return process.env.OPC_CODEBUDDY_CLI || undefined;
 }
 
