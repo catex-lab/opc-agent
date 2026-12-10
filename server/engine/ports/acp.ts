@@ -22,7 +22,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { AgentEvent, PermissionDecision } from '../../agents/types.js';
 import type { AgentDefinition } from '../../agents/definitions.js';
-import { acpSpawnSpec, extractAcpModels, mapUpdate, selectAcpOption } from '../../agents/adapters/acp.js';
+import { acpSpawnSpec, extractAcpModels, mapUpdate, selectAcpOption, verifyAcpConfigOptionResult } from '../../agents/adapters/acp.js';
+import { findAcpModeConfigOption, pickAcpModeValue, type AcpConfigOptionLike } from '../../../shared/model-route.js';
 import { flavorFor, type AcpFlavor, type Json } from '../../agents/adapters/acp-flavors.js';
 import { decideAcpToolAccess } from '../../agents/toolPolicy.js';
 import { hasAgentGrant } from '../../permission-grants.js';
@@ -174,6 +175,12 @@ export class AcpPort implements AgentPort {
   private child: ChildProcessWithoutNullStreams | null = null;
   private wire: AcpWire | null = null;
   private agentCaps: AgentCaps | null = null;
+  /**
+   * B3：ACP `mode` 配置项（kimi 实测 `{id:'mode', category:'mode'}`）。
+   * 没有这一项的 Agent（hermes / DSH）保持 null，一个参数都不发 —— 与 v1
+   * `adapters/acp.ts` 同一口径，两个端口不能对同一份协议有两种说法。
+   */
+  private modeConfig: AcpConfigOptionLike | null = null;
 
   /** 子进程退出（测试断言「进程树清理干净」用；产品不 await 它） */
   exitPromise: Promise<void> = Promise.resolve();
@@ -259,6 +266,31 @@ export class AcpPort implements AgentPort {
         sessionId = String(created?.sessionId ?? '');
         if (!sessionId) throw new PortError('ACP session/new 没有返回 sessionId', false);
         discoveredRoutes.push(...extractAcpModels(created, this.flavor).routes);
+        /* B3：会话级 `mode` 配置项（kimi 实测）。记住它，本轮就能按
+           permissionMode 下发；没有这一项的 Agent 保持 null。 */
+        this.modeConfig = findAcpModeConfigOption(
+          (created?.configOptions ?? created?.configurationOptions) as
+            | readonly AcpConfigOptionLike[]
+            | null
+            | undefined
+        ) ?? this.modeConfig;
+      }
+
+      /* B3：权限模式下发。只在值真的变了时发；失败直接抛 —— 权限档是安全
+         承诺，静默降级等于给用户一个假的「只读」。 */
+      const desiredMode = pickAcpModeValue(this.modeConfig, ctx.permissionMode);
+      if (desiredMode) {
+        const modeConfigId = String(this.modeConfig?.id ?? 'mode');
+        if (String(this.modeConfig?.currentValue ?? '') !== desiredMode) {
+          const modeResult = (await wire.request('session/set_config_option', {
+            sessionId,
+            configId: modeConfigId,
+            value: desiredMode,
+          })) as Json;
+          const verdict = verifyAcpConfigOptionResult(modeResult, modeConfigId, desiredMode);
+          if (verdict.error) throw new PortError(`切换权限模式失败：${verdict.error}`, false);
+          this.modeConfig = { ...(this.modeConfig ?? {}), currentValue: desiredMode };
+        }
       }
 
       // 带 provider 的模型路由：session/new 之后显式下发（DSH 实测认

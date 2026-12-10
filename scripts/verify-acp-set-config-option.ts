@@ -21,6 +21,7 @@
  * 运行：npx tsx scripts/verify-acp-set-config-option.ts
  */
 import { verifyAcpConfigOptionResult } from '../server/agents/adapters/acp.js';
+import { findAcpModeConfigOption, pickAcpModeValue } from '../shared/model-route.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -182,6 +183,73 @@ console.log('\n[4] 源码契约：失败语义与老服务端兼容');
     app.indexOf('await api.post(') < app.indexOf('setSelectedModel(modelId);'),
     '4-6 先等下发结果，再改本地选中值（失败不假装成功）'
   );
+}
+
+// ============= [5] ACP `mode` 配置项：权限档下发（B3） =============
+console.log('\n[5] ACP mode：权限档 → 对方列出的取值');
+{
+  /* 报文原文来自 2026-12-10 本机 `kimi acp` 2.5.3 的 session/new 回包。
+     期望值**手写**（不从被测代码派生），所以这里写死四个取值与语义。 */
+  const kimiConfigOptions = [
+    { id: 'model', category: 'model', type: 'select', currentValue: 'sensenova/sensenova-6.8-flash-lite', options: [{ value: 'kimi-code/k3' }] },
+    {
+      id: 'mode',
+      name: 'Mode',
+      category: 'mode',
+      type: 'select',
+      currentValue: 'default',
+      options: [
+        { value: 'default', name: 'Default' },
+        { value: 'plan', name: 'Plan' },
+        { value: 'auto', name: 'Auto' },
+        { value: 'yolo', name: 'YOLO' },
+      ],
+    },
+  ];
+
+  const modeOption = findAcpModeConfigOption(kimiConfigOptions);
+  eq(modeOption?.id, 'mode', '5-1 按 id 找到 mode 项');
+
+  // 只按 category 标注的方言也要认（id 不叫 mode 时）
+  const byCategory = findAcpModeConfigOption([{ id: 'approval-mode', category: 'mode', options: [{ value: 'plan' }] }]);
+  ok(!!byCategory, '5-2 id 不叫 mode 但 category=mode 也认');
+
+  eq(pickAcpModeValue(modeOption, 'plan'), 'plan', '5-3 plan → plan');
+  eq(pickAcpModeValue(modeOption, 'acceptEdits'), 'auto', '5-4 acceptEdits → auto（自动批准安全操作）');
+  eq(pickAcpModeValue(modeOption, 'bypassPermissions'), 'yolo', '5-5 bypassPermissions → yolo（全批准）');
+  eq(pickAcpModeValue(modeOption, 'default'), 'default', '5-6 default → default');
+  eq(pickAcpModeValue(modeOption, 'weird-mode'), null, '5-7 未知档位不发（不猜）');
+  eq(pickAcpModeValue(modeOption, null), null, '5-8 没选档位不发');
+
+  /* 只有 default 一个取值：用户选 plan 时**不许**退回 default 糊弄 ——
+     那会让「只读」变成「按默认档跑」，是最危险的一种假保障。 */
+  const onlyDefault = findAcpModeConfigOption([
+    { id: 'mode', category: 'mode', options: [{ value: 'default' }] },
+  ]);
+  eq(pickAcpModeValue(onlyDefault, 'plan'), null, '5-9 对方没列 plan 就不发（不拿 default 顶替）');
+
+  // 没有 mode 项的 Agent（hermes / DSH）：找出来是 null，取值也是 null
+  eq(findAcpModeConfigOption([{ id: 'model', category: 'model', options: [] }]), null, '5-10 没有 mode 项 ⇒ null');
+  eq(findAcpModeConfigOption(null), null, '5-11 configOptions 为空 ⇒ null');
+  eq(pickAcpModeValue(null, 'plan'), null, '5-12 没有 mode 项 ⇒ 一个参数都不发');
+  eq(pickAcpModeValue({ id: 'mode', category: 'mode', options: [] }, 'plan'), null, '5-13 选项列表为空 ⇒ 不发');
+}
+
+// ============= [6] 两个端口都要接（v1 适配器 + v2 端口） =============
+console.log('\n[6] 静态契约：v1 / v2 两个 ACP 通道都下发 mode');
+{
+  for (const [label, rel] of [
+    ['v1', 'server/agents/adapters/acp.ts'],
+    ['v2', 'server/engine/ports/acp.ts'],
+  ] as const) {
+    const src = stripCommentsOf(rel);
+    ok(src.includes('pickAcpModeValue'), `6-1 ${label} 用了同一份取值映射（不各写一套）`);
+    ok(
+      /session\/set_config_option[\s\S]{0,160}configId/.test(src),
+      `6-2 ${label} 通过 set_config_option 下发`
+    );
+    ok(src.includes('切换权限模式失败'), `6-3 ${label} 值不符要报错，不静默继续`);
+  }
 }
 
 console.log(`\n[RESULT] ${pass} passed, ${fail} failed`);

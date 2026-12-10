@@ -58,9 +58,11 @@ import {
 } from '../../../shared/permissions.js';
 import {
   findAcpModelConfigOption,
+  findAcpModeConfigOption,
   parseAcpModelConfigOptions,
   parseModelRouteValue,
   parseRouteConfigOptions,
+  pickAcpModeValue,
   routeKey,
   routeLabel,
   routeToValue,
@@ -863,6 +865,14 @@ export class AcpAdapter implements AgentProvider {
     probedAt: 0,
   };
 
+  /**
+   * B3：ACP `mode` 配置项（kimi 实测 `{id:'mode', category:'mode'}`）。
+   *
+   * 有它 = 这个 Agent 把权限模式做成了会话级配置项，我们可以按 OPC 的
+   * permissionMode 下发；没有（hermes / DSH）= 一个参数都不发，不假装
+   * 「模式已设置」。`currentValue` 用来避免每轮重复下发同一个值。
+   */
+  private modeConfig: AcpConfigOptionLike | null = null;
   /** 单个 RPC 请求的超时（可注入；默认 90 秒 = 产品默认值） */
   private readonly requestTimeoutMs: number;
   /** initialize 握手超时（可注入；默认 60s） */
@@ -1115,6 +1125,15 @@ export class AcpAdapter implements AgentProvider {
   private applyModelConfigUpdate(update: Json): void {
     // 只认 config_option_update；其它 update 里即使带 configOptions 也不是「模型事实」。
     if (update.sessionUpdate !== 'config_option_update') return;
+    /* B3：同一条 update 里也可能带 `mode` 项（kimi 实测三件套 model/thinking/mode）。
+       先刷新权限模式的事实，再走模型分支 —— 模型没变时 mode 仍要跟上。 */
+    const modeOption = findAcpModeConfigOption(
+      (update.configOptions ?? update.configurationOptions) as
+        | readonly AcpConfigOptionLike[]
+        | null
+        | undefined
+    );
+    if (modeOption) this.modeConfig = modeOption;
     const catalog = extractAcpModels(update, this.flavor);
     if (catalog.routes.length === 0) return;
     const routes = dedupeModelRoutes([
@@ -1341,6 +1360,14 @@ export class AcpAdapter implements AgentProvider {
           // 保证 session/new 与 config_option_update 两条路径读出同一种形状
           // （含 configId / currentValue，切换模型要用）。
           const catalog = extractAcpModels(res, this.flavor);
+          /* B3：会话级 `mode` 配置项（kimi 实测）。记住它，本轮就能按
+             permissionMode 下发；没有这一项的 Agent 保持 null，什么都不发。 */
+          this.modeConfig = findAcpModeConfigOption(
+            (res.configOptions ?? res.configurationOptions) as
+              | readonly AcpConfigOptionLike[]
+              | null
+              | undefined
+          ) ?? this.modeConfig;
           // 用户登记过的路由也属于这个 Agent；否则「设置里存好了」在菜单里
           // 等于不存在。现场发现的排在前面，同名时保留 ACP 原文的展示名。
           const routes = dedupeModelRoutes([
@@ -1398,6 +1425,18 @@ export class AcpAdapter implements AgentProvider {
           return;
         }
       }
+    }
+
+    /* B3：权限模式下发。每轮都过一遍（用户可能中途改档），但只在值真的
+       变了时才发请求；Agent 没列这个选项就一个字节都不发。
+
+       为什么失败要中断本轮而不是静默继续：权限档是**安全承诺**。用户选了
+       「只读」，我们却让它按默认档跑，等于给了一个假的保障 —— 这类「不报错
+       的错」比直接报错严重得多（P4-5 的教训）。 */
+    const modeFailure = await this.applyPermissionMode(rpc, acpSessionId, ctx.permissionMode);
+    if (modeFailure) {
+      yield { type: 'error', message: modeFailure };
+      return;
     }
 
     // 模型路由：只有带 provider 的路由才需要显式下发。老会话里的裸模型名
@@ -1648,6 +1687,39 @@ export class AcpAdapter implements AgentProvider {
         configOptions: options,
       });
     }
+  }
+
+  /**
+   * B3：把 OPC 的权限档下发到 ACP 的 `mode` 配置项。
+   *
+   * 三个「不发」条件，都是刻意的：
+   *   1. Agent 没在 configOptions 里列 `mode`（hermes / DSH）—— 它没有这个
+   *      概念，发了只会报错或空转；
+   *   2. `pickAcpModeValue` 找不到语义对齐的取值 —— 绝不发明一个「看起来像」
+   *      的字符串，那会得到一个点不动或点了被忽略的假控件；
+   *   3. 当前值已经等于目标值 —— 每轮重复下发没有意义，还会多一次 RTT。
+   *
+   * 回包判定复用 `verifyAcpConfigOptionResult`：值不符要报错，没带确认信息
+   * 不算失败（协议允许 Agent 只回 ok）。
+   */
+  private async applyPermissionMode(
+    rpc: JsonRpcStdio,
+    acpSessionId: string,
+    permissionMode: string | null | undefined
+  ): Promise<string | null> {
+    const desired = pickAcpModeValue(this.modeConfig, permissionMode);
+    if (!desired) return null;
+    const configId = String(this.modeConfig?.id ?? 'mode');
+    if (String(this.modeConfig?.currentValue ?? '') === desired) return null;
+    const response = (await rpc.request(
+      'session/set_config_option',
+      { sessionId: acpSessionId, configId, value: desired },
+      this.requestTimeoutMs
+    )) as Json;
+    const verdict = verifyAcpConfigOptionResult(response, configId, desired);
+    if (verdict.error) return `切换权限模式失败：${verdict.error}`;
+    this.modeConfig = { ...(this.modeConfig ?? {}), currentValue: desired };
+    return null;
   }
 
   /** 进程退出时清理，供 registry 在服务关闭时调用 */

@@ -253,3 +253,53 @@ function isDeliveryDialect(value: unknown): value is ModelRoute['deliveryDialect
   return value === 'acp-config' || value === 'cli-flag'
     || value === 'sdk-setModel' || value === 'http-body';
 }
+
+/* ── ACP `mode` 配置项（B3）────────────────────────────────────────────
+ *
+ * 2026-12-10 本机实测（`kimi acp` 2.5.3）：`session/new` 回
+ *   { id: 'mode', category: 'mode', currentValue: 'default',
+ *     options: [default, plan, auto, yolo] }
+ * 语义（Agent 原文）：default = Manual approvals；plan = Read-only planning；
+ * auto = Auto-approve safe operations；yolo = Auto-approve everything。
+ * 所以 acceptEdits → auto、bypassPermissions → yolo 是**语义对齐**，不是按
+ * 名字猜。非法值 Agent 会明确报 -32602（`Unknown modeId`），不会静默接受。
+ *
+ * 其余 ACP Agent（hermes / DSH）没有 mode 项 ⇒ 这里返回 null，一个参数都不发。
+ */
+const ACP_MODE_CANDIDATES: Readonly<Record<string, readonly string[]>> = {
+  plan: ['plan', 'read-only', 'readonly'],
+  acceptEdits: ['auto', 'accept-edits', 'accept_edits'],
+  bypassPermissions: ['yolo', 'bypass', 'bypass-permissions'],
+  default: ['default'],
+};
+
+/** 找 ACP 顶层 configOptions 里的 `mode` 项；没有返回 null。 */
+export function findAcpModeConfigOption(
+  configOptions: readonly AcpConfigOptionLike[] | null | undefined
+): AcpConfigOptionLike | null {
+  if (!Array.isArray(configOptions)) return null;
+  return configOptions.find(option =>
+    !!option && (option.id === 'mode' || option.category === 'mode')
+  ) ?? null;
+}
+
+/**
+ * 把 OPC 的权限档翻成**对方自己列出**的 mode 取值。
+ *
+ * 只返回对方 options 里真实存在的值：没列出来就当它不支持，绝不发明一个
+ * 「看起来像」的字符串（那会得到一个点不动、或点了被静默忽略的假控件）。
+ */
+export function pickAcpModeValue(
+  option: AcpConfigOptionLike | null | undefined,
+  permissionMode: string | null | undefined
+): string | null {
+  if (!option || !permissionMode) return null;
+  const values = (option.options ?? [])
+    .map(item => (item && typeof item === 'object' && 'value' in item ? String(item.value) : ''))
+    .filter(Boolean);
+  if (values.length === 0) return null;
+  for (const candidate of ACP_MODE_CANDIDATES[permissionMode] ?? []) {
+    if (values.includes(candidate)) return candidate;
+  }
+  return null;
+}

@@ -106,8 +106,14 @@ hermes      /c/Users/83510/AppData/Local/hermes/bin/hermes      → 可用
   `promptCapabilities {image, embeddedContext}`；`session/new` 回 3 个 configOption
   （model 12 项 / thinking off-low-medium-high / mode default-plan-auto-yolo）；
   `session/prompt` 5.5s 回 `end_turn`，`agent_thought_chunk` ×11 + `agent_message_chunk` ×1。
-- **仍未做**：`mode` 与 OPC 的 permissionMode 还没接线（ACP 侧需要把
-  `session/set_config_option('mode')` 接进权限链路）；`usage` 实测为 null，故未声明。
+- **权限模式（12-10 已接）**：`mode` 与 OPC 的 permissionMode 已接线 ——
+  `plan→plan`、`acceptEdits→auto`（自动批准安全操作）、`bypassPermissions→yolo`
+  （全批准）、`default→default`；只在对方**列出来**的取值里选，找不到就一个
+  参数都不发（`pickAcpModeValue` 返回 null），绝不拿 default 顶替。
+  实测：四个值 `session/set_config_option` 都确认回包，非法值报
+  `-32602 Unknown modeId`。v1 适配器与 v2 端口同一份映射（`shared/model-route.ts`）。
+- **仍未做**：`usage` 实测为 null，故未声明；`fork` / `session list` /
+  `additionalDirectories` 协议里有、前端还没入口。
 
 ### B3 试过但**未采纳**：opencode `serve` + `--attach`
 - **动机**：`opencode run --attach <url>` 能挂到常驻 server 上（help 原文
