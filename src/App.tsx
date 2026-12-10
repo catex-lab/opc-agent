@@ -62,6 +62,7 @@ import {
 import type { Message } from './types';
 import { api } from './api';
 import { httpErrorText } from './lib/http-error';
+import { sessionAdditionalDirectories } from '../shared/acp-session-admin';
 import { TcButton } from './components/TcButton';
 
 /**
@@ -364,6 +365,7 @@ function AppContent() {
     setSessionReasoningEffort,
     setSessionPermissionMode,
     setSessionCwd,
+    setSessionAdditionalDirectories,
     clearSessionMessages,
     isMessagesLoaded,
   } = useSessions();
@@ -1437,8 +1439,105 @@ function AppContent() {
   );
 
   /**
-   * 会话栏「+」菜单里的「重新探测」。
+   * B4：把后端返回的会话行（snake_case）摊成前端 `Session`。
    *
+   * 分支与接回两条路都要做同一件事。抄两遍必然有一遍漏字段 ——
+   * 漏 `hasRemoteContext` 的后果是新会话的「分支」按钮立刻变灰，
+   * 用户会以为分支功能坏了。
+   */
+  const sessionFromRow = useCallback(
+    (row: any): Session => ({
+      id: row.id,
+      title: row.title,
+      model: row.model ?? '',
+      agentId: row.agent_id ?? undefined,
+      kind: 'direct',
+      cwd: row.cwd ?? undefined,
+      additionalDirectories: sessionAdditionalDirectories(row.extra_dirs),
+      hasRemoteContext: !!row.sdk_session_id,
+      permissionMode: row.permission_mode ?? undefined,
+      reasoningEffort: row.reasoning_effort ?? undefined,
+      scenarioId: row.scenario_id ?? undefined,
+      createdAt: new Date(row.created_at),
+      messages: [],
+    }),
+    []
+  );
+
+  /**
+   * B4：从当前会话分支出新会话。
+   *
+   * 成功的判据是**后端真的建出了会话行**（返回体里有 session.id），
+   * 不是「请求没报错」。失败时一条会话都不加 —— 面板里显示原因，
+   * 列表保持原样，用户可以重试。
+   */
+  const handleForkSession = useCallback(async () => {
+    if (!currentSessionId) return { ok: false, error: '没有当前会话' };
+    try {
+      const res = await api.post(`/api/sessions/${currentSessionId}/fork`, {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.session?.id) {
+        return { ok: false, error: data?.error || httpErrorText(res.status) };
+      }
+      const created = sessionFromRow(data.session);
+      addSession(created);
+      setNav('chats');
+      navigate(`/chat/${created.id}`);
+      return { ok: true, title: created.title };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || '分支失败' };
+    }
+  }, [currentSessionId, sessionFromRow, addSession, navigate]);
+
+  /**
+   * B4：接回一条 Agent 侧已有会话。
+   *
+   * 只落一条会话行 + 续接令牌，**不复制消息** —— 历史在 Agent 手里，
+   * 我们拿不到逐条消息，假装搬过来就是编造。接回后第一轮
+   * `session/load` 把上下文接上。
+   */
+  const handleAdoptSession = useCallback(
+    async (remote: { sessionId: string; cwd: string; title: string }) => {
+      const agentId = currentAgent?.id;
+      if (!agentId) return { ok: false, error: '没有当前 Agent' };
+      try {
+        const res = await api.post('/api/sessions/adopt', {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            agentId,
+            remoteSessionId: remote.sessionId,
+            cwd: remote.cwd || undefined,
+            title: remote.title || undefined,
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        // 409 = 已经接回过了。这不是失败，直接带用户去那条会话 ——
+        // 让用户重试一次只会得到同一个 409。
+        if (res.status === 409 && data?.sessionId) {
+          setCurrentSessionId(String(data.sessionId));
+          navigate(`/chat/${data.sessionId}`);
+          return { ok: true };
+        }
+        if (!res.ok || !data?.session?.id) {
+          return { ok: false, error: data?.error || httpErrorText(res.status) };
+        }
+        const created = sessionFromRow(data.session);
+        addSession(created);
+        setNav('chats');
+        navigate(`/chat/${created.id}`);
+        return { ok: true };
+      } catch (err: any) {
+        return { ok: false, error: err?.message || '接回失败' };
+      }
+    },
+    [currentAgent?.id, sessionFromRow, addSession, navigate, setCurrentSessionId]
+  );
+
+  /**
+   * 会话栏「+」菜单里的「重新探测」。
    * 这个应用里没有「加好友」——联系人就是本机已装、能被探测到的 Agent。
    * 所以「重新探测」的正确落点是**通讯录 + 重新探测**：新装一个 Agent
    * 之后，用户点这里就能让它出现在名单里，而不是给一个填 ID 的空表单。
@@ -2329,6 +2428,22 @@ function AppContent() {
                               return { ok: false, error: e?.message || '转交失败' };
                             }
                           }}
+                          // B4：ACP 原生会话能力（分支 / 额外目录 / Agent 侧会话）。
+                          // 只在已落库的会话上给入口：本地空壳会话后端查不到，
+                          // 分支与接回都无从谈起（ChatHeader 内部还会再按
+                          // agent.kind === 'acp' 挡一道）。
+                          acp={
+                            !currentSession.isLocal
+                              ? {
+                                  additionalDirectories: currentSession.additionalDirectories ?? [],
+                                  hasRemoteContext: currentSession.hasRemoteContext,
+                                  onDirsChange: dirs =>
+                                    setSessionAdditionalDirectories(currentSession.id, dirs),
+                                  onFork: handleForkSession,
+                                  onAdopt: handleAdoptSession,
+                                }
+                              : undefined
+                          }
                         />
                       )}
                       <Suspense

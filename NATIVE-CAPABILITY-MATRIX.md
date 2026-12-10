@@ -112,8 +112,46 @@ hermes      /c/Users/83510/AppData/Local/hermes/bin/hermes      → 可用
   参数都不发（`pickAcpModeValue` 返回 null），绝不拿 default 顶替。
   实测：四个值 `session/set_config_option` 都确认回包，非法值报
   `-32602 Unknown modeId`。v1 适配器与 v2 端口同一份映射（`shared/model-route.ts`）。
-- **仍未做**：`usage` 实测为 null，故未声明；`fork` / `session list` /
-  `additionalDirectories` 协议里有、前端还没入口。
+- **仍未做**：`usage` 实测为 null，故未声明。
+- **B4 已接（2026-12-10）**：`fork` / `session/list` / `additionalDirectories`
+  三项从「协议里有、前端没入口」变成可用，见下面 §4.1。
+
+### 4.1 B4：ACP 会话管理三件套（2026-12-10 落地）
+
+**证据（A，本机 kimi 2.5.3 `acp` 实测）**：
+`initialize` 回 `sessionCapabilities: {list:{}, resume:{}, close:{}, delete:{}, fork:{}, additionalDirectories:{}}`
+（六项**全是空对象**，不是布尔；`agentCapabilities.loadSession` 另为 `true`）。
+
+| 方法 | 报文 | 实测结果 |
+|---|---|---|
+| `session/list` | `{cwd?, cursor?}` → `{sessions:[{sessionId,cwd,title,updatedAt}], nextCursor}` | ✅ `title` 回 `null`；**`nextCursor` 回 `null` 而不是缺字段** |
+| `session/fork` | `{sessionId,cwd,mcpServers,additionalDirectories?}` → `{sessionId,configOptions,modes}` | ✅ 新会话标题自动为 `Fork: <原id>` |
+| `session/duplicate` | — | ❌ `-32601 Method not found`（证明不是随便哪个名字都行） |
+| `session/close` | `{sessionId}` → `{}` | ✅ |
+| `session/new` + `additionalDirectories` | 额外根列表 | ✅ 接受；协议要求「有效根 = [cwd, ...extra]」 |
+
+**两条从实测里换来的判据**（已写进闸门）：
+1. `nextCursor: null` 必须读成「没有下一页」。只判「字段缺失」会把 null 当有效游标，永远翻不完。
+2. 六项是**空对象**不是布尔。判据 = `对象/true → 声明了`，`false/null/缺 → 没声明`。
+   把 `false` 读成「有」就是假控件；把「缺」读成「有」更糟（老实现根本没有这些方法）。
+
+**落地形状**：
+- 协商层 `shared/acp-session-admin.ts`（纯函数，前端也 import，所以不许有 `node:` 导入）
+  + `server/acp-session-admin.ts`（一次性进程：initialize → 一次方法 → 收进程树，25s 预算）。
+  **放在 `server/` 根而不是 `engine/`**：引擎那条「端口零计时器」是硬规矩
+  （`verify:engine-skeleton` 静态扫），而 HTTP 请求必须有上限。
+- `additionalDirectories` 全链路：`sessions.extra_dirs`（JSON 串）→ POST/PATCH 校验
+  （绝对路径 / 上限 8 / 去重 / 存在性，非法值 400 不静默纠正）→ `OpenContext.additionalDirectories`
+  → ACP 端口在 `session/new` 与 `session/load` 里**按声明**下发（未声明一个字段都不发）。
+- 三条路由：`GET /api/agents/:id/acp/capabilities`、`GET /api/agents/:id/acp/sessions`、
+  `POST /api/sessions/:id/fork`、`POST /api/sessions/adopt`。
+  分支**先 fork 成功再建 OPC 行**：反过来的话失败会在列表里留一条空会话。
+- 前端入口：会话「⋯」→「原生会话能力」（只对 `kind === 'acp'` 的 Agent 出现）。
+- 闸门：`verify:acp-session-admin`（85 项：纯函数 + 假 ACP 服务端 + **真端口跑一次**看请求流水）、
+  `verify:acp-session-panel`（42 项：真实鼠标点击、能力门控、真点击不发请求）。
+
+**仍未做（诚实边界）**：`resume` / `close` / `delete` 只做到「能力可读」，没有前端入口 ——
+它们各自需要一套会话生命周期 UI（关掉正在跑的、删掉 Agent 侧历史），不在本批范围。
 
 ### B3 试过但**未采纳**：opencode `serve` + `--attach`
 - **动机**：`opencode run --attach <url>` 能挂到常驻 server 上（help 原文

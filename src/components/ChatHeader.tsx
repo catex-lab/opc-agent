@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Tooltip } from 'tdesign-react';
-import { MoreHorizontal, PanelRight, CalendarClock, ArrowLeftRight, IdCard, Trash2, GitCommitHorizontal } from 'lucide-react';
+import { MoreHorizontal, PanelRight, CalendarClock, ArrowLeftRight, IdCard, Trash2, GitCommitHorizontal, GitBranch } from 'lucide-react';
 import { PanelHeader } from './PanelHeader';
 import { StatusDot } from './StatusDot';
 import { AgentDetailModal } from './AgentDetailModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ScheduleDialog } from './ScheduleDialog';
 import { HandoffDialog } from './HandoffDialog';
+import { AcpSessionPanel } from './AcpSessionPanel';
 import { WorkspaceBadge } from './WorkspaceBadge';
 import { KbScopeChip } from './kb/KbScopeChip';
 import { MENU_ITEM_CLASS } from './menuItem';
@@ -74,6 +75,23 @@ interface ChatHeaderProps {
   onHandoff?: (
     targetAgentId: string
   ) => Promise<{ ok: boolean; error?: string; targetName?: string }>;
+  /**
+   * B4：ACP 原生会话能力（分支 / 额外目录 / Agent 侧会话）。
+   *
+   * 由上层注入而不是本组件自己发请求：分支成功后要把**新会话切到前台**，
+   * 那是 App 的事；接回同理。头部只负责入口与弹窗。
+   *
+   * 不传 = 不渲染这个入口（例如本地空壳会话还没落库）。
+   */
+  acp?: {
+    /** 当前会话的额外工作目录（读会话行，不读本地 state） */
+    additionalDirectories: string[];
+    /** Agent 侧有没有上下文（决定分支按钮可不可点） */
+    hasRemoteContext?: boolean;
+    onDirsChange: (dirs: string[]) => Promise<{ ok: boolean; error?: string }>;
+    onFork: () => Promise<{ ok: boolean; error?: string; title?: string }>;
+    onAdopt: (remote: { sessionId: string; cwd: string; title: string }) => Promise<{ ok: boolean; error?: string }>;
+  };
 }
 
 /**
@@ -118,6 +136,7 @@ export function ChatHeader({
   sessionId,
   sessionTitle,
   onHandoff,
+  acp,
 }: ChatHeaderProps) {
   const { t } = useTranslation();
   const [showDetail, setShowDetail] = useState(false);
@@ -126,6 +145,8 @@ export function ChatHeader({
   const [scheduleOpen, setScheduleOpen] = useState(false);
   // A226：跨 Agent 转交（⋯ 菜单入口）
   const [handoffOpen, setHandoffOpen] = useState(false);
+  // B4：原生会话能力（⋯ 菜单入口）
+  const [acpOpen, setAcpOpen] = useState(false);
   const moreRef = useRef<HTMLDetailsElement>(null);
   /** 备注优先：列表里显示什么名字，头部就显示什么名字，不能两处不一致 */
   const remarks = useAgentRemarks();
@@ -349,6 +370,24 @@ export function ChatHeader({
                 {t('chat.handoff')}
               </button>
             )}
+            {/* B4：原生会话能力。只在 ACP 通道的 Agent 上出现 ——
+                非 ACP 的 Agent 压根没有这套方法，摆一个点开就说
+                「不是 ACP」的入口，等于让用户替我们发现实现细节。 */}
+            {sessionId && acp && agent?.kind === 'acp' && (
+              <button
+                type="button"
+                onClick={() => {
+                  closeMore();
+                  setAcpOpen(true);
+                }}
+                className={MENU_ITEM_CLASS}
+                style={{ color: 'var(--td-text-color-primary)' }}
+                data-chat-acp
+              >
+                <GitBranch size={14} />
+                {t('chat.acpPanel')}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -385,6 +424,23 @@ export function ChatHeader({
           currentAgentId={agent?.id}
           onClose={() => setHandoffOpen(false)}
           onHandoff={onHandoff}
+        />
+      )}
+
+      {/* B4：原生会话能力面板。入口已挡掉非 ACP / 无 sessionId 的场景 */}
+      {sessionId && acp && (
+        <AcpSessionPanel
+          open={acpOpen}
+          agentId={agent?.id}
+          agentName={displayName}
+          sessionId={sessionId}
+          cwd={cwd}
+          additionalDirectories={acp.additionalDirectories}
+          hasRemoteContext={acp.hasRemoteContext}
+          onClose={() => setAcpOpen(false)}
+          onDirsChange={acp.onDirsChange}
+          onFork={acp.onFork}
+          onAdopt={acp.onAdopt}
         />
       )}
 

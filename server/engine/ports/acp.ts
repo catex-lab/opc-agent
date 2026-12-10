@@ -36,6 +36,7 @@ import {
   resolveModelRoute,
 } from '../../model-route-resolution.js';
 import { normalizePermissionOptions, type PermissionOption } from '../../../shared/permissions.js';
+import { parseAcpSessionCapabilities, sessionAdditionalDirectories, type AcpSessionAdminCaps } from '../../../shared/acp-session-admin.js';
 import type { ScenarioTool } from '../../../shared/scenarios.js';
 import { PortError, type AgentPort, type OpenContext, type PortCapabilities, type PortSession, type PromptBlock } from '../types.js';
 
@@ -151,6 +152,12 @@ interface AgentCaps {
   loadSession: boolean;
   image: boolean;
   embeddedContext: boolean;
+  /**
+   * B4：会话管理六项（list / resume / close / delete / fork /
+   * additionalDirectories）。用 `shared/acp-session-admin.ts` 的同一份解析，
+   * 不在这里另写一套判据 —— 能力面板与端口必须对同一份 initialize 说同样的话。
+   */
+  session: AcpSessionAdminCaps;
 }
 
 export interface AcpPortOptions {
@@ -237,20 +244,25 @@ export class AcpPort implements AgentPort {
 
       const caps = (init?.agentCapabilities ?? {}) as Json;
       const promptCaps = (caps.promptCapabilities ?? {}) as Json;
+      /* B4：六项会话管理能力走共享解析。`session` 这一份同时被端口
+         （决定发不发 additionalDirectories）和 HTTP 侧的能力面板使用。 */
+      const sessionCaps = parseAcpSessionCapabilities(init);
       this.agentCaps = {
         loadSession: caps.loadSession === true,
         image: promptCaps.image === true,
         embeddedContext: promptCaps.embeddedContext === true,
+        session: sessionCaps,
       };
 
       const cwd = ctx.cwd || process.cwd();
       const mcpServers = this.mcpServersFor(ctx.sessionId);
+      const extraDirs = this.additionalDirectoriesFor(ctx);
 
       // 续接：只有 Agent 自己声明支持 loadSession 才试；失败退回新建会话
       // （宁可从零开始，也不假装接上了 —— 假装接上的后果是模型"失忆"却没人知道）。
       if (ctx.resumeToken && this.agentCaps.loadSession) {
         try {
-          await wire.request('session/load', { sessionId: ctx.resumeToken, cwd, mcpServers });
+          await wire.request('session/load', { sessionId: ctx.resumeToken, cwd, mcpServers, ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}) });
           sessionId = ctx.resumeToken;
           resumed = true;
         } catch {
@@ -262,7 +274,7 @@ export class AcpPort implements AgentPort {
       // 路由会被「不在台账」误拒。与 v1 一致：只有新建会话时才有这份事实。
       const discoveredRoutes: import('../../../shared/model-route.js').ModelRoute[] = [];
       if (!sessionId) {
-        const created = (await wire.request('session/new', { cwd, mcpServers })) as Json;
+        const created = (await wire.request('session/new', { cwd, mcpServers, ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}) })) as Json;
         sessionId = String(created?.sessionId ?? '');
         if (!sessionId) throw new PortError('ACP session/new 没有返回 sessionId', false);
         discoveredRoutes.push(...extractAcpModels(created, this.flavor).routes);
@@ -515,6 +527,25 @@ export class AcpPort implements AgentPort {
     } catch {
       /* 已经退出 */
     }
+  }
+
+  /**
+   * B4：额外工作目录。
+   *
+   * 三道门，缺一不可：
+   *   1. 对方必须声明 `sessionCapabilities.additionalDirectories` —— 协议
+   *      明写未声明的 Agent 客户端 **MUST NOT** 发这个字段；
+   *   2. 值要能解析（库里存的是 JSON 数组字符串，历史坏值退化成空）；
+   *   3. cwd 本身不算「额外根」，重复项要剔掉（协议里有效根 = [cwd, ...extra]）。
+   *
+   * 返回空数组 = 一个字段都不发，而不是发一个空数组 —— 后者在个别实现上
+   * 会把「没声明」和「声明了但清空」混成同一件事。
+   */
+  private additionalDirectoriesFor(ctx: OpenContext): string[] {
+    if (!this.agentCaps?.session.additionalDirectories) return [];
+    const cwd = (ctx.cwd || process.cwd()).replace(/[\\/]+$/, '').toLowerCase();
+    return sessionAdditionalDirectories(ctx.additionalDirectories)
+      .filter(dir => dir.replace(/[\\/]+$/, '').toLowerCase() !== cwd);
   }
 
   /** stdio MCP：知识库工具（env 必须是 [{name,value}] 数组） */

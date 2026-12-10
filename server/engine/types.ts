@@ -60,6 +60,15 @@ export interface OpenContext {
   permissionMode?: PermissionMode;
   /** 上一次的原生续接令牌；端口支持 loadSession 时用它接回上下文 */
   resumeToken?: string | null;
+  /**
+   * B4：额外工作目录（会话级，绝对路径，已去重）。
+   *
+   * 只有 ACP 通道有原生落点（`session/new` / `session/load` 的
+   * `additionalDirectories`），且必须对方在 initialize 里声明过才发。
+   * 别的通道拿到这个字段**什么也不做** —— 它们是进程级 cwd，没有第二个根
+   * 的概念，假装支持会让用户以为 Agent 能看到那些目录。
+   */
+  additionalDirectories?: string[];
   /** 本项目的人设/记忆/扩展/语言——**只追加**，为空则完全走原生 */
   systemAppend?: string;
   /** 本轮回答语言。SDK 端口按 `withAnswerLanguage` 追加，不替换原生提示 */

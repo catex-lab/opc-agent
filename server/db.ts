@@ -529,6 +529,18 @@ ensureColumn('sessions', 'permission_mode', 'permission_mode TEXT');
  * 上下文，也不让权限档位说谎）。
  */
 ensureColumn('sessions', 'sdk_thread_permission', 'sdk_thread_permission TEXT');
+/**
+ * B4：额外工作目录（JSON 数组字符串，绝对路径）。
+ *
+ * 为什么单独一列而不是塞进 cwd：`cwd` 是**主根**，决定相对路径基准、项目
+ * 归属（`project_id`）、工作区面板的根 —— 一个会话只能有一个。额外根是
+ * ACP 协议里的 `additionalDirectories`，只是让 Agent 能看见更多目录，
+ * 不改变「这个会话属于哪个项目」。混成一个字段会让项目视图与工作区面板
+ * 的根同时失真。
+ *
+ * 老库为 NULL = 没有额外根，语义与迁移前一致。
+ */
+ensureColumn('sessions', 'extra_dirs', 'extra_dirs TEXT');
 ensureColumn('sessions', 'pinned', 'pinned INTEGER NOT NULL DEFAULT 0');
 /**
  * A166（P1）：扩展的归一化前原文。
@@ -772,6 +784,14 @@ export interface DbSession {
    * 上方的注释。
    */
   sdk_thread_permission?: string | null;
+  /**
+   * B4：额外工作目录（JSON 数组字符串）。NULL = 没有额外根。
+   *
+   * 只对 ACP 通道有原生落点（`additionalDirectories`），别的通道读到它
+   * 什么也不做。存原始 JSON 而不是逗号拼接：路径里出现逗号是合法的，
+   * 拼起来就再也拆不回来了。
+   */
+  extra_dirs?: string | null;
   /**
    * A98：所属项目 id。NULL = 会话没绑定工作目录，或来自回填之前的旧数据。
    *
@@ -1612,10 +1632,10 @@ export function createSession(session: DbSession): DbSession {
       kind, agent_ids, orchestration,
       cwd, reasoning_effort, scenario_id, system_prompt, permission_mode, pinned, project_id,
       group_worktree, auto_merge,
-      group_avatar, group_avatar_image,
+      group_avatar, group_avatar_image, extra_dirs,
       created_at, updated_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     bind(session.id),
@@ -1641,6 +1661,8 @@ export function createSession(session: DbSession): DbSession {
     // 「库里没有」把镜像清掉 —— 用户看到的就是「上传了但没生效」。
     bind(session.group_avatar ?? null),
     bind(session.group_avatar_image ?? null),
+    // B4：额外工作目录随会话一起落库。空数组存 null（「没有额外根」只有一种表示）
+    bind(session.extra_dirs && session.extra_dirs !== '[]' ? session.extra_dirs : null),
     bind(session.created_at),
     bind(session.updated_at)
   );
@@ -1673,6 +1695,7 @@ export function updateSession(
       | 'auto_merge'
       | 'group_avatar'
       | 'group_avatar_image'
+      | 'extra_dirs'
     >
   >
 ): boolean {
@@ -1769,6 +1792,13 @@ export function updateSession(
   if (updates.group_avatar_image !== undefined) {
     fields.push('group_avatar_image = ?');
     values.push(updates.group_avatar_image);
+  }
+  // B4：额外工作目录。null = 清空（没有额外根），undefined = 这一项不动。
+  // 「绝对路径 / 上限 / 去重」由路由层的 normalizeAdditionalDirectories 判，
+  // 这里只负责把 JSON 串写进列 —— 判据不许有两份。
+  if (updates.extra_dirs !== undefined) {
+    fields.push('extra_dirs = ?');
+    values.push(updates.extra_dirs);
   }
 
   if (fields.length === 0) return false;

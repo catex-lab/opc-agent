@@ -3,6 +3,7 @@ import { Session, Message, PermissionMode } from '../types';
 import { api } from '../api';
 import { httpErrorText } from '../lib/http-error';
 import { hydrateGroupAvatars } from '../sessionFlags';
+import { sessionAdditionalDirectories } from '../../shared/acp-session-admin';
 
 const STORAGE_KEYS = {
   sessionModels: 'sessionModels',
@@ -98,6 +99,13 @@ export function useSessions() {
           // 而是芯片显示的值和发出去的值来自两个地方 —— 用户选了全放行、
           // 下一轮还在弹窗问授权，而且重启后看起来还是「全放行」。
           permissionMode: s.permission_mode ?? undefined,
+          // B4：额外工作目录必须一并还原。漏这一行的后果不是「界面少几行」，
+          // 而是面板显示空、Agent 却还带着上一轮的额外根 —— 用户改不动也看不出来。
+          // 解析走 shared 那一份（库里存的是 JSON 串，坏值退化成空数组），
+          // 不在这里再写一套 try/catch —— 判据只能有一处。
+          additionalDirectories: sessionAdditionalDirectories(s.extra_dirs),
+          // B4：Agent 侧有没有上下文。分支入口据此可点/不可点。
+          hasRemoteContext: !!s.sdk_session_id,
           // C4 期一：两项群聊偏好必须从库里还原。漏映射会让界面显示本地旧值、
           // 后端却按另一个值跑——这正是「会话级设置四步」里最容易漏的一步。
           groupWorktree: s.group_worktree === null || s.group_worktree === undefined
@@ -513,6 +521,42 @@ export function useSessions() {
     [sessions]
   );
 
+  /**
+   * B4：改额外工作目录。
+   *
+   * 与 `setSessionCwd` 同构（先本地改、再 PATCH、失败回滚），但**把错误返回给
+   * 调用方** —— cwd 那次只打 console.warn 是因为改目录的入口在头部徽标里，
+   * 没有地方显示错误；额外目录改在能力面板里，面板有错误行，静默回滚会让
+   * 用户看到「点添加、列表没变、也没有任何解释」。
+   *
+   * `isLocal` 的会话不发请求：值留在内存里，首条消息落库时由后端按会话行
+   * 读取（与 cwd 同一套时序）。
+   */
+  const setSessionAdditionalDirectories = useCallback(
+    async (sessionId: string, dirs: string[]): Promise<{ ok: boolean; error?: string }> => {
+      const target = sessions.find(s => s.id === sessionId);
+      const prev = target?.additionalDirectories;
+      setSessions(p => p.map(s => (s.id === sessionId ? { ...s, additionalDirectories: dirs } : s)));
+      if (target?.isLocal) return { ok: true };
+
+      try {
+        const res = await api.patch(`/api/sessions/${sessionId}`, {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ extraDirs: dirs }),
+        });
+        if (!res.ok && res.status !== 404) {
+          const detail = await res.json().catch(() => null);
+          throw new Error(detail?.error || httpErrorText(res.status));
+        }
+        return { ok: true };
+      } catch (error: any) {
+        setSessions(p => p.map(s => (s.id === sessionId ? { ...s, additionalDirectories: prev } : s)));
+        return { ok: false, error: error?.message || '保存额外工作目录失败' };
+      }
+    },
+    [sessions]
+  );
+
   // 当切换会话时，加载该会话的消息
   useEffect(() => {
     if (currentSessionId) {
@@ -560,6 +604,7 @@ export function useSessions() {
     setSessionReasoningEffort,
     setSessionPermissionMode,
     setSessionCwd,
+    setSessionAdditionalDirectories,
     clearSessionMessages,
   };
 }

@@ -60,6 +60,7 @@ import { createPort } from '../engine/port-factory.js';
 import { loadAnswerLanguage } from '../answer-language.js';
 import { startPortRun, type PortRunHandle } from '../engine/port-run.js';
 import { parseModelRouteValue } from '../../shared/model-route.js';
+import { sessionAdditionalDirectories } from '../../shared/acp-session-admin.js';
 import { RunProjector } from '../agents/projector.js';
 import { scoreAgentSkills } from '../agents/types.js';
 import { resolveStoredModelForAgent } from '../model-routing.js';
@@ -1164,6 +1165,9 @@ app.post("/api/chat", async (req, res) => {
     reasoningEffort: (session.reasoning_effort ?? undefined) || undefined,
     permissionMode: effectivePermissionMode,
     resumeToken,
+    /* B4：额外工作目录。只有 ACP 端口消费（且必须对方声明过），其余端口
+       读到它什么也不做 —— 别在别的通道上假装 Agent 能看见这些目录。 */
+    additionalDirectories: sessionAdditionalDirectories(session.extra_dirs),
     /* A115 对齐（12-09 真机验收发现）：v1 是在 `registry.stream` 里对
        `systemPrompt` 过一次 `withUserIdentity()` 再下发的，v2 端口绕开了注册表
        ——不补这一句，切到 v2 后「设置里改了昵称」对模型就再也不生效（R4 的

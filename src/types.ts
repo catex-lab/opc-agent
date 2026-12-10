@@ -341,6 +341,25 @@ export interface Session {
   systemPrompt?: string;
   permissionMode?: PermissionMode;
   /**
+   * B4：额外工作目录（绝对路径）。与 `sessions.extra_dirs` 一一对应。
+   *
+   * 只有 ACP 通道有原生落点（`session/new` / `session/load` 的
+   * `additionalDirectories`），别的通道读到它什么也不做。`undefined` /
+   * 空数组都表示「没有额外根」—— 读取侧不要区分这两种。
+   *
+   * 与 `cwd` 的分工：`cwd` 是**主根**（相对路径基准、项目归属、工作区面板的
+   * 根），一个会话只能有一个；这里只是让 Agent 多看见几个目录。
+   */
+  additionalDirectories?: string[];
+  /**
+   * B4：这个会话在 Agent 侧有没有上下文（= 库里有没有续接令牌）。
+   *
+   * 前端只用它决定「分支」按钮是不是可点 —— 没有令牌时后端必然 400，
+   * 摆一个点了必报错的按钮就是假控件。**不是**用来做别的判断，
+   * 也不要把令牌原文带到前端业务逻辑里。
+   */
+  hasRemoteContext?: boolean;
+  /**
    * C4 期一：群聊并行隔离三态。undefined = 自动；true = 明确开；false = 明确关。
    * 与后端 sessions.group_worktree 一一对应，刷新后必须还原。
    */

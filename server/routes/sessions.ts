@@ -33,6 +33,7 @@ import { dataDirPath } from '../paths.js';
 import { FS_ERROR_TEXT, listDir, readFileInside, type FsErrorCode } from '../fs.js';
 import { nullableBoolToSql, parseNullableBool } from '../group-preferences.js';
 import { isGitWorkTree } from '../worktree.js';
+import { normalizeAdditionalDirectories } from '../../shared/acp-session-admin.js';
 
 /** 见 index.ts 迁出前的注释：坏 JSON 列退化成 null，不让一条坏消息拖垮整个会话。 */
 function parseJsonColumn(raw: string | null | undefined): unknown {
@@ -279,6 +280,30 @@ function permissionModeOf(raw: unknown): { error?: string; value?: string | null
   return { value: raw };
 }
 
+/**
+ * B4：额外工作目录的请求体校验。
+ *
+ * 与 `permissionModeOf` 同构：返回 `undefined` = 这一项不动（PATCH 用），
+ * 返回 `value` = 要写入的 JSON 串（`null` = 清空）。
+ *
+ * 两步校验，顺序不能反：
+ *   1. 形状（绝对路径 / 上限 / 去重）交给 `normalizeAdditionalDirectories`，
+ *      那是与前端、闸门共用的一份判据；
+ *   2. 存在性用 `validateDirectory` —— 只对**确定不存在**的说不（与 A63 的
+ *      cwd 同一把尺子：查不明白的放过，别把网络盘误判成不存在）。
+ */
+function additionalDirectoriesOf(raw: unknown): { error?: string; value?: string | null } {
+  if (raw === undefined) return {};
+  const parsed = normalizeAdditionalDirectories(raw);
+  if (!parsed.ok) return { error: parsed.error };
+  for (const dir of parsed.value) {
+    if (validateDirectory(dir) === 'not-found') {
+      return { error: `额外工作目录不存在：${dir}` };
+    }
+  }
+  return { value: parsed.value.length ? JSON.stringify(parsed.value) : null };
+}
+
 
 export function registerSessionRoutes(app: Express): void {
   // 获取所有会话（包含消息数量）
@@ -485,9 +510,14 @@ export function registerSessionRoutes(app: Express): void {
         // C4 期一：群聊隔离与汇合偏好。null = 没设过（隔离自动 / 汇合默认暂停）
         groupWorktree = null,
         autoMerge = null,
+        // B4：额外工作目录（可选）。只有 ACP 通道有原生落点，但落库与通道无关
+        // —— 用户先设好、之后换 Agent 也不该丢。
+        extraDirs = null,
       } = req.body;
       const modeCheck = permissionModeOf(permissionMode);
       if (modeCheck.error) return res.status(400).json({ error: modeCheck.error });
+      const extraCheck = additionalDirectoriesOf(extraDirs);
+      if (extraCheck.error) return res.status(400).json({ error: extraCheck.error });
       const wtCheck = parseNullableBool(groupWorktree, 'groupWorktree');
       if (!wtCheck.ok) return res.status(400).json({ error: wtCheck.error });
       const amCheck = parseNullableBool(autoMerge, 'autoMerge');
@@ -536,6 +566,7 @@ export function registerSessionRoutes(app: Express): void {
         project_id: project?.id ?? null,
         group_worktree: nullableBoolToSql(wtCheck.value) ?? null,
         auto_merge: nullableBoolToSql(amCheck.value) ?? null,
+        extra_dirs: extraCheck.value ?? null,
         created_at: now,
         updated_at: now
       });
@@ -647,10 +678,13 @@ export function registerSessionRoutes(app: Express): void {
   app.patch("/api/sessions/:sessionId", async (req, res) => {
     try {
       const { sessionId } = req.params;
-      const { title, model, orchestration, agentIds, cwd, reasoningEffort, scenarioId, systemPrompt, pinned, agentId, permissionMode, groupWorktree, autoMerge, groupAvatar, groupAvatarImage } = req.body;
+      const { title, model, orchestration, agentIds, cwd, reasoningEffort, scenarioId, systemPrompt, pinned, agentId, permissionMode, groupWorktree, autoMerge, groupAvatar, groupAvatarImage, extraDirs } = req.body;
       // A123：权限档位。非法值 400，不静默纠正 —— 见 permissionModeOf 的说明
       const modeCheck = permissionModeOf(permissionMode);
       if (modeCheck.error) return res.status(400).json({ error: modeCheck.error });
+      // B4：额外工作目录。同样 400 不静默纠正（`undefined` = 这次不动）
+      const extraCheck = additionalDirectoriesOf(extraDirs);
+      if (extraCheck.error) return res.status(400).json({ error: extraCheck.error });
       const wtCheck = parseNullableBool(groupWorktree, 'groupWorktree');
       if (!wtCheck.ok) return res.status(400).json({ error: wtCheck.error });
       const amCheck = parseNullableBool(autoMerge, 'autoMerge');
@@ -708,6 +742,9 @@ export function registerSessionRoutes(app: Express): void {
       // 群头像：undefined 不动、null / '' 清回默认。校验同上，非法值 400。
       if ('groupAvatar' in req.body) updates.group_avatar = avatarCheck.value;
       if ('groupAvatarImage' in req.body) updates.group_avatar_image = avatarImageCheck.value;
+      // B4：额外工作目录。`undefined` = 不动、`null`（或空数组）= 清空。
+      // 用 `in req.body` 而不是真值判断，否则「清空」会被当成「没改」。
+      if ('extraDirs' in req.body) updates.extra_dirs = extraCheck.value ?? null;
       // 置顶开关（消息列表右键菜单）。只认布尔，避免 "false" 字符串被当成真
       if (typeof pinned === 'boolean') updates.pinned = pinned ? 1 : 0;
 

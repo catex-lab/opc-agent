@@ -24,6 +24,8 @@ const wantPermission = process.env.FAKE_ACP_PERMISSION === '1';
 /** =1 时 prompt 只发一条 chunk 就永不回包（验「中止」路径） */
 const hangPrompt = process.env.FAKE_ACP_HANG_PROMPT === '1';
 const configModels = process.env.FAKE_ACP_CONFIG_MODELS === '1';
+/** B4：=1 时在 initialize 里声明会话管理六项（默认不声明，与真实老实现一致） */
+const sessionCaps = process.env.FAKE_ACP_SESSION_CAPS === '1';
 
 const send = obj => process.stdout.write(JSON.stringify(obj) + '\n');
 const log = obj => {
@@ -78,6 +80,21 @@ function handle(msg) {
           agentCapabilities: {
             loadSession: fullCaps,
             promptCapabilities: { image: fullCaps, embeddedContext: fullCaps },
+            /* B4：`FAKE_ACP_SESSION_CAPS=1` 时声明会话管理六项（形状同 kimi 实测：
+               空对象 = 有）。默认不声明 —— 「没声明」是绝大多数 ACP 实现的真实状态，
+               而端口对未声明的 Agent 不许发 additionalDirectories（协议 MUST NOT）。 */
+            ...(sessionCaps
+              ? {
+                  sessionCapabilities: {
+                    list: {},
+                    resume: {},
+                    close: {},
+                    delete: {},
+                    fork: {},
+                    additionalDirectories: {},
+                  },
+                }
+              : {}),
           },
           agentInfo: { name: 'Fake ACP', version: '0.0.1' },
         },

@@ -1,0 +1,547 @@
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { GitBranch, FolderPlus, ListTree, Loader2, RefreshCw, X, Check } from 'lucide-react';
+import { TcButton } from './TcButton';
+import { useOverflowY } from '../hooks/useOverflowY';
+import { useTranslation } from '../i18n';
+import { api } from '../api';
+import { httpErrorText } from '../lib/http-error';
+import type { AcpRemoteSession, AcpSessionAdminCaps } from '../../shared/acp-session-admin';
+import { isAbsoluteDirPath } from '../../shared/acp-session-admin';
+
+/**
+ * ACP 原生会话能力面板（B4）—— 分支 / 额外目录 / Agent 侧会话。
+ *
+ * ## 为什么三件事挤在一个弹窗里
+ *
+ * 它们都要**先和 Agent 握一次手**才知道能不能用（`sessionCapabilities`）。
+ * 拆成三个入口就是三次冷启动（kimi ≈1s，DSH 更久），而且用户会在三个地方
+ * 分别看到「不可用」，却看不出原因其实同一个。合成一处：一次协商，
+ * 三个分区各自按协商结果决定可不可点。
+ *
+ * ## 「不可用」必须说出为什么
+ *
+ * 每个分区都有一条 `state`：已声明 / 未声明（+ 原因）。未声明时按钮禁用，
+ * 下面一行灰字说明是「这个 Agent 没这个能力」而不是「坏了」——
+ * 这两件事对用户的意义完全不同（一个要换 Agent，一个要等我们修）。
+ *
+ * ## 不做乐观 UI
+ *
+ * 分支和接回都要等后端真跑完才改界面：失败时用户看到的必须是**没发生**，
+ * 而不是「先建了一条空会话再回滚」。
+ */
+
+interface AcpSessionPanelProps {
+  open: boolean;
+  agentId?: string;
+  agentName?: string;
+  /** 当前会话 id；本地空壳会话（还没落库）传 undefined */
+  sessionId?: string;
+  /** 主工作目录，用于「当前目录」标记 */
+  cwd?: string;
+  /** 当前会话的额外工作目录（来自会话行，不另存本地状态） */
+  additionalDirectories: string[];
+  /** Agent 侧有没有上下文（没有就不能分支） */
+  hasRemoteContext?: boolean;
+  onClose: () => void;
+  /** 保存额外目录。返回 ok:false 时面板显示错误且列表已回滚 */
+  onDirsChange: (dirs: string[]) => Promise<{ ok: boolean; error?: string }>;
+  /** 分支。成功时上层负责把新会话切到前台 */
+  onFork: () => Promise<{ ok: boolean; error?: string; title?: string }>;
+  /** 接回一条 Agent 侧会话 */
+  onAdopt: (remote: { sessionId: string; cwd: string; title: string }) => Promise<{ ok: boolean; error?: string }>;
+}
+
+type ProbeState =
+  | { kind: 'loading' }
+  | { kind: 'ok'; caps: AcpSessionAdminCaps }
+  | { kind: 'error'; message: string };
+
+/** 六项能力的键。单独收窄成布尔键，避免把 agentName/agentVersion 混进芯片行。 */
+type CapKey = 'fork' | 'list' | 'additionalDirectories' | 'resume' | 'close' | 'delete';
+
+/** 能力行：一个小标签 + 状态。六项按「用户能感知的顺序」排。 */
+const CAP_ROWS: Array<{ key: CapKey; label: string }> = [
+  { key: 'fork', label: 'fork' },
+  { key: 'list', label: 'list' },
+  { key: 'additionalDirectories', label: 'additionalDirectories' },
+  { key: 'resume', label: 'resume' },
+  { key: 'close', label: 'close' },
+  { key: 'delete', label: 'delete' },
+];
+
+export function AcpSessionPanel({
+  open,
+  agentId,
+  agentName,
+  sessionId,
+  cwd,
+  additionalDirectories,
+  hasRemoteContext,
+  onClose,
+  onDirsChange,
+  onFork,
+  onAdopt,
+}: AcpSessionPanelProps) {
+  const { t } = useTranslation();
+  const { ref: scrollRef, overflowing } = useOverflowY<HTMLDivElement>();
+
+  const [probe, setProbe] = useState<ProbeState>({ kind: 'loading' });
+  const [dirInput, setDirInput] = useState('');
+  const [dirError, setDirError] = useState('');
+  const [dirBusy, setDirBusy] = useState(false);
+  const [forkBusy, setForkBusy] = useState(false);
+  const [forkNote, setForkNote] = useState('');
+  const [forkError, setForkError] = useState('');
+  const [listBusy, setListBusy] = useState(false);
+  const [listError, setListError] = useState('');
+  const [list, setList] = useState<{ sessions: AcpRemoteSession[]; dropped: number } | null>(null);
+  const [adoptingId, setAdoptingId] = useState('');
+  const [adoptError, setAdoptError] = useState('');
+
+  /** 每次打开都重新协商：Agent 可能刚升级过，缓存会让面板说谎。 */
+  useEffect(() => {
+    if (!open || !agentId) return;
+    let cancelled = false;
+    setProbe({ kind: 'loading' });
+    setForkNote('');
+    setForkError('');
+    setList(null);
+    setListError('');
+    setAdoptError('');
+    setDirError('');
+    setDirInput('');
+    api
+      .get(`/api/agents/${encodeURIComponent(agentId)}/acp/capabilities`)
+      .then(async r => {
+        const data = await r.json().catch(() => null);
+        if (cancelled) return;
+        if (!r.ok) {
+          setProbe({ kind: 'error', message: data?.error || httpErrorText(r.status) });
+          return;
+        }
+        setProbe({ kind: 'ok', caps: data.capabilities as AcpSessionAdminCaps });
+      })
+      .catch((e: any) => {
+        if (!cancelled) setProbe({ kind: 'error', message: e?.message || t('acp.probeFailed') });
+      });
+    return () => {
+      cancelled = true;
+    };
+    // t 不稳定（语言切换会换引用），刻意不进依赖：进了会让每次切语言都重启一次协商
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, agentId]);
+
+  const caps = probe.kind === 'ok' ? probe.caps : null;
+
+  /** 拉 Agent 侧会话。不传 cwd：一次拿全，本地按当前目录排序与标记。 */
+  const loadList = useCallback(async () => {
+    if (!agentId) return;
+    setListBusy(true);
+    setListError('');
+    try {
+      const r = await api.get(`/api/agents/${encodeURIComponent(agentId)}/acp/sessions`);
+      const data = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(data?.error || httpErrorText(r.status));
+      setList({
+        sessions: Array.isArray(data.sessions) ? data.sessions : [],
+        dropped: typeof data.dropped === 'number' ? data.dropped : 0,
+      });
+    } catch (e: any) {
+      setListError(e?.message || t('acp.probeFailed'));
+    } finally {
+      setListBusy(false);
+    }
+  }, [agentId, t]);
+
+  /** 协商出 list 能力后自动拉一次：用户点开面板就是想看列表。 */
+  useEffect(() => {
+    if (!open || !caps?.list) return;
+    if (list !== null || listBusy) return;
+    void loadList();
+  }, [open, caps?.list, list, listBusy, loadList]);
+
+  const orderedList = useMemo(() => {
+    const rows = list?.sessions ?? [];
+    const key = (p?: string) => (p ?? '').replace(/[\\/]+$/, '').toLowerCase();
+    const here = key(cwd);
+    return [...rows].sort((a, b) => {
+      const aHere = here && key(a.cwd) === here ? 0 : 1;
+      const bHere = here && key(b.cwd) === here ? 0 : 1;
+      if (aHere !== bHere) return aHere - bHere;
+      return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+    });
+  }, [list, cwd]);
+
+  const addDir = async () => {
+    const value = dirInput.trim();
+    if (!value || dirBusy) return;
+    if (!isAbsoluteDirPath(value)) {
+      setDirError(t('acp.dirsPlaceholder'));
+      return;
+    }
+    if (additionalDirectories.some(d => d.toLowerCase() === value.toLowerCase())) {
+      setDirError(t('acp.dirsDuplicate'));
+      return;
+    }
+    setDirBusy(true);
+    setDirError('');
+    const res = await onDirsChange([...additionalDirectories, value]);
+    setDirBusy(false);
+    if (!res.ok) {
+      setDirError(res.error || t('acp.probeFailed'));
+      return;
+    }
+    setDirInput('');
+  };
+
+  const removeDir = async (dir: string) => {
+    if (dirBusy) return;
+    setDirBusy(true);
+    setDirError('');
+    const res = await onDirsChange(additionalDirectories.filter(d => d !== dir));
+    setDirBusy(false);
+    if (!res.ok) setDirError(res.error || t('acp.probeFailed'));
+  };
+
+  const doFork = async () => {
+    if (forkBusy) return;
+    setForkBusy(true);
+    setForkError('');
+    setForkNote('');
+    const res = await onFork();
+    setForkBusy(false);
+    if (res.ok) setForkNote(t('acp.forkDone', { title: res.title || '' }));
+    else setForkError(res.error || t('acp.probeFailed'));
+  };
+
+  const doAdopt = async (row: AcpRemoteSession) => {
+    if (adoptingId) return;
+    setAdoptingId(row.sessionId);
+    setAdoptError('');
+    const res = await onAdopt({ sessionId: row.sessionId, cwd: row.cwd, title: row.title });
+    setAdoptingId('');
+    if (res.ok) onClose();
+    else setAdoptError(res.error || t('acp.probeFailed'));
+  };
+
+  if (!open) return null;
+
+  /** 分区标题：图标 + 名称 + 能力状态。三处共用，保证「不可用」说法一致。 */
+  const sectionHead = (
+    icon: ReactNode,
+    title: string,
+    declared: boolean | null,
+    unsupportedHint: string
+  ) => (
+    <div className="mb-2 flex items-center gap-2">
+      <span style={{ color: 'var(--td-text-color-secondary)' }}>{icon}</span>
+      <span className="tc-section-title" style={{ color: 'var(--td-text-color-primary)' }}>
+        {title}
+      </span>
+      {declared === null ? null : declared ? (
+        <span className="tc-chip-brand flex items-center gap-1">
+          <Check size={11} />
+          {t('acp.declared')}
+        </span>
+      ) : (
+        <span
+          className="text-caption"
+          data-acp-unsupported={title}
+          style={{ color: 'var(--td-text-color-placeholder)' }}
+        >
+          {unsupportedHint}
+        </span>
+      )}
+    </div>
+  );
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-6"
+      style={{ backgroundColor: 'var(--tc-mask-soft)' }}
+      onMouseDown={e => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      {/* A138：尺寸不跟内容走 —— 三个分区高度差很大，弹窗跟着变会让整个界面跳。
+          高度直接复用 `.tc-dialog-large`（min(700px,100%)）这一档，不另写像素值：
+          Tailwind 几何任意值是棘轮项（只许减不许增）。 */}
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('acp.title')}
+        data-acp-panel
+        className="tc-dialog tc-dialog-large flex w-[min(600px,100%)] flex-col overflow-hidden rounded-2xl"
+      >
+        <div
+          className="flex shrink-0 items-center justify-between px-5 py-3"
+          style={{ borderBottom: '1px solid var(--tc-divider)' }}
+        >
+          <div className="min-w-0">
+            <h3 className="text-body-lg font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+              {t('acp.title')}
+              {agentName ? (
+                <span className="ml-2 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                  {agentName}
+                  {caps?.agentVersion ? ` · ${caps.agentVersion}` : ''}
+                </span>
+              ) : null}
+            </h3>
+            <p className="truncate text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              {t('acp.subtitle')}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t('acp.close')}
+            data-dialog-close
+            className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--tc-hover-chrome)]"
+            style={{ color: 'var(--td-text-color-secondary)' }}
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div
+          ref={scrollRef}
+          data-fade={overflowing ? '1' : undefined}
+          className="tc-scroll-fade min-h-0 flex-1 overflow-y-auto px-5 py-4"
+        >
+          {probe.kind === 'loading' && (
+            <div className="flex items-center gap-2 py-6 text-body" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              <Loader2 size={14} className="animate-spin" />
+              {t('acp.probing')}
+            </div>
+          )}
+
+          {probe.kind === 'error' && (
+            <div className="py-6" data-acp-probe-error>
+              <p className="text-body" style={{ color: 'var(--tc-status-danger)' }}>
+                {t('acp.probeFailed')}
+              </p>
+              <p className="mt-1 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                {probe.message}
+              </p>
+            </div>
+          )}
+
+          {probe.kind === 'ok' && (
+            <>
+              {/* 能力芯片：六项原话。用户能看到「谁说的」，不用猜界面为什么这么画 */}
+              <div className="mb-4 flex flex-wrap gap-1.5" data-acp-caps>
+                {CAP_ROWS.map(row => {
+                  const on = probe.caps[row.key] === true;
+                  return (
+                    <span
+                      key={String(row.key)}
+                      data-acp-cap={`${String(row.key)}:${on ? 'on' : 'off'}`}
+                      className="rounded px-1.5 py-[1px] text-caption"
+                      style={{
+                        backgroundColor: on
+                          ? 'color-mix(in srgb, var(--td-success-color) 12%, transparent)'
+                          : 'var(--tc-fill-hover)',
+                        color: on ? 'var(--td-success-color)' : 'var(--td-text-color-placeholder)',
+                      }}
+                    >
+                      {row.label}
+                    </span>
+                  );
+                })}
+              </div>
+
+              {/* ① 分支 */}
+              <section className="mb-5">
+                {sectionHead(<GitBranch size={14} />, t('acp.forkSection'), probe.caps.fork, t('acp.listUnsupported'))}
+                <p className="mb-2 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                  {t('acp.forkDesc')}
+                </p>
+                <div className="flex items-center gap-2">
+                  <TcButton
+                    intent="secondary"
+                    disabled={!probe.caps.fork || !hasRemoteContext || forkBusy}
+                    onClick={() => void doFork()}
+                    data-acp-fork
+                  >
+                    {forkBusy ? t('acp.forking') : t('acp.forkAction')}
+                  </TcButton>
+                  {!hasRemoteContext && (
+                    <span className="text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                      {t('acp.forkNeedContext')}
+                    </span>
+                  )}
+                </div>
+                {forkNote && (
+                  <p className="mt-2 text-caption" data-acp-fork-note style={{ color: 'var(--td-success-color)' }}>
+                    {forkNote}
+                  </p>
+                )}
+                {forkError && (
+                  <p className="mt-2 text-caption" data-acp-fork-error style={{ color: 'var(--tc-status-danger)' }}>
+                    {forkError}
+                  </p>
+                )}
+              </section>
+
+              {/* ② 额外工作目录 */}
+              <section className="mb-5">
+                {sectionHead(
+                  <FolderPlus size={14} />,
+                  t('acp.dirsSection'),
+                  probe.caps.additionalDirectories,
+                  t('acp.dirsUnsupported')
+                )}
+                <p className="mb-2 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                  {t('acp.dirsDesc')}
+                </p>
+                {additionalDirectories.length === 0 ? (
+                  <p className="mb-2 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                    {t('acp.dirsEmpty')}
+                  </p>
+                ) : (
+                  <ul className="mb-2 space-y-1" data-acp-dirs>
+                    {additionalDirectories.map(dir => (
+                      <li
+                        key={dir}
+                        className="flex items-center gap-2 rounded-lg px-2 py-1.5"
+                        style={{ backgroundColor: 'var(--tc-fill-hover)' }}
+                      >
+                        <span className="min-w-0 flex-1 truncate text-body" title={dir} style={{ color: 'var(--td-text-color-primary)' }}>
+                          {dir}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={dirBusy || !probe.caps.additionalDirectories}
+                          onClick={() => void removeDir(dir)}
+                          aria-label={t('acp.dirsRemove')}
+                          className="shrink-0 text-caption disabled:opacity-40"
+                          style={{ color: 'var(--td-text-color-placeholder)' }}
+                        >
+                          {t('acp.dirsRemove')}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="flex items-center gap-2">
+                  <input
+                    value={dirInput}
+                    onChange={e => setDirInput(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') void addDir();
+                    }}
+                    placeholder={t('acp.dirsPlaceholder')}
+                    disabled={!probe.caps.additionalDirectories || dirBusy}
+                    data-acp-dir-input
+                    className="tc-input min-w-0 flex-1"
+                  />
+                  <TcButton
+                    intent="secondary"
+                    disabled={!probe.caps.additionalDirectories || dirBusy || !dirInput.trim()}
+                    onClick={() => void addDir()}
+                    data-acp-dir-add
+                  >
+                    {t('acp.dirsAdd')}
+                  </TcButton>
+                </div>
+                {dirError && (
+                  <p className="mt-2 text-caption" data-acp-dir-error style={{ color: 'var(--tc-status-danger)' }}>
+                    {dirError}
+                  </p>
+                )}
+              </section>
+
+              {/* ③ Agent 侧会话 */}
+              <section>
+                <div className="mb-2 flex items-center justify-between">
+                  {sectionHead(<ListTree size={14} />, t('acp.listSection'), probe.caps.list, t('acp.listUnsupported'))}
+                  <button
+                    type="button"
+                    disabled={!probe.caps.list || listBusy}
+                    onClick={() => void loadList()}
+                    className="flex items-center gap-1 text-caption disabled:opacity-40"
+                    style={{ color: 'var(--td-text-color-secondary)' }}
+                    data-acp-list-refresh
+                  >
+                    <RefreshCw size={12} className={listBusy ? 'animate-spin' : undefined} />
+                    {t('acp.listRefresh')}
+                  </button>
+                </div>
+                <p className="mb-2 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                  {t('acp.listDesc')}
+                </p>
+                {listError && (
+                  <p className="mb-2 text-caption" data-acp-list-error style={{ color: 'var(--tc-status-danger)' }}>
+                    {listError}
+                  </p>
+                )}
+                {listBusy && !list && (
+                  <div className="flex items-center gap-2 py-3 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                    <Loader2 size={12} className="animate-spin" />
+                    {t('acp.probing')}
+                  </div>
+                )}
+                {list && orderedList.length === 0 && (
+                  <p className="py-3 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                    {t('acp.listEmpty')}
+                  </p>
+                )}
+                {list && orderedList.length > 0 && (
+                  <ul className="space-y-1" data-acp-list>
+                    {orderedList.map(row => {
+                      const here =
+                        !!cwd && row.cwd.replace(/[\\/]+$/, '').toLowerCase() === cwd.replace(/[\\/]+$/, '').toLowerCase();
+                      return (
+                        <li
+                          key={row.sessionId}
+                          data-acp-session={row.sessionId}
+                          className="flex items-center gap-2 rounded-lg px-2 py-1.5"
+                          style={{ backgroundColor: 'var(--tc-fill-hover)' }}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-body" style={{ color: 'var(--td-text-color-primary)' }}>
+                                {row.title || row.sessionId}
+                              </span>
+                              {here && (
+                                <span className="tc-chip-brand shrink-0">{t('acp.listFilterCwd')}</span>
+                              )}
+                            </div>
+                            <div className="truncate text-caption" title={row.cwd} style={{ color: 'var(--td-text-color-placeholder)' }}>
+                              {row.cwd || '—'}
+                              {row.updatedAt ? ` · ${row.updatedAt.slice(0, 16).replace('T', ' ')}` : ''}
+                            </div>
+                          </div>
+                          <TcButton
+                            intent="text"
+                            disabled={!!adoptingId}
+                            onClick={() => void doAdopt(row)}
+                            data-acp-adopt={row.sessionId}
+                          >
+                            {adoptingId === row.sessionId ? t('acp.adopting') : t('acp.adopt')}
+                          </TcButton>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {list && list.dropped > 0 && (
+                  <p className="mt-2 text-caption" data-acp-list-dropped style={{ color: 'var(--td-text-color-placeholder)' }}>
+                    {t('acp.listDropped', { n: list.dropped })}
+                  </p>
+                )}
+                {adoptError && (
+                  <p className="mt-2 text-caption" data-acp-adopt-error style={{ color: 'var(--tc-status-danger)' }}>
+                    {adoptError}
+                  </p>
+                )}
+              </section>
+            </>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
