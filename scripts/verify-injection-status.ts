@@ -72,9 +72,12 @@ const CONTRACT: Array<[string, string, string]> = [
   ['hermes', 'unsupported', '无挂载接口'],
   ['pi', 'unsupported', '无挂载接口'],
   ['antigravity', 'unsupported', '无挂载接口'],
-  // 2026-12-01 接入的两家：help 里有没有参数、目录存不存在，都是实测过的，
-  // 但「OPC 侧真把参数传出去」这一步没做 ⇒ 一律 unsupported，不标 flag。
-  ['qwen', 'unsupported', '未接线'],
+  // 2026-12-01 接入的两家：help 里有没有参数、目录存不存在，都是实测过的。
+  // 2026-12-10 B2：qwen 的 **MCP** 通道已接（`mcpMode: 'flag'` + `--mcp-config`），
+  // 所以原因里不再能写「未接线」——那已经是假话。但这条矩阵讲的是**技能**
+  // 注入，qwen 技能仍 unsupported（qoder 那套 plugin 壳没在 qwen 上验过），
+  // 锚点改成「未核实」：哪天有人把 note 改成「已支持」，这条会立刻变红。
+  ['qwen', 'unsupported', '未核实'],
   ['grok', 'unsupported', '零写入'],
 ];
 

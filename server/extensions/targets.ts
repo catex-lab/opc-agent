@@ -38,6 +38,15 @@ export interface TargetSpec {
   /** 技能目录绝对路径；`null` = 该 Agent 没有技能目录 */
   skillsDir: string | null;
   mode: MountMode;
+  /**
+   * B2：MCP 通道与技能通道可以不同（qwen 的 `--mcp-config` 已接线，
+   * 但技能那套 plugin 壳没验过）。缺省 = 跟 `mode` 一致。
+   */
+  mcpMode?: MountMode;
+  /**
+   * 没有技能目录时的「本机装了没」信号。只用于分发目标计数，不参与技能扫描。
+   */
+  installDir?: string;
   /** 界面上那句解释，必须说人话 */
   note: string;
 }
@@ -102,12 +111,10 @@ export const TARGETS: readonly TargetSpec[] = [
    * 这两条都是**先实测、再写 mode**，不按「它应该像谁」推：
    *
    * qwen：`qwen --help`（本机 1.0.0-preview）里确实有 `--plugin-dir <dir>`
-   *   与 `--mcp-config <config>`，看起来与 qoder 同构 —— 但 OPC 侧
-   *   `definitions.ts` 的 qwen `buildArgs` **没有**调 `mcpArgsFor` /
-   *   `skillArgsFor`，而且 qoder 那套 plugin 壳（`.qoder-plugin/plugin.json`）
-   *   qwen 认不认没有实测过。所以这里只能标 unsupported：标 flag 会让
-   *   「可分发目标」把 qwen 算进去，用户以为送过去了，实际一个参数都没传。
-   *   要升级成 flag 的条件写在这条 note 里，改的时候照做即可。
+   *   与 `--mcp-config <config>`。B2 已把 `mcpArgsFor('qwen')` 接进
+   *   `buildArgs`，所以下面用 `mcpMode: 'flag'` 单独声明 MCP 通道；
+   *   qoder 那套 plugin 壳（`.qoder-plugin/plugin.json`）在 qwen 上
+   *   **没有实测**，技能仍标 unsupported —— 两条通道不共用同一个 mode。
    *
    * grok：`grok inspect`（1.0.70）实测报 `Skills (30)`，其中 `agently-mail`
    *   等标 `user` 来源 ⇒ 它**自己读** `~/.grok/skills`，所以目录照实写。
@@ -121,7 +128,11 @@ export const TARGETS: readonly TargetSpec[] = [
     // 本机 ~/.qwen 下只有 bin/cache/logs/projects/settings.json，没有 skills 子目录。
     skillsDir: null,
     mode: 'unsupported',
-    note: 'help 里有 --plugin-dir / --mcp-config，但 OPC 侧未接线（qoder 那套 plugin 壳格式未核实）',
+    // B2：MCP 已接（buildArgs 走 mcpArgsFor('qwen')，help 里 --mcp-config 是 A 级）；
+    // 技能仍 unsupported —— qoder 那套 plugin 壳格式没在 qwen 上验过。
+    mcpMode: 'flag',
+    installDir: at('.qwen', 'bin'),
+    note: 'MCP 走 --mcp-config（已接通）；技能 plugin 壳格式未核实，仍不支持',
   },
   {
     agentId: 'grok',
@@ -185,10 +196,13 @@ export function distributableTargetCount(opts: {
   for (const t of TARGETS) {
     /* 只有真的装了（目录存在）的 Agent 才可能收到。HTTP 型没有目录，
        它们的注入不写盘 —— 但也没有可靠的本机存在信号，按「不算目标」处理。 */
-    if (!t.skillsDir || !fs.existsSync(t.skillsDir)) continue;
+    const installed = t.skillsDir
+      ? fs.existsSync(t.skillsDir)
+      : !!t.installDir && fs.existsSync(t.installDir);
+    if (!installed) continue;
     if (present.has(t.agentId)) continue;
     if (opts.kind === 'mcp') {
-      if (t.mode === 'flag') count++;
+      if ((t.mcpMode ?? t.mode) === 'flag') count++;
     } else if (t.mode === 'flag' || t.mode === 'prompt') {
       count++;
     }

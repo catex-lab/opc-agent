@@ -231,6 +231,16 @@ export interface CliSpec {
   /** 构造 argv（不含命令本身与垫片前缀参数） */
   buildArgs(prompt: string, ctx: SendContext): string[];
   /**
+   * B2：该 CLI 是否有**原生**「追加系统提示」参数（`--append-system-prompt` 等）。
+   *
+   * 只有 A 级证据（`--help` 原文或实机调用）能置 true：`buildArgs` 消费
+   * `ctx.systemPrompt`，端口据此声明 appendSystemPrompt 能力。没有这个
+   * 声明时引擎不会把人设/昵称塞进 argv —— 不能靠「听起来应该有」。
+   * 注意它说的是**追加**，不是整体替换：`--system-prompt-override`
+   * 不算（会抹掉 Agent 自己的原生提示）。
+   */
+  appendSystemPrompt?: boolean;
+  /**
    * stdout 解析方式：
    *   - 'text'        原样当文本（会流式吐出来）
    *   - 'jsonl'       每行一个 JSON（流式事件）
@@ -751,6 +761,12 @@ function makeQoderCliArgs(agentId: string) {
        `data/extensions/opc-skill-plugin/skills/`，经 `--plugin-dir` 传入。
        qoder-cli 会自动扫描 plugin 内的 skills/ 子目录。 */
     args.push(...skillArgsFor(agentId));
+    /* B2：`qodercli --help` 原文有 `--append-system-prompt <text>`（国际版与
+       CN 版逐字同构，CN 真 CLI 也实测到同一行）。人设/昵称走原生系统提示
+       追加，不再只靠 prompt 前缀；必须在位置参数 prompt 之前。 */
+    if (ctx.systemPrompt?.trim()) {
+      args.push('--append-system-prompt', ctx.systemPrompt.trim());
+    }
     args.push(prompt);
     return args;
   };
@@ -1478,6 +1494,11 @@ cli: {
         const args = ['run', '--format', 'json', '--thinking'];
         if (ctx.resumeToken) args.push('--session', ctx.resumeToken);
         if (ctx.model) args.push('-m', ctx.model);
+        /* B2：`opencode run --help` 原文 `--variant  model variant
+           (provider-specific reasoning effort, e.g., high, max, minimal)`。
+           这就是 reasoningEffort 的原生落点；不要动上面的 `--thinking`
+           —— 它是 boolean（显示思考块），不是档位。 */
+        if (ctx.reasoningEffort) args.push('--variant', ctx.reasoningEffort);
         args.push(prompt);
         return args;
       },
@@ -1905,6 +1926,7 @@ cli: {
       //    using \"qfmodel\" instead."（被静默换掉），而 `-m sensenova-6.8-flash-lite`
       //    正常返回。所以 modelCatalog 取的是括号前的名字（A58）。
       buildArgs: makeQoderCliArgs('qoder'),
+      appendSystemPrompt: true,
       /* A163：从 `parse: 'text'` 改成 `'jsonl'`。
        *
        * 起因是用户实测：第一轮让它装 Agent Mail CLI 失败，点「再次尝试」后
@@ -1944,9 +1966,12 @@ cli: {
      *
      * ## 诚实边界：本机验不了
      *
-     * 这台机器上：`~/.qoder-cn` 存在但**未登录**，`bin/` 下**没有 `qoderclicn`**
-     * （只有 7zr.exe 与 qoder-cn-computer-use）。所以这条只能做到
-     * 「接得上、验不了」：
+     * 2026-12-10 复核：真 CLI 已在本机落地 ——
+     * `~/.qoder-cn/bin/qoderclicn/qoderclicn.exe`，`--help` 与国际版逐项同构
+     * （`--reasoning-effort` / `--thinking` / `--append-system-prompt` /
+     *  `--attachment` / `-o stream-json` 全在）。但 `~/.qoder-cn` 仍未登录，
+     * 所以「能启动」验过、「能真实出结果」没有验。旧注释写的「bin 下没有
+     * qoderclicn」已经过期，路径要连搜两级目录才命中。
      *   - 包名 / CLI 名 / PAT 变量名三处差异来自官方 npm 包元数据与 README
      *     （`@qodercn-ai/qodercn-agent-sdk` 1.0.55 确实存在，两份 README 逐节同构）；
      *   - **但 `qoderclicn` 的实际安装路径、配置根目录没有实测**，下面
@@ -1978,14 +2003,14 @@ cli: {
       command: 'qoderclicn',
       installHint:
         '安装 Qoder CN 桌面端后使用其自带 CLI（qoderclicn）登录；' +
-        '本机尚未检测到该命令，安装路径按国际版同构推断（未实测）',
+        '本机 CLI 在 ~/.qoder-cn/bin/qoderclicn/，但账号未登录',
       // A71 要求每条都给结构化获取方式。这里只能是 `unknown`：
       // 官方没有给 CN 版 CLI 一个独立的下载页/安装命令（桌面端装完自带），
       // 我们也没核实到 —— 那就**不画按钮**，只写说明。
       // 画一个「去下载」按钮指向猜出来的地址，比不画更糟。
       install: {
         method: 'unknown',
-        note: '安装 Qoder CN 桌面端后，用其自带 CLI（qoderclicn）登录；本机未检测到该命令',
+        note: '安装 Qoder CN 桌面端后，用其自带 CLI（qoderclicn）登录；本机已找到 CLI 但账号未登录',
         checkedAt: '2026-10-22',
         checkedFrom:
           '本机 ~/.qoder-cn 目录实查 + npm 包 @qodercn-ai/qoderclicn 元数据；官方独立安装入口未核实，故 method=unknown',
@@ -1999,9 +2024,10 @@ cli: {
       // 它同样可能是 CN 版 IDE 启动器，未经真机 `-p` 验证不写死。
       bin: 'qoderclicn',
       buildArgs: makeQoderCliArgs('qoder-cn'),
-      // A163：与国际版同步改 jsonl + `-r` 续接。**这一条是推断，不是实测** ——
-      // 本机没有 CN 账号、也没有 `qoderclicn` 可执行文件，无法验证
-      // `--output-format stream-json` 与 `-r` 在 CN 版上是否同构。
+      appendSystemPrompt: true,
+      // A163：与国际版同步改 jsonl + `-r` 续接。`qoderclicn --help` 已实测到
+      // `-o/--output-format` 与 `-r/--resume`，但**本机 CN 仍未登录**，所以
+      // `stream-json` 行结构是否与国际版同构依然没验过。
       // 依据是两份 README 逐节同构、参数表一致（见上面 buildArgs 的说明）。
       // 判据留在这里：哪天装上 CN 版，第一件事跑
       //   `qoderclicn -p -o stream-json "say hi"`
@@ -2200,9 +2226,15 @@ cli: {
         if (ctx.reasoningEffort && PI_THINKING_LEVELS.includes(ctx.reasoningEffort)) {
           args.push('--thinking', ctx.reasoningEffort);
         }
+        // B2：`pi --help` 原文 `--append-system-prompt <text>`（可重复）。
+        // 人设/昵称走原生系统提示；位置参数 prompt 必须留在最后。
+        if (ctx.systemPrompt?.trim()) {
+          args.push('--append-system-prompt', ctx.systemPrompt.trim());
+        }
         args.push(prompt);
         return args;
       },
+      appendSystemPrompt: true,
       parse: 'jsonl',
       mapLine: mapPiLine,
       // 2026-11-21：Pi 的三层静默叠加（tool_execution_start→end 之间零输出、
@@ -2419,8 +2451,19 @@ cli: {
         args.push('--permission-mode', mode);
         if (ctx.model) args.push('-m', ctx.model);
         if (ctx.resumeToken) args.push('-r', ctx.resumeToken);
+        /* B2：`qwen --help` 原文有 `--reasoning-effort <level>`、
+           `--append-system-prompt <text>`、`--mcp-config <config>`。
+           档位值由模型目录约束，不在这里再猜一份合法值清单。 */
+        if (ctx.reasoningEffort) args.push('--reasoning-effort', ctx.reasoningEffort);
+        if (ctx.systemPrompt?.trim()) {
+          args.push('--append-system-prompt', ctx.systemPrompt.trim());
+        }
+        // MCP 走与 qoder 同一份零写入分发文件；qwen 是 Claude Code 分支，
+        // `--mcp-config` 接受 JSON 文件（help A 级；实机登录态未验）。
+        args.push(...mcpArgsFor('qwen'));
         return args;
       },
+      appendSystemPrompt: true,
       parse: 'jsonl',
       mapLine: mapClaudeCodeLine,
       extractResumeToken: obj => {
@@ -2488,8 +2531,20 @@ cli: {
         args.push('--permission-mode', mode);
         if (ctx.model) args.push('-m', ctx.model);
         if (ctx.resumeToken) args.push('-r', ctx.resumeToken);
+        /* B2：`grok help` 原文有 `--reasoning-effort <EFFORT>`（别名 --effort）
+           与 `--rules <RULES>` = "Extra rules to append to the system prompt"。
+           后者是**追加**，所以用 `--rules` 带人设；`--system-prompt-override`
+           会抹掉 grok 自己的原生提示，不用。 */
+        if (ctx.reasoningEffort) args.push('--reasoning-effort', ctx.reasoningEffort);
+        if (ctx.systemPrompt?.trim()) args.push('--rules', ctx.systemPrompt.trim());
+        /* 不传 `--include-partial-messages`：`grok help` 明确写了
+           "Only affects --output-format streaming-messages-json"。我们用的是
+           `streaming-json`（NDJSON，一条 ACP session update 一行），那个 flag
+           在这里是**空转**，加了反而让人以为已开增量。 */
         return args;
       },
+      // `--rules` 是追加语义，不是覆盖；见上面 buildArgs 注释。
+      appendSystemPrompt: true,
       parse: 'jsonl',
       // 成功流未实测（本机未登录），映射依据见 createGrokMapper 的注释。
       createMapper: () => createGrokMapper(),

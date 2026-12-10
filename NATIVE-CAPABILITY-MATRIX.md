@@ -49,15 +49,15 @@ hermes      /c/Users/83510/AppData/Local/hermes/bin/hermes      → 可用
 | 6 | Gemini | cli | `gemini -p -o stream-json` | |
 | 7 | OpenCode | cli | `opencode run` | 共享后台 server 持有会话 |
 | 8 | Cursor | cli | `cursor-agent` | 未安装，未实测 |
-| 9 | Qoder | cli | `qodercli` | |
-| 10 | Qoder CN | cli | `qodercli` | |
+| 9 | Qoder | cli | `qodercli` | `~/.qoder/bin/qodercli`（PATH 上的 `qoder` 是 IDE 启动器） |
+| 10 | Qoder CN | cli | `qoderclicn` | 12-10 实测真 CLI 在 `~/.qoder-cn/bin/qoderclicn/`，`--help` 与国际版同构；未登录 |
 | 11 | ZCode | cli | `zcode --json`（整段 JSON） | |
 | 12 | Pi | cli | `pi -p --mode json` | |
 | 13 | Antigravity | cli | `agy` | 未安装 |
 | 14 | Kimi Code CLI | cli | `kimi -p --output-format stream-json` | **另有 `kimi acp`**，未用（G2） |
 | 15 | Trae | cli | `traecli`/`trae-cn` | 未安装 |
 | 16 | Qwen Code | cli | `qwen -p -o stream-json` | 另有 `--input-format`（G4） |
-| 17 | Grok Build | cli | `grok -p --output-format streaming-json` | 缺 `--include-partial-messages`（G1） |
+| 17 | Grok Build | cli | `grok -p --output-format streaming-json` | `streaming-json` = 一行一条 ACP session update；`--include-partial-messages` 只作用于 `streaming-messages-json`（G1 已纠偏） |
 | 18 | 豆包 | http | 方舟 `/chat/completions` SSE | |
 | 19 | Kimi（HTTP） | http | Moonshot SSE | |
 
@@ -73,23 +73,25 @@ hermes      /c/Users/83510/AppData/Local/hermes/bin/hermes      → 可用
 | 逐次审批 | ✅ | ✅ | ✅ | ✅ | ❌ G6 | ❌ G6 | ❌ G6 | ❌ G6 | ❌ G6 | — |
 | 会话续接 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ 刻意 | — |
 | 图片输入 | ❌ **G3** | ❌ **G3** | ❌ G3 | ❌ G3 | ❌ **G3** | ❌ **G3** | ❌ G3 | ❌ **G3** | ❌ G3 | ❌ **G3** |
-| 追加系统提示 | ✅ | ✅ | ✅ | ✅ | ❌ G5 | ❌ G5 | ❌ | ❌ G5 | ❌ | ✅ |
-| MCP | ✅ | ✅ | ✅ | ✅ | ❌ G4 | ❌ G4 | ❌ G4 | ❌ G4 | ❌ | — |
-| 推理强度 | ✅ | ✅ | ✅ | ✅ | ❌ G4 | ❌ | ❌ | ✅ | ❌ | ❌ |
+| 追加系统提示 | ✅ | ✅ | ✅ | ✅ | ✅ B2 `--rules` | ✅ B2 | ❌ | ✅ B2 | ❌ | ✅ |
+| MCP | ✅ | ✅ | ✅ | ✅ | ❌ G4 | ✅ B2 `--mcp-config` | ❌ G4 | ❌ G4 | ❌ | — |
+| 推理强度 | ✅ | ✅ | ✅ | ✅ | ✅ B2 `--reasoning-effort` | ✅ B2 | ❌ | ✅ | ❌ | ❌ |
 | 进程树清理 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | 错误归类 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 ## 4 已确认的缺口
 
-### G1 Grok 没开增量 delta —— 直接对应「过一会儿才吐出来」
-- **证据（A）**：`grok --help` 原文
-  `--include-partial-messages  Emit incremental text and thinking deltas alongside whole messages`
-- **现状**：`definitions.ts` 只传 `--output-format streaming-json`，没传这个 flag。
-- **影响**：文本/思考只能整条到达 → 界面上是「憋一会儿，然后整段蹦出来」。
-- **映射器已就绪**：`createGrokMapper` 就是按 `type:'text'` 增量写的，且
+### G1 Grok 没开增量 delta —— **B2 纠偏：这条不成立**
+- **12-10 复核（A，`grok help` 详细版）**：
+  `--include-partial-messages` 原文写着
+  `Only affects --output-format streaming-messages-json`。
+- 我们用的 `streaming-json` 是 **ACP session update**（一条一行，agent 原生格式），
+  `text` / `thought` 行本来就是增量 —— `createGrokMapper` 按 `type:'text'`
+  增量消费，与该 flag 无关。加了是空转参数，还会让人误以为已开增量。
+- **结论**：不传。旧调查只看了 `--help` 概览行，漏了 `grok help` 详细版里的
+  格式限定；教训已写进 `verify:cli-native-args`（grok 不许出现该 flag）。
   `assistant` 行只取 `tool_use`、`result` 行用 `!sawText` 兜底 —— **不会双份**。
-- **风险**：本机 Grok 未登录，成功流**无法实测**。加 flag 属于「逻辑上安全、无一手验证」。
-- **修法**：`buildArgs` 里加一个参数即可。
+- **遗留**：本机 Grok 未登录，成功流仍**无法实测**（未核实清单第 1 条不变）。
 
 ### G2 Kimi Code CLI 有原生 ACP，我们只用最简 `-p`
 - **证据（A）**：`kimi --help` → `acp [options]  Run kimi-code as an Agent Client Protocol (ACP) server over stdio`
@@ -119,12 +121,21 @@ hermes      /c/Users/83510/AppData/Local/hermes/bin/hermes      → 可用
   - `kimi --help`：`--agent`、`--agent-file`、`--skills-dir`、`--add-dir`
 - **影响**：MCP 与推理强度在 CLI 通道基本不可用；OPC 的 KB 工具（`kbMcpServerSpec`）
   只给了 SDK 通道。
+- **B2 已接（2026-12-10）**：`--append-system-prompt`（qoder/qoder-cn/pi/qwen，grok 走
+  `--rules`）、`--reasoning-effort`（qwen/grok）、`--variant`（opencode）、
+  `--mcp-config`（qwen）。仍未接的诚实边界：`--agents`（无子代理定义来源）、
+  `--max-turns` / `--json-schema` / `--allow/--deny`（无对应输入）、qwen `--input-format` /
+  pi `--mode rpc`（属 B3 双向协议）、kimi 全部（B3 ACP 改造）。
+  闸门：`verify:cli-native-args`（手写 A 级 flag 契约）。
 
 ### G5 追加系统提示走了「塞进用户轮」
 - **证据（代码）**：`ports/cli.ts:81` `appendSystemPrompt: false`，
   改用 `withAnswerLanguagePrefix(text, …)` 把回答语言拼进 **prompt 正文**。
 - **影响**：记忆/扩展/语言约束混进用户这句话里。原生参数（`--append-system-prompt`
   / `--rules`）才是正确位置，且不会污染本轮提问。
+- **B2 已修（2026-12-10）**：`CliSpec.appendSystemPrompt` 声明原生追加通道，
+  `CliPort` 把 `ctx.systemAppend` 传进 `buildArgs`，能力声明从 spec 派生。
+  回答语言仍走 prompt 前缀（各家无统一语言参数），两条通道不冲突。
 
 ### G6 CLI 通道没有逐次审批
 - **证据（代码）**：`ports/cli.ts:83` `approval: 'none'`，`respondPermission()` 恒 `false`。

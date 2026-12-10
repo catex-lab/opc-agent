@@ -77,8 +77,10 @@ export class CliPort implements AgentPort {
       loadSession: typeof this.spec.extractResumeToken === 'function',
       images: false,
       resources: false,
-      // CLI 没有统一的「追加系统提示」参数；回答语言只能并进本轮 prompt
-      appendSystemPrompt: false,
+      // B2：按条目看 `--help` 证据，不再一刀切说「CLI 都没有」。
+      // 有原生 append 参数的条目由 buildArgs 消费 ctx.systemPrompt；
+      // 其余条目的人设仍不下发 —— 声明 false 就是不承诺，不是漏接。
+      appendSystemPrompt: this.spec.appendSystemPrompt === true,
       // 非 bidi CLI 靠 --allowedTools 预授权，没有逐次审批回调
       approval: 'none',
       mcp: false,
@@ -115,6 +117,8 @@ export class CliPort implements AgentPort {
           cwd: ctx.cwd || process.cwd(),
           memoryCwd: ctx.memoryCwd,
           model: ctx.model,
+          // B2：只有声明了原生追加通道的条目才会读它；其余构建器忽略该字段。
+          systemPrompt: ctx.systemAppend,
           reasoningEffort: ctx.reasoningEffort,
           resumeToken: ctx.resumeToken,
           permissionMode: ctx.permissionMode,

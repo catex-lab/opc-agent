@@ -883,9 +883,14 @@ export class CliAdapter implements AgentProvider {
     const stdinPrompt = !bidi && this.spec.stdinPrompt === true;
     const needsStdin = bidi || stdinPrompt;
     /**
-     * A209：CLI **不读 `systemPrompt`** —— 各家的 CLI 没有统一的系统提示参数，
-     * `CLI_PERMISSION_OPTIONS` 与 `buildArgs` 也只认自己的 flag。所以回答语言
-     * 只能并进本轮用户消息（一行指令 + 空行 + 原文）。
+     * A209：回答语言没有原生参数，只能并进本轮用户消息（一行指令 + 空行 +
+     * 原文）。
+     *
+     * B2 修正：上一版这里写的是「CLI 不读 `systemPrompt`」，那对**没有**原生
+     * append 参数的条目仍然成立，但已不是全体事实：qoder / qoder-cn / pi /
+     * qwen / grok 各自有 `--append-system-prompt`（grok 叫 `--rules`），
+     * `buildArgs` 现在直接读 ctx.systemPrompt。回答语言依旧走 prompt 前缀，
+     * 两条通道互不覆盖。
      *
      * 「自动」档下 `withAnswerLanguagePrefix()` **原样返回 ctx.prompt**，
      * 不多一个字节 —— 这是本项设置「零副作用」的定义方式。
