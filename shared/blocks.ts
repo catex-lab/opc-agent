@@ -315,12 +315,41 @@ export interface ErrorBlock {
  * 为什么不用 raw：raw 是「翻不出来」的旁路，界面折叠且不算一等事件；
  * 这些是**翻得出来**的原生能力，必须能进时间轴（C3 渲染）。
  */
+/**
+ * 原生能力块的 kind。
+ *
+ * 前六种是 C2/C3/C5 已有的；后三种是 B1 为「原生语义不打折」补的：
+ *   · `compaction` —— ACP `context_compacted` / OpenCode `session.compact`
+ *   · `terminal`   —— ACP `terminal/create|output|wait_for_exit`（边跑边看）
+ *   · `diff`       —— Edit/Write 工具的结构化改动
+ *
+ * 刻意**不**给它们各造一种 Block：15 条通道必须走同一套事件 + 同一套块 +
+ * 同一个渲染入口，否则就是用户明令禁止的碎片化。
+ */
+export type CapabilityKind =
+  | 'plan'
+  | 'commands'
+  | 'mode'
+  | 'contextUsage'
+  | 'subagent'
+  | 'checkpoint'
+  | 'compaction'
+  | 'terminal'
+  | 'diff';
+
 export interface CapabilityBlock {
   id: string;
   type: 'capability';
-  kind: 'plan' | 'commands' | 'mode' | 'contextUsage' | 'subagent' | 'checkpoint';
+  kind: CapabilityKind;
   /** 各 kind 的结构化载荷，由适配层按协议原文填充（不猜字段语义） */
   data: Record<string, unknown>;
+  /**
+   * 只有会增长的 kind（目前是 `terminal`）才带：块是否仍在接收增量。
+   * 其它 kind 是一次性快照，缺字段即终态 —— 不给每个通知块都贴个「done」。
+   * 与 text/tool 共用 BlockState，收口语义因此完全一致（A122 第四段绳）。
+   */
+  state?: BlockState;
+  endedAt?: number;
 }
 
 export type Block =
@@ -497,6 +526,13 @@ export function applyRunEvent(blocks: Block[], ev: RunEvent): boolean {
       } else if (block.type === 'tool') {
         if (ev.channel === 'input') block.inputRaw = (block.inputRaw ?? '') + ev.delta;
         else block.output = (block.output ?? '') + ev.delta;
+      } else if (block.type === 'capability') {
+        // B1：terminal 的边跑边看走 output 通道。data 必须**整体替换**——
+        // block_open 是浅拷贝，就地改 data.output 会连同服务端快照引用的
+        // 同一个对象一起改掉，重放时就会出现「从未达过的中间态」。
+        if (ev.channel !== 'output') return false;
+        const prev = typeof block.data.output === 'string' ? block.data.output : '';
+        block.data = { ...block.data, output: prev + ev.delta };
       }
       return true;
     }
@@ -515,6 +551,21 @@ export function applyRunEvent(blocks: Block[], ev: RunEvent): boolean {
       // 这类 bug 特别难发现，因为投影器的单测全绿（服务端 `this.blocks` 是对的），
       // 而客户端那条应用路径没人测。所以 verify-a111 里补了 applyRunEvent 的断言。
       const { append, ...rest } = ev.patch as { append?: RawEntry } & Record<string, unknown>;
+      // B1：capability 的 patch（terminal 退出码 / diff 新 hunk）合进 data。
+      // 绝不能 Object.assign 到块顶层 —— 那会把 kind/id 覆盖掉，刷新后
+      // 块型就丢了，渲染入口认不出来。
+      if (block.type === 'capability') {
+        // endedAt/state 属于块本身（与 text/thinking 同口径），绝不能塞进 data：
+        // 服务端显式下发结束时间，客户端才不会用 Date.now() 造出「刷新差几毫秒」。
+        const { endedAt, state, ...dataPatch } = rest as {
+          endedAt?: number;
+          state?: BlockState;
+        } & Record<string, unknown>;
+        if (typeof endedAt === 'number') block.endedAt = endedAt;
+        if (state !== undefined) block.state = state;
+        block.data = { ...block.data, ...dataPatch };
+        return true;
+      }
       Object.assign(block, rest);
       if (block.type === 'raw' && append) block.entries.push(append);
       return true;
@@ -536,6 +587,10 @@ export function applyRunEvent(blocks: Block[], ev: RunEvent): boolean {
       } else if (block.type === 'text' || block.type === 'thinking') {
         block.state = ev.state;
         if (block.type === 'thinking') block.endedAt = block.endedAt ?? Date.now();
+      } else if (block.type === 'capability') {
+        // 一次性快照没 state 也不发 close；只有流式 kind（terminal）会走到这。
+        block.state = ev.state;
+        block.endedAt = block.endedAt ?? Date.now();
       }
       return true;
     }
@@ -583,6 +638,13 @@ export function sealOpenBlocks(blocks: Block[]): boolean {
       changed = true;
     } else if (b.type === 'raw') {
       if (b.endedAt) continue;
+      b.endedAt = now;
+      changed = true;
+    } else if (b.type === 'capability') {
+      // B1：terminal 被中止时也必须收口，否则前端「正在执行」的 spinner
+      // 会与 A122 的 thinking spinner 一样永久转下去。
+      if (b.state !== 'streaming') continue;
+      b.state = 'interrupted';
       b.endedAt = now;
       changed = true;
     }

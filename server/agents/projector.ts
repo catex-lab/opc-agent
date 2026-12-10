@@ -466,28 +466,76 @@ export class RunProjector {
       }
 
       case 'capability': {
-        // C2：ACP 原生能力事件落一等块。只做 block_open（没有流式 delta），
-        // 客户端 applyRunEvent 走通用的 block_open 分支即可拿到，无需专属补丁。
+        // B1：这一轮真的出现了哪类原生旁流，记进 observed（P2 能力档的事实来源）。
+        // contextUsage/subagent/checkpoint 不是 EventCapability，不在这里计数。
+        if (
+          ev.kind === 'plan' || ev.kind === 'commands' || ev.kind === 'mode' ||
+          ev.kind === 'compaction' || ev.kind === 'terminal' || ev.kind === 'diff'
+        ) this.observed.add(ev.kind);
+        // C2：ACP 原生能力事件落一等块。B1 起分两种：
+        //   · 一次性快照（plan/mode/commands/contextUsage/checkpoint/diff/compaction）
+        //     —— 只有 block_open，客户端 applyRunEvent 走通用分支即可
+        //   · 流式（terminal）—— 带 state + 适配器给的稳定 blockId，后续靠
+        //     capability_delta/patch/close 增量，同 id 覆盖绝不堆叠新块
         // data 原样透传：适配器已按协议填好，投影器不 reinterpret 语义
         // —— 尤其 contextUsage 的 used/size 绝不能在这里变成 usage/cost。
-        // C5：子代理块用原生 id 作稳定锚点。后续状态/输出到达时投影器会
-        // 再发一条同 id 的 block_open，客户端 applyRunEvent 按 id 覆盖 ——
-        // 否则一个子代理会在界面上堆出「running / completed」多行。
-        const stableId =
-          ev.kind === 'subagent' && typeof ev.data?.id === 'string' && ev.data.id
+        const stableId = ev.blockId
+          ? String(ev.blockId).slice(0, 128)
+          : ev.kind === 'subagent' && typeof ev.data?.id === 'string' && ev.data.id
             ? String(ev.data.id).slice(0, 128)
             : this.nextId();
+        const existing = this.blocks.findIndex(b => b.id === stableId);
+        const prior = existing >= 0 ? this.blocks[existing] : undefined;
         const block: CapabilityBlock = {
           id: stableId,
           type: 'capability',
           kind: ev.kind,
-          data: ev.data,
+          // terminal 可能被多次 open（create + output 元信息）：合并不覆盖，
+          // 否则先到的 command 会被后到的空 data 抹掉。
+          data: ev.kind === 'terminal' && prior?.type === 'capability'
+            ? { ...prior.data, ...ev.data }
+            : ev.data,
+          ...(ev.kind === 'terminal'
+            ? { state: ev.state ?? (prior?.type === 'capability' ? prior.state : 'streaming') }
+            : {}),
         };
         // 服务端快照也同样覆盖：刷新后不能重现「同一子代理两行」。
-        const existing = this.blocks.findIndex(b => b.id === stableId);
         if (existing >= 0) this.blocks[existing] = block;
         else this.blocks.push(block);
         return [this.make({ type: 'block_open', block: { ...block } })];
+      }
+
+      case 'capability_delta': {
+        const id = String(ev.blockId).slice(0, 128);
+        const block = this.blocks.find(b => b.id === id);
+        if (!block || block.type !== 'capability') return [];
+        const prev = typeof block.data.output === 'string' ? block.data.output : '';
+        block.data = { ...block.data, output: prev + ev.delta };
+        return [this.make({ type: 'block_delta', blockId: id, channel: 'output', delta: ev.delta })];
+      }
+
+      case 'capability_patch': {
+        const id = String(ev.blockId).slice(0, 128);
+        const block = this.blocks.find(b => b.id === id);
+        if (!block || block.type !== 'capability') return [];
+        block.data = { ...block.data, ...ev.patch };
+        return [this.make({ type: 'block_patch', blockId: id, patch: ev.patch })];
+      }
+
+      case 'capability_close': {
+        const id = String(ev.blockId).slice(0, 128);
+        const block = this.blocks.find(b => b.id === id);
+        if (!block || block.type !== 'capability') return [];
+        const state = ev.state ?? 'done';
+        block.state = state;
+        block.endedAt = this.now();
+        // 与 closeOpen 同一纪律：结束时间由服务端显式下发，客户端不要自己
+        // Date.now()，否则流式中与刷新后的耗时显示会差几毫秒。
+        // applyRunEvent 已把 endedAt/state 从 capability patch 提到块顶层。
+        return [
+          this.make({ type: 'block_patch', blockId: id, patch: { endedAt: block.endedAt } }),
+          this.make({ type: 'block_close', blockId: id, state }),
+        ];
       }
 
       case 'error': {
@@ -789,6 +837,18 @@ export class RunProjector {
           state: status === 'ok' ? 'done' : status === 'aborted' ? 'cancelled' : 'error',
         })
       );
+    }
+
+    // B1：流式 capability（terminal）同样要收口。口径与 tool 一致：
+    // 本轮正常结束却没等到 close = 结果未回传 = interrupted，不是 done，
+    // 更不是 error。不补这一刀，前端「正在执行」的 spinner 会永久转（A122）。
+    for (const b of this.blocks) {
+      if (b.type !== 'capability' || b.state !== 'streaming') continue;
+      const next: BlockState =
+        status === 'ok' ? 'interrupted' : status === 'aborted' ? 'cancelled' : 'error';
+      b.state = next;
+      b.endedAt = this.now();
+      closes.push(this.make({ type: 'block_close', blockId: b.id, state: next }));
     }
 
     // 费用/token 不落块，只有 done 载荷能证明「这一轮确实报了」。

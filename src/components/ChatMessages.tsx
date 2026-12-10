@@ -29,6 +29,7 @@ import { PermissionDock } from './PermissionDock';
 import { ParticleStatusOrb } from './ParticleStatusOrb';
 import { SubagentTrace } from './SubagentTrace';
 import { CheckpointStrip } from './CheckpointStrip';
+import { CapabilityView } from './CapabilityViews';
 import { TcButton } from './TcButton';
 
 /* ── 消息呈现（A33）─────────────────────────────────────────────────────
@@ -2114,36 +2115,11 @@ export function ChatMessages({
       return null;
     }
 
-    // C2：ACP 原生能力事件先按 note 胶囊可见（落库即可查）。完整的时间轴卡片
-    // 与展开内容是 C3 的事；这里不画假按钮，只如实报出事件类型和关键值。
+    // B1：原生能力块按 kind 分派到统一语义视图（计划清单 / 模式 / 命令表 /
+    // 压缩记录 / 终端 / diff）。单一入口、单一块型，15 条通道不各写一套。
+    // contextUsage 在 CapabilityView 里返回 null（已并入气泡元信息行）。
     if (block.type === 'capability') {
-      // 2026-12-03：上下文占用**不再**画成灰底调试胶囊。
-      // 那个 `contextUsage · 14578 / 1000000（上下文占用，非本轮消耗）` 有两个
-      // 毛病：一是 `contextUsage` 是内部枚举名，二是原始 token 数字要用户自己
-      // 算百分比。它现在合并进气泡底部的元信息行（`14 秒 · 本轮 14.6k · 上下文 1.5%`），
-      // 完整数字收进悬浮详情。这里返回 null 而不是改文案 —— 同一件事只留一个出口。
-      if (block.kind === 'contextUsage') return null;
-      const detail = (() => {
-        const d = block.data;
-        if (block.kind === 'plan' && Array.isArray(d.entries)) return `${d.entries.length} 项`;
-        if (block.kind === 'commands' && Array.isArray(d.commands)) return `${d.commands.length} 条命令`;
-        if (block.kind === 'mode') return String(d.mode ?? '未知模式');
-        if (block.kind === 'subagent') return String(d.id ?? '子代理');
-        return '';
-      })();
-      return (
-        <div key={block.id} className="flex justify-center py-0.5" data-capability-block={block.kind}>
-          <span
-            className="rounded-full px-3 py-1 text-caption"
-            style={{
-              backgroundColor: 'var(--td-bg-color-secondarycontainer)',
-              color: 'var(--td-text-color-placeholder)',
-            }}
-          >
-            {block.kind}{detail ? ` · ${detail}` : ''}
-          </span>
-        </div>
-      );
+      return <CapabilityView block={block} />;
     }
 
     return (

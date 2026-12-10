@@ -907,6 +907,13 @@ export const EVENT_CAPABILITY_META: Record<
   thinking_summary: { label: '思考摘要', hint: '只给推理摘要，不给原文' },
   tool: { label: '工具调用', hint: '展示调用了哪些工具、结果如何' },
   tool_output: { label: '工具实时输出', hint: '工具执行中边跑边看' },
+  // B1：原生旁流六件套。缺一项 TypeScript 就会红 —— 这份镜射不许静默漏。
+  plan: { label: '计划清单', hint: '把待办按原生结构逐项呈现' },
+  commands: { label: '命令表', hint: '下发可用的斜杠命令列表' },
+  mode: { label: '模式状态', hint: '会话模式的原生切换' },
+  compaction: { label: '上下文压缩', hint: '提示上下文被压缩，不计入本轮消耗' },
+  terminal: { label: '终端输出', hint: '长命令边跑边看并给出退出码' },
+  diff: { label: '代码改动', hint: '按统一 diff 呈现文件变更' },
   usage: { label: '用量统计', hint: '上报 token 消耗' },
   cost: { label: '费用统计', hint: '上报平台账单金额' },
   permission: { label: '授权确认', hint: '执行敏感操作前先征求同意' },

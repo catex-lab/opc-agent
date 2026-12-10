@@ -50,6 +50,10 @@ const CAP_BLOCKS = [
   { id: 'cap-usage', type: 'capability', kind: 'contextUsage', data: { used: 12000, size: 200000 } },
   { id: 'cap-sub', type: 'capability', kind: 'subagent', data: { id: 'sub-1', parentToolId: 't0', status: 'completed', title: '子任务' } },
   { id: 'cap-cp', type: 'capability', kind: 'checkpoint', data: { id: 'cp-1', label: '改动前' } },
+  // B1：原生旁流新增三类。它们与上面六类共用同一个块型与渲染入口。
+  { id: 'cap-comp', type: 'capability', kind: 'compaction', data: { phase: 'compaction_update', trigger: 'threshold' } },
+  { id: 'cap-term', type: 'capability', kind: 'terminal', data: { command: 'npm run build', output: 'build ok\n', exitCode: 0 }, state: 'done' },
+  { id: 'cap-diff', type: 'capability', kind: 'diff', data: { file: 'src/a.ts', patch: '+ added\n- removed\n unchanged' } },
 ];
 
 function makeSession(withCaps) {
@@ -111,7 +115,7 @@ console.log('\n[1] 能力事件在消息流内一等可见（2026-12-08 起不�
   const h = await open(true);
   // Phase 3 删掉四态过程面板后，能力事件的出口是消息流内的胶囊
   // （`[data-capability-block]`）与两条旁流轨迹（SubagentTrace / CheckpointStrip）。
-  const KINDS = ['commands', 'mode', 'subagent', 'checkpoint'];
+  const KINDS = ['commands', 'mode', 'subagent', 'checkpoint', 'compaction', 'terminal', 'diff'];
   for (const k of KINDS) {
     const n = await h.page.locator(`[data-capability-block="${k}"]`).count();
     ok(n >= 1, `1-1 ${k} 胶囊挂进消息流`, `count=${n}`);
@@ -153,14 +157,42 @@ console.log('\n[2] 子代理层级与 checkpoint 渲染位');
   await h.ctx.close();
 }
 
+console.log('\n[2b] 六类原生语义视图：按原生语义呈现，不是灰胶囊');
+{
+  const h = await open(true);
+  const views = ['plan', 'commands', 'mode', 'compaction', 'terminal', 'diff'];
+  for (const kind of views) {
+    const sel = `[data-capability-view="${kind}"]`;
+    ok((await h.page.locator(sel).count()) >= 1, `2b-1 ${kind} 有专属语义视图`, sel);
+    const height = await h.page.locator(sel).first()
+      .evaluate(el => Math.round(el.getBoundingClientRect().height));
+    ok(height > 0, `2b-2 ${kind} 视图有真实几何（不是零高假节点）`, `${height}px`);
+  }
+  ok((await h.page.locator('[data-plan-status]').count()) >= 2,
+    '2b-3 plan 逐项列出（不是一行字）', `count=${await h.page.locator('[data-plan-status]').count()}`);
+  ok((await h.page.locator('[data-slash-command="/review"]').count()) === 1,
+    '2b-4 commands 列出真实命令名（不是 JSON）');
+  const modeText = (await h.page.locator('[data-capability-view="mode"]').first().textContent()) ?? '';
+  ok(/模式\s*·\s*plan/.test(modeText), '2b-5 mode 常驻显示原生模式值', modeText.slice(0, 40));
+  const compText = (await h.page.locator('[data-capability-view="compaction"]').first().textContent()) ?? '';
+  ok(/自动压缩/.test(compText), '2b-6 compaction 说明触发原因（不露出内部枚举名）', compText.slice(0, 40));
+  const termText = (await h.page.locator('[data-capability-view="terminal"]').first().textContent()) ?? '';
+  ok(/退出码\s*0/.test(termText), '2b-7 terminal 显示退出码', termText.slice(0, 60));
+  ok((await h.page.locator('[data-diff-line="add"]').count()) === 1
+    && (await h.page.locator('[data-diff-line="del"]').count()) === 1,
+    '2b-8 diff 按行区分新增/删除（不是一坨文本）');
+  ok(h.errors.length === 0, '2b-9 新视图无页面运行时错误', h.errors.join(' | '));
+  await h.ctx.close();
+}
+
 console.log('\n[3] 否定断言：没有 capability 块时不得出现这些行');
 {
   const h = await open(false);
   let any = false;
-  for (const k of ['plan', 'commands', 'mode', 'contextUsage', 'subagent', 'checkpoint']) {
+  for (const k of ['plan', 'commands', 'mode', 'contextUsage', 'subagent', 'checkpoint', 'compaction', 'terminal', 'diff']) {
     if (await h.page.locator(`[data-capability-block="${k}"]`).count()) any = true;
   }
-  ok(!any, '3-1 无 capability 块时六类胶囊都不存在（防止「整个删掉」也绿）');
+  ok(!any, '3-1 无 capability 块时九类胶囊都不存在（防止「整个删掉」也绿）');
   ok((await h.page.locator('[data-trace-summary]').count()) >= 1, '3-2 肯定对照：过程摘要行仍在（折叠态步骤行不挂载）');
   await h.ctx.close();
 }

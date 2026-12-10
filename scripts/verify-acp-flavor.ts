@@ -64,7 +64,8 @@ const HANDED_VARIANTS = [
   'session_info_update', 'usage_update', 'notice', 'compaction_update',
   'compaction_summary_chunk', 'subagent_update', 'session_message', 'session_message_chunk',
 ];
-const CAPABILITY_KINDS = ['plan', 'commands', 'mode', 'contextUsage', 'subagent'];
+/** 手写契约：ACP 能翻出的 capability kind（B1 补 compaction） */
+const CAPABILITY_KINDS = ['plan', 'commands', 'mode', 'contextUsage', 'subagent', 'compaction'];
 
 let acpMod: Record<string, any> | null = null;
 let flavorMod: Record<string, any> | null = null;
@@ -106,6 +107,11 @@ if (acpMod && flavorMod) {
   eq(kindOf({ sessionUpdate: 'available_commands_update', commands: [{ name: 'review' }] }), 'commands', '2-4 available_commands_update → capability(commands)');
   eq(kindOf({ sessionUpdate: 'current_mode_update', currentModeId: 'plan' }), 'mode', '2-5 current_mode_update → capability(mode)');
   eq(kindOf({ sessionUpdate: 'subagent_update', subagentId: 's1', status: 'started' }), 'subagent', '2-6 subagent_update → capability(subagent)');
+  // B1：上下文压缩是原生通知，原样翻成 capability，绝不算本轮消耗
+  eq(kindOf({ sessionUpdate: 'compaction_update', trigger: 'threshold' }), 'compaction', '2-6b compaction_update → capability(compaction)');
+  eq(kindOf({ sessionUpdate: 'compaction_summary_chunk', text: '摘要' }), 'compaction', '2-6c compaction_summary_chunk → capability(compaction)');
+  ok(!one({ sessionUpdate: 'compaction_update', trigger: 'threshold' }).some((e: any) => e.type === 'usage'),
+    '2-6d compaction 绝不产生 usage（本轮消耗）');
 
   const usage = one({ sessionUpdate: 'usage_update', used: 12000, size: 200000 });
   const ctx = usage.find((e: any) => e.type === 'capability' && e.kind === 'contextUsage');
@@ -182,7 +188,7 @@ console.log('\n[4] 静态接线：类型 / 投影 / 适配器 / 行为声明');
   ok(proj.length > 0 && /case 'capability'/.test(proj), '4-3 投影器有 capability 分支');
   const acp = stripComments(read('server/agents/adapters/acp.ts'));
   for (const variant of HANDED_VARIANTS.filter(v =>
-    ['plan', 'plan_update', 'plan_removed', 'available_commands_update', 'current_mode_update', 'usage_update', 'subagent_update'].includes(v))) {
+    ['plan', 'plan_update', 'plan_removed', 'available_commands_update', 'current_mode_update', 'usage_update', 'subagent_update', 'compaction_update', 'compaction_summary_chunk'].includes(v))) {
     ok(acp.length > 0 && new RegExp(`['"]${variant}['"]`).test(acp), `4-4 acp.ts 接线 ${variant}`);
   }
   // C1 的会话能力声明要跟着升级：这四项不再是 unknown

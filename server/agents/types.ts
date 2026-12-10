@@ -13,7 +13,7 @@
 // ============= 事件协议 =============
 
 import type { RiskLevel } from './permission-gate.js';
-import type { EventSource } from '../../shared/blocks.js';
+import type { BlockState, CapabilityKind, EventSource } from '../../shared/blocks.js';
 import type { EventCapability, CapabilityProfile } from '../../shared/capabilities.js';
 import type { SessionCapabilities } from '../../shared/agent-capabilities.js';
 import type { PermissionDecision, PermissionOption } from '../../shared/permissions.js';
@@ -206,9 +206,29 @@ export type AgentEvent =
    */
   | {
       type: 'capability';
-      kind: 'plan' | 'commands' | 'mode' | 'contextUsage' | 'subagent' | 'checkpoint';
+      /** 与 shared/blocks.ts 的 CapabilityKind 同源；增加新 kind 必须两处同步 */
+      kind: CapabilityKind;
       data: Record<string, unknown>;
-    };
+      /** 流式 kind（terminal）的增量状态；一次性快照不填 */
+      state?: BlockState;
+      /**
+       * 稳定块 id。流式 kind（terminal）**必须**给：后续 delta/patch/close
+       * 靠它定位同一个块。一次性快照可以不给（投影器现生成）。
+       */
+      blockId?: string;
+    }
+  /**
+   * B1：capability 块的流式增量。只有会增长的 kind（terminal）用。
+   *
+   * 为什么是三个控制事件而不是给 terminal/diff 各造一套事件+块：
+   * 所有原生旁流能力共用 `capability` 一条事件族和一个块型，前端只有
+   * 一个渲染入口。新增能力只加 kind，不碰联合类型的骨架。
+   */
+  | { type: 'capability_delta'; blockId: string; delta: string }
+  /** B1：结构化更新（terminal 退出码 / diff 新 hunk）。合进块 data，不覆盖 kind */
+  | { type: 'capability_patch'; blockId: string; patch: Record<string, unknown> }
+  /** B1：流式 capability 块收口；缺省按 done */
+  | { type: 'capability_close'; blockId: string; state?: BlockState };
 
 // ============= Agent 描述 =============
 

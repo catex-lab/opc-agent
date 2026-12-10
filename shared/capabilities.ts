@@ -38,9 +38,15 @@ export type EventCapability =
   | 'thinking_summary'  // 只给推理摘要（codex 的 reasoning summary）
   | 'tool'              // 工具调用与结果
   | 'tool_output'       // 工具执行中的增量输出
+  | 'permission'        // 反向权限请求
+  | 'plan'              // 结构化待办（ACP plan / TodoWrite）
+  | 'commands'          // 可用命令表（ACP available_commands_update）
+  | 'mode'              // 会话模式变化（ACP current_mode_update）
+  | 'compaction'        // 上下文压缩通知（原样，绝不算本轮消耗）
+  | 'terminal'          // 长命令边跑边看 + 退出码
+  | 'diff'              // 结构化代码改动
   | 'usage'             // token 用量
-  | 'cost'              // 费用
-  | 'permission';       // 反向权限请求
+  | 'cost';             // 费用
 
 /**
  * 过程能力的稳定展示顺序：按「过程从内到外」排，不按字母。
@@ -55,6 +61,12 @@ export const EVENT_CAPABILITY_ORDER: EventCapability[] = [
   'tool',
   'tool_output',
   'permission',
+  'plan',
+  'commands',
+  'mode',
+  'compaction',
+  'terminal',
+  'diff',
   'usage',
   'cost',
 ];

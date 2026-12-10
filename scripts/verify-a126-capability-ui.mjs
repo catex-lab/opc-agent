@@ -138,7 +138,8 @@ try {
   const got = await readChips();
   ok(!!got, '资料页有「过程能力」区块');
   if (got) {
-    ok(got.chips.length === 7, '七项能力全都列出来', `实际 ${got.chips.length}`);
+    // 手写契约：原 7 项 + B1 新增 6 项原生旁流 = 13。不从被测模块派生（§34）。
+    ok(got.chips.length === 13, '十三项能力全都列出来（含 B1 六类旁流）', `实际 ${got.chips.length}`);
     const by = Object.fromEntries(got.chips.map(c => [c.key, c]));
     ok(by.thinking_summary?.supported === '1', '声明：思考摘要 = 支持');
     ok(by.thinking_summary?.observed === '1', '观测：思考摘要确实出现过');
@@ -194,7 +195,7 @@ try {
 /**
  * 两个板块合并成「能力概览」后，默认态只露结论：不支持项收进
  * 「+N 项不支持」，任务描述收进「展开说明」。这两次点击要真的展开、
- * 再点真的收起 —— 且 [1] 的 DOM 契约（7 个 chip 全在）不因折叠而缺失。
+ * 再点真的收起 —— 且 [1] 的 DOM 契约（13 个 chip 全在）不因折叠而缺失。
  */
 console.log('\n[5] 能力概览：折叠与展开交互');
 try {
@@ -222,7 +223,7 @@ try {
       skillToggle: !!document.querySelector('[data-skills-detail-toggle]'),
     };
   });
-  ok(collapsed.domCount === 7 && collapsed.visibleCount === 6, '默认态：7 个 chip 都在 DOM，只露 6 个支持项', `${collapsed.visibleCount}/${collapsed.domCount}`);
+  ok(collapsed.domCount === 13 && collapsed.visibleCount === 6, '默认态：13 个 chip 都在 DOM，只露 6 个支持项（B1 六项未声明故收起）', `${collapsed.visibleCount}/${collapsed.domCount}`);
   ok(collapsed.unsupportedHidden, '不支持项默认视觉收起');
   ok(collapsed.toggle, '有「+N 项不支持」展开钮');
   ok(collapsed.skillRows === 2, '两条任务名默认可见', String(collapsed.skillRows));

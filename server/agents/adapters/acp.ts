@@ -1898,6 +1898,19 @@ export function mapUpdate(update: Json, flavor: AcpFlavor = VANILLA): AgentEvent
       if (!sub) return { type: 'raw', channel: 'acp:subagent_update', payload: normalized };
       return { type: 'capability', kind: 'subagent', data: sub };
     }
+    // B1：上下文压缩是原生通知（compaction_update / compaction_summary_chunk），
+    // 不是本轮消耗 —— 绝不能并进 usage.tokens / cost。字段原样透传，不猜语义。
+    case 'compaction_update':
+    case 'compaction_summary_chunk': {
+      const payload = update && typeof update === 'object'
+        ? (update as Record<string, unknown>)
+        : {};
+      return {
+        type: 'capability',
+        kind: 'compaction',
+        data: { phase: kind, ...payload },
+      };
+    }
     // A111：其余未知变体全部走 raw 旁路，UI 折叠展示，一条都不丢。
     default:
       return {

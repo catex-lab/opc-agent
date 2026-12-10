@@ -28,6 +28,10 @@ export type SessionCapability =
   | 'plan'
   | 'contextUsage'
   | 'mode'
+  | 'commands'
+  | 'compaction'
+  | 'diff'
+  | 'terminal'
   | 'mcp'
   | 'injection';
 
@@ -40,6 +44,11 @@ export const SESSION_CAPABILITIES: readonly SessionCapability[] = [
   'plan',
   'contextUsage',
   'mode',
+  // B1：原生旁流四件套。拿不到证据就 unknown —— 不按 Agent 名字猜。
+  'commands',
+  'compaction',
+  'diff',
+  'terminal',
   'mcp',
   'injection',
 ];
@@ -141,6 +150,10 @@ export const SESSION_CAPABILITY_META: Record<SessionCapability, { zh: string; en
   plan: { zh: '计划事件', en: 'Plan' },
   contextUsage: { zh: '上下文占用', en: 'Context usage' },
   mode: { zh: '模式切换', en: 'Mode' },
+  commands: { zh: '命令表', en: 'Commands' },
+  compaction: { zh: '上下文压缩', en: 'Compaction' },
+  diff: { zh: '结构化改动', en: 'Diff' },
+  terminal: { zh: '终端输出', en: 'Terminal' },
   mcp: { zh: 'MCP 接入', en: 'MCP' },
   injection: { zh: '指令注入', en: 'Instruction injection' },
 };

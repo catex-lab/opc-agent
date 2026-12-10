@@ -77,6 +77,11 @@ const SESSION_CAPABILITY_KEYS = [
   'plan',
   'contextUsage',
   'mode',
+  // B1 手写契约：新增这四项时必须真的接了对应能力，不许自动从源码派生
+  'commands',
+  'compaction',
+  'diff',
+  'terminal',
   'mcp',
   'injection',
 ];
