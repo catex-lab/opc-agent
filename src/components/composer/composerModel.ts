@@ -81,6 +81,23 @@ export function snippetName(text: string, index: number): string {
 }
 
 /**
+ * B3：给服务端的结构化附件清单。
+ *
+ * 与 `buildMessage` 是**两条并行**的通道，不是替代关系：正文里仍然保留
+ * `[附件]\n- path`（老服务端/不支持图片的通道照旧按路径读），这份清单只给
+ * 声明了 image 能力的端口用来内联原生图片块。
+ *
+ * snippet 不是文件（正文已经拼进消息），folder 也不当图片发 —— 都跳过。
+ */
+export function attachmentRefsOf(
+  list: readonly Attachment[]
+): Array<{ name?: string; path: string; mime?: string }> {
+  return list
+    .filter(a => a.kind !== 'snippet' && typeof a.path === 'string' && a.path.trim().length > 0)
+    .map(a => ({ name: a.name, path: a.path }));
+}
+
+/**
  * 发送时的上下文拼装。顺序固定：引用 → 用户正文 → 片段 → 附件路径。
  *
  * 引用放最前面，Agent 先看到「这段话是接着哪条说的」；路径放最后，

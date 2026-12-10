@@ -183,6 +183,8 @@ interface NewChatOptions {
   /** P4-4：生图尺寸 / 模型（仅生图场景生效） */
   imageSize?: string;
   imageModel?: string;
+  /** B3：结构化附件（服务端按端口能力决定是否内联成原生图片块） */
+  attachments?: Array<{ name?: string; path: string; mime?: string }>;
 }
 
 /**
@@ -681,7 +683,10 @@ export function ChatPage({
   }, [jumpToHashTarget]);
 
   // 处理发送消息
-  const handleSend = useCallback((message: string) => {
+  const handleSend = useCallback((message: string, attachmentRefs?: Array<{ name?: string; path: string; mime?: string }>) => {
+    /* B3：结构化附件只对「声明了 image 能力的端口」有意义，服务端会自己判能力；
+       这里只负责把清单带出去。老服务端忽略这个字段，附件路径仍在 message 正文里。 */
+    const withAttachments = attachmentRefs?.length ? { attachments: attachmentRefs } : {};
     if (!currentSession) {
       // 新对话
       onSendMessage(message, {
@@ -696,6 +701,7 @@ export function ChatPage({
         // P4-4：生图选项（非生图场景会被后端忽略）
         imageSize,
         imageModel,
+        ...withAttachments,
       }, (path) => {
         // 重置新对话选项
         setNewChatAgentId('default');
@@ -718,7 +724,7 @@ export function ChatPage({
       // 既有生图会话：只需带尺寸/模型，其余由会话自身决定
       onSendMessage(message, { imageSize, imageModel });
     } else {
-      onSendMessage(message);
+      onSendMessage(message, withAttachments);
     }
   }, [
     currentSession,

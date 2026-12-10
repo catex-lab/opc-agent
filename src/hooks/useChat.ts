@@ -113,6 +113,14 @@ interface NewChatOptions {
   imageSize?: string;
   /** P4-4：生图模型（仅生图场景生效，不传由后端取默认） */
   imageModel?: string;
+  /**
+   * B3：结构化附件清单。
+   *
+   * 附件仍然会以 `[附件]\n- path` 的形式拼进 message（老服务端照样能读路径）；
+   * 这里额外给一份结构化描述，让**声明了 image 能力**的端口能把图片按原生
+   * 图片块发出去，而不是只给 Agent 一行路径。
+   */
+  attachments?: Array<{ name?: string; path: string; mime?: string }>;
 }
 
   /** 生图场景的 id。命中它就把发送改道到 `/api/image` */
@@ -666,6 +674,10 @@ export function useChat(options: UseChatOptions) {
           // A210：t0。渲染进程与内嵌 Express 同机同钟，Date.now() 可直接相减；
           // 生图端点不走投影器，不带这个字段。
           clientSentAt: Date.now(),
+          // B3：结构化附件（老服务端忽略这个字段，行为不变）
+          ...(newChatOptions?.attachments?.length
+            ? { attachments: newChatOptions.attachments }
+            : {}),
           cwd: currentCwd,
           // A62：档位值。模型没有档位表时前端不发这个键，
           // 后端收到 undefined 就不碰会话里已有的值。

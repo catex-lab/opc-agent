@@ -28,6 +28,7 @@ import { ComposerQuoteBar } from './ComposerQuoteBar';
 import {
   MAX_ATTACHMENTS,
   PREVIEW_TEXT_BYTES,
+  attachmentRefsOf,
   buildMessage,
   filePathOf,
   isTextLikeName,
@@ -48,7 +49,11 @@ export interface ChatComposerProps {
   onSelectUnverified?: (modelId: string) => Promise<{ ok: boolean; message?: string }>;
   isLoading: boolean;
   permissionMode: PermissionMode;
-  onSend: (message: string) => void;
+  /**
+   * B3：第二个参数是结构化附件。路径仍然写在 message 正文里（老链路照旧），
+   * 这份清单只给「声明了 image 能力」的端口用来内联原生图片块。
+   */
+  onSend: (message: string, attachments?: Array<{ name?: string; path: string; mime?: string }>) => void;
   onStop: () => void;
   onChange: (value: string) => void;
   onModelChange: (modelId: string) => void;
@@ -404,7 +409,7 @@ export function ChatComposer({
       clear();
       return;
     }
-    onSend(message);
+    onSend(message, attachmentRefsOf(attachments));
     clear();
   }, [attachments, disabled, inputValue, isLoading, onChange, onQueue, onQuoteClear, onSend, quote, revokePreview]);
 

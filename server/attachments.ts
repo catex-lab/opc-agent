@@ -1,0 +1,130 @@
+/**
+ * 附件 → 原生图片块（B3 起）。
+ *
+ * ## 为什么需要这一层
+ *
+ * 2026-12-10 之前，前端把附件写成一段纯文本（`[附件]\n- C:\...\a.png`）塞进
+ * 消息正文，服务端**从不读文件**。于是所有通道都拿不到图片字节：ACP Agent
+ * 明明在 `initialize` 里声明了 `promptCapabilities.image`，我们却只给它一行路径。
+ * 这就是缺口 G3（「图片在所有通道都被丢弃」）。
+ *
+ * 这里只做一件事：把「用户附了哪些文件」变成端口能消费的 `image` 块。
+ * 判断与读盘分开（`pickImageAttachments` 纯函数 / `buildImageBlocks` 注入读盘），
+ * 闸门可以直接喂清单断言，不必真的碰磁盘。
+ *
+ * ## 刻意不做的
+ *
+ * - **不猜 mime**：只认扩展名白名单，认不出就当普通附件（不进 image 块）。
+ * - **不吞失败**：读不到 / 超限的文件返回一条 `skipped` 原因，由调用方写进
+ *   正文一行说明。悄悄丢掉图片，用户会以为发出去了。
+ * - **不处理非图片**：PDF / 视频等各家参数差异大且没有 A 级证据，仍走原文本路径。
+ */
+
+/** 前端传来的附件描述（只列用得上的字段） */
+export interface AttachmentRef {
+  name?: string;
+  path: string;
+  /** 前端已知的 mime；缺省时按扩展名推 */
+  mime?: string;
+}
+
+/** 端口消费的图片块（与 engine/types.ts 的 InputBlock.image 同形） */
+export interface ImageInputBlock {
+  type: 'image';
+  mimeType: string;
+  data: string;
+}
+
+/** 单张图片上限：8MB。base64 后约 10.7MB，超过多数 Agent 的报文上限。 */
+export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+const MIME_BY_EXT: Readonly<Record<string, string>> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+};
+
+/** 按扩展名推 mime；认不出返回 null（= 不是我们敢当图片发的东西）。 */
+export function imageMimeOf(ref: AttachmentRef): string | null {
+  const declared = typeof ref.mime === 'string' ? ref.mime.toLowerCase().trim() : '';
+  if (declared.startsWith('image/')) {
+    // 前端声明的 mime 只在扩展名认不出时兜底 —— 但 .svg 这类「图片」多数
+    // Agent 不接受，白名单外一律不当图片发。
+    const byExt = MIME_BY_EXT[extOf(ref.path)];
+    return byExt ?? (declared === 'image/svg+xml' ? null : declared);
+  }
+  return MIME_BY_EXT[extOf(ref.path)] ?? null;
+}
+
+function extOf(p: string): string {
+  const i = p.lastIndexOf('.');
+  return i < 0 ? '' : p.slice(i).toLowerCase();
+}
+
+/** 纯函数：挑出可以当图片发的附件；其余原样留给文本通道。 */
+export function pickImageAttachments(
+  refs: readonly AttachmentRef[] | null | undefined
+): Array<{ ref: AttachmentRef; mimeType: string }> {
+  if (!Array.isArray(refs)) return [];
+  const out: Array<{ ref: AttachmentRef; mimeType: string }> = [];
+  for (const ref of refs) {
+    if (!ref || typeof ref.path !== 'string' || !ref.path.trim()) continue;
+    const mimeType = imageMimeOf(ref);
+    if (mimeType) out.push({ ref, mimeType });
+  }
+  return out;
+}
+
+export interface ImagePlan {
+  blocks: ImageInputBlock[];
+  /** 被跳过的图片与原因；调用方要把它写进正文，别静默丢 */
+  skipped: Array<{ path: string; reason: string }>;
+}
+
+/**
+ * 读盘并编码。`readFile` 注入（默认 node:fs/promises）——闸门用假读取器测
+ * 超限 / 读失败两条分支，不必造真文件。
+ */
+export async function buildImageBlocks(
+  refs: readonly AttachmentRef[] | null | undefined,
+  readFile: (path: string) => Promise<Uint8Array> = async p => {
+    const { readFile: rf } = await import('node:fs/promises');
+    return rf(p);
+  }
+): Promise<ImagePlan> {
+  const plan: ImagePlan = { blocks: [], skipped: [] };
+  for (const { ref, mimeType } of pickImageAttachments(refs)) {
+    try {
+      const bytes = await readFile(ref.path);
+      if (bytes.byteLength === 0) {
+        plan.skipped.push({ path: ref.path, reason: '文件为空' });
+        continue;
+      }
+      if (bytes.byteLength > MAX_IMAGE_BYTES) {
+        plan.skipped.push({
+          path: ref.path,
+          reason: `超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB`,
+        });
+        continue;
+      }
+      plan.blocks.push({
+        type: 'image',
+        mimeType,
+        data: Buffer.from(bytes).toString('base64'),
+      });
+    } catch (err) {
+      plan.skipped.push({ path: ref.path, reason: (err as Error).message || '读取失败' });
+    }
+  }
+  return plan;
+}
+
+/** 被跳过的图片要留一行可读说明，接在正文后面（不改动原文）。 */
+export function skippedNote(skipped: readonly { path: string; reason: string }[]): string {
+  if (skipped.length === 0) return '';
+  const lines = skipped.map(s => `- ${s.path}（${s.reason}）`);
+  return `\n\n[图片未内联]\n${lines.join('\n')}`;
+}

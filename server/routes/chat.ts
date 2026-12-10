@@ -90,6 +90,7 @@ import {
   worktreeChangedFiles,
 } from '../worktree.js';
 import { addGrant, listGrants, removeGrant } from '../permission-grants.js';
+import { buildImageBlocks, skippedNote, type AttachmentRef } from '../attachments.js';
 import {
   NotifyChannelKind,
   approvalBaseOf,
@@ -682,7 +683,20 @@ app.post("/api/chat", async (req, res) => {
     kbScope,
     // P5：定时任务传的总时长预算（毫秒）。普通请求不带 = 无上限。
     budgetMs: rawBudgetMs,
+    // B3：结构化附件清单（[{name, path, mime}]）。老客户端不带 —— 附件仍
+    // 以 `[附件]\n- path` 文本形式出现在 message 里，行为一字不变。
+    attachments: rawAttachments,
   } = req.body;
+  const attachments: AttachmentRef[] = Array.isArray(rawAttachments)
+    ? (rawAttachments as unknown[])
+        .filter((a): a is Record<string, unknown> => !!a && typeof a === 'object')
+        .map(a => ({
+          name: typeof a.name === 'string' ? a.name : undefined,
+          path: typeof a.path === 'string' ? a.path : '',
+          mime: typeof a.mime === 'string' ? a.mime : undefined,
+        }))
+        .filter(a => a.path.trim().length > 0)
+    : [];
   const budgetMs = parseBudgetMs(rawBudgetMs);
 
   console.log(`\n[Chat] ========== 新请求 ==========`);
@@ -1172,6 +1186,13 @@ app.post("/api/chat", async (req, res) => {
   // 走下面 `!stream` 的硬错分支，不再回退 v1。
   const engineSvc = getEngineService();
   const port = engineSvc && portDef ? createPort(portDef, allowedTools) : null;
+  /* B3：附件 → 原生图片块。只有端口**自己声明**了 images 能力才内联；
+     其余通道保持原文本路径（它们本来就把图片降级成一行说明，不能假装发了）。 */
+  const imagePlan =
+    port && port.capabilities().images
+      ? await buildImageBlocks(attachments)
+      : { blocks: [], skipped: [] };
+  const promptWithImages = promptForAgent + skippedNote(imagePlan.skipped);
   if (engineSvc && portDef && port) {
     portRun = startPortRun(engineSvc, {
       // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
@@ -1181,7 +1202,7 @@ app.post("/api/chat", async (req, res) => {
       port,
       open: openForPort,
       // ACP 端口按能力声明把块降级（图片/资源不支持时降成一行说明）
-      input: [{ type: 'text', text: promptForAgent }],
+      input: [{ type: 'text', text: promptWithImages }, ...imagePlan.blocks],
       // P5：定时任务的预算交给 supervisor（断连接不再等于中止 run）
       ...(budgetMs ? { options: { budgetMs } } : {}),
     });
