@@ -373,22 +373,20 @@ eq(permissionSupportFor('__nope__').enforced, [], '未知 Agent 安全兜底为�
   eq(withCwd[withCwd.indexOf('--add-dir') + 1], 'E:\\work\\proj', 'antigravity 把会话工作目录传成 --add-dir');
 }
 
-// pi 与 kimicli 明确「不声称」任何权限档位（pi 没有只读沙箱；kimi -p 与 --plan/--yolo 冲突）
-for (const id of ['pi', 'kimicli']) {
-  eq(permissionSupportFor(id).enforced, [], `${id} 不声称能强制任何权限档位`);
-  ok(!!permissionSupportFor(id).limitation, `${id} 有 limitation 说明`);
-}
-// 反证：kimi 在 -p 模式下绝不能带这些参数，否则 CLI 直接拒绝启动
+// pi 明确「不声称」任何权限档位（没有只读沙箱）
 {
-  const forbidden = ['--plan', '--yolo', '--auto'];
-  for (const mode of ['plan', 'acceptEdits', 'bypassPermissions', 'default'] as const) {
-    const a = argsOf('kimicli', mode);
-    eq(
-      a.filter(x => forbidden.includes(x)),
-      [],
-      `kimicli ${mode} 不产出 ${forbidden.join('/')}（-p 与它们互斥）`
-    );
-  }
+  eq(permissionSupportFor('pi').enforced, [], 'pi 不声称能强制任何权限档位');
+  ok(!!permissionSupportFor('pi').limitation, 'pi 有 limitation 说明');
+}
+// B3（2026-12-10）：kimicli 已 ACP 化，不再有 cli spec —— 权限档位走
+// ACP set_config_option（映射与下发由 verify:acp-set-config-option 守），
+// 这里只钉「通道形态」，防 ACP 化被悄悄回退成 CLI argv。
+{
+  const kd = findDef('kimicli');
+  eq(kd?.descriptor.kind, 'acp', 'kimicli 是 ACP 通道');
+  eq(kd?.cli, undefined, 'kimicli 没有 cli spec（argv 通道已退役）');
+  eq(permissionSupportFor('kimicli').enforced, [], 'kimicli 暂不声称强制（只读保证未实机验证）');
+  ok(!!permissionSupportFor('kimicli').limitation, 'kimicli 有 limitation 说明');
 }
 
 // ============= E. canEnforce =============

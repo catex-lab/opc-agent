@@ -291,8 +291,11 @@ async function testPendingReplies() {
 {
   // F0-02③：权限应答路由已随聊天区迁 routes/chat.ts，判据跟着搬。
   const indexSrc = fs.readFileSync(path.join(process.cwd(), 'server', 'routes', 'chat.ts'), 'utf8');
+  // P5/P6 后单聊的应答走 v2 RunService.respondPermissionAnywhere（扫活 run）；
+  // v1 registry.resolvePermissionAnywhere 仍在（遗留路径兜底）。两个名字都算
+  // 「全量查找」，锚点不钉死在哪一个 —— 钉的是「不硬编码 agent 白名单」。
   ok(
-    indexSrc.includes('resolvePermissionAnywhere'),
+    indexSrc.includes('respondPermissionAnywhere') || indexSrc.includes('resolvePermissionAnywhere'),
     '权限应答路由向注册表全量查找，而不是只认两个 agent'
   );
   ok(

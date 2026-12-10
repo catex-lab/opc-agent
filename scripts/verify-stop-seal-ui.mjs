@@ -310,8 +310,11 @@ console.log('\n[3] 源码契约');
   const stopSeg = chat.slice(chat.indexOf('const stopActiveTurn'), chat.indexOf('const handleStop'));
   ok(/turn\.controller\.abort\(\)[\s\S]{0,200}turn\.seal\?\.\(\)/.test(stopSeg), '[3] handleStop 掐流后立刻调第四段绳（经 stopActiveTurn）');
   ok(/const handleStop[\s\S]{0,400}stopActiveTurn\(currentSessionId\)/.test(chat), '[3] 停止按钮与打断追加共用同一停止序列（不许分叉）');
-  const finSeg = chat.slice(chat.lastIndexOf('} finally {'));
-  ok(/sealOpenBlocks\(blocks\)[\s\S]{0,240}flushNow\(\)/.test(finSeg), '[3] finally 先收口再 flush（覆盖报错/断流出口）');
+  // 收尾兜底契约：任何没收到服务端 closes 的出口（停止 / 报错 / 断流 / 早退）
+  // 都在发送链的收尾 finally 里先收口再 flush。锚点不钉「文件最后一个
+  // finally」—— V4 接回逻辑（resumeActiveRun）在其后新增了 finally，会让
+  // 锚点漂移出真契约段（实测假红）；顺序契约本身就是要守的不变量。
+  ok(/sealOpenBlocks\(blocks\);[\s\S]{0,60}flushNow\(\)/.test(chat), '[3] finally 先收口再 flush（覆盖报错/断流出口）');
   ok(/turn\.seal = \(\) =>/.test(chat), '[3] 每轮句柄持有自己的收口函数（不借全局单值）');
 
   const shared = fs.readFileSync(join(ROOT, 'shared/blocks.ts'), 'utf8');
@@ -319,7 +322,9 @@ console.log('\n[3] 源码契约');
 
   // F0-02③：/api/chat 已随聊天区迁 routes/chat.ts，判据跟着搬。
   const idx = fs.readFileSync(join(ROOT, 'server/routes/chat.ts'), 'utf8');
-  const earlyIdx = idx.slice(idx.indexOf('if (!stream)'), idx.indexOf('if (!stream)') + 900);
+  // 窗口 1200：early 分支里 writeEvents(early.closes) 与 if (!stream) 之间
+  // 隔着完整的错误消息构造（实测 934 字符），900 窗口会把真契约截在门外。
+  const earlyIdx = idx.slice(idx.indexOf('if (!stream)'), idx.indexOf('if (!stream)') + 1200);
   ok(/writeEvents\(early\.closes\)/.test(earlyIdx), '[3] /api/chat 早退分支补发 closes');
   ok(!/writeEvent\(projector\.finish\('error'\)\.end\)/.test(earlyIdx), '[3] 早退分支不再只发 .end');
 

@@ -273,7 +273,11 @@ async function main() {
   );
 
   const chat = 'src/components/ChatMessages.tsx';
-  has(chat, 'if (block.kind === \'contextUsage\') return null;', 'D-8 灰底调试胶囊已删除');
+  // B1（b827ca7）后正文块统一经 CapabilityView 分派，调试胶囊的「返回 null」
+  // 从 ChatMessages 的裸判别搬进了 CapabilityViews.tsx —— 契约跟着实现走，
+  // 但意图不变：contextUsage 绝不在正文/过程区渲染（已并入气泡元信息行）。
+  const capView = 'src/components/CapabilityViews.tsx';
+  has(capView, 'if (block.kind === \'contextUsage\') return null;', 'D-8 灰底调试胶囊已删除（经 CapabilityView 返回 null）');
   absentInCode(chat, '（上下文占用，非本轮消耗）', 'D-9 旧的原始数字文案不再出现在代码里');
   has(chat, 'lastContextUsage(toBlocks(message))', 'D-10 元信息行从块序列取上下文占用');
   has(chat, 'data-usage={usageText}', 'D-11 肯定对照：元信息行仍然带 data-usage（不是整行删掉）');

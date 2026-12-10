@@ -1171,17 +1171,31 @@ try {
   const page4 = await ctx.newPage();
   const page4Errors = [];
   page4.on('pageerror', e => page4Errors.push(e.message));
-  /* 注入一条 configured 模型：这份夹具下真服务端不给 workbuddy configured，
-     没有它就没有「键盘能否走到自定义组」的可观测目标。route 只补数据，
-     渲染、键盘、选中回显仍然是真的。 */
+  /* 注入 configured + 主清单模型：这份夹具下真服务端不给 workbuddy 平台清单
+     （a122 修复后闸门里的 SDK 会话指向桩，桩不讲模型清单协议 —— 以前这里
+     靠的是 v2 桩注入缺失时真实 CLI 拉回来的 28 条，属历史巧合）。没有数据
+     就没有「键盘能否走到自定义组 / 计数角标 >5」的可观测目标。route 只补
+     数据，渲染、键盘、选中回显仍然是真的。 */
   const cfgId = 'fixture-wb-custom-model';
   const cfgLabel = 'Fixture WB Custom';
+  const fixtureModels = Array.from({ length: 6 }, (_, i) => ({
+    id: `fixture-wb-model-${i + 1}`,
+    label: `Fixture WB Model ${i + 1}`,
+    source: 'WorkBuddy 平台模型 · fixture',
+    agentIds: ['workbuddy'],
+  }));
   await page4.route('**/api/agents/workbuddy/models', route =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
         ...wbModels,
+        // A161 兜底后的终态形态：agent 级 unknown+空才回落平台目录（catalog、
+        // 可切）。mock 塞了模型后「unknown+空」不再成立，必须显式给终态，
+        // 否则停在 agent 级只读态（清单渲染了但全行只读、configured 组不渲染）。
+        source: 'catalog',
+        selectable: true,
+        models: fixtureModels,
         configured: [{
           id: cfgId,
           label: cfgLabel,

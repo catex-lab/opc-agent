@@ -215,16 +215,18 @@ const MATRIX: Record<string, PermissionSupport> = {
     },
   },
 
-  // kimi 官方 flag 冲突规则逐字：`--prompt` 不能与 --yolo / --auto / --plan 同时使用，
-  // 非交互模式固定 auto 权限。也就是说在 `kimi -p` 这条链路上，权限档位
-  // **一个都落不了地** —— 传了 CLI 直接拒绝启动，所以一个都不传。
+  // B3（2026-12-10）：kimi 已 ACP 化（kind: 'acp'，CLI argv 通道退役）。
+  // 权限档位走 ACP `session/set_config_option`（mode: default/plan/auto/yolo），
+  // 映射与下发已实测（四值确认回包，见 verify:acp-set-config-option）。
+  // 但 enforced 仍不声称：对方确认收到 mode ≠ 只读保证真的落地，
+  // plan 场景的只读约束在 kimi ACP 上还缺一次实机验证 —— 保守不承诺。
   kimicli: {
     enforced: [],
     limitation:
-      '`kimi -p` 不能与 --plan / --yolo / --auto 组合（官方冲突规则），非交互模式固定 auto 权限；要只读只能走交互式 TUI',
+      'kimi 的权限档位经 ACP mode 通道下发（plan/auto/yolo 已实测确认回包），但只读约束是否真落地未经实机验证，暂不声称强制',
     toolWhitelist: {
       enforced: false,
-      limitation: 'kimi 没有 argv 级工具白名单（审批与放行规则在配置文件里）',
+      limitation: 'kimi 没有 argv 级工具白名单（审批与放行规则在其配置文件里）',
     },
   },
 };

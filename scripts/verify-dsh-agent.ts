@@ -108,7 +108,9 @@ console.log('\n[B] AcpAdapter 消费行为（发现 / 模板 / 环境）');
   // env 叠加：target.env → acp.env → deleteEnv
   ok(/target\.env \?\? \{\}/.test(acpSrc), 'spawn env 并入启动垫片 target.env');
   ok(/acp\?\.env \?\? \{\}/.test(acpSrc), 'spawn env 并入定义表 acp.env');
-  ok(/deleteEnv/.test(acpSrc) && /delete spawnEnv\[/.test(acpSrc), 'deleteEnv 在 spawn 前剔除继承变量');
+  // 锚「存在 delete 动作」而非变量名：实现里局部变量从 spawnEnv 改名 env
+  // （剔除语义没变），钉字面量会假红。
+  ok(/deleteEnv/.test(acpSrc) && /delete \w+\[key\]/.test(acpSrc), 'deleteEnv 在 spawn 前剔除继承变量');
 }
 
 console.log('\n[C] 隔离与联动（转正不留尾巴）');

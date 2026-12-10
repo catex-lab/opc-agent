@@ -270,7 +270,10 @@ try {
      这里用静态比对钉住，不 import 模块（避免把 DB 初始化拖进本闸门）。 */
   const defSrc = fs.readFileSync(path.join(ROOT, 'server/agents/definitions.ts'), 'utf8');
   const retiredSrc = fs.readFileSync(path.join(ROOT, 'server/agents/retired-defs.ts'), 'utf8');
-  const idsBlock = defSrc.match(/RETIRED_AGENT_IDS[^=]*=\s*\[([\s\S]*?)\]/);
+  // 锚「行首 export const」：注释里也会出现 RETIRED_AGENT_IDS 字样
+  // （如 `AGENT_DEFS.length - RETIRED_AGENT_IDS.length`），而 [^=]* 能跨行
+  // 吞字符 —— 不锚行首会把正则劫持到注释区，名单永远提取成空（实测假红）。
+  const idsBlock = defSrc.match(/^export const RETIRED_AGENT_IDS[^=]*=\s*\[([\s\S]*?)\]/m);
   const idsInList = idsBlock ? [...idsBlock[1].matchAll(/'([^']+)'/g)].map(m => m[1]).sort() : [];
   const idsInDefs = [...retiredSrc.matchAll(/^ {6}id: '([^']+)'/gm)].map(m => m[1]).sort();
   ok(idsInList.length > 0, '[5] 能读出 RETIRED_AGENT_IDS', idsInList.join(',') || '(空)');
