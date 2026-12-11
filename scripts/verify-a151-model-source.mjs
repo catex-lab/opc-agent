@@ -895,6 +895,19 @@ try {
   await page2.waitForTimeout(2500);
 
   const qTrigger = page2.locator('[data-model-trigger]');
+  /* 整链高负载下 React 的选中态可能晚于固定 sleep 落地（单跑 1s 够，整链不够）。
+     这里等**条件**而不是等时间：超时后仍把最后读到的值交给断言判红，
+     不会把「没等到」伪装成绿。 */
+  const waitTriggerText = async (expected, timeoutMs = 6000) => {
+    const deadline = Date.now() + timeoutMs;
+    let last = '';
+    do {
+      last = (await qTrigger.innerText()).trim();
+      if (last === expected) return last;
+      await page2.waitForTimeout(100);
+    } while (Date.now() < deadline);
+    return last;
+  };
   const qTriggerCount = await waitForCount(page2, '[data-model-trigger]');
   ok(qTriggerCount === 1, '[5] qoder 的模型触发器存在（有清单就可选）', `${qTriggerCount} 个`);
   const qBefore = (await qTrigger.innerText()).trim();
@@ -960,8 +973,8 @@ try {
   ok(probeCalls.length === 2, '[5] 再点一次会重新标（上次的失败不缓存成「不可用」）',
     `${probeCalls.length} 次`);
   ok((await page2.locator('[data-model-popup]').count()) === 0, '[5] 通过后浮层关掉');
-  ok((await qTrigger.innerText()).trim() === clickId, '[5] 触发器上写的就是这条模型',
-    (await qTrigger.innerText()).trim());
+  const afterProbeText = await waitTriggerText(clickId);
+  ok(afterProbeText === clickId, '[5] 触发器上写的就是这条模型', afterProbeText);
 
   // 已标定过的行（verified:true）再点**不许**再打标定 —— 选一次花一次 token 是错的
   await qTrigger.click();
@@ -970,8 +983,8 @@ try {
   await page2.waitForTimeout(600);
   ok(probeCalls.length === 2, '[5] 已标定过的行不再打标定接口', `${probeCalls.length} 次`);
   ok((await page2.locator('[data-model-popup]').count()) === 0, '[5] 已标定过的行点了直接选中');
-  ok((await qTrigger.innerText()).trim() === routedId, '[5] 换成了那条已标定的模型',
-    (await qTrigger.innerText()).trim());
+  const afterRoutedText = await waitTriggerText(routedId);
+  ok(afterRoutedText === routedId, '[5] 换成了那条已标定的模型', afterRoutedText);
 
   ok(page2Errors.length === 0, '[5] 没有未捕获异常', page2Errors.slice(0, 2).join(' | '));
 
