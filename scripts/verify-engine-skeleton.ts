@@ -1881,9 +1881,12 @@ async function sectionPortCoverage(): Promise<void> {
   // A115 对齐：v1 在 registry.stream 里对 systemPrompt 过 withUserIdentity()，
   // v2 端口绕开注册表 ⇒ 不补这一句，「设置里改昵称」在 v2 下就再不生效。
   // 钉两件事：import 真的存在 + 单聊 openForPort 的 systemAppend 经过它。
+  // 判据钉**不变量**而不是完整调用字面量：B8 起 systemAppend 的参数还要拼
+  // 子代理人设，写成 `withUserIdentity(systemPrompt)` 会假红。这里只钉
+  // 「同一个字段、同一个函数、参数里仍带着用户设置的 systemPrompt」。
   say('单聊 v2 的 systemAppend 经过 withUserIdentity（与 v1 同语义）',
     /import\s*\{\s*withUserIdentity\s*\}\s*from\s*'\.\.\/user-profile\.js'/.test(chat) &&
-      /systemAppend:\s*withUserIdentity\(systemPrompt\)/.test(chat),
+      /systemAppend:\s*withUserIdentity\([\s\S]{0,240}\bsystemPrompt\b/.test(chat),
     '与 v1 注册表同一函数、同一位置（只追加不替换）');
 }
 
