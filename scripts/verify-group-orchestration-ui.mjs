@@ -149,30 +149,76 @@ const displayOf = selector => page.locator(selector).first().evaluate(el => getC
 /**
  * D 段：真实鼠标长按拖拽一个手柄到目标项，返回落点是否能真实命中。
  * 不派发合成事件、不用 force：手柄能否被点到必须先过 elementFromPoint 自证。
+ *
+ * 2026-12-11（M2 预算条）：配置区顶部多了一行预算输入后，两列各自的高度不够装下
+ * 「手柄 + 目标整块」，`scrollIntoViewIfNeeded(target)` 会把第一个手柄顶出可视区
+ * （实测 320 → 266，落在列顶之上），elementFromPoint 于是命中「添加成员」下拉。
+ * 真实用户的做法是把手柄滚到列顶、再拖到目标**看得见的那部分**，这里照做：
+ * 落点取「目标矩形 ∩ 滚动区可视矩形」的中心，两侧仍各自过 elementFromPoint 自证。
  */
 async function holdDrag(handleSelector, targetSelector) {
   const handle = page.locator(handleSelector).first();
   const target = page.locator(targetSelector).first();
   if (!await handle.count() || !await target.count()) return { ok: false, why: 'anchor-missing' };
-  // 真实用户会先把要拖的项滚进视口再按 —— 阶段列表在右栏、加了第 4 个阶段后
-  // 手柄可能在滚动区外，elementFromPoint 会点空。这不是 force，是正常的滚动动作。
-  await handle.scrollIntoViewIfNeeded();
-  await target.scrollIntoViewIfNeeded();
-  const hb = await handle.boundingBox();
-  const tb = await target.boundingBox();
-  if (!hb || !tb) return { ok: false, why: 'no-box' };
-  const hx = hb.x + hb.width / 2, hy = hb.y + hb.height / 2;
+  const scrolled = await page.evaluate(([hs, ts]) => {
+    const h = document.querySelector(hs), t = document.querySelector(ts);
+    if (!h || !t) return 'anchor-missing';
+    const scrollable = el => {
+      for (let box = el.parentElement; box; box = box.parentElement) {
+        const s = getComputedStyle(box);
+        if (/(auto|scroll)/.test(s.overflowY) && box.scrollHeight > box.clientHeight + 1) return box;
+      }
+      return null;
+    };
+    const box = scrollable(h);
+    // 内容没超出时本来就没有滚动区（例如预算条被撤掉之后）—— 不是错误，直接跳过滚动
+    if (box) box.scrollTop = Math.max(0, box.scrollTop + h.getBoundingClientRect().top - box.getBoundingClientRect().top - 4);
+    return 'ok';
+  }, [handleSelector, targetSelector]);
+  if (scrolled !== 'ok') return { ok: false, why: scrolled };
+  await page.waitForTimeout(120);
+  const geo = await page.evaluate(([hs, ts]) => {
+    const h = document.querySelector(hs), t = document.querySelector(ts);
+    if (!h || !t) return null;
+    const scrollable = el => {
+      for (let box = el.parentElement; box; box = box.parentElement) {
+        const s = getComputedStyle(box);
+        if (/(auto|scroll)/.test(s.overflowY) && box.scrollHeight > box.clientHeight + 1) return box;
+      }
+      return null;
+    };
+    const box = scrollable(t);
+    const hr = h.getBoundingClientRect(), tr = t.getBoundingClientRect();
+    const br = box ? box.getBoundingClientRect() : { top: 0, bottom: innerHeight, left: 0, right: innerWidth };
+    // 目标可能只露出上半截：落点取可见部分的中心（用户也只能拖到看得见的地方）
+    const top = Math.max(tr.top, br.top), bottom = Math.min(tr.bottom, br.bottom);
+    const left = Math.max(tr.left, br.left), right = Math.min(tr.right, br.right);
+    return {
+      hx: hr.left + hr.width / 2, hy: hr.top + hr.height / 2,
+      tx: left + (right - left) / 2, ty: top + (bottom - top) / 2,
+      visible: Math.round(bottom - top),
+    };
+  }, [handleSelector, targetSelector]);
+  if (!geo) return { ok: false, why: 'no-box' };
+  // 目标只露出一点点时落点会落到相邻项上，宁可显式报「看不见」也不猜
+  if (geo.visible < 24) return { ok: false, why: 'target-not-visible', visible: geo.visible };
   // 自证：手柄的中心点命中的确实是这个手柄（没被别的层盖住）
   const hitHandle = await page.evaluate(({ x, y }) => {
     const el = document.elementFromPoint(x, y);
     return !!el?.closest('[data-sortable-handle]');
-  }, { x: hx, y: hy });
+  }, { x: geo.hx, y: geo.hy });
   if (!hitHandle) return { ok: false, why: 'handle-not-hittable' };
+  // 落点也必须真的落在目标项上（避免拖到别的项还当成成功）
+  const hitTarget = await page.evaluate(({ x, y, ts }) => {
+    const el = document.elementFromPoint(x, y);
+    return !!el?.closest(ts);
+  }, { x: geo.tx, y: geo.ty, ts: targetSelector });
+  if (!hitTarget) return { ok: false, why: 'target-not-hittable' };
+  const hx = geo.hx, hy = geo.hy, tx = geo.tx, ty = geo.ty;
   await page.mouse.move(hx, hy);
   await page.mouse.down();
   await page.waitForTimeout(360); // > 300ms 长按阈值
-  // 分几步移到目标中心，模拟真实轨迹，让 pointermove 的 elementFromPoint 命中目标项
-  const tx = tb.x + tb.width / 2, ty = tb.y + tb.height / 2;
+  // 分几步移到目标落点，模拟真实轨迹，让 pointermove 的 elementFromPoint 命中目标项
   for (let s = 1; s <= 5; s += 1) {
     await page.mouse.move(hx + (tx - hx) * s / 5, hy + (ty - hy) * s / 5);
     await page.waitForTimeout(30);

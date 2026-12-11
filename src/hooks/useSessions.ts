@@ -169,6 +169,8 @@ export function useSessions() {
         const messages: Message[] = data.messages.map((m: any) => ({
           id: m.id,
           role: m.role,
+          // M3：来路。老消息该列为 NULL / 'chat' → undefined，渲染层按普通提问处理。
+          kind: typeof m.kind === 'string' && m.kind !== 'chat' ? m.kind : undefined,
           content: m.content,
           model: m.model,
           // 群聊里这句话是哪个 Agent 说的，前端据此渲染独立气泡

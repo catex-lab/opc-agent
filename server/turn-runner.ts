@@ -38,6 +38,8 @@ import { errorTextOfBlocks, textOfBlocks, toolCallsOfBlocks, type RunEvent } fro
 // auth 类错误（401/凭据失效）的自动善后：对该 Agent 立刻 re-probe 一次，
 // 让名册尽快反映「需要登录」而不是继续挂「在线」。单聊走 /api/chat 的同款调用。
 import { maybeReprobeOnAuthError } from './agents/auth-recovery.js';
+// M2：预算判据（纯函数）。闸门直接 import 同一份，避免「源码字符串断言」那类假绿。
+import { budgetExceededReason } from '../shared/orchestration-budget.js';
 
 export interface TurnRunnerDeps {
   /** 所属会话（只需这几个字段，但整个 session 对象传进来也行） */
@@ -151,6 +153,14 @@ export interface TurnRunner {
   ): Promise<AgentTurnResult>;
   /** 正在跑的 runId。调用方（断开宽限逻辑）只读它 */
   readonly activeRuns: ReadonlySet<string>;
+  /**
+   * M2：本次编排的预算是否已触顶。
+   *
+   * 触顶后 `runAgent` 立即返回 aborted（不再起进程、不再花钱）；
+   * 群聊路由在编排结束后据此把任务标成 blocked 并给一句人话说明，
+   * 而不是让用户看到「一堆成员莫名失败」。
+   */
+  isBudgetExceeded(): boolean;
 }
 
 /**
@@ -162,6 +172,8 @@ export interface TurnRunner {
 export interface TurnSlot {
   memberId: string;
   model?: string | null;
+  /** M2：所属阶段 id（台账按阶段归因）。非自定义编排没有阶段，缺省 */
+  stageId?: string;
 }
 
 /**
@@ -216,6 +228,34 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     return kbMemo;
   };
 
+  /**
+   * M2：预算熔断。
+   *
+   * ## 为什么在每一棒开始前查一次库
+   *
+   * 编排是多棒并行的（broadcast 一次派给 N 个成员），内存里累加会漏掉
+   * 「同一批同时在跑、谁都还没收尾」的那一段。以台账为准，进程重启也不归零。
+   *
+   * ## 为什么是「或」
+   *
+   * token 与金额是两个独立的计量面：只卡 token 会漏掉按金额计费的通道，
+   * 只卡金额会漏掉没有账单价的 ACP/CLI。任一触顶就停。
+   */
+  let budgetExceeded = false;
+  const budgetReason = (): string | null => {
+    try {
+      const budget = db.getOrchestrationBudget(session.id);
+      // 没设上限时提前返回，省掉一次 SUM 查询（这是每一棒都会走的热路径）
+      if (budget.budgetTokens == null && budget.budgetCostUsd == null) return null;
+      // 判据在 shared/orchestration-budget.ts：闸门直接 import 它跑边界断言，
+      // 不必对着源码做字符串匹配
+      return budgetExceededReason(budget, db.getOrchestrationSpend(session.id));
+    } catch {
+      // 读不到预算 / 台账 = 观测面故障，不能因此把整轮停掉
+      return null;
+    }
+  };
+
   const runAgentImpl = async (
     agentId: string,
     prompt: string,
@@ -224,6 +264,20 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     slot?: TurnSlot,
     turnAttachments?: readonly AttachmentRef[]
   ): Promise<AgentTurnResult> => {
+    /* M2：预算熔断。触顶后**不再起进程**——已经在跑的那几棒会自然收尾，
+       但它们的花费已记进台账，所以下一次检查必然继续为真。 */
+    const exceeded = budgetExceeded ? '预算已用尽' : budgetReason();
+    if (exceeded) {
+      // 只置位，不在这里发 note：TurnRunnerDeps 没有叙述出口，
+      // 说明由调用方（编排层的 note / 群路由的 finally）统一给一次，避免重复。
+      budgetExceeded = true;
+      return {
+        text: '',
+        error: `编排预算已用尽：${exceeded}`,
+        status: 'aborted',
+        budgetExceeded: true,
+      };
+    }
     const messageId = randomUUID();
     // 内部阶段（如 dispatch 的 route）只服务于编排决策：不建气泡、不落库。
     // 用户的可见叙述走 group_note，见 orchestrator.ts 的 INTERNAL_PHASES 注释。
@@ -521,6 +575,26 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
       });
     }
 
+    /* M2：台账。内部阶段（route 之类的编排决策）不记 —— 它不是一个回合，
+       记进来会让「谁烧的钱」里多出没有正文的行。 */
+    if (!internal) {
+      db.insertOrchestrationLedger({
+        id: randomUUID(),
+        session_id: session.id,
+        run_id: runId,
+        member_id: slot?.memberId ?? null,
+        stage_id: slot?.stageId ?? null,
+        agent_id: agentId,
+        phase,
+        status,
+        tokens: turnDone?.tokens ?? null,
+        cost_usd: turnDone?.cost ?? null,
+        duration_ms: turnDone?.durationMs ?? null,
+      });
+      // 这一棒可能刚好把预算用完：立刻置位，下一棒在起进程前就挡住
+      if (!budgetExceeded && budgetReason()) budgetExceeded = true;
+    }
+
     return { text, error: errorMsg, status };
   };
 
@@ -535,5 +609,5 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     }
   };
 
-  return { runAgent, activeRuns };
+  return { runAgent, activeRuns, isBudgetExceeded: () => budgetExceeded };
 }

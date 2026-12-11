@@ -11,6 +11,8 @@ import type { PermissionOption, PermissionReasonCode } from '../shared/permissio
 import type { Provenance } from '../shared/provenance';
 import type { Diagnostic, ProbeAvailability } from '../shared/diagnostics';
 import type { AgentUpdateCheck } from '../shared/agent-update';
+// M3：消息来路。类型与判据都在 shared，前后端共用一份，避免漂移。
+import type { MessageKind } from '../shared/message-kind';
 export type { ProbeAvailability };
 export type { PermissionMode, PermissionSupport };
 export type { PermissionOption, PermissionReasonCode };
@@ -71,6 +73,16 @@ export interface GroupOrchestrationStage {
 export interface GroupOrchestrationConfig {
   members: GroupOrchestrationSlot[];
   stages: GroupOrchestrationStage[];
+  /**
+   * M2：编排预算。两项都可空 = 不设上限。
+   *
+   * 与配置一起整份读写：用户改完图点保存，上限同一次请求生效，
+   * 不会出现「图存了、预算没存」的半份配置。
+   */
+  budget?: {
+    budgetTokens: number | null;
+    budgetCostUsd: number | null;
+  };
 }
 
 /** 编排模式的中文名与一句话说明，供群聊头部的模式切换器使用 */
@@ -227,6 +239,11 @@ export interface ImageBlock {
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
+  /**
+   * M3：user 消息的来路（普通提问 / 运行中追加 / 纠偏重做）。
+   * 老数据没有这个字段 —— 读取侧按 'chat' 处理。
+   */
+  kind?: MessageKind;
   content: string;  // 保留用于兼容，存储纯文本摘要
   model?: string;
   timestamp: Date;

@@ -46,6 +46,7 @@ import type { DanglingConfirmInfo } from '../hooks/useChat';
 import { useGroupAvatar, useGroupAvatarImage } from '../sessionFlags';
 import { useTranslation, type MessageKey } from '../i18n';
 import { bootPref } from '../prefs';
+import { api } from '../api';
 
 /** 权限模式词在提示里也要跟着界面语言走；判定仍用 `PermissionMode` 原值 */
 const PERMISSION_MODE_TEXT: Record<PermissionMode, MessageKey> = {
@@ -112,7 +113,16 @@ interface ChatPageProps {
   isLoading: boolean;
   inputValue: string;
   permissionMode: PermissionMode;
-  onSendMessage: (message: string, newChatOptions?: NewChatOptions, onNavigate?: (path: string) => void) => void;
+  onSendMessage: (
+    message: string,
+    newChatOptions?: NewChatOptions,
+    onNavigate?: (path: string) => void,
+    regen?: { replaceMessageId: string },
+    resumeChoice?: 'continue' | 'fresh' | 'skip',
+    steer?: { kind: 'steering' | 'correction'; steeringMessageId?: string; replaceRunId?: string }
+  ) => void;
+  /** M3：正在跑的那一轮的 runId（纠偏要带回服务端作废旧轮） */
+  getActiveRunId?: (sessionId: string) => string | undefined;
   onStop: () => void;
   onInputChange: (value: string) => void;
   onModelChange: (modelId: string) => void;
@@ -215,6 +225,7 @@ export function ChatPage({
   inputValue,
   permissionMode,
   onSendMessage,
+  getActiveRunId,
   onStop,
   onInputChange,
   onModelChange,
@@ -821,24 +832,46 @@ export function ChatPage({
   const loading = isGroup ? group.isLoading : isLoading;
 
   /**
-   * Phase 3：运行中排队（Queue）与「停止并发送」（Steer）。
+   * Phase 3 + M3：运行中排队（追加）与「立即纠偏」（纠偏）。
    *
    * 队列里存的是**已经拼装好的正文**（引用片段、附件路径都在里面），
-   * 出队时直接交给 handleSend，不再回头读输入框 —— 那一刻用户很可能
+   * 出队时直接发出去，不再回头读输入框 —— 那一刻用户很可能
    * 已经在写下一件事了。
+   *
+   * M3 起每条排队项还要记住 `/api/steering` 返回的消息 id：
+   * 排队那一刻就落库，刷新页面后这句话仍在历史里；出队时用
+   * `steeringMessageId` 复用它，不会出现「同一句话两条 user 消息」。
    *
    * 队列是会话级状态：切到别的会话必须清空，否则会把上一条会话的
    * 内容发到新会话里（和引用卡同一个坑）。
    */
+  interface QueuedEntry { text: string; messageId?: string }
   const [queued, setQueued] = useState<string[]>([]);
-  const queuedRef = useRef<string[]>([]);
-  const syncQueue = useCallback((next: string[]) => {
+  const queuedRef = useRef<QueuedEntry[]>([]);
+  const syncQueue = useCallback((next: QueuedEntry[]) => {
     queuedRef.current = next;
-    setQueued(next);
+    setQueued(next.map(e => e.text));
   }, []);
   const queueMessage = useCallback(
-    (message: string) => syncQueue([...queuedRef.current, message]),
-    [syncQueue]
+    (message: string) => {
+      const sid = currentSessionId;
+      if (!sid) {
+        syncQueue([...queuedRef.current, { text: message }]);
+        return;
+      }
+      // 先落库再进队列。POST 失败也不能吞掉用户的输入 —— 退回纯前端队列，
+      // 出队时服务端会新建一条 user 消息（只是刷新前那句话没有落库而已）。
+      void api.post('/api/steering', {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: sid, message }),
+      })
+        .then(r => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))
+        .then((r: { id?: string }) =>
+          syncQueue([...queuedRef.current, { text: message, messageId: r?.id }])
+        )
+        .catch(() => syncQueue([...queuedRef.current, { text: message }]));
+    },
+    [currentSessionId, syncQueue]
   );
   const removeQueued = useCallback(
     (index: number) => syncQueue(queuedRef.current.filter((_, i) => i !== index)),
@@ -848,6 +881,25 @@ export function ChatPage({
     queuedRef.current = [];
     setQueued([]);
   }, [currentSessionId]);
+
+  /**
+   * 纠偏只用于 1:1：群聊走的不是这条 run 链，硬套 replaceRunId 会停错人。
+   * 群里点同一颗按钮时退回老发送路径（停止 + 新轮），不假装有原地重跑。
+   */
+  const sendSteered = useCallback(
+    (message: string, steer: { kind: 'steering' | 'correction'; steeringMessageId?: string; replaceRunId?: string }) => {
+      if (isGroup || !currentSession) {
+        handleSendRef.current(message);
+        return;
+      }
+      onSendMessage(message, undefined, undefined, undefined, undefined, steer);
+    },
+    [currentSession, isGroup, onSendMessage]
+  );
+  const correctionRunId = useCallback(
+    () => (currentSessionId && !isGroup ? getActiveRunId?.(currentSessionId) : undefined),
+    [currentSessionId, getActiveRunId, isGroup]
+  );
 
   /** handleSend 的依赖很多、身份会变；effect 里只认最新的那一份，不把它放进依赖 */
   const handleSendRef = useRef(handleSend);
@@ -866,8 +918,29 @@ export function ChatPage({
     steerGuardRef.current = Date.now() + 2000;
     syncQueue(rest);
     handleStop();
-    handleSendRef.current(head);
-  }, [handleStop, syncQueue]);
+    sendSteered(head.text, {
+      kind: 'correction',
+      ...(head.messageId ? { steeringMessageId: head.messageId } : {}),
+      ...(correctionRunId() ? { replaceRunId: correctionRunId() } : {}),
+    });
+  }, [handleStop, syncQueue, sendSteered, correctionRunId]);
+
+  /**
+   * 输入区「立即发送」：不等排队、直接纠偏当前这一轮。
+   * 不先落库 —— 这条由 `/api/chat` 自己以 kind='correction' 写一条 user 消息，
+   * 立刻发出去没有「刷新丢失」的窗口。
+   */
+  const steerInputNow = useCallback(() => {
+    const text = inputValue.trim();
+    if (!text) return;
+    steerGuardRef.current = Date.now() + 2000;
+    onInputChange('');
+    const runId = correctionRunId();
+    sendSteered(text, {
+      kind: 'correction',
+      ...(runId ? { replaceRunId: runId } : {}),
+    });
+  }, [inputValue, onInputChange, correctionRunId, sendSteered]);
 
   /**
    * 用户主动按停止 / Esc：**不要**顺手把队列发出去。
@@ -895,8 +968,11 @@ export function ChatPage({
     if (now < steerGuardRef.current || now < stopGuardRef.current) return;
     const [head, ...rest] = queuedRef.current;
     syncQueue(rest);
-    handleSendRef.current(head);
-  }, [loading, syncQueue]);
+    sendSteered(head.text, {
+      kind: 'steering',
+      ...(head.messageId ? { steeringMessageId: head.messageId } : {}),
+    });
+  }, [loading, syncQueue, sendSteered]);
 
   /**
    * 是否显示「新建对话」页（场景卡片）。
@@ -1337,6 +1413,7 @@ export function ChatPage({
             onQueue={queueMessage}
             onQueueRemove={removeQueued}
             onSteer={steerNow}
+            onSteerSend={isGroup ? undefined : steerInputNow}
           />
           </div>
         </div>

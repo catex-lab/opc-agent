@@ -444,6 +444,7 @@ function AppContent() {
     sendMessage,
     regenerate,
     handleStop,
+    getActiveRunId,
     resumePrompt,
     resolveResumeConfirm,
   } = useChat({
@@ -2489,6 +2490,7 @@ function AppContent() {
                         inputValue={inputValue}
                         permissionMode={permissionMode}
                         onSendMessage={sendMessage}
+                        getActiveRunId={getActiveRunId}
                         onStop={handleStop}
                         onInputChange={setInputValue}
                         onModelChange={updateCurrentSessionModel}

@@ -18,6 +18,10 @@ import type {
   EventCapability,
 } from '../shared/capabilities.js';
 import { capabilityKeyString } from '../shared/capabilities.js';
+// M2：编排预算类型（与 shared 同一份，re-export 给调用方）
+import type { OrchestrationBudget } from '../shared/orchestration-budget.js';
+// M3：消息来路（chat / steering / correction）。纯类型 + 纯函数，闸门可直接 import。
+import type { MessageKind } from '../shared/message-kind.js';
 // B1：完整性检查与损坏隔离。纯函数模块，闸门可直接 import。
 import { checkIntegrity, listCorruptArchives, quarantineDatabase } from './db-safety.js';
 // B1：删除回收站（软删除）。表结构、保留期、清理都在那个模块。
@@ -143,6 +147,9 @@ db.exec(`
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    -- M3：这条 user 消息的来路（普通提问 / 运行中追加 / 纠偏重做）。
+    -- NOT NULL DEFAULT 让老库迁移后自动落成 'chat'，读取侧无需区分「没有」。
+    kind TEXT NOT NULL DEFAULT 'chat',
     content TEXT NOT NULL,
     model TEXT,
     -- 群聊里标识「这句话是哪个 Agent 说的」，前端据此渲染成独立气泡
@@ -339,6 +346,42 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_group_orch_stages_session
     ON group_orchestration_stages(session_id, position);
 
+  -- M2：编排预算（token / 金额双上限，都可空 = 不设限）。
+  --
+  -- 为什么单独一张表而不是塞进 sessions：预算是「这张编排图」的属性，
+  -- 不是会话身份的一部分；会话可以被复制/换编排，预算不该跟着身份走。
+  CREATE TABLE IF NOT EXISTS group_orchestration_settings (
+    session_id TEXT PRIMARY KEY,
+    budget_tokens INTEGER,
+    budget_cost_usd REAL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+  );
+
+  -- M2：编排台账 —— 每一棒一行（谁、哪个阶段、多少 token / 多少钱、成没成）。
+  --
+  -- 为什么落库而不是只放内存：用户问「这轮到底谁烧的钱」时，答案必须跨重启；
+  -- 预算熔断也以它为准（进程重启后累计不能归零，否则熔断形同虚设）。
+  -- 只记编排/工作流的棒：单聊有自己的成本行（messages.tokens / cost），
+  -- 两边都记会让同一笔花费在统计里出现两次。
+  CREATE TABLE IF NOT EXISTS group_orchestration_ledger (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    run_id TEXT,
+    member_id TEXT,
+    stage_id TEXT,
+    agent_id TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    status TEXT NOT NULL,
+    tokens INTEGER,
+    cost_usd REAL,
+    duration_ms INTEGER,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_group_orch_ledger_session
+    ON group_orchestration_ledger(session_id, created_at);
+
   -- 过程能力档的观测结果（P2）。
   --
   -- 为什么要落库而不是只放内存：这份数据的用途是回答「清单说它有思考，
@@ -506,6 +549,11 @@ ensureColumn('sessions', 'orchestration', 'orchestration TEXT');
 ensureColumn('sessions', 'cwd', 'cwd TEXT');
 // A62：思考强度档位。老会话为 NULL（= 用 CLI 默认），语义正确。
 ensureColumn('sessions', 'reasoning_effort', 'reasoning_effort TEXT');
+/**
+ * M3：消息来路。老库没有这一列 —— 补上后老消息全部落成 'chat'，
+ * 与迁移前的语义完全一致（迁移前所有 user 消息都是普通提问）。
+ */
+ensureColumn('messages', 'kind', "kind TEXT NOT NULL DEFAULT 'chat'");
 ensureColumn('sessions', 'scenario_id', 'scenario_id TEXT');
 ensureColumn('sessions', 'system_prompt', 'system_prompt TEXT');
 /**
@@ -835,6 +883,8 @@ export interface DbMessage {
   id: string;
   session_id: string;
   role: 'user' | 'assistant';
+  /** M3：user 消息的来路。assistant 行恒为 'chat'（回复本身没有来路之分） */
+  kind: MessageKind;
   content: string;
   model: string | null;
   /** 群聊里这条消息出自哪个 Agent */
@@ -880,8 +930,10 @@ export interface DbMessage {
  */
 export type DbMessageInput = Omit<
   DbMessage,
-  'images' | 'duration_ms' | 'cost' | 'tokens' | 'blocks' | 'subagent_name'
+  'images' | 'duration_ms' | 'cost' | 'tokens' | 'blocks' | 'subagent_name' | 'kind'
 > & {
+  /** M3：不传 = 'chat'（老调用点与 assistant 行都不必改） */
+  kind?: MessageKind;
   images?: string | null;
   duration_ms?: number | null;
   cost?: number | null;
@@ -1342,6 +1394,110 @@ export interface GroupOrchestrationInput {
     /** 二期：检查点补充；缺省 = 没写 */
     checklist?: string | null;
   }>;
+}
+
+/**
+ * M2：编排预算。`null` = 没设上限（不是 0 —— 0 会被理解成「一分都不许花」）。
+ *
+ * 类型与判据都定义在 `shared/orchestration-budget.ts`：路由、执行层、闸门
+ * 共用一份。这里只做 re-export，避免出现第二个「长得差不多」的定义。
+ */
+export type { OrchestrationBudget } from '../shared/orchestration-budget.js';
+
+export function getOrchestrationBudget(sessionId: string): OrchestrationBudget {
+  const row = db
+    .prepare('SELECT budget_tokens, budget_cost_usd FROM group_orchestration_settings WHERE session_id = ?')
+    .get(bind(sessionId)) as { budget_tokens?: number | null; budget_cost_usd?: number | null } | undefined;
+  return {
+    budgetTokens: typeof row?.budget_tokens === 'number' ? row.budget_tokens : null,
+    budgetCostUsd: typeof row?.budget_cost_usd === 'number' ? row.budget_cost_usd : null,
+  };
+}
+
+export function saveOrchestrationBudget(sessionId: string, budget: OrchestrationBudget): void {
+  db.prepare(
+    `INSERT INTO group_orchestration_settings (session_id, budget_tokens, budget_cost_usd, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(session_id) DO UPDATE SET
+       budget_tokens = excluded.budget_tokens,
+       budget_cost_usd = excluded.budget_cost_usd,
+       updated_at = excluded.updated_at`
+  ).run(
+    bind(sessionId),
+    bind(budget.budgetTokens),
+    bind(budget.budgetCostUsd),
+    bind(new Date().toISOString())
+  );
+}
+
+export interface OrchestrationLedgerEntry {
+  id: string;
+  session_id: string;
+  run_id: string | null;
+  member_id: string | null;
+  stage_id: string | null;
+  agent_id: string;
+  phase: string;
+  /** ok / error / aborted —— 与 AgentTurnResult.status 同一套词 */
+  status: string;
+  tokens: number | null;
+  cost_usd: number | null;
+  duration_ms: number | null;
+  created_at: string;
+}
+
+export type OrchestrationLedgerInput = Omit<OrchestrationLedgerEntry, 'created_at'> & {
+  created_at?: string;
+};
+
+export function insertOrchestrationLedger(entry: OrchestrationLedgerInput): void {
+  try {
+    db.prepare(
+      `INSERT INTO group_orchestration_ledger
+        (id, session_id, run_id, member_id, stage_id, agent_id, phase, status, tokens, cost_usd, duration_ms, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      bind(entry.id),
+      bind(entry.session_id),
+      bind(entry.run_id),
+      bind(entry.member_id),
+      bind(entry.stage_id),
+      bind(entry.agent_id),
+      bind(entry.phase),
+      bind(entry.status),
+      bind(entry.tokens),
+      bind(entry.cost_usd),
+      bind(entry.duration_ms),
+      bind(entry.created_at ?? new Date().toISOString())
+    );
+  } catch (e) {
+    // 台账是观测面，写失败不该让已经跑完的一棒变成失败
+    console.warn('[Orchestration] 台账落库失败（不影响执行）:', (e as Error)?.message);
+  }
+}
+
+/** 本会话编排累计消耗。预算熔断以它为准（跨重启不归零） */
+export function getOrchestrationSpend(sessionId: string): { tokens: number; costUsd: number } {
+  const row = db
+    .prepare(
+      `SELECT COALESCE(SUM(tokens), 0) AS tokens, COALESCE(SUM(cost_usd), 0) AS cost
+       FROM group_orchestration_ledger WHERE session_id = ?`
+    )
+    .get(bind(sessionId)) as { tokens?: number; cost?: number } | undefined;
+  return {
+    tokens: typeof row?.tokens === 'number' ? row.tokens : 0,
+    costUsd: typeof row?.cost === 'number' ? row.cost : 0,
+  };
+}
+
+export function listOrchestrationLedger(sessionId: string, limit = 200): OrchestrationLedgerEntry[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM group_orchestration_ledger
+       WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`
+    )
+    .all(bind(sessionId), bind(Math.max(1, Math.min(1000, limit)))) as unknown as OrchestrationLedgerEntry[];
+  return rows;
 }
 
 export function getGroupOrchestration(sessionId: string): {
@@ -1949,13 +2105,14 @@ export function getMessage(id: string): DbMessage | undefined {
 // 创建消息
 export function createMessage(message: DbMessageInput): DbMessage {
   const stmt = db.prepare(`
-    INSERT INTO messages (id, session_id, role, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks, subagent_name)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO messages (id, session_id, role, kind, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks, subagent_name)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     bind(message.id),
     bind(message.session_id),
     bind(message.role),
+    bind(message.kind ?? 'chat'),
     bind(message.content),
     bind(message.model),
     bind(message.author_agent_id),
@@ -1983,6 +2140,7 @@ export function createMessage(message: DbMessageInput): DbMessage {
   // 返回值对齐 DbMessage：三个可选列没传就是 NULL，不是 undefined
   return {
     ...message,
+    kind: message.kind ?? 'chat',
     images: message.images ?? null,
     duration_ms: message.duration_ms ?? null,
     cost: message.cost ?? null,
@@ -2048,8 +2206,8 @@ export function deleteMessage(id: string): boolean {
 // 批量创建消息（用于保存对话）
 export function createMessages(messages: DbMessageInput[]): void {
   const stmt = db.prepare(`
-    INSERT INTO messages (id, session_id, role, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks, subagent_name)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO messages (id, session_id, role, kind, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks, subagent_name)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   db.exec('BEGIN');
@@ -2059,6 +2217,7 @@ export function createMessages(messages: DbMessageInput[]): void {
         bind(msg.id),
         bind(msg.session_id),
         bind(msg.role),
+        bind(msg.kind ?? 'chat'),
         bind(msg.content),
         bind(msg.model),
         bind(msg.author_agent_id),

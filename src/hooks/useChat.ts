@@ -187,6 +187,21 @@ interface NewChatOptions {
     replaceMessageId: string;
   }
 
+  /**
+   * M3：运行中追加 / 纠偏的发送附加参数。
+   *
+   * 与 `NewChatOptions` 分开：那一份会被写进 localStorage 的待决项里，
+   * 而 steeringMessageId / replaceRunId 是**一次性**的 run 句柄，
+   * 刷新后复用会指向已经不存在的 run —— 绝不能被持久化。
+   */
+  interface SteerOptions {
+    kind: 'steering' | 'correction';
+    /** 复用的已落库 user 消息 id（排队那一刻写进去的那条） */
+    steeringMessageId?: string;
+    /** 纠偏要顶掉的那一轮；服务端据此标 superseded，旧轮不再落库 */
+    replaceRunId?: string;
+  }
+
 /** 待决项落盘时只保留刷新后仍用得上的字段（见 STORAGE_KEYS.resumePrompt） */
 type PersistedResumePrompt = Pick<
   ResumePrompt,
@@ -400,7 +415,9 @@ export function useChat(options: UseChatOptions) {
     /** A33 重新生成：带上它就是「重跑最后一轮」，不是新提问 */
     regen?: RegenerateOptions,
     /** A207：用户对「上一轮指令未完成」的答复，确认后原样重发时带上 */
-    resumeChoice?: 'continue' | 'fresh' | 'skip'
+    resumeChoice?: 'continue' | 'fresh' | 'skip',
+    /** M3：运行中追加 / 纠偏的语义。普通发送不传，老路径逐字不变。 */
+    steer?: SteerOptions
   ) => {
     if (!messageContent.trim()) return;
     /* A142：只拦「这个会话」自己。以前是 `|| isLoading`，全局一个布尔，
@@ -710,6 +727,14 @@ export function useChat(options: UseChatOptions) {
             : {}),
           // A207：用户已确认「继续 / 新建 / 跳过」，本轮不再弹同一个确认
           ...(effectiveResumeChoice ? { resumeChoice: effectiveResumeChoice } : {}),
+          // M3：追加 / 纠偏。三个字段只在这一轮带上，普通发送一个键都不多。
+          // kind 决定服务端给 prompt 加哪种标签；steeringMessageId 复用排队时
+          // 已经落库的那条 user 消息，刷新页面后那句话不会凭空消失。
+          ...(steer ? {
+            kind: steer.kind,
+            ...(steer.replaceRunId ? { replaceRunId: steer.replaceRunId } : {}),
+            ...(steer.steeringMessageId ? { steeringMessageId: steer.steeringMessageId } : {}),
+          } : {}),
         })
       });
 
@@ -1338,6 +1363,13 @@ export function useChat(options: UseChatOptions) {
     sendMessage,
     regenerate,
     handleStop,
+    /**
+     * M3：当前会话正在跑的 runId（没有则 undefined）。
+     * 纠偏必须把它带回 `/api/chat`，服务端才能作废旧轮的收尾落库；
+     * 不能由调用方自己猜——runId 是 `run_start` 帧才到达的运行态。
+     */
+    getActiveRunId: (sessionId: string): string | undefined =>
+      turnsRef.current.get(sessionId)?.runId ?? undefined,
     /** A207：悬空回合确认（为空 = 消息流里不显示确认卡） */
     resumePrompt,
     resolveResumeConfirm,

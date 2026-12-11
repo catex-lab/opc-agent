@@ -101,6 +101,8 @@ import {
 } from '../attachments.js';
 import { resolveDispatchTargetChecked } from '../agent-subagents.js';
 import { subagentPersona, type SubagentDispatchTarget } from '../../shared/agent-subagents.js';
+// M3：消息来路 + prompt 语义标签。纯函数模块，非法 kind 由这里判、路由负责 400。
+import { parseMessageKind, wrapSteeringPrompt } from '../../shared/message-kind.js';
 import {
   NotifyChannelKind,
   approvalBaseOf,
@@ -699,6 +701,12 @@ app.post("/api/chat", async (req, res) => {
     // B8：派发入口。`{ name, source?, description? }` —— 这一轮以子代理身份作答：
     // 人设走原生系统提示追加，回复带上归因（run_start.subagent + 落库列）。
     subagent: rawSubagent,
+    // M3：这条 user 消息的来路。不传 = 普通对话（老客户端行为不变）。
+    kind: rawKind,
+    // M3：纠偏重跑要顶掉的那一轮（前端停止时手上的 runId）。
+    replaceRunId,
+    // M3：复用的已落库 user 消息 id（排队时写的那条）。
+    steeringMessageId,
   } = req.body;
   const attachments: AttachmentRef[] = parseAttachmentRefs(rawAttachments);
   /**
@@ -716,6 +724,17 @@ app.post("/api/chat", async (req, res) => {
     dispatchTarget = checked.target;
   }
   const budgetMs = parseBudgetMs(rawBudgetMs);
+
+  /* M3：消息来路。非法值 400，不静默纠正成普通提问 —— 用户点的是「纠正」，
+     静默降级会让他以为纠偏生效了，实际只是又发了一句话（同 AGENTS.md 的
+     「非法值 400，不静默纠正」纪律）。 */
+  const kind = parseMessageKind(rawKind);
+  if (!kind) {
+    return res.status(400).json({
+      error: 'kind 不合法：只接受 chat / steering / correction',
+      code: 'invalid_message_kind',
+    });
+  }
 
   console.log(`\n[Chat] ========== 新请求 ==========`);
   console.log(`[Chat] Agent: ${agentId}`);
@@ -1012,8 +1031,27 @@ app.post("/api/chat", async (req, res) => {
     );
   }
 
-  const userMessageId = uuidv4();
+  /* M3：追加 / 纠偏可能复用**已经落库**的那条 user 消息 —— 排队那一刻就写进去了，
+     否则「排队中刷新页面，那句话凭空消失」。复用时不再插新行，同一句话不会出现两次。 */
+  let userMessageId = uuidv4();
   const assistantMessageId = uuidv4();
+  let reusedSteeringRow: ReturnType<typeof db.getMessage> = undefined;
+  if (typeof steeringMessageId === 'string' && steeringMessageId) {
+    const row = db.getMessage(steeringMessageId);
+    if (
+      !row ||
+      row.session_id !== session.id ||
+      row.role !== 'user' ||
+      (row.kind !== 'steering' && row.kind !== 'correction')
+    ) {
+      return res.status(400).json({
+        error: 'steeringMessageId 不合法：必须是本会话里一条 steering / correction 消息',
+        code: 'invalid_steering_message_id',
+      });
+    }
+    userMessageId = row.id;
+    reusedSteeringRow = row;
+  }
   // 首轮判定必须在落 user 消息之前取：落库后再数，本轮提问会被算进去。
   // regenerate 一律不注入 —— 那条提问已有历史，注入会让「重试」变成另一问。
   let isFirstTurn = false;
@@ -1026,11 +1064,12 @@ app.post("/api/chat", async (req, res) => {
   try {
     // 重新生成不重复落 user 消息：那条提问已在库里，再写一条会让刷新后的
     // 历史与界面不一致（界面只有一问，库里有两问）。
-    if (!regenerate) {
+    if (!regenerate && !reusedSteeringRow) {
       db.createMessage({
         id: userMessageId,
         session_id: session.id,
         role: 'user',
+        kind,
         content: message,
         model: null,
         // 用户消息没有作者 Agent
@@ -1042,6 +1081,18 @@ app.post("/api/chat", async (req, res) => {
       // 被顶掉的旧回复要真的删掉：只把新回复加在它后面，库里就会留下
       // 同一问的两条答案，且前端刷新后还多出一条用户没见过的历史。
       db.deleteMessage(replaceMessageId);
+    }
+    /* M3：纠偏 = 原地重跑。两件事都要做，缺一条就会留下两条答案：
+         ① 旧 run 还没收尾时，标记它「已被顶掉」—— 它的助手消息是收尾时
+            才落库的，不标记就会被随后的收尾再插回来；
+         ② 旧 run 已经收尾时，那条助手消息已在库里，直接删。
+       两种时序都覆盖，谁先谁后都不会重复。 */
+    if (kind === 'correction') {
+      if (typeof replaceRunId === 'string' && replaceRunId) {
+        runHub.markSuperseded(replaceRunId);
+        runHub.stop(replaceRunId);
+      }
+      if (replaceMessageId) db.deleteMessage(replaceMessageId);
     }
   } catch (dbError: any) {
     console.error(`[Chat] 保存用户消息失败:`, dbError);
@@ -1170,7 +1221,10 @@ app.post("/api/chat", async (req, res) => {
   // A207：新建 CLI 会话时把历史摘要前置（仅背景，措辞已注明不是指令）。
   // 顺序：交接摘要 → 知识库前缀 → 历史摘要 → 本轮提问；三者都是纯文本，CLI 侧无结构要求。
   const backgroundParts = [handoffPrefix, freshSummary].filter(Boolean);
-  const promptWithHistory = backgroundParts.length > 0 ? `${backgroundParts.join('\n\n')}\n\n${message}` : message;
+  /* M3：追加 / 纠偏要带语义标签发给模型，但**落库存原话**（上面已写）。
+     不带标签的话，模型会把它当成一次新的独立提问，从头再做一遍。 */
+  const promptMessage = wrapSteeringPrompt(kind, message);
+  const promptWithHistory = backgroundParts.length > 0 ? `${backgroundParts.join('\n\n')}\n\n${promptMessage}` : promptMessage;
   const promptForAgent = kbInjection ? `${kbInjection.promptPrefix}\n\n${promptWithHistory}` : promptWithHistory;
 
   let newResumeToken: string | null = null;
@@ -1368,7 +1422,12 @@ app.post("/api/chat", async (req, res) => {
   // 刷新后也还在（用户只会看到一条没有内容的「回复」）。
   const blocks = projector.blockList;
   const abortedEmpty = ac.signal.aborted && blocks.length === 0;
-  if (abortedEmpty) {
+  /* M3：被纠偏顶掉的那一轮不落库 —— 它的产出已被新一轮取代，
+     写进去就是同一问两条答案。事件流照发（上面已经发完），只是不成历史。 */
+  const superseded = runHub.isSuperseded(runId);
+  if (superseded) {
+    console.log(`[Chat] run ${runId} 已被纠偏顶掉，跳过落库`);
+  } else if (abortedEmpty) {
     console.log(`[Chat] ${agentId} 被中止且无产出，跳过落库`);
   } else try {
     const toolCalls = toolCallsOfBlocks(blocks);
@@ -1442,6 +1501,51 @@ app.post("/api/chat", async (req, res) => {
 
   console.log(`[Chat] 请求完成 ✓ (${agentId})`);
   res.end();
+});
+
+/**
+ * M3：运行中追加的指令「先落库、后执行」。
+ *
+ * 只写一条 user 消息（kind='steering'），**不起 run**。执行由前端在本轮结束后
+ * 用 `/api/chat` + `steeringMessageId` 复用这条消息触发。
+ *
+ * 为什么先落库：如果只在内存里排队，用户在等待期间刷新页面，那句刚打的字
+ * 就凭空消失了 —— 而输入框已经被清空，他没有任何线索知道它去了哪里。
+ *
+ * 为什么不在这里直接起 run：CLI 一个进程同时只跑一个 prompt，此刻正在跑
+ * 的那一轮会被顶掉；而且「追加」的语义本来就是「这一轮做完再做它」。
+ */
+app.post("/api/steering", (req, res) => {
+  const { sessionId, message } = req.body ?? {};
+  if (typeof sessionId !== 'string' || !sessionId) {
+    return res.status(400).json({ error: 'sessionId 必填' });
+  }
+  if (typeof message !== 'string' || !message.trim()) {
+    return res.status(400).json({ error: '消息不能为空' });
+  }
+  const session = db.getSession(sessionId);
+  if (!session) {
+    return res.status(404).json({ error: '会话不存在' });
+  }
+  const id = uuidv4();
+  try {
+    db.createMessage({
+      id,
+      session_id: sessionId,
+      role: 'user',
+      kind: 'steering',
+      content: message,
+      model: null,
+      author_agent_id: null,
+      created_at: new Date().toISOString(),
+      tool_calls: null,
+    });
+  } catch (e: any) {
+    console.error('[Steering] 排队消息落库失败:', e?.message ?? e);
+    return res.status(500).json({ error: '保存消息失败', detail: e?.message });
+  }
+  console.log(`[Steering] 已排队 ${id}（会话 ${sessionId}，${message.length} 字）`);
+  return res.json({ id, sessionId });
 });
 
 /**
@@ -2630,7 +2734,11 @@ app.post("/api/group-chat", async (req, res) => {
     // CLI 会话续接依旧不做（取舍见 orchestrator.ts 头注释）。
     let messageForOrchestration = message;
     try {
-      const transcript = assembleGroupTranscript(db.getMessagesBySession(session.id), displayNameOf);
+      const transcript = assembleGroupTranscript(db.getMessagesBySession(session.id), displayNameOf, {
+        // M3：按 id 排除本轮提问，不再靠「跳过尾随 user 行」——
+        // 那个规则会把运行中追加的 steering / correction 行一起吞掉。
+        excludeIds: [userMessageId],
+      });
       if (transcript) {
         messageForOrchestration = `${transcript}\n\n【本次请求】\n${message}`;
         console.log(`[GroupChat] 注入群聊背景转录 ${transcript.length} 字`);
@@ -2737,10 +2845,12 @@ app.post("/api/group-chat", async (req, res) => {
           // ── 二期：按用户画的那张图推进阶段 ────────────────────────
           // 槽位级模型与身份通过 runAgent 的第五参下去；编排层只认槽位，不认 Agent。
           const pipelineResult = await runPipeline(pipelineConfig, messageForOrchestration, {
-            runSlot: (slot, prompt, phase, round) =>
+            runSlot: (slot, prompt, phase, round, stageId) =>
               runAgent(slot.agentId, prompt, phase, round, {
                 memberId: slot.id,
                 model: slot.model || null,
+                // M2：阶段归因给台账；没有阶段（理论上不会）就缺省
+                ...(stageId ? { stageId } : {}),
               }),
             note: text => sse({ type: 'group_note', text }),
             onStage: ev => sse(ev as unknown as Record<string, unknown>),
@@ -2780,11 +2890,17 @@ app.post("/api/group-chat", async (req, res) => {
           orchestrationFinished = !ac.signal.aborted;
         }
       } finally {
-        taskStatus = orchestrationFinished
+        /* M2：预算触顶。编排层已经停止派发，这里把任务标成 blocked（不是
+           stopped —— 用户没有点停止），并给一句人话说明。 */
+        const budgetHit = turn.isBudgetExceeded();
+        if (budgetHit) {
+          sse({ type: 'group_note', text: '编排预算已用尽，本轮提前结束。可在「自主编排」里提高上限后继续。' });
+        }
+        taskStatus = orchestrationFinished && !budgetHit
           ? autoMergeEnabled
             ? 'completed'
             : 'pending_review'
-          : pipelineStatus === 'paused' || pipelineStatus === 'failed'
+          : budgetHit || pipelineStatus === 'paused' || pipelineStatus === 'failed'
             ? // 停在某个阶段：这不是「用户停了」，而是编排判定没过。任务面板必须
               // 能和 stopped 区分开，否则用户会以为是自己手滑点了停止。
               'blocked'

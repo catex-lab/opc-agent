@@ -33,6 +33,8 @@ import { dataDirPath } from '../paths.js';
 import { FS_ERROR_TEXT, listDir, readFileInside, type FsErrorCode } from '../fs.js';
 import { nullableBoolToSql, parseNullableBool } from '../group-preferences.js';
 import { isGitWorkTree } from '../worktree.js';
+// M2：预算判据（纯函数）。路由与闸门共用同一份，避免两套实现漂移。
+import { parseOrchestrationBudget } from '../../shared/orchestration-budget.js';
 import { normalizeAdditionalDirectories } from '../../shared/acp-session-admin.js';
 
 /** 见 index.ts 迁出前的注释：坏 JSON 列退化成 null，不让一条坏消息拖垮整个会话。 */
@@ -596,9 +598,41 @@ export function registerSessionRoutes(app: Express): void {
    * 整份读写，不提供逐行 patch：槽位与阶段互相引用，逐行更新必然出现坏中间态。
    * 读取侧老群返回空数组 —— 「没配过」不是错误，界面据此显示「尚未编排」。
    */
+  /**
+   * M2：编排预算解析已挪到 `shared/orchestration-budget.ts` —— 闸门要直接
+   * import 同一份判据跑边界断言（0 / 负数 / 非整数 token 都必须报错）。
+   */
+
+  /**
+   * M2：编排台账（只读）。
+   *
+   * 返回逐棒明细 + 累计消耗 —— 预算熔断的判据就是后者，界面显示同一个数，
+   * 用户才不会看到「明明还有余额却被停了」。
+   */
+  app.get("/api/sessions/:sessionId/orchestration-ledger", (req, res) => {
+    try {
+      const raw = Number(req.query.limit);
+      const limit = Number.isFinite(raw) ? Math.max(1, Math.min(1000, raw)) : 200;
+      const sessionId = req.params.sessionId;
+      res.json({
+        entries: db.listOrchestrationLedger(sessionId, limit),
+        spend: db.getOrchestrationSpend(sessionId),
+        budget: db.getOrchestrationBudget(sessionId),
+      });
+    } catch (error: any) {
+      console.error('[Orchestration] Ledger read error:', error);
+      res.status(500).json({ error: error?.message || '读取编排台账失败' });
+    }
+  });
+
   app.get("/api/sessions/:sessionId/orchestration-config", (req, res) => {
     try {
-      res.json(orchConfigFromDb(db.getGroupOrchestration(req.params.sessionId)));
+      const sessionId = req.params.sessionId;
+      res.json({
+        ...orchConfigFromDb(db.getGroupOrchestration(sessionId)),
+        // M2：预算与配置一起读 —— 前端只发一次请求就能把「图 + 上限」画全。
+        budget: db.getOrchestrationBudget(sessionId),
+      });
     } catch (error: any) {
       console.error('[Orchestration] Read error:', error);
       res.status(500).json({ error: error?.message || '读取编排配置失败' });
@@ -609,6 +643,10 @@ export function registerSessionRoutes(app: Express): void {
     try {
       const parsed = parseOrchestrationConfig(req.body);
       if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      /* M2：预算先校验、再落库。非法值 400 且**不写任何东西** ——
+         半份配置写进去，用户会以为上限生效了。 */
+      const budget = parseOrchestrationBudget(req.body?.budget);
+      if (!budget.ok) return res.status(400).json({ error: budget.error });
       const sessionId = req.params.sessionId;
       let session = db.getSession(sessionId);
       let created = false;
@@ -649,11 +687,14 @@ export function registerSessionRoutes(app: Express): void {
       }
       if (session.kind !== 'group') return res.status(400).json({ error: '只有群聊才有编排配置' });
       db.replaceGroupOrchestration(sessionId, parsed.value);
+      // M2：预算与配置同一次请求落库；两项都为空 = 清掉上限（不是「保持原值」）
+      db.saveOrchestrationBudget(sessionId, budget.value);
       // 同步 sessions.agent_ids：成员栏、群头像拼贴、发消息的成员池都读这一列，
       // 只写新表会让界面出现「编排里有这个人、群里却没有」的分裂。
       db.updateSession(sessionId, { agent_ids: JSON.stringify(parsed.agentIds) });
       res.json({
         ...orchConfigFromDb(db.getGroupOrchestration(sessionId)),
+        budget: db.getOrchestrationBudget(sessionId),
         agentIds: parsed.agentIds,
         // 告诉调用方「这次是给空壳群落的行」——前端据此知道首次配置已生效
         ...(created ? { createdSession: true } : {}),

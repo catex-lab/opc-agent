@@ -2,7 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import type { GroupOrchestrationConfig } from '../types';
 
-const EMPTY: GroupOrchestrationConfig = { members: [], stages: [] };
+const EMPTY: GroupOrchestrationConfig = {
+  members: [],
+  stages: [],
+  // M2：没配过 = 不设上限（不是 0 —— 0 是「一分都不许花」）
+  budget: { budgetTokens: null, budgetCostUsd: null },
+};
 
 /**
  * 群自主编排配置的读写。
@@ -31,6 +36,11 @@ export function useGroupOrchestration(sessionId: string | null | undefined) {
         // checklist 是二期加的字段：老服务端（或坏数据）可能缺 —— 补上默认值，
         // 不然弹窗里的受控输入会拿到 undefined。服务端给过值时以它为准。
         stages: Array.isArray(body.stages) ? body.stages.map(s => ({ ...s, checklist: s.checklist ?? '' })) : [],
+        // M2：老服务端没有 budget 字段 —— 落成「不设上限」，不是 undefined
+        budget: {
+          budgetTokens: typeof body.budget?.budgetTokens === 'number' ? body.budget.budgetTokens : null,
+          budgetCostUsd: typeof body.budget?.budgetCostUsd === 'number' ? body.budget.budgetCostUsd : null,
+        },
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
