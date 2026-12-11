@@ -83,6 +83,8 @@ export interface ChatComposerProps {
   /** Phase 3：运行中按发送 / 回车 → 入队，不打断当前这一轮 */
   onQueue?: (message: string) => void;
   onQueueRemove?: (index: number) => void;
+  /** M3：运行态「立即发送」= 纠偏当前这一轮（与「停止」是两颗不同的按钮） */
+  onSteerSend?: () => void;
   /** Phase 3：停止当前一轮并立刻发出队首（Steer） */
   onSteer?: () => void;
 }
@@ -128,6 +130,7 @@ export function ChatComposer({
   onQueue,
   onQueueRemove,
   onSteer,
+  onSteerSend,
 }: ChatComposerProps) {
   const { t } = useTranslation();
   const isGroup = !!mentionMembers;
@@ -673,6 +676,7 @@ export function ChatComposer({
             onModelChange={onModelChange}
             onSend={handleSend}
             onStop={onStop}
+            onSteerSend={onSteerSend}
             canSend={!!inputValue.trim() || attachments.length > 0}
             reasoningEffort={reasoningEffort}
             onReasoningEffortChange={onReasoningEffortChange}

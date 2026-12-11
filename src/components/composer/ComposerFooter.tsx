@@ -41,6 +41,7 @@ export interface ComposerFooterProps {
   onModelChange: (modelId: string) => void;
   onSend: () => void;
   onStop: () => void;
+  onSteerSend?: () => void;
   canSend: boolean;
   reasoningEffort?: string;
   onReasoningEffortChange?: (value: string) => void;
@@ -125,6 +126,7 @@ export const ComposerFooter = forwardRef<ComposerFooterHandle, ComposerFooterPro
   onModelChange,
   onSend,
   onStop,
+  onSteerSend,
   canSend,
   reasoningEffort = '',
   onReasoningEffortChange,
@@ -549,6 +551,20 @@ export const ComposerFooter = forwardRef<ComposerFooterHandle, ComposerFooterPro
 
       {/* 发送 / 停止：原生按钮，不需要穿透 shadow，也不需要 pointerdown 补丁 */}
       {isLoading ? (
+        <>
+        {onSteerSend && (
+          <button
+            type="button"
+            data-composer-steer
+            aria-label={t('chat.input.steerNow')}
+            title={t('chat.input.steerHint')}
+            disabled={!canSend}
+            className="opc-composer-steer flex shrink-0 items-center gap-1 rounded-lg text-body"
+            onClick={onSteerSend}
+          >
+            {t('chat.input.steerNow')}
+          </button>
+        )}
         <button
           type="button"
           data-composer-stop
@@ -560,6 +576,7 @@ export const ComposerFooter = forwardRef<ComposerFooterHandle, ComposerFooterPro
           <Square size={12} fill="currentColor" />
           {t('chat.input.stop')}
         </button>
+        </>
       ) : (
         <button
           type="button"
