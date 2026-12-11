@@ -20,6 +20,8 @@ import type {
 import { capabilityKeyString } from '../shared/capabilities.js';
 // M2：编排预算类型（与 shared 同一份，re-export 给调用方）
 import type { OrchestrationBudget } from '../shared/orchestration-budget.js';
+// M3：消息来路（chat / steering / correction）。纯类型 + 纯函数，闸门可直接 import。
+import type { MessageKind } from '../shared/message-kind.js';
 // B1：完整性检查与损坏隔离。纯函数模块，闸门可直接 import。
 import { checkIntegrity, listCorruptArchives, quarantineDatabase } from './db-safety.js';
 // B1：删除回收站（软删除）。表结构、保留期、清理都在那个模块。
@@ -145,6 +147,9 @@ db.exec(`
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    -- M3：这条 user 消息的来路（普通提问 / 运行中追加 / 纠偏重做）。
+    -- NOT NULL DEFAULT 让老库迁移后自动落成 'chat'，读取侧无需区分「没有」。
+    kind TEXT NOT NULL DEFAULT 'chat',
     content TEXT NOT NULL,
     model TEXT,
     -- 群聊里标识「这句话是哪个 Agent 说的」，前端据此渲染成独立气泡
@@ -544,6 +549,11 @@ ensureColumn('sessions', 'orchestration', 'orchestration TEXT');
 ensureColumn('sessions', 'cwd', 'cwd TEXT');
 // A62：思考强度档位。老会话为 NULL（= 用 CLI 默认），语义正确。
 ensureColumn('sessions', 'reasoning_effort', 'reasoning_effort TEXT');
+/**
+ * M3：消息来路。老库没有这一列 —— 补上后老消息全部落成 'chat'，
+ * 与迁移前的语义完全一致（迁移前所有 user 消息都是普通提问）。
+ */
+ensureColumn('messages', 'kind', "kind TEXT NOT NULL DEFAULT 'chat'");
 ensureColumn('sessions', 'scenario_id', 'scenario_id TEXT');
 ensureColumn('sessions', 'system_prompt', 'system_prompt TEXT');
 /**
@@ -873,6 +883,8 @@ export interface DbMessage {
   id: string;
   session_id: string;
   role: 'user' | 'assistant';
+  /** M3：user 消息的来路。assistant 行恒为 'chat'（回复本身没有来路之分） */
+  kind: MessageKind;
   content: string;
   model: string | null;
   /** 群聊里这条消息出自哪个 Agent */
@@ -918,8 +930,10 @@ export interface DbMessage {
  */
 export type DbMessageInput = Omit<
   DbMessage,
-  'images' | 'duration_ms' | 'cost' | 'tokens' | 'blocks' | 'subagent_name'
+  'images' | 'duration_ms' | 'cost' | 'tokens' | 'blocks' | 'subagent_name' | 'kind'
 > & {
+  /** M3：不传 = 'chat'（老调用点与 assistant 行都不必改） */
+  kind?: MessageKind;
   images?: string | null;
   duration_ms?: number | null;
   cost?: number | null;
@@ -2091,13 +2105,14 @@ export function getMessage(id: string): DbMessage | undefined {
 // 创建消息
 export function createMessage(message: DbMessageInput): DbMessage {
   const stmt = db.prepare(`
-    INSERT INTO messages (id, session_id, role, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks, subagent_name)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO messages (id, session_id, role, kind, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks, subagent_name)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     bind(message.id),
     bind(message.session_id),
     bind(message.role),
+    bind(message.kind ?? 'chat'),
     bind(message.content),
     bind(message.model),
     bind(message.author_agent_id),
@@ -2125,6 +2140,7 @@ export function createMessage(message: DbMessageInput): DbMessage {
   // 返回值对齐 DbMessage：三个可选列没传就是 NULL，不是 undefined
   return {
     ...message,
+    kind: message.kind ?? 'chat',
     images: message.images ?? null,
     duration_ms: message.duration_ms ?? null,
     cost: message.cost ?? null,
@@ -2190,8 +2206,8 @@ export function deleteMessage(id: string): boolean {
 // 批量创建消息（用于保存对话）
 export function createMessages(messages: DbMessageInput[]): void {
   const stmt = db.prepare(`
-    INSERT INTO messages (id, session_id, role, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks, subagent_name)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO messages (id, session_id, role, kind, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks, subagent_name)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   db.exec('BEGIN');
@@ -2201,6 +2217,7 @@ export function createMessages(messages: DbMessageInput[]): void {
         bind(msg.id),
         bind(msg.session_id),
         bind(msg.role),
+        bind(msg.kind ?? 'chat'),
         bind(msg.content),
         bind(msg.model),
         bind(msg.author_agent_id),

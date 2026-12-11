@@ -242,23 +242,40 @@ export function historySummary(rows: HistorySourceRow[]): string {
  * 不能又当作历史发一遍。失败的助手发言按 isFailedAssistantRow 剔除：
  * 上游报错不该作为事实背景流给下一个成员。
  *
+ * ## M3：为什么改成按 id 排除，而不是「跳过所有尾随 user 行」
+ *
+ * 老实现是「从末尾往前，遇到第一个 assistant 就停」——它默认「尾随的 user
+ * 行只可能是本轮提问」。M3 之后不成立了：运行中追加的指令（kind='steering'）
+ * 和纠偏（kind='correction'）都是 user 行，而且可能连续两条落在末尾。
+ * 按位置跳会把它们**连同上一轮的提问一起吞掉**，下一轮成员看到的历史里
+ * 凭空少了几句用户说过的话。
+ *
+ * 现在调用方显式传 `excludeIds`（本轮刚落的提问 id）。不传时保留旧的位置规则，
+ * 这样既有夹具与直接调用点的行为逐字不变。
+ *
  * 返回空串 = 没有可注入的历史，调用方按「不注入」处理。
  */
 export function assembleGroupTranscript(
   rows: Array<HistorySourceRow & { author_agent_id?: string | null }>,
   nameOf: (agentId: string) => string,
-  opts: { tokenBudget?: number; maxMessages?: number } = {}
+  opts: { tokenBudget?: number; maxMessages?: number; excludeIds?: readonly string[] } = {}
 ): string {
   const tokenBudget = opts.tokenBudget ?? HISTORY_TOKEN_BUDGET;
   const maxMessages = opts.maxMessages ?? 12;
+  const excluded = opts.excludeIds ? new Set(opts.excludeIds) : null;
 
-  const list = rows.filter(r => r.role === 'user' || r.role === 'assistant');
+  const list = rows.filter(
+    r => (r.role === 'user' || r.role === 'assistant') && !(excluded?.has(r.id) ?? false)
+  );
   const lines: string[] = [];
   let tokens = 0;
 
-  // 从末尾往前收；先跳过末尾悬空的 user（本轮提问或失败残骸）
+  // 从末尾往前收。传了 excludeIds 就按 id 精确排除，不再按位置跳；
+  // 没传（老调用点 / 夹具）时保留旧规则：跳过末尾悬空的 user 行。
   let i = list.length - 1;
-  while (i >= 0 && list[i].role !== 'assistant') i -= 1;
+  if (!excluded) {
+    while (i >= 0 && list[i].role !== 'assistant') i -= 1;
+  }
   for (; i >= 0 && lines.length < maxMessages; i -= 1) {
     const row = list[i];
     if (row.role === 'assistant' && isFailedAssistantRow(row)) continue;
