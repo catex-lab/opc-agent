@@ -97,8 +97,9 @@ export interface ModelSelectPopupProps {
   /**
    * 手动填模型名模式（P3）。
    *
-   * 这一类 Agent（gemini / claude / pi / antigravity / kimicli）接受 `--model`
+   * 这一类 Agent（gemini / claude / pi / antigravity）接受 `--model`
    * 但没有枚举命令，所以没有列表可点 —— 浮层整块换成「输入框 + 确认」。
+   * kimicli 已转 ACP，没有 `--model`，不走这一档。
    * 与 `readonly` 互斥：只读是「看得到、改不了」，手动是「看不到、能改」。
    */
   manual?: boolean;

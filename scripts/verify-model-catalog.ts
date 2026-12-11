@@ -1038,17 +1038,22 @@ function honestEmptySummary(catalogSrc: string): boolean {
   );
 
   // ③ 前端的渲染纪律
-  const chatInputSrc = read('src/components/ChatInput.tsx');
+  //
+  // 2026-12-11：`ChatInput.tsx` 已缩成 re-export，实现搬到 `composer/`。
+  // 旧断言钉的是旧文件里一个**只算不用**的 `reasoningActiveLabel`，那就是
+  // 「断言绿、行为没人管」的根源。现在钉真实渲染路径 + 真实回落值。
+  const footerSrc = read('src/components/composer/ComposerFooter.tsx');
   ok(
-    /reasoningOfSelectedModel/.test(chatInputSrc) && /reasoningLevels && \(/.test(chatInputSrc),
-    'A62：ChatInput 的下拉必须挂在 reasoningLevels 上（没有档位表就不渲染）'
+    /reasoningOfSelectedModel/.test(footerSrc) && /reasoningLevels && \(/.test(footerSrc),
+    'A62：输入区底栏的下拉必须挂在 reasoningLevels 上（没有档位表就不渲染）'
   );
   ok(
-    /!isGroup && selectedModel/.test(chatInputSrc),
+    /!isGroup && selectedModel/.test(footerSrc),
     'A62：群聊没有单一模型，不能摆档位下拉（每个成员的档位表不同）'
   );
   ok(
-    /reasoningLevels\?\.find\(l => l\.value === reasoningEffort\)\?\.label \?\? null/.test(chatInputSrc),
+    /reasoningLevels\?\.some\(l => l\.value === reasoningEffort\) \? reasoningEffort : ''/.test(footerSrc) &&
+      /value=\{reasoningEffortValue\}/.test(footerSrc),
     'A62：档位表里没有的已存值显示成「默认」，不谎报一个其实不在表里的档位'
   );
 
@@ -1142,7 +1147,7 @@ function honestEmptySummary(catalogSrc: string): boolean {
     gemini: 'gemini 有 --list-models / models 子命令，但 2026-11-15 本机实测 45s 无输出（挂起）⇒ 暂不接，走手动填',
     claude: 'claude 无枚举命令；且本机 native binary 缺失，CLI 直接报错 ⇒ 走手动填',
     antigravity: 'agy 有 models 子命令，但 2026-11-15 实测未登录且日志目录 Access denied，拿不到清单 ⇒ 走手动填',
-    kimicli: 'kimi 只有 -m，无枚举命令；默认模型从 ~/.kimi-code/config.toml 只读（2026-11-15 实测）',
+    kimicli: 'kimi 已转 ACP（kimi acp），无 CLI --model、无枚举命令；模型由 session/new 的 configOptions 给出（2026-12-11 实测）',
     hermes: 'hermes 没有 cli 通道（走 ACP），无法传 --model',
     kimicode: 'kimicode 没有 cli 通道，无法传 --model',
     'deepseek-harness': 'DSH 没有 cli 通道（走 ACP）；模型来自 session/new 的 configOptions 现发现（session-config source）+ 用户自定义路由，不走静态目录',
@@ -1176,7 +1181,10 @@ function honestEmptySummary(catalogSrc: string): boolean {
 // 单测只钉得住 ①，所以 ②③ 用源码契约钉。
 {
   const routeSrc = [read('server/index.ts'), read('server/routes/custom-agents.ts')].join('\n');
-  const inputSrc = read('src/components/ChatInput.tsx');
+  /* ChatInput 已退化成 re-export，真实实现拆成 ChatComposer → ComposerFooter。
+     两段都要钉：只在其中一段接线，界面拿到的仍是 undefined。 */
+  const composerSrc = read('src/components/composer/ChatComposer.tsx');
+  const footerSrc = read('src/components/composer/ComposerFooter.tsx');
   const popupSrc = read('src/components/ModelSelectPopup.tsx');
   const cfgSrc = read('server/agents/agentConfigModels.ts');
 
@@ -1187,10 +1195,12 @@ function honestEmptySummary(catalogSrc: string): boolean {
     'A151：清单可切换性由配置读取层声明（缺省只读）');
   ok(/source:\s*"agent-config"/.test(routeSrc), 'A151：只读清单的来源标记为 agent-config');
 
-  ok(/modelSource\?\.selectable\s*\?\?\s*true/.test(inputSrc), 'A151：ChatInput 认 selectable（不传按可选处理）');
+  ok(/modelSource\?\.selectable\s*\?\?\s*true/.test(footerSrc), 'A151：输入区认 selectable（不传按可选处理）');
   /* P3 之后这条多了一个条件：手动模式没有列表但**能改**，不能被判成只读。 */
-  ok(/readonly=\{!canPickModel && !manualModel\}/.test(inputSrc),
+  ok(/readonly=\{!canPickModel && !manualModel\}/.test(footerSrc),
     'A151：只读清单要传给浮层的 readonly（手动模式除外）');
+  ok(/<ComposerFooter[\s\S]{0,600}?modelSource=\{modelSource\}/.test(composerSrc),
+    'A151：ChatComposer 必须把 modelSource 接到 ComposerFooter（断一跳就永远按可选处理）');
   ok(/data-model-popup-note/.test(popupSrc), 'A151：只读浮层底部要有一句解释（替换「添加模型」）');
   ok(/onClick=\{readonly \? undefined/.test(popupSrc), 'A151：只读行不许绑定点击');
   ok(/data-model-current/.test(popupSrc), 'A151：只读清单要标出「当前用的是哪条」');
@@ -1292,15 +1302,21 @@ function honestEmptySummary(catalogSrc: string): boolean {
   // ⑨ 源码契约：三段接线少一段，界面就还是「模型由 Agent 决定」
   const routeSrc2 = [read('server/index.ts'), read('server/routes/custom-agents.ts')].join('\n');
   const popupSrc2 = read('src/components/ModelSelectPopup.tsx');
-  const inputSrc2 = read('src/components/ChatInput.tsx');
+  const composerSrc2 = read('src/components/composer/ChatComposer.tsx');
+  const footerSrc2 = read('src/components/composer/ComposerFooter.tsx');
   const chatSrc = read('src/pages/ChatPage.tsx');
   const appSrc = read('src/App.tsx');
   ok(/\/api\/agents\/:agentId\/models\/probe/.test(routeSrc2), 'A151：标定接口存在');
   ok(/mergeOfficialExtras/.test(routeSrc2), 'A151：模型接口按标定结果过滤官方清单');
   ok(/onSelectUnverified/.test(popupSrc2) && /verified === false/.test(popupSrc2),
     'A151：浮层对「未验证」行先标定再选中');
-  ok(/onSelectUnverified/.test(inputSrc2) && /onSelectUnverified/.test(chatSrc),
-    'A151：标定回调要从 ChatPage 透到浮层（少一跳就永远不触发）');
+  ok(
+    /onProbeModel=\{handleProbeModel\}/.test(appSrc) &&
+      /<ChatComposer[\s\S]{0,900}?onSelectUnverified=\{onProbeModel\}/.test(chatSrc) &&
+      /onSelectUnverified=\{onSelectUnverified\}/.test(composerSrc2) &&
+      /onSelectUnverified=\{onSelectUnverified\}/.test(footerSrc2),
+    'A151：标定回调要从 App 经 ChatPage / ChatComposer / ComposerFooter 透到浮层（少一跳就永远不触发）'
+  );
   ok(/models\/probe/.test(appSrc) && /setModelsEpoch/.test(appSrc),
     'A151：标定成功后要重取清单（只改本地 state，刷新一次角标又回来）');
 }
@@ -1315,7 +1331,9 @@ function honestEmptySummary(catalogSrc: string): boolean {
   ok(agentAcceptsModel('claude'), 'A151：claude 接受 --model（走手动填）');
   ok(agentAcceptsModel('pi'), 'A151：pi 接受 --model（走手动填）');
   ok(agentAcceptsModel('antigravity'), 'A151：antigravity 接受 --model（走手动填）');
-  ok(agentAcceptsModel('kimicli'), 'A151：kimicli 接受 --model（走手动填）');
+  /* kimicli 已转 ACP（`kimi acp`），没有 CLI --model 通道；它的模型来自
+     session/new 的 configOptions，跟 DSH/WorkBuddy 一样不能给手动输入框。 */
+  ok(!agentAcceptsModel('kimicli'), 'A151：kimicli 已转 ACP，不该出现填了也传不下去的手动输入框');
   /* 反面对照 —— 少一条，手动输入框就会出现在「填了也传不下去」的 Agent 上，
      那是比不显示更糟的假控件。 */
   ok(!agentAcceptsModel('zcode'), 'A151：zcode 不接受 --model（不许给它输入框）');
@@ -1326,7 +1344,8 @@ function honestEmptySummary(catalogSrc: string): boolean {
 
   const routeSrc3 = [read('server/index.ts'), read('server/routes/custom-agents.ts')].join('\n');
   const popupSrc3 = read('src/components/ModelSelectPopup.tsx');
-  const inputSrc3 = read('src/components/ChatInput.tsx');
+  const footerSrc3 = read('src/components/composer/ComposerFooter.tsx');
+  const composerSrc3 = read('src/components/composer/ChatComposer.tsx');
   const appSrc3 = read('src/App.tsx');
   ok(/agentAcceptsModel\(agentId\)/.test(routeSrc3), 'A151：模型接口用 agentAcceptsModel 判「能不能手动填」');
   ok(/source:\s*"manual"/.test(routeSrc3), 'A151：手动模式的来源标记为 manual');
@@ -1334,10 +1353,20 @@ function honestEmptySummary(catalogSrc: string): boolean {
     'A151：手动模式要有输入框和确认键');
   ok(/data-model-manual-force/.test(popupSrc3),
     'A151：unknown 时要有「仍然使用」（否则缺二进制的 Agent 永远填不进去）');
-  ok(/onPointerDown=\{manual \? undefined/.test(popupSrc3),
-    'A151：手动模式不许拦 pointerdown（拦了输入框拿不到焦点）');
-  ok(/manualModel/.test(inputSrc3) && /manual=\{manualModel\}/.test(inputSrc3),
-    'A151：ChatInput 要把 manual 透给浮层');
+  /* 旧断言钉 `onPointerDown={manual ? undefined`，但实现后来改成「浮层内
+     一律不拦 input」—— 搜索框也一样要拿焦点，这才是真不变量。剥掉注释再判，
+     免得注释里那句「不许拦」自己把自己判绿。 */
+  const popupCode3 = stripComments(popupSrc3);
+  ok(
+    /onPointerDown=\{e => \{[\s\S]{0,240}?e\.target instanceof HTMLInputElement\) return;[\s\S]{0,160}?e\.preventDefault\(\);/.test(popupCode3) &&
+      /document\.addEventListener\('pointerdown', onDown, true\)/.test(popupCode3),
+    'A151：浮层内不许拦 input 的 pointerdown（手动模式输入框 / 搜索框都要拿焦点）'
+  );
+  ok(
+    /<ComposerFooter[\s\S]{0,600}?modelSource=\{modelSource\}/.test(composerSrc3) &&
+      /manual=\{manualModel\}/.test(footerSrc3),
+    'A151：ChatComposer 把 modelSource 接到 ComposerFooter，后者把 manual 透给浮层'
+  );
   ok(/if \(manualModel\) return;/.test(appSrc3),
     'A151：手动模式不许被「列表为空就清空选中」抹掉');
 }

@@ -174,6 +174,13 @@ export const ComposerFooter = forwardRef<ComposerFooterHandle, ComposerFooterPro
     reasoningOfSelectedModel && reasoningOfSelectedModel.levels.length > 0
       ? reasoningOfSelectedModel.levels
       : null;
+  /**
+   * A62：切模型后，会话里存的旧档位可能不在新模型的档位表里。
+   * 原样塞给 Select 会让界面显示一个 CLI 根本不认的值（假控件）；
+   * 一律回落到空值 = 「默认」，由 CLI 自己决定。
+   */
+  const reasoningEffortValue =
+    reasoningLevels?.some(l => l.value === reasoningEffort) ? reasoningEffort : '';
   const selectedModelName = manualModel
     ? selectedModel || t('chat.input.manualModel')
     : !canPickModel
@@ -449,7 +456,7 @@ export const ComposerFooter = forwardRef<ComposerFooterHandle, ComposerFooterPro
                   <Select
                     borderless
                     className="opc-chip-select"
-                    value={reasoningEffort}
+                    value={reasoningEffortValue}
                     onChange={value => onReasoningEffortChange?.(value as string)}
                     size="medium"
                     style={{ width: en ? 118 : 100 }}
