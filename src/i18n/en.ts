@@ -1616,7 +1616,7 @@ export const en: Record<MessageKey, string> = {
   'subagents.revert': 'Revert changes',
   'subagents.dispatch': 'Dispatch',
   'subagents.dispatchTitle': 'Dispatch to subagent',
-  'subagents.dispatchDesc': 'This turn answers as “{n}”; the run and its result land in this conversation.',
+  'subagents.dispatchDesc': 'Runs as “{n}” this turn. Result stays in this chat.',
   'subagents.dispatchTask': 'What should it do',
   'subagents.dispatchPlaceholder': 'One sentence, as specific as you can',
   'subagents.dispatchRun': 'Dispatch',
