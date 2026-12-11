@@ -84,6 +84,45 @@ export function resolveDispatchTarget(
   return { name, description: description || undefined, source: 'catalog' };
 }
 
+/**
+ * 派发目标解析（带目录校验）。
+ *
+ * 与 `resolveDispatchTarget` 的区别只有一条：目录项会**真跑一次 `agents list`**
+ * 确认这个名字确实存在。前端只列它拿到的目录，理论上不会错；但面板可能是几分钟
+ * 前打开的（Agent 升级 / 定义被删），派一个不存在的名字会得到一段「我尽力了」
+ * 的泛泛回答，用户还以为派发生效了。
+ *
+ * **校验不了 ≠ 名字无效**：起不来 / 超时 / 协议错都按「无法确认」放行，
+ * 用前端回传的描述继续 —— 把环境故障当成用户输入错误，会让派发在没装 CLI 的
+ * 机器上直接不可用。
+ */
+export async function resolveDispatchTargetChecked(
+  agentId: string,
+  raw: unknown
+): Promise<
+  | { ok: true; target: SubagentDispatchTarget }
+  | { ok: false; code: 'invalid' | 'not-found'; message: string }
+> {
+  const target = resolveDispatchTarget(agentId, raw);
+  if (!target) {
+    return { ok: false, code: 'invalid', message: '子代理派发参数不合法，或该 Agent 未接子代理能力' };
+  }
+  if (target.source === 'custom') return { ok: true, target };
+  try {
+    const catalog = await listAgentSubagents(agentId);
+    const hit = catalog.entries.some(e => e.name === target.name);
+    if (!hit) {
+      return { ok: false, code: 'not-found', message: `子代理「${target.name}」不在该 Agent 的目录里` };
+    }
+  } catch (err) {
+    console.warn(
+      `[AgentSubagents] 派发前无法核对目录（按无法确认放行）:`,
+      (err as Error)?.message ?? err
+    );
+  }
+  return { ok: true, target };
+}
+
 /** 覆盖冷启动 + 一次列表。比 ACP 管理进程短：这里不建立 JSON-RPC 会话。 */
 const DEFAULT_BUDGET_MS = 20_000;
 

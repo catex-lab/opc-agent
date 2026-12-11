@@ -161,8 +161,132 @@ export async function buildImageBlocks(
 }
 
 /** 被跳过的图片要留一行可读说明，接在正文后面（不改动原文）。 */
-export function skippedNote(skipped: readonly { path: string; reason: string }[]): string {
+export function skippedNote(
+  skipped: readonly { path: string; reason: string }[],
+  label = '图片未内联'
+): string {
   if (skipped.length === 0) return '';
   const lines = skipped.map(s => `- ${s.path}（${s.reason}）`);
-  return `\n\n[图片未内联]\n${lines.join('\n')}`;
+  return `\n\n[${label}]\n${lines.join('\n')}`;
+}
+
+// ============================================================================
+// 资源块（B8）：非图片附件里「能当文本读」的那一类
+// ============================================================================
+
+/**
+ * 单份文本附件内联上限：256KB。
+ *
+ * 为什么不是 8MB（图片那条）：文本会原样进 prompt，256KB 已经约 6 万 token，
+ * 再多就不是「附一份文件」而是「把仓库塞进去」。超限的仍走路径，并留一行原因。
+ */
+export const MAX_RESOURCE_TEXT_BYTES = 256 * 1024;
+
+/** 一轮里所有文本附件加起来的上限：1MB（多份文件别把上下文一次撑爆）。 */
+export const MAX_RESOURCE_TOTAL_BYTES = 1024 * 1024;
+
+/** 端口消费的资源块（与 engine/types.ts 的 PromptBlock.resource 同形） */
+export interface ResourceInputBlock {
+  type: 'resource';
+  uri: string;
+  mimeType?: string;
+  text?: string;
+}
+
+/** 资源块计划：与图片计划同形，但块类型不同（不能共用 ImagePlan） */
+export interface ResourcePlan {
+  blocks: ResourceInputBlock[];
+  skipped: Array<{ path: string; reason: string }>;
+}
+
+/**
+ * 能安全当文本读的扩展名。
+ *
+ * 只收**纯文本**：PDF / docx / xlsx 这些是二进制容器，按 UTF-8 读出来是乱码，
+ * 假装「内联了文件」比只给路径更糟 —— 模型会基于乱码下结论。
+ */
+const TEXT_EXTS = new Set([
+  '.md', '.markdown', '.txt', '.log', '.json', '.jsonl', '.yaml', '.yml', '.toml', '.ini',
+  '.csv', '.tsv', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.rs', '.go',
+  '.java', '.kt', '.c', '.h', '.cpp', '.hpp', '.cs', '.rb', '.php', '.swift',
+  '.css', '.scss', '.less', '.html', '.htm', '.xml', '.svg', '.sh', '.bash', '.bat',
+  '.ps1', '.sql', '.vue', '.svelte', '.env', '.gitignore', '.dockerfile',
+]);
+
+const TEXT_MIME_RE = /^text\//i;
+
+/** 这份附件能不能当文本内联（图片走图片通道，不在这里）。 */
+export function isTextLikeAttachment(ref: AttachmentRef): boolean {
+  if (imageMimeOf(ref)) return false;
+  const declared = typeof ref.mime === 'string' ? ref.mime.trim() : '';
+  if (declared && TEXT_MIME_RE.test(declared)) return true;
+  const ext = extOf(ref.path);
+  if (TEXT_EXTS.has(ext)) return true;
+  // 无扩展名但声明了 json/yaml 一类：只在明确声明时认，不猜
+  return /^(application\/(json|xml|x-yaml|yaml|toml))$/i.test(declared);
+}
+
+/**
+ * 路径 → `file://` URI。
+ *
+ * Windows 盘符必须变成 `file:///C:/...`（三斜杠）：ACP 的 TextResourceContents
+ * 要的是 URI，`C:/x` 会被当成 scheme `c`。反斜杠统一转正斜杠，其余字符不做
+ * 百分号编码 —— 各家对 `#`/空格的处理不一致，编码过的路径反而更难对上。
+ */
+export function toFileUri(p: string): string {
+  const norm = p.replace(/\\/g, '/');
+  if (/^[A-Za-z]:\//.test(norm)) return `file:///${norm}`;
+  if (norm.startsWith('/')) return `file://${norm}`;
+  return `file:///${norm}`;
+}
+
+/**
+ * 把「能当文本读」的附件变成原生资源块。
+ *
+ * 与图片通道**并列**而不是替代：同一个文件只会走其中一条（`isTextLikeAttachment`
+ * 先排除图片）。读不到 / 超限都返回 skipped 原因，由调用方写进正文 —— 悄悄丢
+ * 一份附件，用户会以为发出去了。
+ */
+export async function buildResourceBlocks(
+  refs: readonly AttachmentRef[] | null | undefined,
+  readFile: (path: string) => Promise<Uint8Array> = async p => {
+    const { readFile: rf } = await import('node:fs/promises');
+    return rf(p);
+  }
+): Promise<ResourcePlan> {
+  const plan: ResourcePlan = { blocks: [], skipped: [] };
+  if (!Array.isArray(refs)) return plan;
+  let total = 0;
+  for (const ref of refs) {
+    if (!ref || typeof ref.path !== 'string' || !ref.path.trim()) continue;
+    if (!isTextLikeAttachment(ref)) continue;
+    try {
+      const bytes = await readFile(ref.path);
+      if (bytes.byteLength === 0) {
+        plan.skipped.push({ path: ref.path, reason: '文件为空' });
+        continue;
+      }
+      if (bytes.byteLength > MAX_RESOURCE_TEXT_BYTES) {
+        plan.skipped.push({
+          path: ref.path,
+          reason: `超过 ${Math.round(MAX_RESOURCE_TEXT_BYTES / 1024)}KB`,
+        });
+        continue;
+      }
+      if (total + bytes.byteLength > MAX_RESOURCE_TOTAL_BYTES) {
+        plan.skipped.push({ path: ref.path, reason: '本轮附件总量超限' });
+        continue;
+      }
+      total += bytes.byteLength;
+      plan.blocks.push({
+        type: 'resource',
+        uri: toFileUri(ref.path),
+        ...(ref.mime ? { mimeType: ref.mime } : {}),
+        text: Buffer.from(bytes).toString('utf-8'),
+      });
+    } catch (err) {
+      plan.skipped.push({ path: ref.path, reason: (err as Error).message || '读取失败' });
+    }
+  }
+  return plan;
 }

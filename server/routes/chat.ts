@@ -92,9 +92,15 @@ import {
   worktreeChangedFiles,
 } from '../worktree.js';
 import { addGrant, listGrants, removeGrant } from '../permission-grants.js';
-import { buildImageBlocks, parseAttachmentRefs, skippedNote, type AttachmentRef } from '../attachments.js';
-import { resolveDispatchTarget } from '../agent-subagents.js';
-import { subagentPersona } from '../../shared/agent-subagents.js';
+import {
+  buildImageBlocks,
+  buildResourceBlocks,
+  parseAttachmentRefs,
+  skippedNote,
+  type AttachmentRef,
+} from '../attachments.js';
+import { resolveDispatchTargetChecked } from '../agent-subagents.js';
+import { subagentPersona, type SubagentDispatchTarget } from '../../shared/agent-subagents.js';
 import {
   NotifyChannelKind,
   approvalBaseOf,
@@ -697,18 +703,17 @@ app.post("/api/chat", async (req, res) => {
   const attachments: AttachmentRef[] = parseAttachmentRefs(rawAttachments);
   /**
    * B8：派发入口。没带这个字段 = 普通对话，行为一字不变。
-   * 带了但不合法（名字形状错 / 这个 Agent 没接子代理能力）→ 400，
-   * **不静默降级成主 Agent 回答** —— 用户点了「派发」，得到的必须是子代理的产出。
+   * 带了但不合法（名字形状错 / 这个 Agent 没接子代理能力 / 目录里没有这个名字）
+   * → 400，**不静默降级成主 Agent 回答** —— 用户点了「派发」，得到的必须是子代理的产出。
+   * 目录校验在起不了 CLI 时按「无法确认」放行（见 resolveDispatchTargetChecked）。
    */
-  const dispatchTarget =
-    rawSubagent === undefined || rawSubagent === null
-      ? null
-      : resolveDispatchTarget(agentId, rawSubagent);
-  if (rawSubagent !== undefined && rawSubagent !== null && !dispatchTarget) {
-    return res.status(400).json({
-      error: '子代理派发参数不合法，或该 Agent 未接子代理能力',
-      code: 'invalid-subagent',
-    });
+  let dispatchTarget: SubagentDispatchTarget | null = null;
+  if (rawSubagent !== undefined && rawSubagent !== null) {
+    const checked = await resolveDispatchTargetChecked(agentId, rawSubagent);
+    if (!checked.ok) {
+      return res.status(400).json({ error: checked.message, code: checked.code });
+    }
+    dispatchTarget = checked.target;
   }
   const budgetMs = parseBudgetMs(rawBudgetMs);
 
@@ -1232,7 +1237,14 @@ app.post("/api/chat", async (req, res) => {
     port && port.capabilities().images
       ? await buildImageBlocks(attachments)
       : { blocks: [], skipped: [] };
-  const promptWithImages = promptForAgent + skippedNote(imagePlan.skipped);
+  /* B8：非图片里的「文本类」附件按原生资源块下发（只有声明了 resources 的端口
+     才收；PDF/docx 这类二进制容器不按文本读，仍只给路径 —— 读出来是乱码）。 */
+  const resourcePlan =
+    port && port.capabilities().resources
+      ? await buildResourceBlocks(attachments)
+      : { blocks: [], skipped: [] };
+  const promptWithImages =
+    promptForAgent + skippedNote(imagePlan.skipped) + skippedNote(resourcePlan.skipped, '附件未内联');
   if (engineSvc && portDef && port) {
     portRun = startPortRun(engineSvc, {
       // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮
@@ -1242,7 +1254,7 @@ app.post("/api/chat", async (req, res) => {
       port,
       open: openForPort,
       // ACP 端口按能力声明把块降级（图片/资源不支持时降成一行说明）
-      input: [{ type: 'text', text: promptWithImages }, ...imagePlan.blocks],
+      input: [{ type: 'text', text: promptWithImages }, ...imagePlan.blocks, ...resourcePlan.blocks],
       // P5：定时任务的预算交给 supervisor（断连接不再等于中止 run）
       ...(budgetMs ? { options: { budgetMs } } : {}),
     });

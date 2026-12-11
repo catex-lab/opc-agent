@@ -267,6 +267,12 @@ Plan / statusline-setup）—— 所以旧结论「无子代理定义来源」**
 留一行原因；工作流把清单交给脚本（`ctx.attachments`），由脚本显式转发给需要它的那一棒，
 不给默认值 —— 给默认值等于替脚本决定「每个成员都该看这张图」。
 
+同批补上**资源块**：文本类附件（md/json/csv/代码…）在端口声明 `resources`（ACP 的
+`embeddedContext`）时按原生 `resource` 块下发内容，`file:///C:/…` 三斜杠 URI；单份 256KB、
+单轮 1MB 上限，超限留原因。**PDF/docx/xlsx 这类二进制容器不按文本读**（UTF-8 读出来是乱码，
+比只给路径更糟），仍走路径。图片与资源两条通道互斥：同一个文件只会走其中一条。
+闸门：`verify:attachments-structured` 31→48 项（[5] 段），反向探针去掉文本类过滤 ⇒ 5-8 红。
+
 ### G5 追加系统提示走了「塞进用户轮」
 - **证据（代码）**：`ports/cli.ts:81` `appendSystemPrompt: false`，
   改用 `withAnswerLanguagePrefix(text, …)` 把回答语言拼进 **prompt 正文**。

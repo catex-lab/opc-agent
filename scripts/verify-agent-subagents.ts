@@ -34,7 +34,12 @@ import {
   subagentNames,
   subagentPersona,
 } from '../shared/agent-subagents.js';
-import { listAgentSubagents, resolveDispatchTarget, SubagentCatalogError } from '../server/agent-subagents.js';
+import {
+  listAgentSubagents,
+  resolveDispatchTarget,
+  resolveDispatchTargetChecked,
+  SubagentCatalogError,
+} from '../server/agent-subagents.js';
 import { listCustomSubagents, saveCustomSubagents } from '../server/subagent-defs.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -346,6 +351,8 @@ console.log('\n[7] B8 派发入口：人设与目标解析');
 
   // 目标解析：白名单 / 名字形状 / 两条来源
   eq(resolveDispatchTarget('codex', { name: 'reviewer' }), null, '7-7 非白名单 Agent 一律拒绝');
+  const checkedBad = await resolveDispatchTargetChecked('codex', { name: 'reviewer' });
+  eq(checkedBad.ok, false, '7-7b 带校验的版本同样拒绝（且不 spawn 任何进程）');
   eq(resolveDispatchTarget('qwen', { name: '../etc' }), null, '7-8 路径样式的名字拒绝');
   eq(resolveDispatchTarget('qwen', { name: 'A B' }), null, '7-9 含空格的名字拒绝');
   eq(resolveDispatchTarget('qwen', null), null, '7-10 缺参数返回 null（调用方 400）');
@@ -360,7 +367,18 @@ console.log('\n[7] B8 派发入口：人设与目标解析');
 
   // 静态契约：人设真进系统提示、归因真进事件与库
   const chat = stripComments('server/routes/chat.ts');
-  ok(chat.includes('resolveDispatchTarget(agentId, rawSubagent)'), '7-15 chat 解析派发目标');
+  ok(chat.includes('resolveDispatchTargetChecked(agentId, rawSubagent)'), '7-15 chat 解析派发目标');
+  const srv = stripComments('server/agent-subagents.ts');
+  ok(
+    srv.includes('resolveDispatchTargetChecked') &&
+      srv.includes('const catalog = await listAgentSubagents(agentId);'),
+    '7-15b 目录项派发前真跑一次目录校验（不信任前端回传）'
+  );
+  ok(
+    /catch[\s\S]{0,200}无法确认[\s\S]{0,200}放行/.test(srv) ||
+      srv.includes('按无法确认放行'),
+    '7-15c 校验起不来时按「无法确认」放行（环境故障 ≠ 输入错误）'
+  );
   ok(
     /dispatchTarget \? subagentPersona\(dispatchTarget\) : ''/.test(chat),
     '7-16 人设拼进 systemAppend（不塞进用户这句话）'

@@ -30,9 +30,13 @@ import { fileURLToPath } from 'node:url';
 import {
   MAX_ATTACHMENTS,
   MAX_IMAGE_BYTES,
+  MAX_RESOURCE_TEXT_BYTES,
   buildImageBlocks,
+  buildResourceBlocks,
+  isTextLikeAttachment,
   parseAttachmentRefs,
   pickImageAttachments,
+  toFileUri,
 } from '../server/attachments.js';
 import { runWorkflow } from '../server/workflow.js';
 
@@ -201,6 +205,51 @@ console.log('\n[4] 静态契约：三个入口都认这个字段');
   const dlg = stripComments('src/components/WorkflowDialog.tsx');
   ok(dlg.includes('data-wf-attach-input'), '4-12 工作流弹窗有附件入口');
   ok(dlg.includes('onRun(source, files.length ? files : undefined)'), '4-13 弹窗把附件交给运行入口');
+}
+
+console.log('\n[5] 资源块：文本类附件按原生 resource 下发');
+{
+  ok(isTextLikeAttachment({ path: 'C:/x/a.md' }), '5-1 .md 当文本');
+  ok(isTextLikeAttachment({ path: 'C:/x/a.json' }), '5-2 .json 当文本');
+  ok(isTextLikeAttachment({ path: 'C:/x/a.csv', mime: 'text/csv' }), '5-3 声明 text/csv 当文本');
+  ok(!isTextLikeAttachment({ path: 'C:/x/a.pdf' }), '5-4 .pdf 不当文本（二进制容器，读出来是乱码）');
+  ok(!isTextLikeAttachment({ path: 'C:/x/a.docx' }), '5-5 .docx 不当文本');
+  ok(!isTextLikeAttachment({ path: 'C:/x/a.png' }), '5-6 图片走图片通道，不重复内联');
+  eq(toFileUri('C:\\x\\a.md'), 'file:///C:/x/a.md', '5-7 Windows 盘符变成三斜杠 file URI');
+
+  const refs = parseAttachmentRefs([
+    { name: 'a.md', path: 'C:/x/a.md' },
+    { name: 'big.md', path: 'C:/x/big.md' },
+    { name: 'empty.md', path: 'C:/x/empty.md' },
+    { name: 'gone.md', path: 'C:/x/gone.md' },
+    { name: 'a.pdf', path: 'C:/x/a.pdf' },
+  ]);
+  const plan = await buildResourceBlocks(refs, async p => {
+    if (p.endsWith('big.md')) return new Uint8Array(MAX_RESOURCE_TEXT_BYTES + 1);
+    if (p.endsWith('empty.md')) return new Uint8Array(0);
+    if (p.endsWith('gone.md')) throw new Error('ENOENT');
+    return Buffer.from('# hi\n', 'utf-8');
+  });
+  eq(plan.blocks.length, 1, '5-8 只有正常的那份进块（pdf 不在资源通道）');
+  eq(plan.blocks[0]?.type, 'resource', '5-9 块类型是 resource');
+  eq(plan.blocks[0]?.text, '# hi\n', '5-10 正文按 UTF-8 读出');
+  eq(plan.blocks[0]?.uri, 'file:///C:/x/a.md', '5-11 uri 是 file URI');
+  eq(plan.skipped.length, 3, '5-12 超限 / 空 / 读失败都留原因');
+
+  const chat = stripComments('server/routes/chat.ts');
+  ok(
+    /port\.capabilities\(\)\.resources[\s\S]{0,120}buildResourceBlocks/.test(chat),
+    '5-13 单聊按端口 resources 能力门控'
+  );
+  ok(chat.includes('...resourcePlan.blocks'), '5-14 资源块真进 input');
+  const turn = stripComments('server/turn-runner.ts');
+  ok(
+    /port\.capabilities\(\)\.resources[\s\S]{0,120}buildResourceBlocks/.test(turn),
+    '5-15 群聊/工作流每一棒同样按能力门控'
+  );
+  ok(turn.includes('...resourcePlan.blocks'), '5-16 资源块真进每一棒的 input');
+  const acp = stripComments('server/engine/ports/acp.ts');
+  ok(/caps\.resources/.test(acp), '5-17 ACP 端口按 embeddedContext 声明降级（不假装支持）');
 }
 
 console.log(`\n[RESULT] ${pass} passed, ${failures.length} failed`);
