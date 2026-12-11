@@ -32,6 +32,7 @@ import { findDef } from './agents/definitions.js';
 import { isInternalPhase, type AgentTurnResult, type TurnPhase } from './orchestrator.js';
 import { distillSkill } from './skill-distill.js';
 import { buildKbInjection, type KbInjection } from './kb/inject.js';
+import { buildImageBlocks, skippedNote, type AttachmentRef } from './attachments.js';
 import { getScenario } from '../shared/scenarios.js';
 import { errorTextOfBlocks, textOfBlocks, toolCallsOfBlocks, type RunEvent } from '../shared/blocks.js';
 // auth 类错误（401/凭据失效）的自动善后：对该 Agent 立刻 re-probe 一次，
@@ -74,6 +75,17 @@ export interface TurnRunnerDeps {
   kbScope?: import('./kb/search.js').KbScope;
   /** 触发这一轮的原始用户输入 —— A39 技能沉淀靠它判断「这是不是一个可复用手法」 */
   triggerPrompt?: string;
+  /**
+   * 用户这一轮附了哪些文件（B8）。
+   *
+   * 群聊/工作流的成员以前只能从正文那行 `[附件]\n- path` 看到路径，
+   * 图片等于没发出去。这里给一份结构化清单，由**每个成员自己的端口能力**
+   * 决定要不要内联成原生图片块 —— 不支持的就仍走正文路径，行为不变。
+   *
+   * 只作用于**首轮**（`round` 缺省或 ≤1）且非内部阶段：附件属于用户那句话，
+   * 不属于后续每一棒的复述。
+   */
+  attachments?: readonly AttachmentRef[];
   /** 中止信号：客户端断开时由调用方 abort */
   signal: AbortSignal;
   /**
@@ -130,7 +142,12 @@ export interface TurnRunner {
     prompt: string,
     phase: TurnPhase,
     round?: number,
-    slot?: TurnSlot
+    slot?: TurnSlot,
+    /**
+     * 这一棒要带给 Agent 的附件（工作流原语显式透传用）。
+     * 缺省 = 用 `deps.attachments`（群聊：用户这一轮挂的文件）。
+     */
+    attachments?: readonly AttachmentRef[]
   ): Promise<AgentTurnResult>;
   /** 正在跑的 runId。调用方（断开宽限逻辑）只读它 */
   readonly activeRuns: ReadonlySet<string>;
@@ -204,7 +221,8 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     prompt: string,
     phase: TurnPhase,
     round?: number,
-    slot?: TurnSlot
+    slot?: TurnSlot,
+    turnAttachments?: readonly AttachmentRef[]
   ): Promise<AgentTurnResult> => {
     const messageId = randomUUID();
     // 内部阶段（如 dispatch 的 route）只服务于编排决策：不建气泡、不落库。
@@ -304,6 +322,21 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     const def = findDef(agentId);
     const port = engineSvc && def ? createPort(def, allowedToolsFor(deps.scenarioId || undefined, session.scenario_id)) : null;
     const memberCwd = deps.cwdFor?.(agentId, slot?.memberId) || deps.cwd || process.cwd();
+    /**
+     * B8：附件只在首轮、非内部阶段生效。
+     *
+     * 能力门控与单聊同一条判据（端口自己声明 images 才内联）—— 不支持图片的
+     * CLI 通道保持原样，只拿到正文里那行路径；不能假装发出去了。
+     */
+    const firstTurn = round === undefined || round <= 1;
+    const refs = turnAttachments ?? deps.attachments;
+    const attachPlan =
+      !internal && firstTurn && refs && refs.length > 0 && port && port.capabilities().images
+        ? await buildImageBlocks(refs)
+        : { blocks: [], skipped: [] };
+    const promptWithAttachments = attachPlan.skipped.length
+      ? promptForAgent + skippedNote(attachPlan.skipped)
+      : promptForAgent;
     if (engineSvc && port) {
       portRunRef = startPortRun(engineSvc, {
         runId,
@@ -320,7 +353,7 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
           allowedTools: allowedToolsFor(deps.scenarioId || undefined, session.scenario_id),
           answerLanguage: internal ? 'auto' : loadAnswerLanguage(),
         },
-        input: [{ type: 'text', text: promptForAgent }],
+        input: [{ type: 'text', text: promptWithAttachments }, ...attachPlan.blocks],
         // P5：群聊的空闲判据从本文件的 setInterval 迁到 supervisor；
         // env 覆盖（OPC_GROUP_IDLE_TIMEOUT_MS）通过 idleMs 保留，语义不变。
         // 定时任务的预算也在这里一次性交给引擎。
@@ -486,10 +519,10 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
 
   // 对外暴露的 runAgent：过并发信号量（A244 闸门①）。排队中的棒不计入
   // activeRuns——它还没开始跑，断线宽限与「停止」都不需要看见它。
-  const runAgent: TurnRunner['runAgent'] = async (agentId, prompt, phase, round, slot) => {
+  const runAgent: TurnRunner['runAgent'] = async (agentId, prompt, phase, round, slot, attachments) => {
     await acquireSlot();
     try {
-      return await runAgentImpl(agentId, prompt, phase, round, slot);
+      return await runAgentImpl(agentId, prompt, phase, round, slot, attachments);
     } finally {
       releaseSlot();
     }

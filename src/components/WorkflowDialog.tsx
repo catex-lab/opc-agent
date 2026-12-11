@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dialog, MessagePlugin } from 'tdesign-react';
 import { TcButton } from './TcButton';
-import { Play, AlignLeft } from 'lucide-react';
+import { Play, AlignLeft, Paperclip, X } from 'lucide-react';
 import { api } from '../api';
 import { DialogCloseButton } from './DialogCloseButton';
+import { filePathOf, MAX_ATTACHMENTS } from './composer/composerModel';
 
 /**
  * 动态工作流入口（A41）。
@@ -42,7 +43,11 @@ interface WorkflowDialogProps {
   memberNames: string[];
   /** 是否正在跑（发送中就不能再发起） */
   running: boolean;
-  onRun: (source: string) => void;
+  /**
+   * 发起。第二个参数是**结构化附件**（B8）：脚本里通过 `ctx.attachments`
+   * 看到它们，需要哪一棒看图就显式转发给那一棒。
+   */
+  onRun: (source: string, attachments?: Array<{ name?: string; path: string }>) => void;
 }
 
 const FALLBACK_TEMPLATE = `export default async function run(ctx) {
@@ -58,6 +63,8 @@ const PRIMITIVES: Array<[string, string]> = [
   ['ctx.broadcast(任务)', '全员并行，收齐所有结果'],
   ['ctx.relay(任务)', '依次传递，后一棒接前一棒'],
   ['ctx.debate(议题)', '多方辩论，收各自立场'],
+  ['ctx.attachments', '这次运行挂的附件（只读）'],
+  ['ctx.assign(id, 任务, { attachments })', '把附件显式带给这一棒'],
   ['ctx.memorySearch(词)', '检索本会话历史'],
   ['ctx.log(…)', '在会话里留一条过程记录'],
   ['ctx.note(…)', '写一条备注，不产生气泡'],
@@ -126,6 +133,15 @@ export function WorkflowDialog({
   const [template, setTemplate] = useState('');
   const [templateLoaded, setTemplateLoaded] = useState(false);
   const [tab, setTab] = useState<'script' | 'api'>('script');
+  /**
+   * B8：这一轮工作流挂的附件。
+   *
+   * 只存路径与名字（不需要预览）：脚本拿到的就是这份清单，服务端按成员
+   * 各自的能力决定内联成图片块还是只读路径。发出去就清场 —— 附件属于
+   * 「这一次运行」，留到下一次会重复带给别人。
+   */
+  const [files, setFiles] = useState<Array<{ name: string; path: string }>>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
@@ -204,12 +220,32 @@ export function WorkflowDialog({
     });
   };
 
+  /** 选文件：只取路径。拿不到真实路径的（浏览器开发态）就按文件名记，不编造目录 */
+  const addFiles = (list: FileList | null) => {
+    if (!list || list.length === 0) return;
+    setFiles(prev => {
+      const out = [...prev];
+      for (const f of Array.from(list)) {
+        const p = filePathOf(f);
+        if (!p || out.some(x => x.path === p)) continue;
+        if (out.length >= MAX_ATTACHMENTS) break;
+        out.push({ name: f.name, path: p });
+      }
+      if (out.length === prev.length && list.length > 0 && prev.length >= MAX_ATTACHMENTS) {
+        MessagePlugin.warning(`最多 ${MAX_ATTACHMENTS} 个附件`);
+      }
+      return out;
+    });
+  };
+
   const run = () => {
     if (!source.trim()) {
       MessagePlugin.warning('脚本不能为空');
       return;
     }
-    onRun(source);
+    onRun(source, files.length ? files : undefined);
+    // 与输入区同一口径：发出去就清场
+    setFiles([]);
   };
 
   return (
@@ -345,6 +381,47 @@ export function WorkflowDialog({
                   {memberNames[i] || id}
                 </button>
               ))}
+            </div>
+
+            {/* B8：附件。脚本用 ctx.attachments 看到它们，转发写法见 API 参考 */}
+            <div className="opc-wf__chips" data-wf-attachments>
+              <span>附件</span>
+              <button
+                type="button"
+                className="opc-wf__chip"
+                data-wf-attach-pick
+                onClick={() => fileInputRef.current?.click()}
+                title="选择要带进这次运行的文件"
+              >
+                <Paperclip size={12} aria-hidden="true" />
+                <span>选择文件</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                hidden
+                onChange={e => {
+                  addFiles(e.target.files);
+                  e.target.value = '';
+                }}
+                data-wf-attach-input
+              />
+              {files.map(f => (
+                <span key={f.path} className="opc-wf__chip" data-wf-attachment={f.path}>
+                  <span>{f.name}</span>
+                  <button
+                    type="button"
+                    aria-label={`移除 ${f.name}`}
+                    title="移除"
+                    onClick={() => setFiles(prev => prev.filter(x => x.path !== f.path))}
+                    className="opc-wf__chipx"
+                  >
+                    <X size={11} aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+              {files.length === 0 && <span>（可选）</span>}
             </div>
           </>
         ) : (

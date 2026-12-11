@@ -614,6 +614,11 @@ ensureColumn('messages', 'tokens', 'tokens INTEGER');
  * NULL，读取侧用 legacyToBlocks() 从旧字段还原，不需要数据迁移。
  */
 ensureColumn('messages', 'blocks', 'blocks TEXT');
+/**
+ * B8：子代理归因。老消息为 NULL = 主 Agent 自己的回复，前端不画徽标，
+ * 与迁移前完全一致。
+ */
+ensureColumn('messages', 'subagent_name', 'subagent_name TEXT');
 // 二期：阶段检查点补充。老库为 NULL = 没写过，语义正确。
 ensureColumn('group_orchestration_stages', 'checklist', 'checklist TEXT');
 
@@ -849,6 +854,13 @@ export interface DbMessage {
    * 读取侧优先用它，为空再退回 content / tool_calls / images。
    */
   blocks: string | null;
+  /**
+   * B8：这条回复是哪个子代理说的（派发入口）。
+   *
+   * 只在流里的 `run_start.subagent` 上挂着不够：刷新后归因就丢了，
+   * 用户会以为主 Agent 自己说了那段话。落一列，历史消息也能标明身份。
+   */
+  subagent_name: string | null;
 }
 
 /**
@@ -868,7 +880,7 @@ export interface DbMessage {
  */
 export type DbMessageInput = Omit<
   DbMessage,
-  'images' | 'duration_ms' | 'cost' | 'tokens' | 'blocks'
+  'images' | 'duration_ms' | 'cost' | 'tokens' | 'blocks' | 'subagent_name'
 > & {
   images?: string | null;
   duration_ms?: number | null;
@@ -876,6 +888,8 @@ export type DbMessageInput = Omit<
   tokens?: number | null;
   /** 有序内容块 JSON（E2）。不传 = NULL，读取侧退回旧字段 */
   blocks?: string | null;
+  /** B8：子代理归因。不传 = NULL（主 Agent 自己的回复） */
+  subagent_name?: string | null;
 };
 
 // ============= 项目操作（A98）=============
@@ -1935,8 +1949,8 @@ export function getMessage(id: string): DbMessage | undefined {
 // 创建消息
 export function createMessage(message: DbMessageInput): DbMessage {
   const stmt = db.prepare(`
-    INSERT INTO messages (id, session_id, role, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO messages (id, session_id, role, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks, subagent_name)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     bind(message.id),
@@ -1951,7 +1965,8 @@ export function createMessage(message: DbMessageInput): DbMessage {
     bind(message.duration_ms),
     bind(message.cost),
     bind(message.tokens),
-    bind(message.blocks)
+    bind(message.blocks),
+    bind(message.subagent_name)
   );
 
   // 更新会话的 updated_at
@@ -1973,6 +1988,7 @@ export function createMessage(message: DbMessageInput): DbMessage {
     cost: message.cost ?? null,
     tokens: message.tokens ?? null,
     blocks: message.blocks ?? null,
+    subagent_name: message.subagent_name ?? null,
   };
 }
 
@@ -2032,8 +2048,8 @@ export function deleteMessage(id: string): boolean {
 // 批量创建消息（用于保存对话）
 export function createMessages(messages: DbMessageInput[]): void {
   const stmt = db.prepare(`
-    INSERT INTO messages (id, session_id, role, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO messages (id, session_id, role, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks, subagent_name)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   db.exec('BEGIN');
@@ -2052,7 +2068,8 @@ export function createMessages(messages: DbMessageInput[]): void {
         bind(msg.duration_ms),
         bind(msg.cost),
         bind(msg.tokens),
-        bind(msg.blocks)
+        bind(msg.blocks),
+        bind(msg.subagent_name)
       );
     }
     db.exec('COMMIT');

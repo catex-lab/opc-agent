@@ -121,6 +121,13 @@ interface NewChatOptions {
    * 图片块发出去，而不是只给 Agent 一行路径。
    */
   attachments?: Array<{ name?: string; path: string; mime?: string }>;
+  /**
+   * B8：以某个子代理的身份跑这一轮（派发入口）。
+   *
+   * 服务端把 `description`（目录项才有）拼进人设，并给这一轮的回复打上归因。
+   * 只对声明了子代理能力的 Agent 生效；其余 Agent 会被服务端 400。
+   */
+  subagent?: { name: string; description?: string };
 }
 
   /** 生图场景的 id。命中它就把发送改道到 `/api/image` */
@@ -680,6 +687,8 @@ export function useChat(options: UseChatOptions) {
           ...(newChatOptions?.attachments?.length
             ? { attachments: newChatOptions.attachments }
             : {}),
+          // B8：派发入口（老服务端忽略；新服务端据此加人设与归因）
+          ...(newChatOptions?.subagent ? { subagent: newChatOptions.subagent } : {}),
           cwd: currentCwd,
           // A62：档位值。模型没有档位表时前端不发这个键，
           // 后端收到 undefined 就不碰会话里已有的值。
@@ -898,6 +907,11 @@ export function useChat(options: UseChatOptions) {
               agentId: typeof data.agentId === 'string' ? data.agentId : currentAgentId,
               model: typeof data.modelEffective === 'string' ? data.modelEffective : null,
             };
+            /* B8：派发入口的归因。服务端只在子代理派发时带这个字段；
+               普通对话没有 → 不 patch，气泡保持原样（不画徽标）。 */
+            if (data.subagent && typeof data.subagent.name === 'string' && data.subagent.name) {
+              patchAssistant({ subagentName: data.subagent.name });
+            }
             break;
 
           case 'kb_refs':

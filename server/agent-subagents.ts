@@ -23,11 +23,13 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { findDef } from './agents/definitions.js';
 import { expandPath, findExecutable, killProcessTree } from './agents/probe.js';
+import { listCustomSubagents } from './subagent-defs.js';
 import {
   agentSupportsSubagentCatalog,
   parseAgentSubagentList,
   subagentCatalogCommand,
   type AgentSubagentCatalog,
+  type SubagentDispatchTarget,
 } from '../shared/agent-subagents.js';
 
 export type SubagentCatalogErrorCode = 'not-supported' | 'spawn' | 'timeout' | 'protocol';
@@ -46,6 +48,41 @@ export class SubagentCatalogError extends Error {
  * re-export 便于服务端调用方只认一个模块，不再维护第二份 id 清单。
  */
 export { agentSupportsSubagentCatalog };
+
+/** 子代理名：CLI 标识符风格（`Explore` 这种大写内置名也要认）。 */
+const DISPATCH_NAME_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,39}$/;
+
+/**
+ * 解析一次派发请求的目标（B8）。
+ *
+ * 两条来源、两种可信度，**必须分开**：
+ * - `custom`：磁盘上的定义是权威来源，描述与提示词都从库里读，前端传什么都不算数；
+ * - `catalog`：Agent 自己报的目录项只有名字与分组，没有提示词。服务端**不为此
+ *   再起一次 `agents list`**（一次派发多等两秒不值），描述由前端从已经拿到的
+ *   目录里回传，长度截断；它只用于人设文案，不参与任何执行决策。
+ *
+ * 返回 null = 形状不合法 / 这个 Agent 没接子代理能力 —— 调用方按 400 处理，
+ * 不静默退化成「主 Agent 自己回答」（那会让用户以为派发生效了）。
+ */
+export function resolveDispatchTarget(
+  agentId: string,
+  raw: unknown
+): SubagentDispatchTarget | null {
+  if (!agentSupportsSubagentCatalog(agentId)) return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  const name = typeof o.name === 'string' ? o.name.trim() : '';
+  if (!DISPATCH_NAME_RE.test(name)) return null;
+
+  const def = listCustomSubagents(agentId).find(d => d.name === name);
+  if (def) {
+    return { name: def.name, description: def.description, prompt: def.prompt, source: 'custom' };
+  }
+
+  const description =
+    typeof o.description === 'string' ? o.description.trim().slice(0, 240) : '';
+  return { name, description: description || undefined, source: 'catalog' };
+}
 
 /** 覆盖冷启动 + 一次列表。比 ACP 管理进程短：这里不建立 JSON-RPC 会话。 */
 const DEFAULT_BUDGET_MS = 20_000;

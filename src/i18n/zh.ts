@@ -683,6 +683,8 @@ export const zh = {
   'chat.moreActions': '更多操作',
   'chat.msg.agentDetailAria': '查看 {name} 的详情',
   'chat.msg.agentDetailTitle': '{name} · 查看详情',
+  'chat.msg.subagent': '子代理 · {name}',
+  'chat.msg.subagentTitle': '这条回复由子代理「{name}」给出',
   'chat.msg.handled': '已处理 {duration}',
   'chat.flow.processing': '处理中 {n}',
   'chat.flow.handled': '已处理 {n}',
@@ -1607,6 +1609,14 @@ export const zh = {
   'subagents.saveFailed': '保存失败',
   'subagents.nameCollision': '与内置子代理重名：{n}（会覆盖原生定义）',
   'subagents.revert': '撤销改动',
+  'subagents.dispatch': '派发',
+  'subagents.dispatchTitle': '派发给子代理',
+  'subagents.dispatchDesc': '这一轮以「{n}」的身份作答；过程与结果都会落在当前会话里。',
+  'subagents.dispatchTask': '要它做什么',
+  'subagents.dispatchPlaceholder': '一句话说清任务，越具体越好',
+  'subagents.dispatchRun': '派发',
+  'subagents.dispatchEmpty': '先写一句任务再派发',
+  'subagents.dispatchNoSession': '先打开一个会话再派发',
 } as const;
 
 export type MessageKey = keyof typeof zh;

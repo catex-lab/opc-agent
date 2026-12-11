@@ -1561,6 +1561,17 @@ const MessageRow = memo(function MessageRow({
               · {formatModelName(message.model)}
             </span>
           )}
+          {/* B8：子代理归因。流式期间来自 run_start，刷新后来自消息列 ——
+              同一个值、同一个位置，用户不会因为刷新而失去「这是谁说的」。 */}
+          {!msgIsImage && message.subagentName && (
+            <span
+              className="tc-chip-brand shrink-0"
+              data-msg-subagent={message.subagentName}
+              title={t('chat.msg.subagentTitle', { name: message.subagentName })}
+            >
+              {t('chat.msg.subagent', { name: message.subagentName })}
+            </span>
+          )}
           {/* 2026-11-20 用户拍板：头部右上角的总耗时移除（A36 引入）。
               回合耗时只保留在两个不打扰阅读的位置：流式/散开的状态行
               （「已处理 X」，由 StreamStatus 承担）与用量小字（有费用或

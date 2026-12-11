@@ -245,6 +245,28 @@ Plan / statusline-setup）—— 所以旧结论「无子代理定义来源」**
 闸门：`verify:agent-subagents` 33→64 项 + `verify:agent-subagents-ui` 22→41 项。
 三条反向探针闭环：序列化去排序（红 4-14）、去能力声明（红 6-3/6-4）、去前端碰撞检查（红 E-15/E-16）。
 
+**B8 派发入口（2026-12-11 落地）**：B7 那句「不做派发入口」的边界这次往前挪了一格，但**没有**变成
+「自研子代理编排」（PLAN-P0 §0 的硬边界）。做法是把派发落成**一次正常对话轮**，不新开执行路径：
+
+- 入口：子代理面板每条（目录项 / 自定义定义）→「派发」→ 写一句话任务。
+- 人设：`shared/agent-subagents.ts subagentPersona()` 生成，拼进 `open.systemAppend`
+  （CLI 走 `--append-system-prompt`，ACP 走系统提示追加），**不塞进用户这句话** —— 与 G5 同一口径。
+  自定义定义用库里的 `prompt`；目录项只有名字与分组，描述由前端回传并按 240 截断，**不伪造提示词**。
+- 归因：`run_start.subagent = {name, source}` + `messages.subagent_name` 落一列（老库 `ensureColumn` 补）。
+  刷新后气泡上的「子代理 · 名字」仍在；普通对话该列为 NULL，行为不变。
+- 审批链：因为走的是 `/api/chat`，`permission_request` 进的是既有的全局待授权队列
+  （`permissionStore` + App 层 Dock），按 `requestId` 答复 —— 没有第二套审批通道。
+- 线程模型：一次派发 = 一个 run（`runId` 独立、可单独停止/重连），不共享主对话的块序列。
+- 诚实边界：**不实现多级 fan-out**（子代理再派子代理）、不改写会话归属、不替模型决定派谁；
+  CLI 内建 Task 工具的自主调用仍然存在，两条路并存。
+- 闸门：`verify:agent-subagents` 64→89 项（[7] 段）+ `verify:attachments-structured`（同批的附件结构化）。
+
+**B8 附件结构化（群聊 / 工作流）**：`server/attachments.ts parseAttachmentRefs()` 成为三个入口
+（单聊 / 群聊 / 工作流）共用的一份归一化（trim / 按路径去重 / 上限 10）。群聊把清单带进
+`turn-runner` 的每一棒，**只在该端口自己声明 `images` 时**内联成原生图片块，跳过的图在正文里
+留一行原因；工作流把清单交给脚本（`ctx.attachments`），由脚本显式转发给需要它的那一棒，
+不给默认值 —— 给默认值等于替脚本决定「每个成员都该看这张图」。
+
 ### G5 追加系统提示走了「塞进用户轮」
 - **证据（代码）**：`ports/cli.ts:81` `appendSystemPrompt: false`，
   改用 `withAnswerLanguagePrefix(text, …)` 把回答语言拼进 **prompt 正文**。

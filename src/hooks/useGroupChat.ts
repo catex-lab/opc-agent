@@ -454,7 +454,10 @@ export function useGroupChat(options: UseGroupChatOptions) {
     });
 
   const sendGroupMessage = useCallback(
-    async (messageContent: string) => {
+    async (
+      messageContent: string,
+      attachments?: Array<{ name?: string; path: string; mime?: string }>
+    ) => {
       if (!messageContent.trim() || isLoading) return;
       if (!currentSessionId || agentIds.length === 0) return;
 
@@ -502,6 +505,9 @@ export function useGroupChat(options: UseGroupChatOptions) {
              */
             groupAvatar: groupAvatar(currentSessionId),
             groupAvatarImage: groupAvatarImage(currentSessionId),
+            // B8：附件结构化 —— 每个成员端口按自己的能力内联成图片块。
+            // 正文里那行 `[附件]\n- path` 仍在（老通道照旧读路径）。
+            ...(attachments?.length ? { attachments } : {}),
           }),
         });
 
@@ -540,7 +546,10 @@ export function useGroupChat(options: UseGroupChatOptions) {
    * 脚本里每一次 assign/broadcast 都会以正常的气泡出现在会话里。
    */
   const runWorkflowScript = useCallback(
-    async (source: string) => {
+    async (
+      source: string,
+      attachments?: Array<{ name?: string; path: string; mime?: string }>
+    ) => {
       if (!source.trim() || isLoading) return;
       if (!currentSessionId || agentIds.length === 0) return;
 
@@ -560,6 +569,8 @@ export function useGroupChat(options: UseGroupChatOptions) {
             agentIds,
             orchestration,
             title,
+            // B8：脚本通过 ctx.attachments 看到这一轮挂的文件
+            ...(attachments?.length ? { attachments } : {}),
           }),
         });
 

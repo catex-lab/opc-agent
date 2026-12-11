@@ -1151,6 +1151,25 @@ h4 {
   color: var(--td-text-color-primary);
 }
 
+/* 附件 chip 内的移除键（B8）：与 chip 同色，悬停才变警示色 */
+.opc-wf__chipx {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.65;
+  cursor: pointer;
+}
+
+.opc-wf__chipx:hover {
+  opacity: 1;
+  color: var(--td-error-color);
+}
+
 /* ── API 参考表 ── */
 .opc-wf__api {
   flex: 1;

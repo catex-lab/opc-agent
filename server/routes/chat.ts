@@ -92,7 +92,9 @@ import {
   worktreeChangedFiles,
 } from '../worktree.js';
 import { addGrant, listGrants, removeGrant } from '../permission-grants.js';
-import { buildImageBlocks, skippedNote, type AttachmentRef } from '../attachments.js';
+import { buildImageBlocks, parseAttachmentRefs, skippedNote, type AttachmentRef } from '../attachments.js';
+import { resolveDispatchTarget } from '../agent-subagents.js';
+import { subagentPersona } from '../../shared/agent-subagents.js';
 import {
   NotifyChannelKind,
   approvalBaseOf,
@@ -688,17 +690,26 @@ app.post("/api/chat", async (req, res) => {
     // B3：结构化附件清单（[{name, path, mime}]）。老客户端不带 —— 附件仍
     // 以 `[附件]\n- path` 文本形式出现在 message 里，行为一字不变。
     attachments: rawAttachments,
+    // B8：派发入口。`{ name, source?, description? }` —— 这一轮以子代理身份作答：
+    // 人设走原生系统提示追加，回复带上归因（run_start.subagent + 落库列）。
+    subagent: rawSubagent,
   } = req.body;
-  const attachments: AttachmentRef[] = Array.isArray(rawAttachments)
-    ? (rawAttachments as unknown[])
-        .filter((a): a is Record<string, unknown> => !!a && typeof a === 'object')
-        .map(a => ({
-          name: typeof a.name === 'string' ? a.name : undefined,
-          path: typeof a.path === 'string' ? a.path : '',
-          mime: typeof a.mime === 'string' ? a.mime : undefined,
-        }))
-        .filter(a => a.path.trim().length > 0)
-    : [];
+  const attachments: AttachmentRef[] = parseAttachmentRefs(rawAttachments);
+  /**
+   * B8：派发入口。没带这个字段 = 普通对话，行为一字不变。
+   * 带了但不合法（名字形状错 / 这个 Agent 没接子代理能力）→ 400，
+   * **不静默降级成主 Agent 回答** —— 用户点了「派发」，得到的必须是子代理的产出。
+   */
+  const dispatchTarget =
+    rawSubagent === undefined || rawSubagent === null
+      ? null
+      : resolveDispatchTarget(agentId, rawSubagent);
+  if (rawSubagent !== undefined && rawSubagent !== null && !dispatchTarget) {
+    return res.status(400).json({
+      error: '子代理派发参数不合法，或该 Agent 未接子代理能力',
+      code: 'invalid-subagent',
+    });
+  }
   const budgetMs = parseBudgetMs(rawBudgetMs);
 
   console.log(`\n[Chat] ========== 新请求 ==========`);
@@ -1129,7 +1140,20 @@ app.post("/api/chat", async (req, res) => {
   // 先发 run_start：前端据此把流式气泡挂到真正的 messageId 上。
   // 不能等 adapter 的 init —— 有的适配器要起进程几秒才吐第一行，
   // 那几秒里界面会停在「发送中」且无法挂载任何块。
-  writeEvents(projector.push({ type: 'init', sessionId: session.id, model: selectedModel }));
+  {
+    const initEvents = projector.push({ type: 'init', sessionId: session.id, model: selectedModel });
+    /* B8：派发入口的归因跟着 run_start 走。放在这里而不是投影器里：
+       投影器不认识「子代理」这件事，它只管块的顺序。 */
+    writeEvents(
+      dispatchTarget
+        ? initEvents.map(e =>
+            e.type === 'run_start'
+              ? { ...e, subagent: { name: dispatchTarget.name, source: dispatchTarget.source } }
+              : e
+          )
+        : initEvents
+    );
+  }
 
   // A175：会话首轮把知识库 top-k 检索结果前置到这一轮的 prompt。
   // 只影响发给适配器的输入，**不改 message**（它已经在上面落库了）；
@@ -1176,8 +1200,16 @@ app.post("/api/chat", async (req, res) => {
        `systemPrompt` 过一次 `withUserIdentity()` 再下发的，v2 端口绕开了注册表
        ——不补这一句，切到 v2 后「设置里改了昵称」对模型就再也不生效（R4 的
        「昵称生效」判据直接落空）。这里用同一个函数，语义与 v1 逐字一致：
-       只追加、不替换，没昵称就原样返回。 */
-    systemAppend: withUserIdentity(systemPrompt),
+       只追加、不替换，没昵称就原样返回。
+
+       B8：派发入口把子代理人设拼在**前面** —— 它决定这一轮「我是谁」，
+       昵称只是称呼。两者都为空时给 undefined，不要拿空串冒充「有系统提示」。 */
+    systemAppend:
+      withUserIdentity(
+        [dispatchTarget ? subagentPersona(dispatchTarget) : '', systemPrompt]
+          .filter((s): s is string => !!s && !!s.trim())
+          .join('\n\n')
+      ) || undefined,
     // 注册表原本在 registry.stream 里算回答语言；端口要自己装配原生提示，
     // 所以在这里用同一份判据（loadAnswerLanguage）算一次，不能漏。
     answerLanguage: loadAnswerLanguage(),
@@ -1350,6 +1382,9 @@ app.post("/api/chat", async (req, res) => {
       duration_ms: donePayload?.durationMs ?? null,
       cost: donePayload?.cost ?? null,
       tokens: donePayload?.tokens ?? null,
+      // B8：子代理归因落一列 —— 只挂在流事件上的话，刷新后这段回复
+      // 就会变成「主 Agent 自己说的」。
+      subagent_name: dispatchTarget?.name ?? null,
     });
 
     // A39：技能自动沉淀。放在落库之后 —— 只有**真正留下来的**轨迹才值得学。
@@ -2269,8 +2304,14 @@ app.post("/api/group-chat", async (req, res) => {
     groupAvatarImage,
     // P5：定时任务传的总时长预算（毫秒），透传给每一棒的 supervisor
     budgetMs: rawBudgetMs,
+    // B8：结构化附件清单。与单聊同一份形状 —— 群聊成员各自的端口按自己的
+    // 能力决定内联成图片块还是只读正文路径。老客户端不带，行为不变。
+    attachments: rawGroupAttachments,
   } = req.body;
   const budgetMs = parseBudgetMs(rawBudgetMs);
+  /* B8：群聊附件。解析放在最前面 —— 后面建 runner 时要把它带进每一棒，
+     晚解析就得再穿一次参数。 */
+  const groupAttachments = parseAttachmentRefs(rawGroupAttachments);
 
   if (!message) {
     return res.status(400).json({ error: "消息不能为空" });
@@ -2522,6 +2563,8 @@ app.post("/api/group-chat", async (req, res) => {
       kbScope,
       triggerPrompt: message,
       signal: ac.signal,
+      /* B8：用户这一轮挂的附件 —— 由每个成员端口自己判能力后内联 */
+      ...(groupAttachments.length ? { attachments: groupAttachments } : {}),
       // A244 闸门：并发信号量（默认 3 棒）+ 单棒空闲超时（shared/timing.ts，
       // env OPC_GROUP_IDLE_TIMEOUT_MS 可覆盖——env 在消费方读，shared 常量
       // 要跟客户端 watchdog 同文件打包，浏览器里没有 process）。
@@ -2881,8 +2924,12 @@ app.post("/api/workflow/run", async (req, res) => {
     kbScope,
     // P5：定时任务预算透传给每一棒的 supervisor
     budgetMs: rawBudgetMs,
+    // B8：工作流也能带附件。脚本通过 `ctx.attachments` 看到它们，
+    // 需要哪一棒看图就显式转发（不替脚本决定给谁）。
+    attachments: rawWorkflowAttachments,
   } = req.body ?? {};
   const budgetMs = parseBudgetMs(rawBudgetMs);
+  const workflowAttachments = parseAttachmentRefs(rawWorkflowAttachments);
 
   // A244：与群聊同口径——成员去重（重复 id 会让同一 Agent 并发跑两次）
   const members: string[] = [...new Set(
@@ -2939,6 +2986,9 @@ app.post("/api/workflow/run", async (req, res) => {
     kbScope,
     triggerPrompt,
     signal: ac.signal,
+    /* B8：工作流的附件**不**在这一层设默认值 —— 只由脚本显式转发给某一棒
+       （`ctx.assign(id, task, { attachments: ctx.attachments })`）。给默认值
+       等于替脚本决定「每个成员都该看这张图」。 */
     // P5：定时任务的预算透传给每一棒的 supervisor
     ...(budgetMs ? { budgetMs } : {}),
     // A122：工作流与群聊同一个停止入口
@@ -2972,6 +3022,8 @@ app.post("/api/workflow/run", async (req, res) => {
     const outcome = await runWorkflow(source, {
       runAgent: turn.runAgent,
       members,
+      /* B8：脚本里 `ctx.attachments` 的来源 */
+      ...(workflowAttachments.length ? { attachments: workflowAttachments } : {}),
       memorySearch: (query, limit) =>
         searchMemory(query, limit).map(h => ({ key: h.key, title: h.title, snippet: h.snippet })),
       note: text => sse({ type: 'group_note', text }),

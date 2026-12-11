@@ -252,6 +252,13 @@ export interface Message {
   images?: ImageBlock[];
   /** 思考过程（Hermes 等会流式返回），折叠展示 */
   thinking?: string;
+  /**
+   * B8：这条回复是哪个子代理说的（派发入口）。
+   *
+   * 流式期间来自 `run_start.subagent`，刷新后来自 `messages.subagent_name` ——
+   * 两条来源同一个值，界面只认这一个字段，不必区分「刚跑完」和「刷新后」。
+   */
+  subagentName?: string;
   /** 该条消息的失败原因。有值时前端渲染为错误气泡 */
   error?: string;
   /** C8：SSE 静默超时后的重连中提示（不是失败，转圈但给出人话说明） */

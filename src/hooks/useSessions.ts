@@ -187,6 +187,8 @@ export function useSessions() {
           tokens: typeof m.tokens === 'number' ? m.tokens : undefined,
           // 群聊编排叙述（不落库，但夹具/内存中可能携带）
           note: m.note || undefined,
+          // B8：子代理归因。老消息该列为 NULL → undefined，不画徽标
+          subagentName: typeof m.subagent_name === 'string' && m.subagent_name ? m.subagent_name : undefined,
         }));
 
         setSessions(prev => prev.map(s => {

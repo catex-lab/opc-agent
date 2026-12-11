@@ -2428,6 +2428,16 @@ function AppContent() {
                               return { ok: false, error: e?.message || '转交失败' };
                             }
                           }}
+                          // B8：把任务派给子代理 —— 走正常一轮对话（不另开执行路径），
+                          // 服务端据此加人设、给回复打归因，气泡落在本会话里。
+                          // 本地空壳会话还没有服务端行，后端会 400，故不给入口；
+                          // 正在跑一轮时也不给（同一会话不允许两路并发写气泡）。
+                          onSubagentDispatch={
+                            !currentSession.isLocal && !isLoading
+                              ? (target, task) => void sendMessage(task, { subagent: target })
+                              : undefined
+                          }
+                          canDispatchSubagent={!currentSession.isLocal && !isLoading}
                           // B4：ACP 原生会话能力（分支 / 额外目录 / Agent 侧会话）。
                           // 只在已落库的会话上给入口：本地空壳会话后端查不到，
                           // 分支与接回都无从谈起（ChatHeader 内部还会再按

@@ -719,7 +719,9 @@ export function ChatPage({
       //    先清空再发：发送是异步的，等它返回再清会让输入框在整段流式
       //    期间一直挂着旧文本。
       onInputChange('');
-      void group.sendGroupMessage(message);
+      /* B8：附件清单跟着走。正文里那行 `[附件]\n- path` 不变，
+         这份结构化清单让声明了图片能力的成员真收到图片块。 */
+      void group.sendGroupMessage(message, attachmentRefs);
     } else if (imageMode) {
       // 既有生图会话：只需带尺寸/模型，其余由会话自身决定
       onSendMessage(message, { imageSize, imageModel });
@@ -1075,9 +1077,9 @@ export function ChatPage({
         memberIds={memberIds}
         memberNames={groupMembers.map(m => m.name)}
         running={group.isLoading}
-        onRun={source => {
+        onRun={(source, attachments) => {
           setWorkflowOpen(false);
-          void group.runWorkflowScript(source);
+          void group.runWorkflowScript(source, attachments);
         }}
       />
 

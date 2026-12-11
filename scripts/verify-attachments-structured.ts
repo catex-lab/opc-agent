@@ -1,0 +1,211 @@
+/**
+ * 群聊 / 工作流附件结构化闸门（B8）。
+ *
+ * ## 为什么需要这一条
+ *
+ * B3 只把「结构化附件」接到了**单聊**：`/api/chat` 认 `attachments`，群聊与
+ * 工作流的成员仍然只能从正文那行 `[附件]\n- path` 看到路径 —— 图片等于没发。
+ * 这一条钉住三件事：
+ *
+ *   1. 归一化只认有路径的条目（trim / 按路径去重 / 上限 10），坏形状不炸；
+ *   2. 内联只在端口**自己声明** images 时发生，读盘失败要留下原因；
+ *   3. 工作流的附件**不自动**带给每一棒，必须脚本显式转发（`ctx.attachments`）。
+ *
+ * ## 期望值来源
+ *
+ * [1][2] 的期望值手写（不调用被测函数生成）；[3] 用假 `runAgent` 记录每次调用
+ * 真正收到的附件 —— 断言的是「谁收到了什么」，不是「代码里写了什么」。
+ *
+ * ## 反向探针（手工，改完即还原）
+ *
+ *   · 把 `parseAttachmentRefs` 的去重删掉 ⇒ [1] 变红；
+ *   · 把 `buildImageBlocks` 的超限分支删掉 ⇒ [2] 变红；
+ *   · 让 `broadcast` 默认带上 `ctx.attachments` ⇒ [3] 的「未转发时为空」变红。
+ *
+ * 运行：npx tsx scripts/verify-attachments-structured.ts
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  MAX_ATTACHMENTS,
+  MAX_IMAGE_BYTES,
+  buildImageBlocks,
+  parseAttachmentRefs,
+  pickImageAttachments,
+} from '../server/attachments.js';
+import { runWorkflow } from '../server/workflow.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+let pass = 0;
+const failures: string[] = [];
+function ok(cond: boolean, label: string, detail = ''): void {
+  if (cond) {
+    pass += 1;
+    console.log(`  ✓ ${label}`);
+  } else {
+    failures.push(label);
+    console.error(`  ✗ ${label}${detail ? `\n      实际: ${detail}` : ''}`);
+  }
+}
+function eq(actual: unknown, expected: unknown, label: string): void {
+  ok(Object.is(actual, expected), label, `${JSON.stringify(actual)} vs ${JSON.stringify(expected)}`);
+}
+function stripComments(rel: string): string {
+  return fs
+    .readFileSync(path.join(ROOT, rel), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+}
+
+console.log('[1] 归一化：只认有路径的条目');
+{
+  const refs = parseAttachmentRefs([
+    { name: 'a.png', path: '  C:/x/a.png  ', mime: ' image/png ' },
+    { name: 'a-dup', path: 'C:/x/a.png' },
+    { path: 'C:/x/b.pdf' },
+    { path: '   ' },
+    { name: 'no-path' },
+    null,
+    'C:/x/string.png',
+    { path: 42 },
+  ]);
+  eq(refs.length, 2, '1-1 坏形状 / 空路径 / 重复路径被丢掉');
+  eq(refs[0].path, 'C:/x/a.png', '1-2 路径去首尾空白');
+  eq(refs[0].mime, 'image/png', '1-3 mime 去空白');
+  eq(refs[0].name, 'a.png', '1-4 名字保留');
+  eq(refs[1].path, 'C:/x/b.pdf', '1-5 非图片条目照常保留（正文路径仍要用）');
+  ok(parseAttachmentRefs('not-an-array').length === 0, '1-6 非数组 → 空清单，不抛');
+  const many = parseAttachmentRefs(
+    Array.from({ length: MAX_ATTACHMENTS + 5 }, (_, i) => ({ path: `C:/x/${i}.png` }))
+  );
+  eq(many.length, MAX_ATTACHMENTS, `1-7 上限 ${MAX_ATTACHMENTS} 条（服务端也挡）`);
+}
+
+console.log('\n[2] 内联：能力门控与失败原因');
+{
+  const refs = parseAttachmentRefs([
+    { name: 'ok.png', path: 'C:/x/ok.png' },
+    { name: 'big.png', path: 'C:/x/big.png' },
+    { name: 'empty.png', path: 'C:/x/empty.png' },
+    { name: 'gone.png', path: 'C:/x/gone.png' },
+    { name: 'doc.pdf', path: 'C:/x/doc.pdf' },
+  ]);
+  eq(pickImageAttachments(refs).length, 4, '2-1 只挑图片扩展名（pdf 不进图片块）');
+
+  const plan = await buildImageBlocks(refs, async p => {
+    if (p.endsWith('big.png')) return new Uint8Array(MAX_IMAGE_BYTES + 1);
+    if (p.endsWith('empty.png')) return new Uint8Array(0);
+    if (p.endsWith('gone.png')) throw new Error('ENOENT');
+    return new Uint8Array([1, 2, 3]);
+  });
+  eq(plan.blocks.length, 1, '2-2 只有正常的那张进块');
+  eq(plan.blocks[0]?.mimeType, 'image/png', '2-3 mime 来自扩展名');
+  eq(plan.skipped.length, 3, '2-4 超限 / 空 / 读失败都留下原因，不静默丢');
+  ok(
+    plan.skipped.some(s => s.reason.includes('MB')),
+    '2-5 超限原因说清是大小',
+    JSON.stringify(plan.skipped)
+  );
+}
+
+console.log('\n[3] 工作流：附件只由脚本显式转发');
+{
+  type Seen = { agent: string; phase: string; attachments: number };
+  const seen: Seen[] = [];
+  const fakeRun = async (
+    agentId: string,
+    _prompt: string,
+    phase: string,
+    _round?: number,
+    _slot?: unknown,
+    attachments?: readonly { path: string }[]
+  ) => {
+    seen.push({ agent: agentId, phase, attachments: attachments?.length ?? 0 });
+    return { text: 'ok', status: 'ok' as const };
+  };
+  const source = `
+export default async function run(ctx) {
+  await ctx.assign('a', '看图', { attachments: ctx.attachments });
+  await ctx.assign('b', '不看图');
+  await ctx.broadcast('全体', { attachments: ctx.attachments });
+  return { n: ctx.attachments.length };
+}`;
+  const outcome = await runWorkflow(source, {
+    runAgent: fakeRun as never,
+    members: ['a', 'b'],
+    attachments: [{ path: 'C:/x/1.png' }, { path: 'C:/x/2.png' }],
+  });
+  ok(outcome.ok, '3-1 脚本正常跑完', outcome.error ?? '');
+  /* 比字段而不是比对象：Object.is 对两个内容相同的对象永远 false，
+     这种「比较方式错」会让人以为被测对象坏了（本闸门首跑就是这么假红的）。 */
+  eq((outcome.output as { n?: number } | undefined)?.n, 2, '3-2 ctx.attachments 是这一轮挂的清单');
+  const a = seen.find(s => s.agent === 'a');
+  const b = seen.find(s => s.agent === 'b');
+  eq(a?.attachments, 2, '3-3 显式转发的那一棒真收到 2 个附件');
+  eq(b?.attachments, 0, '3-4 没转发的那一棒**不**自动继承（不替脚本决定给谁）');
+  eq(
+    seen.filter(s => s.phase === 'broadcast').every(s => s.attachments === 2),
+    true,
+    '3-5 broadcast 的每个成员都收到'
+  );
+
+  const noAttach = await runWorkflow(
+    `export default async function run(ctx) { return { n: ctx.attachments.length }; }`,
+    { runAgent: fakeRun as never, members: ['a'] }
+  );
+  eq(
+    (noAttach.output as { n?: number } | undefined)?.n,
+    0,
+    '3-6 不带附件时 ctx.attachments 是空数组（不是 undefined）'
+  );
+}
+
+console.log('\n[4] 静态契约：三个入口都认这个字段');
+{
+  const chat = stripComments('server/routes/chat.ts');
+  ok(chat.includes('parseAttachmentRefs(rawAttachments)'), '4-1 单聊入口走同一份归一化');
+  ok(chat.includes('parseAttachmentRefs(rawGroupAttachments)'), '4-2 群聊入口认 attachments');
+  ok(chat.includes('parseAttachmentRefs(rawWorkflowAttachments)'), '4-3 工作流入口认 attachments');
+  ok(
+    /attachments: groupAttachments/.test(chat),
+    '4-4 群聊把清单带进每一棒（turnRunner deps）'
+  );
+  ok(
+    /workflowAttachments\.length \? \{ attachments: workflowAttachments \}/.test(chat),
+    '4-5 工作流把清单交给脚本（ctx.attachments）'
+  );
+
+  const turn = stripComments('server/turn-runner.ts');
+  ok(
+    /port\.capabilities\(\)\.images/.test(turn),
+    '4-6 内联按端口自己的能力门控（不支持就只给路径）'
+  );
+  ok(
+    /const firstTurn = round === undefined \|\| round <= 1/.test(turn),
+    '4-7 附件只作用于首轮（不跟着每一棒复述）'
+  );
+  ok(/skippedNote\(attachPlan\.skipped\)/.test(turn), '4-8 跳过的图片写进正文说明');
+
+  const wf = stripComments('server/workflow.ts');
+  ok(/attachments: \[\.\.\.\(deps\.attachments \?\? \[\]\)\]/.test(wf), '4-9 ctx.attachments 只读拷贝');
+
+  const hook = stripComments('src/hooks/useGroupChat.ts');
+  ok(
+    (hook.match(/attachments\?\.length \? \{ attachments \}/g) ?? []).length >= 2,
+    '4-10 群聊与工作流两条请求都带 attachments'
+  );
+  const page = stripComments('src/pages/ChatPage.tsx');
+  ok(page.includes('sendGroupMessage(message, attachmentRefs)'), '4-11 群聊发送真把清单传下去');
+  const dlg = stripComments('src/components/WorkflowDialog.tsx');
+  ok(dlg.includes('data-wf-attach-input'), '4-12 工作流弹窗有附件入口');
+  ok(dlg.includes('onRun(source, files.length ? files : undefined)'), '4-13 弹窗把附件交给运行入口');
+}
+
+console.log(`\n[RESULT] ${pass} passed, ${failures.length} failed`);
+if (failures.length) {
+  console.log('失败项：');
+  failures.forEach(f => console.log(`  - ${f}`));
+  process.exit(1);
+}

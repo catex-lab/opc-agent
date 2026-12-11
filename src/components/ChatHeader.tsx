@@ -78,6 +78,16 @@ interface ChatHeaderProps {
     targetAgentId: string
   ) => Promise<{ ok: boolean; error?: string; targetName?: string }>;
   /**
+   * B8：把任务派给某个子代理。由上层实现（走正常一轮对话），
+   * 不传 = 子代理面板里不出现「派发」按钮。
+   */
+  onSubagentDispatch?: (
+    target: { name: string; description?: string },
+    task: string
+  ) => void;
+  /** 派发是否可用（没有会话 / 正在跑一轮时为 false） */
+  canDispatchSubagent?: boolean;
+  /**
    * B4：ACP 原生会话能力（分支 / 额外目录 / Agent 侧会话）。
    *
    * 由上层注入而不是本组件自己发请求：分支成功后要把**新会话切到前台**，
@@ -138,6 +148,8 @@ export function ChatHeader({
   sessionId,
   sessionTitle,
   onHandoff,
+  onSubagentDispatch,
+  canDispatchSubagent = false,
   acp,
 }: ChatHeaderProps) {
   const { t } = useTranslation();
@@ -465,11 +477,14 @@ export function ChatHeader({
         />
       )}
 
-      {/* B6：Agent 子代理目录（只读）。入口已按 shared 白名单门控 */}
+      {/* B6：Agent 子代理目录（只读）。入口已按 shared 白名单门控。
+          B8：同一面板里加「派发」—— 由上层走正常一轮对话，不另开执行路径。 */}
       <AgentSubagentsPanel
         open={subagentsOpen}
         agentId={agent?.id}
         agentName={displayName}
+        onDispatch={onSubagentDispatch}
+        canDispatch={canDispatchSubagent}
         onClose={() => setSubagentsOpen(false)}
       />
 

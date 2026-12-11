@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Loader2, X, Bot, Plus, Trash2, Save, RotateCcw } from 'lucide-react';
+import { Loader2, X, Bot, Plus, Trash2, Save, RotateCcw, Send } from 'lucide-react';
 import { useTranslation } from '../i18n';
 import { api } from '../api';
 import { httpErrorText } from '../lib/http-error';
@@ -14,14 +14,20 @@ import {
 } from '../../shared/agent-subagents';
 
 /**
- * Agent 子代理目录（B6）—— 只读。
+ * Agent 子代理目录（B6）+ 自定义定义（B7）+ 派发入口（B8）。
  *
- * ## 为什么是只读
+ * ## 派发为什么在这里、又为什么不在这里
  *
- * 本机实测 qwen 自带 4 个子代理，`--agents` 还能追加自定义项。但 OPC 现在
- * 没有「派发子代理」这个概念：子代理是 Agent 内部的事，我们从事件流里
- * 观测它（审批归因），不替用户决定派谁。先让用户**看见**真实清单，比
- * 画一个点了没反应的派发按钮诚实。
+ * 面板只负责「选谁 + 写任务」；真正的一轮对话由上层（ChatPage/App）发起。
+ * 理由：派发要的停止、断线重连、落库、审批答复，全都已经长在 `/api/chat`
+ * 那条链上。在这里另写一条 SSE 消费，等于把同一件事实现两遍，且必然与
+ * 主对话漂移（A142 的教训：状态机复制一份就是并发缺陷的温床）。
+ *
+ * ## 为什么先读目录再谈派发
+ *
+ * 本机实测 qwen 自带 4 个子代理，`--agents` 还能追加自定义项。目录是
+ * Agent 侧的静态事实，跑一次 `agents list` 就能拿到 —— 先让用户**看见**
+ * 真实清单，再谈派给谁；读不出来时明说「读不出来」，不画假列表。
  *
  * ## 为什么不用对话里的 system/init
  *
@@ -38,6 +44,16 @@ interface AgentSubagentsPanelProps {
   open: boolean;
   agentId?: string;
   agentName?: string;
+  /**
+   * B8：派发入口。不传 = 不渲染派发按钮。
+   *
+   * 由上层实现而不是本组件自己发请求：派发是一次**正常对话轮**（走 /api/chat），
+   * 气泡要落在当前会话里、要能被停止/重连/刷新 —— 那些都是 ChatPage 的职责。
+   * 面板只负责「选谁 + 写任务」。
+   */
+  onDispatch?: (target: { name: string; description?: string }, task: string) => void;
+  /** 派发需要挂在已有会话上；没有会话时按钮禁用并说明原因 */
+  canDispatch?: boolean;
   onClose: () => void;
 }
 
@@ -45,6 +61,8 @@ export function AgentSubagentsPanel({
   open,
   agentId,
   agentName,
+  onDispatch,
+  canDispatch = true,
   onClose,
 }: AgentSubagentsPanelProps) {
   const { t } = useTranslation();
@@ -57,6 +75,9 @@ export function AgentSubagentsPanel({
   const [defsDirty, setDefsDirty] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [savedNote, setSavedNote] = useState(false);
+  /** B8：派发弹窗的目标与任务草稿。null = 弹窗关着 */
+  const [dispatchTarget, setDispatchTarget] = useState<{ name: string; description?: string } | null>(null);
+  const [dispatchTask, setDispatchTask] = useState('');
 
   /** 每次打开都重新读：Agent 可能刚升级，缓存会让面板说上一个版本的清单。 */
   useEffect(() => {
@@ -204,6 +225,7 @@ export function AgentSubagentsPanel({
   };
 
   return createPortal(
+    <>
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-6"
       style={{ backgroundColor: 'var(--tc-mask-soft)' }}
@@ -311,6 +333,23 @@ export function AgentSubagentsPanel({
                           {entry.model}
                         </span>
                       )}
+                      {onDispatch && (
+                        <TcButton
+                          intent="text"
+                          data-subagents-dispatch={entry.name}
+                          disabled={!canDispatch}
+                          title={canDispatch ? undefined : t('subagents.dispatchNoSession')}
+                          onClick={() => {
+                            setDispatchTask('');
+                            /* 目录项只有名字与分组：描述留空，人设按名字写 ——
+                               不替 Agent 编一段它自己的提示词。 */
+                            setDispatchTarget({ name: entry.name });
+                          }}
+                        >
+                          <Send size={13} />
+                          {t('subagents.dispatch')}
+                        </TcButton>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -367,15 +406,33 @@ export function AgentSubagentsPanel({
                     <span className="text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
                       #{i + 1}
                     </span>
-                    <TcButton
-                      intent="text"
-                      onClick={() => removeDraft(i)}
-                      data-subagents-remove={i}
-                      aria-label={t('subagents.remove')}
-                      disabled={saving}
-                    >
-                      <Trash2 size={14} />
-                    </TcButton>
+                    <div className="flex items-center gap-1">
+                      {/* B8：自定义定义有完整提示词，派发时人设取库里的那份 */}
+                      {onDispatch && (
+                        <TcButton
+                          intent="text"
+                          data-subagents-dispatch-custom={d.name || `new-${i}`}
+                          disabled={!canDispatch || !/^[a-z][a-z0-9_-]{0,39}$/.test(d.name)}
+                          title={canDispatch ? undefined : t('subagents.dispatchNoSession')}
+                          onClick={() => {
+                            setDispatchTask('');
+                            setDispatchTarget({ name: d.name, description: d.description });
+                          }}
+                        >
+                          <Send size={13} />
+                          {t('subagents.dispatch')}
+                        </TcButton>
+                      )}
+                      <TcButton
+                        intent="text"
+                        onClick={() => removeDraft(i)}
+                        data-subagents-remove={i}
+                        aria-label={t('subagents.remove')}
+                        disabled={saving}
+                      >
+                        <Trash2 size={14} />
+                      </TcButton>
+                    </div>
                   </div>
                   <label className="mb-1.5 block">
                     <span className="text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
@@ -459,7 +516,88 @@ export function AgentSubagentsPanel({
           </div>
         </div>
       </div>
-    </div>,
+    </div>
+
+    {/* B8：派发弹窗。只收「派给谁 + 要它做什么」两件事，
+        真正的一轮对话由上层走 /api/chat 发起（停止/重连/落库都是现成的）。 */}
+    {dispatchTarget && (
+      <div
+        className="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6"
+        style={{ backgroundColor: 'var(--tc-mask-soft)' }}
+        onMouseDown={e => {
+          if (e.target === e.currentTarget) setDispatchTarget(null);
+        }}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('subagents.dispatchTitle')}
+          data-subagents-dispatch-dialog={dispatchTarget.name}
+          className="tc-dialog flex w-full max-w-md flex-col overflow-hidden rounded-2xl"
+        >
+          <div className="tc-dialog-head flex items-center justify-between">
+            <span className="tc-section-title" style={{ color: 'var(--td-text-color-primary)' }}>
+              {t('subagents.dispatchTitle')}
+            </span>
+            <button
+              type="button"
+              onClick={() => setDispatchTarget(null)}
+              data-subagents-dispatch-close
+              aria-label={t('acp.close')}
+              className="tc-dialog-close"
+            >
+              <X size={16} />
+            </button>
+          </div>
+          <div className="px-5 py-4">
+            <p className="mb-3 text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
+              {t('subagents.dispatchDesc', { n: dispatchTarget.name })}
+            </p>
+            <label className="block">
+              <span className="text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
+                {t('subagents.dispatchTask')}
+              </span>
+              <textarea
+                value={dispatchTask}
+                onChange={e => setDispatchTask(e.target.value)}
+                data-subagents-dispatch-task
+                rows={3}
+                autoFocus
+                placeholder={t('subagents.dispatchPlaceholder')}
+                className="tc-input mt-0.5 w-full resize-y"
+              />
+            </label>
+            {!canDispatch && (
+              <p className="mt-2 text-caption" style={{ color: 'var(--tc-status-warning)' }}>
+                {t('subagents.dispatchNoSession')}
+              </p>
+            )}
+          </div>
+          <div className="flex items-center justify-end gap-2 px-5 pb-4">
+            <TcButton intent="secondary" onClick={() => setDispatchTarget(null)}>
+              {t('acp.close')}
+            </TcButton>
+            <TcButton
+              intent="primary"
+              data-subagents-dispatch-run
+              disabled={!canDispatch || !dispatchTask.trim()}
+              onClick={() => {
+                const task = dispatchTask.trim();
+                if (!task) return;
+                onDispatch?.(dispatchTarget, task);
+                setDispatchTarget(null);
+                setDispatchTask('');
+                onClose();
+              }}
+            >
+              <Send size={14} className="mr-1" aria-hidden="true" />
+              {t('subagents.dispatchRun')}
+            </TcButton>
+          </div>
+        </div>
+      </div>
+    )}
+    </>,
     document.body
   );
 }

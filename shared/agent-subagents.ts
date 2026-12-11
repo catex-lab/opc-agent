@@ -236,3 +236,45 @@ export function defsCollideWithCatalog(
   const built = new Set(catalogNames.map(n => n.toLowerCase()));
   return defs.filter(d => built.has(d.name.toLowerCase())).map(d => d.name);
 }
+
+// ============================================================================
+// B8：派发入口 —— 子代理人设
+// ============================================================================
+
+/**
+ * 一次派发的目标。
+ *
+ * `custom` 来自 B7 的定义（有完整提示词）；`catalog` 来自 Agent 自己报的目录
+ * （只有名字与分组，没有提示词 —— 人设只能按名字与职责描述写，不假装知道
+ * 它的内部提示词）。
+ */
+export interface SubagentDispatchTarget {
+  name: string;
+  description?: string;
+  prompt?: string;
+  source: 'custom' | 'catalog';
+}
+
+/**
+ * 子代理人设（追加到系统提示，不塞进用户这句话）。
+ *
+ * 为什么单独成函数：这段文本是**前后端与服务端三处共同依赖的契约** ——
+ * 闸门要断言「自定义定义里的提示词真的进了人设」「目录项没有提示词时不会
+ * 编一段出来」。写在路由闭包里就没法离线测。
+ *
+ * 结尾那句不是客套：不写的话，模型常常在子代理线程里继续「转派」或
+ * 汇报给不存在的上级 —— 它看到的只有一句话，没有会话结构。
+ */
+export function subagentPersona(target: SubagentDispatchTarget): string {
+  const name = target.name.trim();
+  const description = (target.description ?? '').trim();
+  const prompt = (target.prompt ?? '').trim();
+  const parts: string[] = [`你正在以「${name}」子代理的身份工作。`];
+  if (description) parts.push(`职责：${description}`);
+  if (prompt) parts.push(prompt);
+  parts.push(
+    '只完成用户交办的这一件事：先给结论，再给依据。不要扩散到别的任务，' +
+      '也不要假装还能继续派发别的子代理 —— 你这一轮的产出会直接回到用户面前。'
+  );
+  return parts.join('\n\n');
+}

@@ -35,6 +35,44 @@ export interface ImageInputBlock {
   data: string;
 }
 
+/**
+ * 单条消息的附件条数上限。与前端输入区的 `MAX_ATTACHMENTS` 同值。
+ *
+ * 服务端也挡一道的理由：这个字段现在**不止输入区会发**（群聊、工作流、
+ * 派发接口都能带），挡不住就等于允许脚本一次塞几百个路径让我们逐个读盘。
+ */
+export const MAX_ATTACHMENTS = 10;
+
+/**
+ * 把请求体里的附件清单归一成 `AttachmentRef[]`。
+ *
+ * 三个入口（单聊 `/api/chat`、群聊 `/api/group-chat`、工作流 `/api/workflow/run`）
+ * 共用这一份：以前只有单聊解析，群聊/工作流**整个字段都不认**，附件只能以
+ * 正文里那行 `[附件]\n- path` 的纯文本形式到达成员 —— 图片因此全部退化成路径。
+ *
+ * 宽松过滤（不 400）与单聊历史行为一致：坏条目丢掉，好条目照常发。
+ * 但**去重按路径**，同一张图挂两次只读一次盘。
+ */
+export function parseAttachmentRefs(raw: unknown): AttachmentRef[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AttachmentRef[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const o = item as Record<string, unknown>;
+    const p = typeof o.path === 'string' ? o.path.trim() : '';
+    if (!p || seen.has(p)) continue;
+    seen.add(p);
+    out.push({
+      name: typeof o.name === 'string' && o.name.trim() ? o.name.trim() : undefined,
+      path: p,
+      mime: typeof o.mime === 'string' && o.mime.trim() ? o.mime.trim() : undefined,
+    });
+    if (out.length >= MAX_ATTACHMENTS) break;
+  }
+  return out;
+}
+
 /** 单张图片上限：8MB。base64 后约 10.7MB，超过多数 Agent 的报文上限。 */
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 

@@ -32,8 +32,9 @@ import {
   serializeAgentsFlag,
   subagentCatalogCommand,
   subagentNames,
+  subagentPersona,
 } from '../shared/agent-subagents.js';
-import { listAgentSubagents, SubagentCatalogError } from '../server/agent-subagents.js';
+import { listAgentSubagents, resolveDispatchTarget, SubagentCatalogError } from '../server/agent-subagents.js';
 import { listCustomSubagents, saveCustomSubagents } from '../server/subagent-defs.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -321,6 +322,73 @@ console.log('\n[6] B7 下发链静态契约');
       stripComments('src/components/AgentSubagentsPanel.tsx')
     ),
     '6-9 前端在保存前拦「与内置子代理重名」（覆盖原生定义）'
+  );
+}
+
+console.log('\n[7] B8 派发入口：人设与目标解析');
+{
+  const custom = subagentPersona({
+    name: 'reviewer',
+    description: '审代码',
+    prompt: '只挑 P0',
+    source: 'custom',
+  });
+  ok(custom.includes('「reviewer」'), '7-1 人设点明身份（名字进提示）');
+  ok(custom.includes('职责：审代码'), '7-2 职责描述进人设');
+  ok(custom.includes('只挑 P0'), '7-3 自定义定义的提示词真进人设');
+  ok(
+    custom.includes('只完成用户交办的这一件事'),
+    '7-4 人设收口（不许转派 / 不许扩散）'
+  );
+  const catalogPersona = subagentPersona({ name: 'Explore', source: 'catalog' });
+  ok(!catalogPersona.includes('职责：'), '7-5 目录项没有描述时不编一段出来');
+  ok(catalogPersona.includes('「Explore」'), '7-6 目录项仍点明身份');
+
+  // 目标解析：白名单 / 名字形状 / 两条来源
+  eq(resolveDispatchTarget('codex', { name: 'reviewer' }), null, '7-7 非白名单 Agent 一律拒绝');
+  eq(resolveDispatchTarget('qwen', { name: '../etc' }), null, '7-8 路径样式的名字拒绝');
+  eq(resolveDispatchTarget('qwen', { name: 'A B' }), null, '7-9 含空格的名字拒绝');
+  eq(resolveDispatchTarget('qwen', null), null, '7-10 缺参数返回 null（调用方 400）');
+  // 随机名保证不会撞上本机真定义（有真定义时会走 custom 分支，断言就不成立了）
+  const probe = `probe-${Date.now().toString(36)}`;
+  const t = resolveDispatchTarget('qwen', { name: probe, description: ' 扫目录 ' });
+  eq(t?.source, 'catalog', '7-11 库里没有同名定义 → catalog 分支');
+  eq(t?.description, '扫目录', '7-12 目录项描述去空白后带上');
+  eq(t?.prompt, undefined, '7-13 目录项不伪造提示词');
+  const longDesc = resolveDispatchTarget('qwen', { name: probe, description: 'x'.repeat(400) });
+  eq(longDesc?.description?.length, 240, '7-14 前端回传的描述按 240 截断');
+
+  // 静态契约：人设真进系统提示、归因真进事件与库
+  const chat = stripComments('server/routes/chat.ts');
+  ok(chat.includes('resolveDispatchTarget(agentId, rawSubagent)'), '7-15 chat 解析派发目标');
+  ok(
+    /dispatchTarget \? subagentPersona\(dispatchTarget\) : ''/.test(chat),
+    '7-16 人设拼进 systemAppend（不塞进用户这句话）'
+  );
+  ok(
+    /e\.type === 'run_start'[\s\S]{0,200}subagent: \{ name: dispatchTarget\.name/.test(chat),
+    '7-17 run_start 带上子代理归因'
+  );
+  ok(chat.includes('subagent_name: dispatchTarget?.name ?? null'), '7-18 归因落库（刷新后还在）');
+  const db = stripComments('server/db.ts');
+  ok(
+    db.includes("ensureColumn('messages', 'subagent_name', 'subagent_name TEXT')"),
+    '7-19 老库迁移补列'
+  );
+  const hook = stripComments('src/hooks/useChat.ts');
+  ok(hook.includes('newChatOptions?.subagent ? { subagent: newChatOptions.subagent }'), '7-20 前端发 subagent 字段');
+  ok(
+    /data\.subagent && typeof data\.subagent\.name === 'string'/.test(hook),
+    '7-21 流式期间读 run_start.subagent 打标'
+  );
+  const msgs = stripComments('src/components/ChatMessages.tsx');
+  ok(msgs.includes('data-msg-subagent={message.subagentName}'), '7-22 气泡渲染子代理徽标');
+  const panel = stripComments('src/components/AgentSubagentsPanel.tsx');
+  ok(panel.includes('data-subagents-dispatch='), '7-23 面板有派发入口（目录项）');
+  ok(panel.includes('data-subagents-dispatch-run'), '7-24 派发弹窗有提交按钮');
+  ok(
+    stripComments('src/App.tsx').includes('sendMessage(task, { subagent: target })'),
+    '7-25 派发走正常一轮对话（不另开执行路径）'
   );
 }
 

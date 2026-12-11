@@ -39,6 +39,22 @@
 import ts from 'typescript';
 import vm from 'node:vm';
 import { runOrchestration, type AgentTurnResult, type TurnPhase } from './orchestrator.js';
+import type { AttachmentRef } from './attachments.js';
+import type { TurnSlot } from './turn-runner.js';
+
+/** 脚本里能看到的附件形状（与 `/api/chat` 的 attachments 同一份） */
+export type WorkflowAttachmentRef = AttachmentRef;
+
+/**
+ * 原语的第二个可选参数（B8）。
+ *
+ * 附件默认**不**自动带给每一棒：脚本里的每一棒是不同的人、不同的任务，
+ * 替它决定「这张图也给它看」是编排层的臆断。要带就显式写：
+ * `ctx.assign(id, task, { attachments: ctx.attachments })`。
+ */
+export interface WorkflowStepOptions {
+  attachments?: readonly WorkflowAttachmentRef[];
+}
 
 /** 一个原语调用的记录（用于回放与测试断言） */
 export interface WorkflowStep {
@@ -59,15 +75,26 @@ export interface WorkflowAgentResult {
 /** 脚本可用的原语集合 */
 export interface WorkflowContext {
   /** 指定某个 Agent 执行，返回其正文 */
-  assign(agentId: string, task: string): Promise<WorkflowAgentResult>;
+  assign(
+    agentId: string,
+    task: string,
+    opts?: WorkflowStepOptions
+  ): Promise<WorkflowAgentResult>;
   /** 全员并行作答 */
-  broadcast(task: string): Promise<WorkflowAgentResult[]>;
+  broadcast(task: string, opts?: WorkflowStepOptions): Promise<WorkflowAgentResult[]>;
   /** 依次传递：上一个的输出作为下一个的输入（简化版，固定按成员顺序） */
-  relay(task: string): Promise<WorkflowAgentResult[]>;
+  relay(task: string, opts?: WorkflowStepOptions): Promise<WorkflowAgentResult[]>;
   /** 辩论：正反各 DEBATE_ROUNDS 轮后收敛（复用编排层实现） */
-  debate(topic: string): Promise<WorkflowAgentResult>;
+  debate(topic: string, opts?: WorkflowStepOptions): Promise<WorkflowAgentResult>;
   /** 可用成员 id 列表 */
   members(): string[];
+  /**
+   * 用户这一轮挂的附件（只读，B8）。
+   *
+   * 以前工作流完全看不到附件：用户附了图、脚本里 assign 出去的只有一句话，
+   * 图片在成员那一侧等于不存在。现在能显式转发给需要它的那一棒。
+   */
+  attachments: readonly WorkflowAttachmentRef[];
   /** 检索长期记忆（A38） */
   memorySearch(query: string, limit?: number): Array<{ key: string; title: string; snippet: string }>;
   /** 打一行日志（会带回给调用方，也会写进工作流记录） */
@@ -82,10 +109,14 @@ export interface WorkflowDeps {
     agentId: string,
     prompt: string,
     phase: TurnPhase,
-    round?: number
+    round?: number,
+    slot?: TurnSlot,
+    attachments?: readonly WorkflowAttachmentRef[]
   ): Promise<AgentTurnResult>;
   /** 可用成员 */
   members: readonly string[];
+  /** 用户这一轮挂的附件；缺省空数组（`ctx.attachments` 永远是数组，不是 undefined） */
+  attachments?: readonly WorkflowAttachmentRef[];
   /** 记忆检索。缺省时 ctx.memorySearch 返回空数组（不假装有） */
   memorySearch?: (query: string, limit?: number) => Array<{ key: string; title: string; snippet: string }>;
   /** 过程说明出口（group_note） */
@@ -208,37 +239,44 @@ export async function runWorkflow(
   };
 
   const ctx: WorkflowContext = {
-    assign: (agentId, task) =>
+    assign: (agentId, task, stepOpts) =>
       withDeadline(
         async () => {
           if (!deps.members.includes(agentId)) {
             throw new Error(`成员 ${agentId} 不在本会话可用名单里（可用：${deps.members.join(', ') || '无'}）`);
           }
-          const r = await deps.runAgent(agentId, task, 'work');
+          const r = await deps.runAgent(agentId, task, 'work', undefined, undefined, stepOpts?.attachments);
           return { agentId, text: r.text ?? '', error: r.error };
         },
         { name: 'assign', args: `${agentId}: ${summarize(task)}` }
       ),
 
-    broadcast: task =>
+    broadcast: (task, stepOpts) =>
       withDeadline(
         async () =>
           Promise.all(
             deps.members.map(async id => {
-              const r = await deps.runAgent(id, task, 'broadcast');
+              const r = await deps.runAgent(id, task, 'broadcast', undefined, undefined, stepOpts?.attachments);
               return { agentId: id, text: r.text ?? '', error: r.error };
             })
           ),
         { name: 'broadcast', args: summarize(task) }
       ),
 
-    relay: task =>
+    relay: (task, stepOpts) =>
       withDeadline(
         async () => {
           const out: WorkflowAgentResult[] = [];
           let carry = task;
           for (const id of deps.members) {
-            const r = await deps.runAgent(id, carry, 'relay', out.length + 1);
+            const r = await deps.runAgent(
+              id,
+              carry,
+              'relay',
+              out.length + 1,
+              undefined,
+              stepOpts?.attachments
+            );
             const item = { agentId: id, text: r.text ?? '', error: r.error };
             out.push(item);
             // 下一棒的输入：上一棒的正文（为空就沿用原任务，别把空串传下去）
@@ -249,7 +287,7 @@ export async function runWorkflow(
         { name: 'relay', args: summarize(task) }
       ),
 
-    debate: topic =>
+    debate: (topic, stepOpts) =>
       withDeadline(
         async () => {
           // 直接复用编排层的辩论（和群里点「辩论」同一条路），
@@ -262,7 +300,14 @@ export async function runWorkflow(
             phase: TurnPhase,
             round?: number
           ) => {
-            const r = await deps.runAgent(agentId, prompt, phase, round);
+            const r = await deps.runAgent(
+              agentId,
+              prompt,
+              phase,
+              round,
+              undefined,
+              stepOpts?.attachments
+            );
             if (r.text) lastText = r.text;
             return r;
           };
@@ -281,6 +326,8 @@ export async function runWorkflow(
       ),
 
     members: () => [...deps.members],
+
+    attachments: [...(deps.attachments ?? [])],
 
     memorySearch: (query, limit = 10) => {
       if (!deps.memorySearch) return [];
