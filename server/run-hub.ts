@@ -49,6 +49,15 @@ interface RunRecord {
    * 必须有一条按 runId 走的即时中止路。
    */
   onAbort?: () => void;
+  /**
+   * M3：这一轮已被「纠偏重跑」顶掉。
+   *
+   * 为什么需要这个标记：助手消息是**收尾时才落库**的（`createMessage` 在
+   * 流结束之后）。纠偏请求到达时，旧 run 可能还没收尾 —— 直接删旧消息
+   * 会被随后的收尾再插回来，刷新后同一问出现两条答案。标记在这里，
+   * 收尾时跳过落库，才是「原地重跑」。
+   */
+  superseded?: boolean;
 }
 
 /** 后台任务快照：只暴露「还在跑」的 run，不带事件与块 */
@@ -188,6 +197,24 @@ class RunHub {
   /** 当前有几个重连上来的订阅者（用于判断「客户端真的走了」还是「正在重连」） */
   subscriberCount(runId: string): number {
     return this.runs.get(runId)?.subscribers.size ?? 0;
+  }
+
+  /**
+   * M3：把某个 run 标成「已被纠偏顶掉」。
+   *
+   * 只影响收尾时**要不要落库**，不影响事件流与订阅者 —— 那一轮该发的事件
+   * 照发（前端可能还挂着它），只是它的产出不再成为历史。
+   * 返回 false = 没有这个 run（早已清理，无需处理）。
+   */
+  markSuperseded(runId: string): boolean {
+    const run = this.runs.get(runId);
+    if (!run) return false;
+    run.superseded = true;
+    return true;
+  }
+
+  isSuperseded(runId: string): boolean {
+    return this.runs.get(runId)?.superseded === true;
   }
 
   /**
