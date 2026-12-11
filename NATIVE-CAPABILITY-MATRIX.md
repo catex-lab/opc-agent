@@ -150,8 +150,40 @@ hermes      /c/Users/83510/AppData/Local/hermes/bin/hermes      → 可用
 - 闸门：`verify:acp-session-admin`（85 项：纯函数 + 假 ACP 服务端 + **真端口跑一次**看请求流水）、
   `verify:acp-session-panel`（42 项：真实鼠标点击、能力门控、真点击不发请求）。
 
-**仍未做（诚实边界）**：`resume` / `close` / `delete` 只做到「能力可读」，没有前端入口 ——
-它们各自需要一套会话生命周期 UI（关掉正在跑的、删掉 Agent 侧历史），不在本批范围。
+**后续**：`resume` / `close` / `delete` 当时只做到「能力可读」，已在 B5 补上前端入口（见 §4.2）。
+
+### 4.2 B5：ACP 会话生命周期三动作（2026-12-10 落地）
+
+**证据（A，本机 kimi 2.5.3 `acp` 实测；只读探测，只操作自己新建并删除的会话）**：
+
+| 方法 | 报文 | 实测结果 |
+|---|---|---|
+| `session/close` | `{sessionId}` → `{}` | ✅ **对不存在的 sessionId 也回 `{}`**（幂等，不能拿它探存在性） |
+| `session/resume` | `{sessionId,cwd,mcpServers}` → `{configOptions,modes}` | ✅ **不回 sessionId、不回放历史**；不要求先 close |
+| `session/delete` | `{sessionId}` → `{}` | ✅ 但**不幂等**：第二次回 `-32602 Unknown sessionId` |
+| resume / delete 对不存在会话 | — | ❌ `-32602`（可用于区分「没有」与「坏了」） |
+| `session/load` 在 close 之后 | 同上 | ✅ **仍成功** —— 所以 close 是「放开资源」，不是「毁掉上下文」 |
+
+**三条从实测里换来的判据**（已写进闸门）：
+1. `close` 幂等、`delete` 不幂等 ⇒ 只有 delete 要二次确认，且成功后必须把行移除。
+2. `resume` 不回放历史 ⇒ 适合「重新挂上」；OPC 自己存着消息，不消费回放。
+3. close 之后 load 仍可用 ⇒ UI 文案不许写「关闭后上下文将丢失」。这条事实的单一出口是
+   `CLOSE_IS_RECOVERABLE`；「要不要确认」的单一出口是 `isIrreversibleAction()`。
+
+**落地形状**：
+- `server/acp-session-admin.ts` 加三函数（close / resume / delete），都按同名能力位门控，
+  未声明 ⇒ 抛 `unsupported`，**连方法名都不发**（协议 MUST NOT）。
+- 三条路由（close / resume POST、delete DELETE）。**delete 一律拒「已接回」的会话**：
+  端口的 `session/load` 失败会静默降级到 `session/new`（模型失忆且无人知晓），
+  这道闸只能设在知道库的路由层，回 400 + `code:'adopted'` + 那条 OPC 会话 id。
+- 面板每行「关闭 / 恢复」二选一 + 删除（两步确认）。关闭状态只在本次面板内跟踪 ——
+  `session/list` 不回「关没关」，刷新后一律显示可用，面板底部明写这条边界。
+- 闸门：`verify:acp-session-admin` 85 → **104 项**（新 [7] 段 19 项，含参数流水自证），
+  `verify:acp-session-panel` 42 → **76 项**（新 [G] 段 34 项：真实鼠标 + 两步确认 + 失败行不消失）。
+
+**反向探针（三条，真改坏 → 精确红 → 逐字节还原 sha 一致 → 复绿）**：
+`isIrreversibleAction()` 恒 false ⇒ admin 1 红 / UI 7 红（全在删除确认链）；
+去掉 close 能力门 ⇒ 7-16/7-17 二红；去掉 delete 的 adopted 闸 ⇒ 7-18 一红。
 
 ### B3 试过但**未采纳**：opencode `serve` + `--attach`
 - **动机**：`opencode run --attach <url>` 能挂到常驻 server 上（help 原文
@@ -188,10 +220,20 @@ hermes      /c/Users/83510/AppData/Local/hermes/bin/hermes      → 可用
   只给了 SDK 通道。
 - **B2 已接（2026-12-10）**：`--append-system-prompt`（qoder/qoder-cn/pi/qwen，grok 走
   `--rules`）、`--reasoning-effort`（qwen/grok）、`--variant`（opencode）、
-  `--mcp-config`（qwen）。仍未接的诚实边界：`--agents`（无子代理定义来源）、
+  `--mcp-config`（qwen）。仍未接的诚实边界：`--agents`（自定义定义**未下发**，见下）、
   `--max-turns` / `--json-schema` / `--allow/--deny`（无对应输入）、qwen `--input-format` /
   pi `--mode rpc`（属 B3 双向协议）、kimi 全部（B3 ACP 改造）。
   闸门：`verify:cli-native-args`（手写 A 级 flag 契约）。
+
+**B6 观测面（2026-12-10 实测纠正）**：`--agents <json>` 是**内联 JSON 对象**，不是配置文件路径。
+实测 `qwen -p ... --agents '{"probe":{"description":"…","prompt":"…"}}'` 时
+`system/init.agents` 从 4 项变成 5 项（多出 `probe`）⇒ schema 证实为 `{名字:{description,prompt}}`。
+而 `qwen agents list` 本机直接列出 **4 个内置子代理**（Explore / general-purpose /
+Plan / statusline-setup）—— 所以旧结论「无子代理定义来源」**不成立**：Agent 自己有定义，
+只是 OPC 没读。本批只做**只读目录**：会话 ⋯ →「Agent 子代理」，服务端起一次性进程跑
+`agents list`（白名单只收有 A 级证据的 qwen，前后端共用一份），坏行计数不静默吞。
+**没有**做自定义定义下发（`--agents` 写入侧），也没有派发入口 —— OPC 仍是从事件流观测子代理。
+闸门：`verify:agent-subagents` 33 项 + `verify:agent-subagents-ui` 22 项。
 
 ### G5 追加系统提示走了「塞进用户轮」
 - **证据（代码）**：`ports/cli.ts:81` `appendSystemPrompt: false`，

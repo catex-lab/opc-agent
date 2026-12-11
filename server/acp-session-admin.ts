@@ -33,6 +33,7 @@ import {
   parseAcpSessionList,
   type AcpRemoteSession,
   type AcpSessionAdminCaps,
+  type AcpSessionLifecycleAction,
   type AcpSessionListPage,
 } from '../shared/acp-session-admin.js';
 
@@ -325,3 +326,113 @@ export async function forkAcpRemoteSession(
 
 /** 供路由复用的「这条 Agent 侧会话长什么样」类型导出。 */
 export type { AcpRemoteSession };
+
+/* ────────────────────────── B5：会话生命周期 ────────────────────────── */
+
+/** 能力没声明时的报错文案里用哪个词。 */
+const LIFECYCLE_LABEL: Record<AcpSessionLifecycleAction, string> = {
+  close: '关闭会话',
+  resume: '恢复会话',
+  delete: '删除会话',
+};
+
+/**
+ * 关闭一条 Agent 侧会话 —— 「先放开资源」。
+ *
+ * ## 这不是「毁掉上下文」
+ *
+ * 实测 kimi 2.5.3：close 之后 `session/load` 与 `session/resume` **都仍成功**。
+ * 所以 OPC 下次发消息走 load 会自动把它拉回来，用户不会失忆。文案与闸门
+ * 都从 `CLOSE_IS_RECOVERABLE` 这一条事实出发，别写成「上下文将丢失」。
+ *
+ * ## 幂等，不能拿它探存在性
+ *
+ * 对不存在的 sessionId，kimi 回的是 `{}` 而不是错误。所以这个函数**不能**
+ * 用来判断「这条会话还在不在」—— 它只会说「好」。
+ */
+export async function closeAcpRemoteSession(
+  agentId: string,
+  params: { sessionId: string },
+  opts: AcpAdminOptions = {}
+): Promise<{ caps: AcpSessionAdminCaps }> {
+  return withAcpAdmin(
+    agentId,
+    async h => {
+      requireCap(h.caps, 'close', LIFECYCLE_LABEL.close);
+      await h.request('session/close', { sessionId: params.sessionId });
+      return { caps: h.caps };
+    },
+    opts
+  );
+}
+
+/**
+ * 恢复一条被关闭的 Agent 侧会话。
+ *
+ * ## 为什么还要单独一个入口
+ *
+ * `session/load` 也能达到同样效果（实测两者回包形状一致），但 load 是
+ * 「接续并回放历史」的语义，resume 是「重新挂上、不回放」。OPC 自己存着
+ * 消息，本来就不消费回放 —— 用 resume 更贴合意图，也不会因为对方实现里
+ * 的回放逻辑多跑一遍历史。
+ *
+ * ## 参数带 cwd
+ *
+ * 协议里 resume 与 new/load 同形，cwd 必填。这里照抄调用方的会话 cwd，
+ * 不做二次校验（它来自库里的会话行，本来就是绝对路径）。
+ */
+export async function resumeAcpRemoteSession(
+  agentId: string,
+  params: { sessionId: string; cwd: string; additionalDirectories?: string[] },
+  opts: AcpAdminOptions = {}
+): Promise<{ caps: AcpSessionAdminCaps }> {
+  return withAcpAdmin(
+    agentId,
+    async h => {
+      requireCap(h.caps, 'resume', LIFECYCLE_LABEL.resume);
+      const req: Record<string, unknown> = {
+        sessionId: params.sessionId,
+        cwd: params.cwd,
+        mcpServers: [],
+      };
+      // 同 fork：未声明 additionalDirectories 的 Agent，协议明写 MUST NOT 发
+      if (h.caps.additionalDirectories && params.additionalDirectories?.length) {
+        req.additionalDirectories = params.additionalDirectories;
+      }
+      await h.request('session/resume', req);
+      return { caps: h.caps };
+    },
+    opts
+  );
+}
+
+/**
+ * 删除一条 Agent 侧会话 —— **不可逆**。
+ *
+ * ## 不幂等
+ *
+ * 实测 kimi 2.5.3 第二次 delete 回 `-32602 Unknown sessionId`。所以调用方
+ * 成功后必须把那一行从界面上移除，不能允许重复点；路由层也不做「删两次
+ * 当成功」的宽容 —— 那会把「其实早就没了」和「刚删掉」混成一件事。
+ *
+ * ## 已被 OPC 接回的会话由路由层拦
+ *
+ * 删掉之后，OPC 那条会话的续接令牌就废了，下次发消息端口会静默降级到
+ * `session/new`（模型失忆且无人知晓）。所以这道闸必须设在**知道库的地方**
+ * （`routes/acp-sessions.ts`），而不是这里 —— 这个文件不碰 db。
+ */
+export async function deleteAcpRemoteSession(
+  agentId: string,
+  params: { sessionId: string },
+  opts: AcpAdminOptions = {}
+): Promise<{ caps: AcpSessionAdminCaps }> {
+  return withAcpAdmin(
+    agentId,
+    async h => {
+      requireCap(h.caps, 'delete', LIFECYCLE_LABEL.delete);
+      await h.request('session/delete', { sessionId: params.sessionId });
+      return { caps: h.caps };
+    },
+    opts
+  );
+}

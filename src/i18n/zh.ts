@@ -1575,6 +1575,25 @@ export const zh = {
   'acp.adopting': '接回中…',
   'acp.listUnsupported': '该 Agent 未声明会话列表能力',
   'acp.notAcp': '这个 Agent 不是 ACP 通道，没有这套会话方法',
+  // B5：会话生命周期三动作
+  'acp.sessionClose': '关闭',
+  'acp.sessionCloseHint': '先放开这条会话占用的资源，之后还能恢复',
+  'acp.sessionResume': '恢复',
+  'acp.sessionResumeHint': '重新挂上这条会话',
+  'acp.sessionDelete': '删除这条会话',
+  'acp.sessionDeleteConfirm': '确认删除',
+  'acp.cancel': '取消',
+  'acp.lifecycleNote': '关闭状态只在本次打开时显示；刷新列表后会重新显示为可用',
+  // B6：Agent 子代理目录（只读）
+  'chat.subagentsPanel': 'Agent 子代理',
+  'subagents.title': 'Agent 子代理',
+  'subagents.desc': 'Agent 自己声明的子代理，可在本轮对话中被调用',
+  'subagents.count': '{n} 个子代理',
+  'subagents.empty': '没有发现子代理',
+  'subagents.dropped': '另有 {n} 条读不出来',
+  'subagents.unreadable': '输出格式变了，暂时读不出子代理列表',
+  'subagents.mismatch': 'Agent 报了 {n} 个，但只读出 {m} 个',
+  'subagents.error': '读取子代理目录失败',
 } as const;
 
 export type MessageKey = keyof typeof zh;

@@ -179,7 +179,7 @@ async function open(scene, sessionOver = {}, agent = ACP_AGENT) {
   await ctx.addInitScript(() => {
     window.__OPC_PREFS__ = {};
   });
-  const state = { capsCalls: 0, listCalls: 0, forkPosts: [], patchPosts: [], adoptPosts: [] };
+  const state = { capsCalls: 0, listCalls: 0, forkPosts: [], patchPosts: [], adoptPosts: [], lifecyclePosts: [], deleteCalls: [] };
   await ctx.route('**/api/**', async route => {
     const req = route.request();
     const url = req.url();
@@ -224,6 +224,29 @@ async function open(scene, sessionOver = {}, agent = ACP_AGENT) {
     if (/\/api\/sessions\/adopt$/.test(url) && req.method() === 'POST') {
       state.adoptPosts.push(req.postDataJSON?.() ?? {});
       return json({ session: sessionRow({ id: 'adopted-1', title: '接回的会话' }) });
+    }
+    // B5：生命周期三动作。close/resume 回协商结果，delete 回 ok；两步确认的
+    // 第一步不发请求，这一点由前端断言保证（不是靠夹具）。
+    if (/\/api\/agents\/[^/]+\/acp\/sessions\/[^/]+\/(close|resume)$/.test(url) && req.method() === 'POST') {
+      const m = url.match(/\/sessions\/([^/]+)\/(close|resume)$/);
+      state.lifecyclePosts.push({
+        action: m?.[2],
+        sessionId: decodeURIComponent(m?.[1] ?? ''),
+        body: req.postDataJSON?.() ?? {},
+      });
+      return json({ ok: true, capabilities: CAPS_FULL });
+    }
+    if (/\/api\/agents\/[^/]+\/acp\/sessions\/[^/]+$/.test(url) && req.method() === 'DELETE') {
+      const id = decodeURIComponent(url.split('/sessions/')[1].split('/')[0]);
+      state.deleteCalls.push(id);
+      if (scene === 'delete-fail') {
+        return route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: '已经接回，先删 OPC 那条', code: 'adopted', sessionId: 's1' }),
+        });
+      }
+      return json({ ok: true });
     }
     if (/\/api\/sessions\/[^/]+$/.test(url) && req.method() === 'PATCH') {
       const body = req.postDataJSON?.() ?? {};
@@ -272,6 +295,30 @@ async function disabledLike(locator) {
       el.getAttribute('aria-disabled') === 'true'
     );
   });
+}
+
+/**
+ * 真实鼠标坐标点击 + elementFromPoint 自证命中。
+ * 不用 force:true / 事件派发 —— 那会掩盖遮挡，正是假绿的高发区。
+ */
+async function clickReal(page, selector) {
+  const loc = page.locator(selector).first();
+  if ((await loc.count()) === 0) return false;
+  const box = await loc.boundingBox();
+  if (!box) return false;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const hit = await page.evaluate(
+    ([x, y, sel]) => {
+      const el = document.elementFromPoint(x, y);
+      return Boolean(el && el.closest(sel));
+    },
+    [x, y, selector]
+  );
+  if (!hit) return false;
+  await page.mouse.click(x, y);
+  await page.waitForTimeout(250);
+  return true;
 }
 
 /** 打开 ⋯ 菜单 → 点「原生会话能力」。返回面板是否真的出现了。 */async function openPanel(page) {
@@ -400,6 +447,73 @@ console.log('\n[F] 协商失败：显示原因，不画假控件');
   eq(await h.page.locator('[data-acp-caps]').count(), 0, 'F-2 协商失败不画能力芯片');
   eq(await h.page.locator('[data-acp-fork]').count(), 0, 'F-3 协商失败不画分支按钮');
   ok(h.errors.length === 0, 'F-4 无页面运行时错误', h.errors.join(' | '));
+  await h.ctx.close();
+}
+
+console.log('\n[G] 会话生命周期：门控、真实点击、两步确认与失败回滚（B5）');
+{
+  // G-1..G-25：全声明 → close → resume → delete 的真链路
+  const h = await open('full');
+  await openPanel(h.page);
+  await h.page.waitForSelector('[data-acp-list]', { timeout: 15000 });
+
+  const closeSel = '[data-acp-close="remote-1"]';
+  eq(await disabledLike(h.page.locator(closeSel)), false, 'G-1 全声明时 close 可点');
+  eq(await disabledLike(h.page.locator('[data-acp-delete="remote-1"]')), false, 'G-2 全声明时 delete 可点');
+  ok(await clickReal(h.page, closeSel), 'G-3 close 按钮能被真实鼠标命中');
+  eq(h.state.lifecyclePosts.length, 1, 'G-4 close 真发了一次请求');
+  eq(h.state.lifecyclePosts[0]?.action, 'close', 'G-5 发的是 close');
+  eq(h.state.lifecyclePosts[0]?.sessionId, 'remote-1', 'G-6 带的是那一行的 sessionId');
+  eq(await h.page.locator('[data-acp-resume="remote-1"]').count(), 1, 'G-7 关闭后该行出现「恢复」');
+  eq(await h.page.locator(closeSel).count(), 0, 'G-8 关闭后 close 消失（二选一）');
+
+  ok(await clickReal(h.page, '[data-acp-resume="remote-1"]'), 'G-9 恢复按钮能被真实鼠标命中');
+  eq(h.state.lifecyclePosts.length, 2, 'G-10 resume 真发了一次请求');
+  eq(h.state.lifecyclePosts[1]?.action, 'resume', 'G-11 发的是 resume');
+  eq(h.state.lifecyclePosts[1]?.body?.cwd, CWD, 'G-12 resume 带当前会话的 cwd');
+  eq(await h.page.locator(closeSel).count(), 1, 'G-13 恢复后 close 按钮回来');
+
+  // delete 是两步：第一步只出确认，绝不能发请求
+  ok(await clickReal(h.page, '[data-acp-delete="remote-1"]'), 'G-14 删除按钮能被真实鼠标命中');
+  eq(h.state.deleteCalls.length, 0, 'G-15 第一步不发 DELETE（不可逆动作不许一键完成）');
+  eq(await h.page.locator('[data-acp-delete-confirm="remote-1"]').count(), 1, 'G-16 出现了确认按钮');
+  ok(await clickReal(h.page, '[data-acp-delete-cancel]'), 'G-17 取消按钮能被真实鼠标命中');
+  eq(h.state.deleteCalls.length, 0, 'G-18 取消后仍然没发 DELETE');
+  eq(await h.page.locator('[data-acp-delete-confirm="remote-1"]').count(), 0, 'G-19 取消后确认按钮消失');
+
+  ok(await clickReal(h.page, '[data-acp-delete="remote-1"]'), 'G-20 再次点删除');
+  ok(await clickReal(h.page, '[data-acp-delete-confirm="remote-1"]'), 'G-21 确认按钮能被真实鼠标命中');
+  eq(h.state.deleteCalls.length, 1, 'G-22 确认后才真发 DELETE');
+  eq(h.state.deleteCalls[0], 'remote-1', 'G-23 DELETE 指向那一行');
+  eq(await h.page.locator('[data-acp-session="remote-1"]').count(), 0, 'G-24 成功后该行移除（不幂等，不能留着再删一次）');
+  ok(h.errors.length === 0, 'G-25 无页面运行时错误', h.errors.join(' | '));
+  await h.ctx.close();
+}
+
+{
+  // G-26..G-29：没声明 ⇒ 连会话行都不拉，自然没有生命周期按钮
+  const h = await open('no-caps');
+  await openPanel(h.page);
+  await h.page.waitForSelector('[data-acp-panel]', { timeout: 15000 });
+  eq(await h.page.locator('[data-acp-close]').count(), 0, 'G-26 未声明 list ⇒ 没有 close 按钮');
+  eq(await h.page.locator('[data-acp-delete]').count(), 0, 'G-27 未声明 list ⇒ 没有 delete 按钮');
+  eq(h.state.lifecyclePosts.length + h.state.deleteCalls.length, 0, 'G-28 未声明 ⇒ 一个生命周期请求都没发');
+  ok(h.errors.length === 0, 'G-29 无页面运行时错误', h.errors.join(' | '));
+  await h.ctx.close();
+}
+
+{
+  // G-30..G-34：删除失败（409 adopted）⇒ 行还在 + 人话原因
+  const h = await open('delete-fail');
+  await openPanel(h.page);
+  await h.page.waitForSelector('[data-acp-list]', { timeout: 15000 });
+  ok(await clickReal(h.page, '[data-acp-delete="remote-1"]'), 'G-30 删除按钮可命中');
+  ok(await clickReal(h.page, '[data-acp-delete-confirm="remote-1"]'), 'G-31 确认按钮可命中');
+  await h.page.waitForSelector('[data-acp-row-error]', { timeout: 15000 });
+  eq(await h.page.locator('[data-acp-session="remote-1"]').count(), 1, 'G-32 失败后那一行还在（不做乐观 UI）');
+  const err = await h.page.locator('[data-acp-row-error]').innerText();
+  ok(err.includes('已经接回'), 'G-33 显示后端的人话原因', err);
+  ok(h.errors.length === 0, 'G-34 无页面运行时错误', h.errors.join(' | '));
   await h.ctx.close();
 }
 

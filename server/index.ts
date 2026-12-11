@@ -191,6 +191,7 @@ import { registerVerifyRoutes } from "./routes/verify.js";
 import { registerScheduleRoutes } from "./routes/schedules.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerAcpSessionRoutes } from "./routes/acp-sessions.js";
+import { registerAgentSubagentRoutes } from "./routes/agent-subagents.js";
 import { registerCustomAgentRoutes } from "./routes/custom-agents.js";
 import { registerModelRouteRoutes } from "./routes/model-routes.js";
 import { registerChatRoutes, type ChatRoutesDeps } from "./routes/chat.js";
@@ -905,6 +906,11 @@ registerSessionRoutes(app);
 // 分支 / Agent 侧会话列表 / 接回。单独分区的原因见该文件头：这四条都会
 // **拉起 Agent 子进程**（最长 25s 预算），与会话分区的「读库回 JSON」不同类。
 registerAcpSessionRoutes(app);
+
+// ============= Agent 子代理目录（B6）=============
+// 跑一次 `<bin> agents list` 拿 Agent 自己的子代理清单（本机 qwen 实测）。
+// 与 ACP 分区同理：会拉起外部进程、有超时，所以和「读库回 JSON」分开。
+registerAgentSubagentRoutes(app);
 
 // ============= 聊天 API =============
 // F0-02③：49 条聊天/群聊/工作流/历史路由已原样迁 server/routes/chat.ts（行为零改动）。

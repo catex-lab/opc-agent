@@ -22,7 +22,7 @@ import { v4 as uuidv4 } from 'uuid';
 import type { Express } from 'express';
 import * as db from '../db.js';
 import { findDef } from '../agents/definitions.js';
-import { AcpAdminError, forkAcpRemoteSession, listAcpRemoteSessions, probeAcpSessionAdmin } from '../acp-session-admin.js';
+import { AcpAdminError, closeAcpRemoteSession, deleteAcpRemoteSession, forkAcpRemoteSession, listAcpRemoteSessions, probeAcpSessionAdmin, resumeAcpRemoteSession } from '../acp-session-admin.js';
 import { sessionAdditionalDirectories } from '../../shared/acp-session-admin.js';
 
 /**
@@ -233,6 +233,88 @@ export function registerAcpSessionRoutes(app: Express): void {
     } catch (err) {
       console.error('[AcpSessions] 接回失败:', err);
       res.status(500).json({ error: (err as Error)?.message || '接回会话失败' });
+    }
+  });
+
+  /* ────────────────────── B5：会话生命周期三动作 ────────────────────── */
+
+  /** 找出「这条 Agent 侧会话已经被 OPC 接回」的那一行（没有就 undefined）。 */
+  function adoptedBy(agentId: string, remoteSessionId: string): db.DbSession | undefined {
+    return db
+      .getAllSessions()
+      .find(s => s.agent_id === agentId && s.sdk_session_id === remoteSessionId);
+  }
+
+  /**
+   * 关闭一条 Agent 侧会话 —— 释放资源，**可恢复**。
+   *
+   * 实测 close 之后 `session/load` 与 `session/resume` 都仍成功，所以这不是
+   * 破坏性操作：OPC 下次发消息走 load 会自动把它拉回来。前端文案不许写成
+   * 「上下文将丢失」（`CLOSE_IS_RECOVERABLE` 就是这条事实的单一出口）。
+   */
+  app.post('/api/agents/:agentId/acp/sessions/:remoteSessionId/close', async (req, res) => {
+    try {
+      const { caps } = await closeAcpRemoteSession(req.params.agentId, {
+        sessionId: req.params.remoteSessionId,
+      });
+      res.json({ ok: true, capabilities: caps });
+    } catch (err) {
+      failAcp(res, err, '关闭 Agent 会话失败');
+    }
+  });
+
+  /**
+   * 恢复一条被关闭的 Agent 侧会话。
+   *
+   * `cwd` 取值顺序：请求体 → 已接回那条 OPC 会话的 cwd → 进程 cwd。
+   * 不取 Agent 列表里报的 cwd，是因为它可能是空串（kimi 实测有这种情况），
+   * 而 resume 的 cwd 是必填的绝对路径。
+   */
+  app.post('/api/agents/:agentId/acp/sessions/:remoteSessionId/resume', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const bodyCwd = typeof body.cwd === 'string' ? body.cwd.trim() : '';
+      const adopted = adoptedBy(req.params.agentId, req.params.remoteSessionId);
+      const cwd = bodyCwd || adopted?.cwd || process.cwd();
+      const { caps } = await resumeAcpRemoteSession(req.params.agentId, {
+        sessionId: req.params.remoteSessionId,
+        cwd,
+        additionalDirectories: adopted ? sessionAdditionalDirectories(adopted.extra_dirs) : [],
+      });
+      res.json({ ok: true, capabilities: caps });
+    } catch (err) {
+      failAcp(res, err, '恢复 Agent 会话失败');
+    }
+  });
+
+  /**
+   * 删除一条 Agent 侧会话 —— **不可逆**。
+   *
+   * ## 为什么已接回的会话一律拒
+   *
+   * 删掉之后那条 OPC 会话的 `sdk_session_id` 就指向一个不存在的会话，下次
+   * 发消息端口 `session/load` 失败会**静默降级到 session/new** —— 用户看到
+   * 的是模型突然失忆，界面上没有任何提示。这个后果不能靠「提示一下」解决，
+   * 只能靠 fail-closed：先删 OPC 里那条，再来删 Agent 侧这条。
+   *
+   * 回包里带上 `sessionId`，前端可以直接把用户送到那条会话去处理。
+   */
+  app.delete('/api/agents/:agentId/acp/sessions/:remoteSessionId', async (req, res) => {
+    try {
+      const adopted = adoptedBy(req.params.agentId, req.params.remoteSessionId);
+      if (adopted) {
+        return res.status(400).json({
+          error: '这条会话已经接回，删掉它会让那条对话失去上下文。先删 OPC 里那条会话，再来删 Agent 侧这条',
+          code: 'adopted',
+          sessionId: adopted.id,
+        });
+      }
+      const { caps } = await deleteAcpRemoteSession(req.params.agentId, {
+        sessionId: req.params.remoteSessionId,
+      });
+      res.json({ ok: true, capabilities: caps });
+    } catch (err) {
+      failAcp(res, err, '删除 Agent 会话失败');
     }
   });
 }

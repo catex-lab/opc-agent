@@ -1580,4 +1580,23 @@ export const en: Record<MessageKey, string> = {
   'acp.adopting': 'Adopting…',
   'acp.listUnsupported': 'This agent does not declare the session-list capability',
   'acp.notAcp': 'Not an ACP channel — these session methods are unavailable',
+  // B5: session lifecycle actions
+  'acp.sessionClose': 'Close',
+  'acp.sessionCloseHint': 'Release this session for now; you can resume it later',
+  'acp.sessionResume': 'Resume',
+  'acp.sessionResumeHint': 'Reattach this session',
+  'acp.sessionDelete': 'Delete this session',
+  'acp.sessionDeleteConfirm': 'Confirm delete',
+  'acp.cancel': 'Cancel',
+  'acp.lifecycleNote': 'Closed state lasts only in this panel; refresh resets it',
+  // B6: agent subagent catalog (read-only)
+  'chat.subagentsPanel': 'Agent subagents',
+  'subagents.title': 'Agent subagents',
+  'subagents.desc': 'Declared by the agent; available in this conversation',
+  'subagents.count': '{n} subagents',
+  'subagents.empty': 'No subagents found',
+  'subagents.dropped': '{n} more could not be read',
+  'subagents.unreadable': 'Output format changed; cannot read the list',
+  'subagents.mismatch': 'Agent reported {n} but only {m} could be read',
+  'subagents.error': 'Could not read the subagent list',
 };

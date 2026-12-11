@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { GitBranch, FolderPlus, ListTree, Loader2, RefreshCw, X, Check } from 'lucide-react';
+import { GitBranch, FolderPlus, ListTree, Loader2, RefreshCw, X, Check, Power, RotateCcw, Trash2 } from 'lucide-react';
 import { TcButton } from './TcButton';
 import { useOverflowY } from '../hooks/useOverflowY';
 import { useTranslation } from '../i18n';
 import { api } from '../api';
 import { httpErrorText } from '../lib/http-error';
 import type { AcpRemoteSession, AcpSessionAdminCaps } from '../../shared/acp-session-admin';
-import { isAbsoluteDirPath } from '../../shared/acp-session-admin';
+import { isAbsoluteDirPath, isIrreversibleAction } from '../../shared/acp-session-admin';
 
 /**
  * ACP 原生会话能力面板（B4）—— 分支 / 额外目录 / Agent 侧会话。
@@ -98,6 +98,14 @@ export function AcpSessionPanel({
   const [list, setList] = useState<{ sessions: AcpRemoteSession[]; dropped: number } | null>(null);
   const [adoptingId, setAdoptingId] = useState('');
   const [adoptError, setAdoptError] = useState('');
+  /* ── B5：生命周期动作 ──
+     关闭状态只在本面板内跟踪：`session/list` 不回「这条关没关」，刷新后
+     一律回到「可用」。这是**诚实的边界**，面板底部有一行说明，别让用户
+     以为刷新后看到的「可用」等于「一定没关过」。 */
+  const [closedIds, setClosedIds] = useState<Set<string>>(new Set());
+  const [rowBusy, setRowBusy] = useState('');
+  const [rowError, setRowError] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState('');
 
   /** 每次打开都重新协商：Agent 可能刚升级过，缓存会让面板说谎。 */
   useEffect(() => {
@@ -111,6 +119,10 @@ export function AcpSessionPanel({
     setAdoptError('');
     setDirError('');
     setDirInput('');
+    setClosedIds(new Set());
+    setRowBusy('');
+    setRowError('');
+    setConfirmDeleteId('');
     api
       .get(`/api/agents/${encodeURIComponent(agentId)}/acp/capabilities`)
       .then(async r => {
@@ -225,8 +237,66 @@ export function AcpSessionPanel({
     else setAdoptError(res.error || t('acp.probeFailed'));
   };
 
-  if (!open) return null;
+  /**
+   * 三个生命周期动作的统一执行器。
+   *
+   * 成功后界面变化各不相同，所以刻意不抽象成一个通用回调：
+   *   · delete → 从列表移除（不可逆，留着会让人以为还能再删一次）
+   *   · close  → 行标记为已释放，按钮换成「恢复」
+   *   · resume → 清掉标记
+   *
+   * 不做乐观 UI：失败时界面必须看起来「没发生」。删除尤其如此 ——
+   * 先移除行再报错，用户会以为删成功了。
+   */
+  const runLifecycle = async (row: AcpRemoteSession, action: 'close' | 'resume' | 'delete') => {
+    if (rowBusy || !agentId) return;
+    // 「要不要二次确认」只有一个出口：shared 的 isIrreversibleAction。
+    // 在这里再硬编码一次「delete 要确认」，这条事实就有两份，改一处另一处说谎。
+    if (isIrreversibleAction(action) && confirmDeleteId !== row.sessionId) {
+      setConfirmDeleteId(row.sessionId);
+      return;
+    }
+    setRowBusy(row.sessionId);
+    setRowError('');
+    try {
+      const base = `/api/agents/${encodeURIComponent(agentId)}/acp/sessions/${encodeURIComponent(row.sessionId)}`;
+      const r =
+        action === 'delete'
+          ? await api.delete(base)
+          : await api.post(`${base}/${action}`, {
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(action === 'resume' ? { cwd: row.cwd } : {}),
+            });
+      const data = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(data?.error || httpErrorText(r.status));
+      if (action === 'delete') {
+        setList(prev =>
+          prev ? { ...prev, sessions: prev.sessions.filter(s => s.sessionId !== row.sessionId) } : prev
+        );
+        setClosedIds(prev => {
+          const next = new Set(prev);
+          next.delete(row.sessionId);
+          return next;
+        });
+      } else if (action === 'close') {
+        setClosedIds(prev => new Set(prev).add(row.sessionId));
+      } else {
+        setClosedIds(prev => {
+          const next = new Set(prev);
+          next.delete(row.sessionId);
+          return next;
+        });
+      }
+      setConfirmDeleteId('');
+    } catch (e: any) {
+      setRowError(e?.message || t('acp.probeFailed'));
+      setConfirmDeleteId('');
+    } finally {
+      setRowBusy('');
+    }
+  };
 
+  if (!open) return null;
   /** 分区标题：图标 + 名称 + 能力状态。三处共用，保证「不可用」说法一致。 */
   const sectionHead = (
     icon: ReactNode,
@@ -492,6 +562,7 @@ export function AcpSessionPanel({
                     {orderedList.map(row => {
                       const here =
                         !!cwd && row.cwd.replace(/[\\/]+$/, '').toLowerCase() === cwd.replace(/[\\/]+$/, '').toLowerCase();
+                      const isClosed = closedIds.has(row.sessionId);
                       return (
                         <li
                           key={row.sessionId}
@@ -513,14 +584,84 @@ export function AcpSessionPanel({
                               {row.updatedAt ? ` · ${row.updatedAt.slice(0, 16).replace('T', ' ')}` : ''}
                             </div>
                           </div>
-                          <TcButton
-                            intent="text"
-                            disabled={!!adoptingId}
-                            onClick={() => void doAdopt(row)}
-                            data-acp-adopt={row.sessionId}
-                          >
-                            {adoptingId === row.sessionId ? t('acp.adopting') : t('acp.adopt')}
-                          </TcButton>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <TcButton
+                              intent="text"
+                              disabled={!!adoptingId || !!rowBusy}
+                              onClick={() => void doAdopt(row)}
+                              data-acp-adopt={row.sessionId}
+                            >
+                              {adoptingId === row.sessionId ? t('acp.adopting') : t('acp.adopt')}
+                            </TcButton>
+
+                            {/* 关闭与恢复二选一：关闭可逆（实测 load 仍能拉回来），所以文案不吓人 */}
+                            {isClosed ? (
+                              <button
+                                type="button"
+                                disabled={!probe.caps.resume || !!rowBusy}
+                                onClick={() => void runLifecycle(row, 'resume')}
+                                data-acp-resume={row.sessionId}
+                                title={t('acp.sessionResumeHint')}
+                                className="flex items-center gap-1 text-caption disabled:opacity-40"
+                                style={{ color: 'var(--td-text-color-secondary)' }}
+                              >
+                                <RotateCcw size={12} />
+                                {t('acp.sessionResume')}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={!probe.caps.close || !!rowBusy}
+                                onClick={() => void runLifecycle(row, 'close')}
+                                data-acp-close={row.sessionId}
+                                title={t('acp.sessionCloseHint')}
+                                className="flex items-center gap-1 text-caption disabled:opacity-40"
+                                style={{ color: 'var(--td-text-color-secondary)' }}
+                              >
+                                <Power size={12} />
+                                {t('acp.sessionClose')}
+                              </button>
+                            )}
+
+                            {/* 删除不可逆（实测第二次回 -32602），所以有一步确认 */}
+                            {confirmDeleteId === row.sessionId ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={!!rowBusy}
+                                  onClick={() => void runLifecycle(row, 'delete')}
+                                  data-acp-delete-confirm={row.sessionId}
+                                  className="text-caption disabled:opacity-40"
+                                  style={{ color: 'var(--tc-status-danger)' }}
+                                >
+                                  {t('acp.sessionDeleteConfirm')}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!!rowBusy}
+                                  onClick={() => setConfirmDeleteId('')}
+                                  data-acp-delete-cancel=""
+                                  className="text-caption disabled:opacity-40"
+                                  style={{ color: 'var(--td-text-color-placeholder)' }}
+                                >
+                                  {t('acp.cancel')}
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={!probe.caps.delete || !!rowBusy}
+                                onClick={() => void runLifecycle(row, 'delete')}
+                                data-acp-delete={row.sessionId}
+                                aria-label={t('acp.sessionDelete')}
+                                title={t('acp.sessionDelete')}
+                                className="disabled:opacity-40"
+                                style={{ color: 'var(--td-text-color-placeholder)' }}
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            )}
+                          </div>
                         </li>
                       );
                     })}
@@ -534,6 +675,20 @@ export function AcpSessionPanel({
                 {adoptError && (
                   <p className="mt-2 text-caption" data-acp-adopt-error style={{ color: 'var(--tc-status-danger)' }}>
                     {adoptError}
+                  </p>
+                )}
+                {rowError && (
+                  <p className="mt-2 text-caption" data-acp-row-error style={{ color: 'var(--tc-status-danger)' }}>
+                    {rowError}
+                  </p>
+                )}
+                {(probe.caps.close || probe.caps.delete) && (
+                  <p
+                    className="mt-2 text-caption"
+                    data-acp-lifecycle-note
+                    style={{ color: 'var(--td-text-color-placeholder)' }}
+                  >
+                    {t('acp.lifecycleNote')}
                   </p>
                 )}
               </section>

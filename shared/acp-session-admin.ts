@@ -260,3 +260,43 @@ export function sessionAdditionalDirectories(raw: unknown): string[] {
     return [];
   }
 }
+
+/* ────────────────────────── B5：会话生命周期 ────────────────────────── */
+
+/**
+ * 三个会话生命周期动作。
+ *
+ * 刻意与能力键**同名同值**（`close` / `resume` / `delete`）：发不发这个动作，
+ * 判的就是同名的那个能力位。换成 `closeSession` 之类的名字就得再维护一张
+ * 映射表，而映射表迟早会与能力键对不上 —— 对不上的表现就是「声明了却不给点」
+ * 或者「没声明却发了」。
+ */
+export type AcpSessionLifecycleAction = Extract<AcpSessionAdminKey, 'close' | 'resume' | 'delete'>;
+
+/** 顺序即 UI 顺序：先「释放」（可逆），再「恢复」，最后「删除」（不可逆）。 */
+export const ACP_SESSION_LIFECYCLE_ACTIONS: readonly AcpSessionLifecycleAction[] = [
+  'close',
+  'resume',
+  'delete',
+];
+
+/**
+ * 生命周期动作「是不是可逆的」。
+ *
+ * 只有 `delete` 不可逆 —— 实测 kimi 2.5.3 第二次 delete 回 `-32602
+ * Unknown sessionId`（不幂等），而 close 对不存在的会话也回 `{}`（幂等）。
+ * UI 据此决定要不要二次确认，闸门据此断言「只有 delete 有确认步骤」。
+ */
+export function isIrreversibleAction(action: AcpSessionLifecycleAction): boolean {
+  return action === 'delete';
+}
+
+/**
+ * 关闭之后这条会话还能不能救回来。
+ *
+ * 实测（kimi 2.5.3）：close 之后 `session/load` 与 `session/resume` **都仍可用**。
+ * 所以「关闭」在产品语义上是「先放开资源」，不是「毁掉上下文」。
+ * 这条判据写在这里，是为了让 UI 文案与闸门断言都从同一个事实出发 ——
+ * 别让某处文案写成「关闭后上下文将丢失」（那是假的，会吓住用户）。
+ */
+export const CLOSE_IS_RECOVERABLE = true;

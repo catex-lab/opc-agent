@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Tooltip } from 'tdesign-react';
-import { MoreHorizontal, PanelRight, CalendarClock, ArrowLeftRight, IdCard, Trash2, GitCommitHorizontal, GitBranch } from 'lucide-react';
+import { MoreHorizontal, PanelRight, CalendarClock, ArrowLeftRight, IdCard, Trash2, GitCommitHorizontal, GitBranch, Bot } from 'lucide-react';
 import { PanelHeader } from './PanelHeader';
 import { StatusDot } from './StatusDot';
 import { AgentDetailModal } from './AgentDetailModal';
@@ -8,6 +8,8 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { ScheduleDialog } from './ScheduleDialog';
 import { HandoffDialog } from './HandoffDialog';
 import { AcpSessionPanel } from './AcpSessionPanel';
+import { AgentSubagentsPanel } from './AgentSubagentsPanel';
+import { agentSupportsSubagentCatalog } from '../../shared/agent-subagents';
 import { WorkspaceBadge } from './WorkspaceBadge';
 import { KbScopeChip } from './kb/KbScopeChip';
 import { MENU_ITEM_CLASS } from './menuItem';
@@ -147,6 +149,8 @@ export function ChatHeader({
   const [handoffOpen, setHandoffOpen] = useState(false);
   // B4：原生会话能力（⋯ 菜单入口）
   const [acpOpen, setAcpOpen] = useState(false);
+  // B6：Agent 子代理目录（⋯ 菜单入口）
+  const [subagentsOpen, setSubagentsOpen] = useState(false);
   const moreRef = useRef<HTMLDetailsElement>(null);
   /** 备注优先：列表里显示什么名字，头部就显示什么名字，不能两处不一致 */
   const remarks = useAgentRemarks();
@@ -388,6 +392,23 @@ export function ChatHeader({
                 {t('chat.acpPanel')}
               </button>
             )}
+            {/* B6：Agent 子代理目录。只对有 A 级证据支持 `agents list` 的 Agent
+                出现（白名单与服务端共用 shared 那一份），不支持的不摆假入口。 */}
+            {agent && agentSupportsSubagentCatalog(agent.id) && (
+              <button
+                type="button"
+                onClick={() => {
+                  closeMore();
+                  setSubagentsOpen(true);
+                }}
+                className={MENU_ITEM_CLASS}
+                style={{ color: 'var(--td-text-color-primary)' }}
+                data-chat-subagents
+              >
+                <Bot size={14} />
+                {t('chat.subagentsPanel')}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -443,6 +464,14 @@ export function ChatHeader({
           onAdopt={acp.onAdopt}
         />
       )}
+
+      {/* B6：Agent 子代理目录（只读）。入口已按 shared 白名单门控 */}
+      <AgentSubagentsPanel
+        open={subagentsOpen}
+        agentId={agent?.id}
+        agentName={displayName}
+        onClose={() => setSubagentsOpen(false)}
+      />
 
       {/* 删除确认：与会话列表同一个对话框（两步确认，不误删） */}
       <ConfirmDialog

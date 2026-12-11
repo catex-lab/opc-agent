@@ -38,8 +38,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ACP_SESSION_ADMIN_KEYS,
+  ACP_SESSION_LIFECYCLE_ACTIONS,
+  CLOSE_IS_RECOVERABLE,
   MAX_ADDITIONAL_DIRECTORIES,
   isAbsoluteDirPath,
+  isIrreversibleAction,
   normalizeAdditionalDirectories,
   parseAcpSessionCapabilities,
   parseAcpSessionList,
@@ -47,9 +50,12 @@ import {
 } from '../shared/acp-session-admin.js';
 import {
   AcpAdminError,
+  closeAcpRemoteSession,
+  deleteAcpRemoteSession,
   forkAcpRemoteSession,
   listAcpRemoteSessions,
   probeAcpSessionAdmin,
+  resumeAcpRemoteSession,
   withAcpAdmin,
 } from '../server/acp-session-admin.js';
 import { AcpPort } from '../server/engine/ports/acp.js';
@@ -256,10 +262,13 @@ console.log('\n[3] 额外工作目录：写入严格、读取宽容');
 const STUB_SOURCE = `
 const fs = require('node:fs');
 const log = process.env.STUB_LOG;
+const plog = process.env.STUB_PARAMS_LOG;
 const mode = process.env.STUB_MODE || 'full';
 const caps = mode === 'list-only'
   ? { loadSession: true, sessionCapabilities: { list: {} } }
-  : { loadSession: true, sessionCapabilities: { list: {}, fork: {}, additionalDirectories: {} } };
+  : mode === 'lifecycle'
+    ? { loadSession: true, sessionCapabilities: { list: {}, fork: {}, close: {}, resume: {}, delete: {}, additionalDirectories: {} } }
+    : { loadSession: true, sessionCapabilities: { list: {}, fork: {}, additionalDirectories: {} } };
 let buf = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', chunk => {
@@ -272,6 +281,7 @@ process.stdin.on('data', chunk => {
     let msg;
     try { msg = JSON.parse(line); } catch { continue; }
     if (log) fs.appendFileSync(log, msg.method + '\\n');
+    if (plog) fs.appendFileSync(plog, JSON.stringify({ m: msg.method, p: msg.params }) + '\\n');
     handle(msg);
   }
 });
@@ -294,6 +304,16 @@ function handle(msg) {
     send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'stub-forked', echo: msg.params } });
     return;
   }
+  if (['session/close', 'session/resume', 'session/delete'].includes(msg.method)) {
+    // 未声明生命周期能力时回 -32601，和真实 Agent 的表现一致（kimi 实测）
+    if (mode !== 'lifecycle') {
+      send({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } });
+      return;
+    }
+    // 回显参数，闸门据此断言「close/delete 只带 sessionId；resume 带 cwd 且按声明带额外目录」
+    send({ jsonrpc: '2.0', id: msg.id, result: { echo: msg.params, configOptions: [], modes: {} } });
+    return;
+  }
   send({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } });
 }
 `;
@@ -301,22 +321,27 @@ function handle(msg) {
 interface StubHandle {
   dir: string;
   logFile: string;
+  paramsFile: string;
   spawnChild: () => ReturnType<typeof spawn>;
   readLog: () => string[];
+  readParams: () => Array<{ m: string; p: Record<string, unknown> }>;
 }
 
-function makeStub(mode: 'full' | 'list-only'): StubHandle {
+function makeStub(mode: 'full' | 'list-only' | 'lifecycle'): StubHandle {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-admin-stub-'));
   const script = path.join(dir, 'stub.cjs');
   const logFile = path.join(dir, 'requests.log');
+  const paramsFile = path.join(dir, 'params.log');
   fs.writeFileSync(script, STUB_SOURCE, 'utf8');
   fs.writeFileSync(logFile, '', 'utf8');
+  fs.writeFileSync(paramsFile, '', 'utf8');
   return {
     dir,
     logFile,
+    paramsFile,
     spawnChild: () =>
       spawn(process.execPath, [script], {
-        env: { ...process.env, STUB_LOG: logFile, STUB_MODE: mode },
+        env: { ...process.env, STUB_LOG: logFile, STUB_PARAMS_LOG: paramsFile, STUB_MODE: mode },
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       }) as ReturnType<typeof spawn>,
@@ -326,6 +351,13 @@ function makeStub(mode: 'full' | 'list-only'): StubHandle {
         .split('\n')
         .map(s => s.trim())
         .filter(Boolean),
+    readParams: () =>
+      fs
+        .readFileSync(paramsFile, 'utf8')
+        .split('\n')
+        .map(s => s.trim())
+        .filter(Boolean)
+        .map(s => JSON.parse(s) as { m: string; p: Record<string, unknown> }),
   };
 }
 
@@ -615,6 +647,76 @@ console.log('\n[6] 端口侧：additionalDirectories 真的进了 session/new / 
     ok(params !== null, '6-5 有令牌且声明了 loadSession ⇒ 走 session/load');
     sameJson(params?.additionalDirectories, [EXTRA], '6-6 session/load 也带上额外目录（不隐式恢复）');
   });
+}
+
+console.log('\n[7] 会话生命周期：close / resume / delete（B5）');
+{
+  const sameJson = (actual: unknown, expected: unknown, label: string) =>
+    ok(JSON.stringify(actual) === JSON.stringify(expected), label, `${JSON.stringify(actual)} vs ${JSON.stringify(expected)}`);
+
+  eq(ACP_SESSION_LIFECYCLE_ACTIONS.join(','), 'close,resume,delete', '7-1 动作顺序固定');
+  eq(isIrreversibleAction('delete'), true, '7-2 delete 不可逆（要二次确认）');
+  eq(isIrreversibleAction('close'), false, '7-3 close 可逆');
+  eq(isIrreversibleAction('resume'), false, '7-4 resume 可逆');
+  eq(CLOSE_IS_RECOVERABLE, true, '7-5 关闭可恢复是单一事实来源');
+
+  const stub = makeStub('lifecycle');
+  const opts = { budgetMs: 8000, spawnChild: () => stub.spawnChild() as never };
+
+  const closed = await closeAcpRemoteSession('kimicli', { sessionId: 's-1' }, opts);
+  eq(closed.caps.close, true, '7-6 握手拿到 close 能力');
+  await resumeAcpRemoteSession(
+    'kimicli',
+    { sessionId: 's-1', cwd: 'C:\\proj', additionalDirectories: ['C:\\lib'] },
+    opts
+  );
+  await deleteAcpRemoteSession('kimicli', { sessionId: 's-1' }, opts);
+
+  const methods = stub.readLog();
+  eq(methods.filter(m => m === 'initialize').length, 3, '7-7 每个动作各自一次握手（不复用进程）');
+  eq(methods.filter(m => m === 'session/close').length, 1, '7-8 close 真发了');
+  eq(methods.filter(m => m === 'session/resume').length, 1, '7-9 resume 真发了');
+  eq(methods.filter(m => m === 'session/delete').length, 1, '7-10 delete 真发了');
+
+  const paramsLog = stub.readParams();
+  const pClose = paramsLog.find(x => x.m === 'session/close')?.p;
+  const pResume = paramsLog.find(x => x.m === 'session/resume')?.p;
+  const pDelete = paramsLog.find(x => x.m === 'session/delete')?.p;
+  sameJson(Object.keys(pClose ?? {}).sort(), ['sessionId'], '7-11 close 只带 sessionId');
+  eq(pResume?.sessionId, 's-1', '7-12 resume 带 sessionId');
+  eq(pResume?.cwd, 'C:\\proj', '7-13 resume 带 cwd（协议必填）');
+  sameJson(pResume?.additionalDirectories, ['C:\\lib'], '7-14 resume 按声明带额外目录');
+  sameJson(Object.keys(pDelete ?? {}).sort(), ['sessionId'], '7-15 delete 只带 sessionId');
+
+  // 7-16/7-17：没声明就不能发（MUST NOT 的另一半）
+  const stub2 = makeStub('full');
+  let code = '';
+  try {
+    await closeAcpRemoteSession(
+      'kimicli',
+      { sessionId: 's-1' },
+      { budgetMs: 8000, spawnChild: () => stub2.spawnChild() as never }
+    );
+  } catch (err) {
+    code = err instanceof AcpAdminError ? err.code : 'wrong-type';
+  }
+  eq(code, 'unsupported', '7-16 未声明 close ⇒ 抛 unsupported（不等对方 -32601）');
+  ok(!stub2.readLog().includes('session/close'), '7-17 而且根本没发出去（MUST NOT）');
+
+  // 7-18：静态——delete 路由必须拦「已接回」，否则端口会静默降级到 session/new
+  const route = stripComments('server/routes/acp-sessions.ts');
+  ok(
+    route.includes("code: 'adopted'") &&
+      route.includes("app.delete('/api/agents/:agentId/acp/sessions/:remoteSessionId'"),
+    '7-18 delete 路由有 adopted 闸门（防静默降级到 session/new）'
+  );
+
+  // 7-19：静态——面板删除有二次确认
+  const panel = stripComments('src/components/AcpSessionPanel.tsx');
+  ok(
+    panel.includes('data-acp-delete-confirm') && panel.includes('setConfirmDeleteId'),
+    '7-19 面板删除有二次确认锚点（不可逆动作不许一键完成）'
+  );
 }
 
 console.log(`\n[RESULT] ${pass} passed, ${fail} failed`);
