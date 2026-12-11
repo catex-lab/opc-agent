@@ -1594,6 +1594,19 @@ export const zh = {
   'subagents.unreadable': '输出格式变了，暂时读不出子代理列表',
   'subagents.mismatch': 'Agent 报了 {n} 个，但只读出 {m} 个',
   'subagents.error': '读取子代理目录失败',
+  'subagents.customTitle': '自定义子代理',
+  'subagents.customDesc': '定义会随本 Agent 的每次对话下发；保存后新开一轮生效',
+  'subagents.customEmpty': '还没有自定义子代理',
+  'subagents.add': '添加',
+  'subagents.remove': '删除这一条',
+  'subagents.fieldName': '名字（小写字母/数字/-/_）',
+  'subagents.fieldDesc': '一句话说明，模型据此决定要不要委托',
+  'subagents.fieldPrompt': '提示词',
+  'subagents.save': '保存',
+  'subagents.saved': '已保存，下轮对话生效',
+  'subagents.saveFailed': '保存失败',
+  'subagents.nameCollision': '与内置子代理重名：{n}（会覆盖原生定义）',
+  'subagents.revert': '撤销改动',
 } as const;
 
 export type MessageKey = keyof typeof zh;

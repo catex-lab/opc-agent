@@ -129,7 +129,7 @@ async function open(scene, agent = QWEN_AGENT) {
   await ctx.addInitScript(() => {
     window.__OPC_PREFS__ = {};
   });
-  const state = { catalogCalls: 0 };
+  const state = { catalogCalls: 0, defsCalls: 0, putBodies: [] };
   await ctx.route('**/api/**', async route => {
     const url = route.request().url();
     const json = o => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
@@ -143,6 +143,30 @@ async function open(scene, agent = QWEN_AGENT) {
       return json({ cwd: null, items: [], summary: { total: 0, landed: 0, notLanded: 0, other: 0, alarm: null } });
     if (url.includes('/api/preferences')) return json({});
 
+    // B7：定义读写。PUT 回显服务端「接受」的定义（真服务端会再校验一次形状）
+    if (/\/api\/agents\/[^/]+\/subagents\/defs$/.test(url)) {
+      state.defsCalls += 1;
+      if (route.request().method() === 'PUT') {
+        let body = {};
+        try { body = JSON.parse(route.request().postData() || '{}'); } catch { /* 下面断言会报 */ }
+        state.putBodies.push(body);
+        if (scene === 'save-fail') {
+          return route.fulfill({
+            status: 500,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: '磁盘写入失败' }),
+          });
+        }
+        const accepted = Array.isArray(body.defs) ? body.defs : [];
+        return json({ ok: true, defs: accepted });
+      }
+      return json({
+        ok: true,
+        defs: scene === 'with-defs'
+          ? [{ name: 'existing', description: 'Existing helper', prompt: 'Help with tasks' }]
+          : [],
+      });
+    }
     if (/\/api\/agents\/[^/]+\/subagents$/.test(url)) {
       state.catalogCalls += 1;
       if (scene === 'fail') {
@@ -263,6 +287,89 @@ console.log('\n[D] 失败与坏行：说清楚，不静默吞');
   eq(await h.page.locator('[data-subagents-entry]').count(), 4, 'D-4 坏条目不渲染（后端已计进 dropped）');
   eq(await h.page.locator('[data-subagents-dropped]').count(), 1, 'D-4b 界面明说「另有 1 条读不出来」');
   ok(h.errors.length === 0, 'D-5 坏行不会让页面崩', h.errors.join(' | '));
+  await h.ctx.close();
+}
+
+console.log('\n[E] B7 自定义定义：加载已有、真实编辑、保存与失败回滚');
+{
+  const h = await open('with-defs');
+  await openFromMenu(h.page);
+  await h.page.waitForSelector('[data-subagents-custom-list]', { timeout: 15000, state: 'attached' });
+  eq(h.state.defsCalls, 1, 'E-1 面板打开时读了一次定义');
+  eq(await h.page.locator('[data-subagents-custom-row]').count(), 1, 'E-2 已有定义被渲染');
+  const nameVal = await h.page.locator('[data-subagents-field-name="0"]').inputValue();
+  eq(nameVal, 'existing', 'E-3 名字字段回填正确');
+
+  // 点添加 → 填新定义 → 保存（真实鼠标坐标 + 自证命中）
+  ok(await clickReal(h.page, '[data-subagents-add]'), 'E-4 添加按钮能被真实鼠标命中');
+  eq(await h.page.locator('[data-subagents-custom-row]').count(), 2, 'E-5 添加后多一行草稿');
+  await h.page.locator('[data-subagents-field-name="1"]').fill('my-helper');
+  await h.page.locator('[data-subagents-field-desc="1"]').fill('Helps with work');
+  await h.page.locator('[data-subagents-field-prompt="1"]').fill('You are a helper');
+  ok(await clickReal(h.page, '[data-subagents-save]'), 'E-6 保存按钮能被真实鼠标命中');
+  await h.page.waitForTimeout(300);
+  eq(h.state.putBodies.length, 1, 'E-7 点保存真发了一次 PUT');
+  const sent = h.state.putBodies[0]?.defs;
+  eq(Array.isArray(sent), true, 'E-8 PUT 请求体带 defs 数组');
+  eq(sent?.[1]?.name, 'my-helper', 'E-9 新增定义的名字被下发');
+  eq(sent?.[1]?.prompt, 'You are a helper', 'E-10 提示词原文下发（不改写）');
+  eq(await h.page.locator('[data-subagents-saved]').count(), 1, 'E-11 保存成功有可见反馈');
+  ok(h.errors.length === 0, 'E-12 编辑过程无页面运行时错误', h.errors.join(' | '));
+  await h.ctx.close();
+}
+{
+  // 校验失败：非法名字不该发 PUT（前端预校验）
+  const h = await open('full');
+  await openFromMenu(h.page);
+  await h.page.waitForSelector('[data-subagents-custom-list]', { timeout: 15000, state: 'attached' });
+  await clickReal(h.page, '[data-subagents-add]');
+  await h.page.locator('[data-subagents-field-name="0"]').fill('Bad Name');
+  await h.page.locator('[data-subagents-field-desc="0"]').fill('x');
+  await h.page.locator('[data-subagents-field-prompt="0"]').fill('x');
+  await clickReal(h.page, '[data-subagents-save]');
+  await h.page.waitForTimeout(200);
+  eq(h.state.putBodies.length, 0, 'E-13 非法名字不发 PUT（前端预校验）');
+  eq(await h.page.locator('[data-subagents-save-error]').count(), 1, 'E-14 显示校验错误');
+  await h.ctx.close();
+}
+{
+  // 与内置重名：前端拦，不发 PUT（覆盖原生定义）
+  const h = await open('full');
+  await openFromMenu(h.page);
+  await h.page.waitForSelector('[data-subagents-list]', { timeout: 15000 });
+  await h.page.waitForSelector('[data-subagents-custom-list]', { timeout: 15000, state: 'attached' });
+  await clickReal(h.page, '[data-subagents-add]');
+  // 用内置名里本来就是小写的那条（大写开头会被名字规则先挡，走不到碰撞检查）
+  await h.page.locator('[data-subagents-field-name="0"]').fill('general-purpose');
+  await h.page.locator('[data-subagents-field-desc="0"]').fill('x');
+  await h.page.locator('[data-subagents-field-prompt="0"]').fill('x');
+  await clickReal(h.page, '[data-subagents-save]');
+  await h.page.waitForTimeout(300);
+  eq(h.state.putBodies.length, 0, 'E-15 与内置重名不发 PUT');
+  const hasErr = await h.page.locator('[data-subagents-save-error]').count();
+  const col = hasErr ? await h.page.locator('[data-subagents-save-error]').innerText() : '';
+  ok(col.includes('general-purpose'), 'E-16 错误里点名冲突的名字', col);
+  await h.ctx.close();
+}
+{
+  // 服务端 500：显示失败，草稿保留（用户能重试），不发第二次 PUT
+  const h = await open('save-fail');
+  await openFromMenu(h.page);
+  await h.page.waitForSelector('[data-subagents-custom-list]', { timeout: 15000, state: 'attached' });
+  await clickReal(h.page, '[data-subagents-add]');
+  await h.page.locator('[data-subagents-field-name="0"]').fill('my-helper');
+  await h.page.locator('[data-subagents-field-desc="0"]').fill('x');
+  await h.page.locator('[data-subagents-field-prompt="0"]').fill('x');
+  await clickReal(h.page, '[data-subagents-save]');
+  await h.page.waitForSelector('[data-subagents-save-error]', { timeout: 15000 });
+  const err = await h.page.locator('[data-subagents-save-error]').innerText();
+  ok(err.includes('磁盘写入失败'), 'E-17 服务端失败原因如实显示', err);
+  eq(
+    await h.page.locator('[data-subagents-field-name="0"]').inputValue(),
+    'my-helper',
+    'E-18 保存失败后草稿保留（用户可重试，不丢输入）'
+  );
+  ok(h.errors.length === 0, 'E-19 保存失败无页面运行时错误', h.errors.join(' | '));
   await h.ctx.close();
 }
 

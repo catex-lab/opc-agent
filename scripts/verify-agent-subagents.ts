@@ -25,11 +25,16 @@ import {
   SUBAGENT_CATALOG_AGENT_IDS,
   agentSupportsSubagentCatalog,
   catalogUnreadable,
+  defsCollideWithCatalog,
+  normalizeCustomSubagentDef,
+  normalizeCustomSubagentDefs,
   parseAgentSubagentList,
+  serializeAgentsFlag,
   subagentCatalogCommand,
   subagentNames,
 } from '../shared/agent-subagents.js';
 import { listAgentSubagents, SubagentCatalogError } from '../server/agent-subagents.js';
+import { listCustomSubagents, saveCustomSubagents } from '../server/subagent-defs.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -187,7 +192,12 @@ console.log('\n[3] 静态契约');
   const route = stripComments('server/routes/agent-subagents.ts');
   ok(
     route.includes("get('/api/agents/:agentId/subagents'"),
-    '3-8 路由真注册'
+    '3-8 目录路由真注册'
+  );
+  ok(
+    route.includes("get('/api/agents/:agentId/subagents/defs'") &&
+      route.includes("put('/api/agents/:agentId/subagents/defs'"),
+    '3-8b 定义读写两条路由真注册'
   );
   // 这里读原文 + 锚行首：stripComments 的块注释正则会被 index.ts 里的
   // 长注释块吃到注册行（历史教训：正则别跨整块文本），锚行首还能排除 import 行。
@@ -197,6 +207,120 @@ console.log('\n[3] 静态契约');
   ok(
     header.includes('data-chat-subagents') && header.includes('agentSupportsSubagentCatalog'),
     '3-10 前端入口与服务端共用同一份白名单'
+  );
+}
+
+console.log('\n[4] B7 定义校验与 --agents 序列化');
+{
+  const good = { name: 'my-reviewer', description: 'Reviews code', prompt: 'You review code' };
+  eq(normalizeCustomSubagentDef(good).ok, true, '4-1 合法定义通过');
+  eq(normalizeCustomSubagentDef({ ...good, name: '' }).ok, false, '4-2 空名字拒绝');
+  eq(normalizeCustomSubagentDef({ ...good, name: 'Upper' }).ok, false, '4-3 大写开头拒绝（CLI 标识符）');
+  eq(normalizeCustomSubagentDef({ ...good, name: 'has space' }).ok, false, '4-4 空格拒绝');
+  eq(normalizeCustomSubagentDef({ ...good, description: '' }).ok, false, '4-5 空描述拒绝');
+  eq(normalizeCustomSubagentDef({ ...good, prompt: '' }).ok, false, '4-6 空提示词拒绝');
+  eq(normalizeCustomSubagentDef({ ...good, prompt: 'x'.repeat(8001) }).ok, false, '4-7 超长提示词拒绝');
+  eq(normalizeCustomSubagentDef(null).ok, false, '4-8 非对象拒绝');
+
+  const list = [good, { ...good, name: 'a-second', description: 'Second', prompt: 'Second prompt' }];
+  eq(normalizeCustomSubagentDefs(list).ok, true, '4-9 非空清单通过');
+  eq(normalizeCustomSubagentDefs([]).ok, true, '4-10 空清单合法（= 不发 flag）');
+  eq(normalizeCustomSubagentDefs(null).ok, false, '4-11 非数组拒绝（与「没定义」分开）');
+  eq(
+    normalizeCustomSubagentDefs([good, { ...good }]).ok,
+    false,
+    '4-12 重名拒绝（JSON 键会静默覆盖）'
+  );
+  eq(
+    normalizeCustomSubagentDefs(Array.from({ length: 13 }, (_, i) => ({ ...good, name: `n-${i}` }))).ok,
+    false,
+    '4-13 超上限拒绝'
+  );
+
+  // 手写期望值，不从被测函数派生（同源期望 = 假绿）
+  const flag = serializeAgentsFlag(list);
+  eq(
+    flag,
+    '{"a-second":{"description":"Second","prompt":"Second prompt"},"my-reviewer":{"description":"Reviews code","prompt":"You review code"}}',
+    '4-14 序列化形状 = 实测 schema，且按名字排序'
+  );
+  eq(serializeAgentsFlag([]), '{}', '4-15 空清单序列化为空对象');
+  eq(
+    defsCollideWithCatalog([{ ...good, name: 'Explore' }], ['Explore', 'Plan']).join(','),
+    'Explore',
+    '4-16 与内置子代理重名被识别（覆盖原生定义）'
+  );
+  eq(defsCollideWithCatalog([good], ['Explore']).length, 0, '4-17 不重名时无碰撞');
+}
+
+console.log('\n[5] B7 真落盘：独立进程 + 独立 OPC_DATA_DIR，不碰真实 data/');
+{
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'subagent-defs-'));
+  const script = path.join(tmp, 'roundtrip.mjs');
+  fs.writeFileSync(
+    script,
+    [
+      // Windows 上 ESM 绝对路径必须是 file:// URL（B4 实测：C:\... 会被当成协议名）
+      `import { saveCustomSubagents, listCustomSubagents } from ${JSON.stringify('file:///' + path.join(ROOT, 'server/subagent-defs.ts').replace(/\\/g, '/'))};`,
+      `const defs = [{ name: 'probe-a', description: 'A', prompt: 'Do A' }];`,
+      `const saved = saveCustomSubagents('qwen', defs);`,
+      `const read = listCustomSubagents('qwen');`,
+      `process.stdout.write(JSON.stringify({ saved: saved.ok, read }));`,
+    ].join('\n'),
+    'utf8'
+  );
+  const r = spawn(process.execPath, ['--import', 'tsx', script], {
+    env: { ...process.env, OPC_DATA_DIR: tmp },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  let out = '';
+  let err = '';
+  r.stdout.on('data', (b: Buffer) => (out += b.toString()));
+  r.stderr.on('data', (b: Buffer) => (err += b.toString()));
+  const code = await new Promise<number>(resolve => r.on('exit', c => resolve(c ?? -1)));
+  let parsed: { saved?: boolean; read?: Array<{ name: string }> } = {};
+  try {
+    parsed = JSON.parse(out);
+  } catch {
+    /* 下面断言会报出来 */
+  }
+  eq(code, 0, '5-1 独立进程正常退出', err.slice(-300));
+  eq(parsed.saved, true, '5-2 保存成功');
+  eq(parsed.read?.[0]?.name, 'probe-a', '5-3 写后读回一致（真落盘，不是只改内存缓存）');
+  const onDisk = path.join(tmp, 'subagent-defs.json');
+  ok(fs.existsSync(onDisk), '5-4 定义真写进 subagent-defs.json');
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+console.log('\n[6] B7 下发链静态契约');
+{
+  const defs = stripComments('server/agents/definitions.ts');
+  ok(defs.includes("import { serializeAgentsFlag }"), '6-1 buildArgs 文件引入序列化函数');
+  ok(defs.includes("args.push('--agents', serializeAgentsFlag(ctx.customSubagents))"), '6-2 qwen buildArgs 真下发 --agents');
+  ok(/customSubagents:\s*true/.test(defs), '6-3 qwen CliSpec 声明原生能力（不是靠 agentId 硬编码）');
+  ok(
+    defs.indexOf("customSubagents: true") > defs.indexOf("id: 'qwen'") &&
+      defs.includes('appendSystemPrompt: true'),
+    '6-4 声明在 qwen 条目内（与 appendSystemPrompt 同源）'
+  );
+  const ctx = stripComments('server/engine/types.ts');
+  ok(/customSubagents\?:.*CustomSubagentDef/.test(ctx), '6-5 OpenContext 带 customSubagents');
+  const chat = stripComments('server/routes/chat.ts');
+  ok(chat.includes('customSubagents: listCustomSubagents(agentId)'), '6-6 chat 按 agentId 填定义');
+  const port = stripComments('server/engine/ports/cli.ts');
+  ok(port.includes('customSubagents: ctx.customSubagents'), '6-7 CLI 端口把定义传给 buildArgs');
+  const route = stripComments('server/routes/agent-subagents.ts');
+  ok(
+    route.includes("get('/api/agents/:agentId/subagents/defs'") &&
+      route.includes("put('/api/agents/:agentId/subagents/defs'"),
+    '6-8 定义的 GET/PUT 路由真注册'
+  );
+  ok(
+    /defsCollideWithCatalog/.test(
+      stripComments('src/components/AgentSubagentsPanel.tsx')
+    ),
+    '6-9 前端在保存前拦「与内置子代理重名」（覆盖原生定义）'
   );
 }
 

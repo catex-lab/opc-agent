@@ -19,6 +19,10 @@ import {
   listAgentSubagents,
   SubagentCatalogError,
 } from '../agent-subagents.js';
+import {
+  listCustomSubagents,
+  saveCustomSubagents,
+} from '../subagent-defs.js';
 
 function statusOf(err: SubagentCatalogError): { status: number; code: string } {
   switch (err.code) {
@@ -53,6 +57,32 @@ export function registerAgentSubagentRoutes(app: Express): void {
       }
       console.error('[AgentSubagents] 读取失败:', err);
       res.status(500).json({ error: (err as Error)?.message || '读取子代理目录失败' });
+    }
+  });
+
+  // B7：自定义子代理定义。白名单与目录同一份 —— 不支持的 Agent 连定义都不收。
+  app.get('/api/agents/:agentId/subagents/defs', (req, res) => {
+    const agentId = req.params.agentId;
+    if (!agentSupportsSubagentCatalog(agentId)) {
+      return res.status(400).json({ error: '这个 Agent 未接子代理能力', code: 'not-supported' });
+    }
+    res.json({ ok: true, defs: listCustomSubagents(agentId) });
+  });
+
+  app.put('/api/agents/:agentId/subagents/defs', (req, res) => {
+    const agentId = req.params.agentId;
+    if (!agentSupportsSubagentCatalog(agentId)) {
+      return res.status(400).json({ error: '这个 Agent 未接子代理能力', code: 'not-supported' });
+    }
+    const raw = Array.isArray(req.body?.defs) ? req.body.defs : req.body;
+    try {
+      const saved = saveCustomSubagents(agentId, raw);
+      if (!saved.ok) return res.status(400).json({ error: saved.error, code: 'invalid' });
+      res.json({ ok: true, defs: saved.value });
+    } catch (err) {
+      // 写盘失败必须报出来：用户点了保存却没存进去，是最坏的假绿
+      console.error('[AgentSubagents] 定义写盘失败:', err);
+      res.status(500).json({ error: (err as Error)?.message || '保存失败，请重试' });
     }
   });
 }

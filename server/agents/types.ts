@@ -796,6 +796,11 @@ export interface SendContext {
   allowedTools?: ScenarioTool[];
   /** 中止信号 */
   signal?: AbortSignal;
+  /**
+   * B7：自定义子代理定义，由 `subagent-defs` 按 agentId 读出、引擎填进来。
+   * 只有声明了 `cli.customSubagents` 的条目会消费（当前 qwen），其余忽略。
+   */
+  customSubagents?: import('../../shared/agent-subagents.js').CustomSubagentDef[];
 }
 
 // ============= Provider 接口 =============

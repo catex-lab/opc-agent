@@ -69,6 +69,14 @@ export interface OpenContext {
    * 的概念，假装支持会让用户以为 Agent 能看到那些目录。
    */
   additionalDirectories?: string[];
+  /**
+   * B7：自定义子代理定义（全局清单，按 agentId 读）。
+   *
+   * 只有声明了 `--agents` 原生参数的 CLI 端口会消费（当前只有 qwen，且有
+   * A 级实测）；别的端口读到什么也不做。空数组 = 不传 flag，argv 与加这个
+   * 功能之前逐字节一致。
+   */
+  customSubagents?: import('../../shared/agent-subagents.js').CustomSubagentDef[];
   /** 本项目的人设/记忆/扩展/语言——**只追加**，为空则完全走原生 */
   systemAppend?: string;
   /** 本轮回答语言。SDK 端口按 `withAnswerLanguage` 追加，不替换原生提示 */

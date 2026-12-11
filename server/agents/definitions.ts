@@ -7,6 +7,7 @@
 
 import type { AgentDescriptor, AgentEvent, AgentInstall, SendContext } from './types.js';
 import type { ScenarioTool } from '../../shared/scenarios.js';
+import { serializeAgentsFlag } from '../../shared/agent-subagents.js';
 import type { EventSource } from '../../shared/blocks.js';
 import { codexSandboxFor } from './permissions.js';
 import { mcpArgsFor, skillArgsFor } from '../extensions/distribute.js';
@@ -240,6 +241,11 @@ export interface CliSpec {
    * 不算（会抹掉 Agent 自己的原生提示）。
    */
   appendSystemPrompt?: boolean;
+  /**
+   * B7：该 CLI 原生支持 `--agents <json>`（A 级实机证据：`system/init.agents`
+   * 随自定义定义增加）。只有声明时 buildArgs 才消费 ctx.customSubagents。
+   */
+  customSubagents?: boolean;
   /**
    * stdout 解析方式：
    *   - 'text'        原样当文本（会流式吐出来）
@@ -2475,9 +2481,15 @@ cli: {
         // MCP 走与 qoder 同一份零写入分发文件；qwen 是 Claude Code 分支，
         // `--mcp-config` 接受 JSON 文件（help A 级；实机登录态未验）。
         args.push(...mcpArgsFor('qwen'));
+        /* B7：自定义子代理。空定义一个 flag 都不发，argv 与加功能前逐字节一致；
+           非空时下发 `--agents {name:{description,prompt}}`（A 级实测形状）。 */
+        if (ctx.customSubagents?.length) {
+          args.push('--agents', serializeAgentsFlag(ctx.customSubagents));
+        }
         return args;
       },
       appendSystemPrompt: true,
+      customSubagents: true,
       parse: 'jsonl',
       mapLine: mapClaudeCodeLine,
       extractResumeToken: obj => {

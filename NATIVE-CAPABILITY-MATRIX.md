@@ -232,8 +232,18 @@ hermes      /c/Users/83510/AppData/Local/hermes/bin/hermes      → 可用
 Plan / statusline-setup）—— 所以旧结论「无子代理定义来源」**不成立**：Agent 自己有定义，
 只是 OPC 没读。本批只做**只读目录**：会话 ⋯ →「Agent 子代理」，服务端起一次性进程跑
 `agents list`（白名单只收有 A 级证据的 qwen，前后端共用一份），坏行计数不静默吞。
-**没有**做自定义定义下发（`--agents` 写入侧），也没有派发入口 —— OPC 仍是从事件流观测子代理。
 闸门：`verify:agent-subagents` 33 项 + `verify:agent-subagents-ui` 22 项。
+
+**B7 写入侧（2026-12-11 落地，`--agents` 下发 + 编辑界面）**：上面 B6 留的「自定义定义未下发」
+缺口已补。实测 schema 为 `--agents '{"名字":{"description":...,"prompt":...}}'`（内联 JSON 对象，
+不是文件路径），`system/init.agents` 随定义增加。链路：`data/subagent-defs.json`（全局小清单，
+按 agentId 分组）→ `GET/PUT /api/agents/:id/subagents/defs` → `chat.ts openForPort.customSubagents`
+→ v2 CLI 端口 → qwen `CliSpec.buildArgs`（**能力声明** `customSubagents:true`，非空才发 flag，
+空定义时 argv 与旧版逐字节一致）。前端在同一面板里增删改名字/描述/提示词，先本地草稿、
+点保存才 PUT，失败回滚；名字校验与内置名碰撞都在前端先拦（重名会覆盖原生定义）。
+只做下发，**不做派发入口** —— 子代理仍由 CLI 内建 Task 工具自主调用，OPC 不替用户决定派谁。
+闸门：`verify:agent-subagents` 33→64 项 + `verify:agent-subagents-ui` 22→41 项。
+三条反向探针闭环：序列化去排序（红 4-14）、去能力声明（红 6-3/6-4）、去前端碰撞检查（红 E-15/E-16）。
 
 ### G5 追加系统提示走了「塞进用户轮」
 - **证据（代码）**：`ports/cli.ts:81` `appendSystemPrompt: false`，

@@ -122,6 +122,8 @@ export class CliPort implements AgentPort {
           reasoningEffort: ctx.reasoningEffort,
           resumeToken: ctx.resumeToken,
           permissionMode: ctx.permissionMode,
+          // B7：自定义子代理；CliSpec 声明 customSubagents 的构建器才会读它
+          customSubagents: ctx.customSubagents,
           allowedTools: ctx.allowedTools,
           answerLanguage: ctx.answerLanguage,
           signal,

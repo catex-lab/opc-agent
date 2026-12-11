@@ -131,3 +131,108 @@ export function subagentNames(catalog: AgentSubagentCatalog): string[] {
 export function catalogUnreadable(catalog: AgentSubagentCatalog): boolean {
   return catalog.entries.length === 0 && catalog.rawLines > 0;
 }
+
+// ============================================================================
+// B7：自定义子代理定义（`--agents <json>` 写入侧）
+// ============================================================================
+
+/**
+ * 一个有实测支持的自定义子代理定义。
+ *
+ * A 级证据（2026-12-10 实机）：`qwen -p ... --agents '{"probe":{...}}'` 让
+ * `system/init.agents` 多出 `probe`。所以键 = 名字，值 = `{description, prompt}`。
+ * `tools` 等其它字段**没有实测**，不在这里造 —— 只下发有证据的两个字段。
+ */
+export interface CustomSubagentDef {
+  /** Agent 原生标识符：小写字母/数字/连字符/下划线，不是给人看的显示名 */
+  name: string;
+  /** 一句话说明，模型据此决定要不要委托给它 */
+  description: string;
+  /** 这个子代理的系统提示词 */
+  prompt: string;
+}
+
+/** 名字是 CLI 标识符，不是自由文本：约束太松会 injection、太紧会挡住合法名 */
+const NAME_RE = /^[a-z][a-z0-9_-]{0,39}$/;
+
+export const CUSTOM_SUBAGENT_LIMITS = Object.freeze({
+  maxCount: 12,
+  nameMax: 40,
+  descriptionMax: 240,
+  promptMax: 8000,
+});
+
+export type NormalizeDefResult =
+  | { ok: true; value: CustomSubagentDef }
+  | { ok: false; error: string };
+
+/** 校验单个定义。前端预校验与服务端落盘都用这一份，避免两边松紧不一。 */
+export function normalizeCustomSubagentDef(input: unknown): NormalizeDefResult {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { ok: false, error: '定义必须是对象' };
+  }
+  const o = input as Record<string, unknown>;
+  const name = typeof o.name === 'string' ? o.name.trim() : '';
+  if (!NAME_RE.test(name)) {
+    return { ok: false, error: '名字须以小写字母开头，只用小写字母/数字/-/_，不超过 40 字' };
+  }
+  const description = typeof o.description === 'string' ? o.description.trim() : '';
+  if (!description) return { ok: false, error: '描述不能为空' };
+  if (description.length > CUSTOM_SUBAGENT_LIMITS.descriptionMax) {
+    return { ok: false, error: `描述不超过 ${CUSTOM_SUBAGENT_LIMITS.descriptionMax} 字` };
+  }
+  const prompt = typeof o.prompt === 'string' ? o.prompt.trim() : '';
+  if (!prompt) return { ok: false, error: '提示词不能为空' };
+  if (prompt.length > CUSTOM_SUBAGENT_LIMITS.promptMax) {
+    return { ok: false, error: `提示词不超过 ${CUSTOM_SUBAGENT_LIMITS.promptMax} 字` };
+  }
+  return { ok: true, value: { name, description, prompt } };
+}
+
+export type NormalizeDefsResult =
+  | { ok: true; value: CustomSubagentDef[] }
+  | { ok: false; error: string };
+
+/**
+ * 校验整份定义清单。名字重复直接拒绝（JSON 对象键会静默覆盖，用户以为有两个）。
+ * `input` 非数组返回失败而不是空数组 —— 「没定义」与「定义坏了」必须分开。
+ */
+export function normalizeCustomSubagentDefs(input: unknown): NormalizeDefsResult {
+  if (!Array.isArray(input)) return { ok: false, error: '定义清单必须是数组' };
+  if (input.length > CUSTOM_SUBAGENT_LIMITS.maxCount) {
+    return { ok: false, error: `最多 ${CUSTOM_SUBAGENT_LIMITS.maxCount} 个子代理` };
+  }
+  const seen = new Set<string>();
+  const value: CustomSubagentDef[] = [];
+  for (const item of input) {
+    const checked = normalizeCustomSubagentDef(item);
+    if (!checked.ok) return checked;
+    if (seen.has(checked.value.name)) {
+      return { ok: false, error: `名字重复：${checked.value.name}` };
+    }
+    seen.add(checked.value.name);
+    value.push(checked.value);
+  }
+  return { ok: true, value };
+}
+
+/**
+ * 序列化成 `--agents` 的参数值：`{name:{description,prompt}}`。
+ * 顺序按名字排，保证同一份定义每次 argv 逐字节一致（便于闸门与缓存比对）。
+ */
+export function serializeAgentsFlag(defs: readonly CustomSubagentDef[]): string {
+  const obj: Record<string, { description: string; prompt: string }> = {};
+  for (const d of [...defs].sort((a, b) => a.name.localeCompare(b.name))) {
+    obj[d.name] = { description: d.description, prompt: d.prompt };
+  }
+  return JSON.stringify(obj);
+}
+
+/** 自定义名与目录里的内置名撞了会覆盖原生定义 —— 落盘前拦。 */
+export function defsCollideWithCatalog(
+  defs: readonly CustomSubagentDef[],
+  catalogNames: readonly string[],
+): string[] {
+  const built = new Set(catalogNames.map(n => n.toLowerCase()));
+  return defs.filter(d => built.has(d.name.toLowerCase())).map(d => d.name);
+}
