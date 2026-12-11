@@ -339,6 +339,42 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_group_orch_stages_session
     ON group_orchestration_stages(session_id, position);
 
+  -- M2：编排预算（token / 金额双上限，都可空 = 不设限）。
+  --
+  -- 为什么单独一张表而不是塞进 sessions：预算是「这张编排图」的属性，
+  -- 不是会话身份的一部分；会话可以被复制/换编排，预算不该跟着身份走。
+  CREATE TABLE IF NOT EXISTS group_orchestration_settings (
+    session_id TEXT PRIMARY KEY,
+    budget_tokens INTEGER,
+    budget_cost_usd REAL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+  );
+
+  -- M2：编排台账 —— 每一棒一行（谁、哪个阶段、多少 token / 多少钱、成没成）。
+  --
+  -- 为什么落库而不是只放内存：用户问「这轮到底谁烧的钱」时，答案必须跨重启；
+  -- 预算熔断也以它为准（进程重启后累计不能归零，否则熔断形同虚设）。
+  -- 只记编排/工作流的棒：单聊有自己的成本行（messages.tokens / cost），
+  -- 两边都记会让同一笔花费在统计里出现两次。
+  CREATE TABLE IF NOT EXISTS group_orchestration_ledger (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    run_id TEXT,
+    member_id TEXT,
+    stage_id TEXT,
+    agent_id TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    status TEXT NOT NULL,
+    tokens INTEGER,
+    cost_usd REAL,
+    duration_ms INTEGER,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_group_orch_ledger_session
+    ON group_orchestration_ledger(session_id, created_at);
+
   -- 过程能力档的观测结果（P2）。
   --
   -- 为什么要落库而不是只放内存：这份数据的用途是回答「清单说它有思考，
@@ -1342,6 +1378,113 @@ export interface GroupOrchestrationInput {
     /** 二期：检查点补充；缺省 = 没写 */
     checklist?: string | null;
   }>;
+}
+
+/**
+ * M2：编排预算。`null` = 没设上限（不是 0 —— 0 会被理解成「一分都不许花」）。
+ *
+ * 两个上限是**或**的关系：任一触顶就停。只卡 token 会漏掉按金额计费的通道，
+ * 只卡金额会漏掉没有账单价的 ACP/CLI。
+ */
+export interface OrchestrationBudget {
+  budgetTokens: number | null;
+  budgetCostUsd: number | null;
+}
+
+export function getOrchestrationBudget(sessionId: string): OrchestrationBudget {
+  const row = db
+    .prepare('SELECT budget_tokens, budget_cost_usd FROM group_orchestration_settings WHERE session_id = ?')
+    .get(bind(sessionId)) as { budget_tokens?: number | null; budget_cost_usd?: number | null } | undefined;
+  return {
+    budgetTokens: typeof row?.budget_tokens === 'number' ? row.budget_tokens : null,
+    budgetCostUsd: typeof row?.budget_cost_usd === 'number' ? row.budget_cost_usd : null,
+  };
+}
+
+export function saveOrchestrationBudget(sessionId: string, budget: OrchestrationBudget): void {
+  db.prepare(
+    `INSERT INTO group_orchestration_settings (session_id, budget_tokens, budget_cost_usd, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(session_id) DO UPDATE SET
+       budget_tokens = excluded.budget_tokens,
+       budget_cost_usd = excluded.budget_cost_usd,
+       updated_at = excluded.updated_at`
+  ).run(
+    bind(sessionId),
+    bind(budget.budgetTokens),
+    bind(budget.budgetCostUsd),
+    bind(new Date().toISOString())
+  );
+}
+
+export interface OrchestrationLedgerEntry {
+  id: string;
+  session_id: string;
+  run_id: string | null;
+  member_id: string | null;
+  stage_id: string | null;
+  agent_id: string;
+  phase: string;
+  /** ok / error / aborted —— 与 AgentTurnResult.status 同一套词 */
+  status: string;
+  tokens: number | null;
+  cost_usd: number | null;
+  duration_ms: number | null;
+  created_at: string;
+}
+
+export type OrchestrationLedgerInput = Omit<OrchestrationLedgerEntry, 'created_at'> & {
+  created_at?: string;
+};
+
+export function insertOrchestrationLedger(entry: OrchestrationLedgerInput): void {
+  try {
+    db.prepare(
+      `INSERT INTO group_orchestration_ledger
+        (id, session_id, run_id, member_id, stage_id, agent_id, phase, status, tokens, cost_usd, duration_ms, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      bind(entry.id),
+      bind(entry.session_id),
+      bind(entry.run_id),
+      bind(entry.member_id),
+      bind(entry.stage_id),
+      bind(entry.agent_id),
+      bind(entry.phase),
+      bind(entry.status),
+      bind(entry.tokens),
+      bind(entry.cost_usd),
+      bind(entry.duration_ms),
+      bind(entry.created_at ?? new Date().toISOString())
+    );
+  } catch (e) {
+    // 台账是观测面，写失败不该让已经跑完的一棒变成失败
+    console.warn('[Orchestration] 台账落库失败（不影响执行）:', (e as Error)?.message);
+  }
+}
+
+/** 本会话编排累计消耗。预算熔断以它为准（跨重启不归零） */
+export function getOrchestrationSpend(sessionId: string): { tokens: number; costUsd: number } {
+  const row = db
+    .prepare(
+      `SELECT COALESCE(SUM(tokens), 0) AS tokens, COALESCE(SUM(cost_usd), 0) AS cost
+       FROM group_orchestration_ledger WHERE session_id = ?`
+    )
+    .get(bind(sessionId)) as { tokens?: number; cost?: number } | undefined;
+  return {
+    tokens: typeof row?.tokens === 'number' ? row.tokens : 0,
+    costUsd: typeof row?.cost === 'number' ? row.cost : 0,
+  };
+}
+
+export function listOrchestrationLedger(sessionId: string, limit = 200): OrchestrationLedgerEntry[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM group_orchestration_ledger
+       WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`
+    )
+    .all(bind(sessionId), bind(Math.max(1, Math.min(1000, limit)))) as unknown as OrchestrationLedgerEntry[];
+  return rows;
 }
 
 export function getGroupOrchestration(sessionId: string): {

@@ -78,6 +78,13 @@ export interface AgentTurnResult {
    * relay 会把空输出传给下一棒，leader 的汇总者会对着「（无输出）」编造。
    */
   status: AgentTurnStatus;
+  /**
+   * M2：这一棒是因为预算触顶被挡下的（没有真的跑）。
+   *
+   * 与普通失败分开：编排层据此停止继续派发并给出「预算用尽」的说明，
+   * 而不是把它记成某个成员「执行失败」——后者会让用户去查 Agent 状态。
+   */
+  budgetExceeded?: boolean;
 }
 
 // ============= 交接物包装（A244：上游输出是数据，不是指令） =============

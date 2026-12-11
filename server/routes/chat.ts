@@ -2737,10 +2737,12 @@ app.post("/api/group-chat", async (req, res) => {
           // ── 二期：按用户画的那张图推进阶段 ────────────────────────
           // 槽位级模型与身份通过 runAgent 的第五参下去；编排层只认槽位，不认 Agent。
           const pipelineResult = await runPipeline(pipelineConfig, messageForOrchestration, {
-            runSlot: (slot, prompt, phase, round) =>
+            runSlot: (slot, prompt, phase, round, stageId) =>
               runAgent(slot.agentId, prompt, phase, round, {
                 memberId: slot.id,
                 model: slot.model || null,
+                // M2：阶段归因给台账；没有阶段（理论上不会）就缺省
+                ...(stageId ? { stageId } : {}),
               }),
             note: text => sse({ type: 'group_note', text }),
             onStage: ev => sse(ev as unknown as Record<string, unknown>),
@@ -2780,11 +2782,17 @@ app.post("/api/group-chat", async (req, res) => {
           orchestrationFinished = !ac.signal.aborted;
         }
       } finally {
-        taskStatus = orchestrationFinished
+        /* M2：预算触顶。编排层已经停止派发，这里把任务标成 blocked（不是
+           stopped —— 用户没有点停止），并给一句人话说明。 */
+        const budgetHit = turn.isBudgetExceeded();
+        if (budgetHit) {
+          sse({ type: 'group_note', text: '编排预算已用尽，本轮提前结束。可在「自主编排」里提高上限后继续。' });
+        }
+        taskStatus = orchestrationFinished && !budgetHit
           ? autoMergeEnabled
             ? 'completed'
             : 'pending_review'
-          : pipelineStatus === 'paused' || pipelineStatus === 'failed'
+          : budgetHit || pipelineStatus === 'paused' || pipelineStatus === 'failed'
             ? // 停在某个阶段：这不是「用户停了」，而是编排判定没过。任务面板必须
               // 能和 stopped 区分开，否则用户会以为是自己手滑点了停止。
               'blocked'

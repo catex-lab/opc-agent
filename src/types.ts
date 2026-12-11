@@ -71,6 +71,16 @@ export interface GroupOrchestrationStage {
 export interface GroupOrchestrationConfig {
   members: GroupOrchestrationSlot[];
   stages: GroupOrchestrationStage[];
+  /**
+   * M2：编排预算。两项都可空 = 不设上限。
+   *
+   * 与配置一起整份读写：用户改完图点保存，上限同一次请求生效，
+   * 不会出现「图存了、预算没存」的半份配置。
+   */
+  budget?: {
+    budgetTokens: number | null;
+    budgetCostUsd: number | null;
+  };
 }
 
 /** 编排模式的中文名与一句话说明，供群聊头部的模式切换器使用 */

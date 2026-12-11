@@ -223,6 +223,17 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
       if (s) Object.assign(s, changes);
     });
 
+  /** M2：预算只改这两项，其余配置原样保留（整份 PUT 时一起发） */
+  const updateBudget = (changes: { budgetTokens?: number | null; budgetCostUsd?: number | null }) =>
+    setConfig(prev => ({
+      ...prev,
+      budget: {
+        budgetTokens: prev.budget?.budgetTokens ?? null,
+        budgetCostUsd: prev.budget?.budgetCostUsd ?? null,
+        ...changes,
+      },
+    }));
+
   const addMember = () => {
     if (!addAgent) return;
     // 下拉里 disabled 的项选不到，但初始默认值或外部状态变化仍可能让
@@ -460,7 +471,60 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
         <DialogCloseButton label={t('dialog.close')} onClick={onClose} />
 
         {tab === 'config' ? (
-          <div className="flex min-h-0 flex-1">
+          <div className="flex min-h-0 flex-1 flex-col">
+            {/* M2：编排预算。两项都空 = 不设上限；任一触顶即停止派发。 */}
+            <div
+              className="flex shrink-0 flex-wrap items-center gap-2 px-4 py-2"
+              style={{ borderBottom: '1px solid var(--tc-divider)' }}
+            >
+              <span className="text-body font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+                {t('orch.budget')}
+              </span>
+              <input
+                data-orch-budget-tokens
+                type="number"
+                min={1}
+                step={1000}
+                inputMode="numeric"
+                aria-label={t('orch.budgetTokens')}
+                placeholder={t('orch.budgetTokens')}
+                value={config.budget?.budgetTokens ?? ''}
+                onChange={e => {
+                  const v = e.target.value.trim();
+                  updateBudget({ budgetTokens: v === '' ? null : Number(v) });
+                }}
+                className="w-28 rounded-lg px-2 py-1 text-body"
+                style={{
+                  backgroundColor: 'var(--tc-surface-content)',
+                  color: 'var(--td-text-color-primary)',
+                  border: '1px solid var(--tc-edge-strong)',
+                }}
+              />
+              <span className="tc-hint">tokens</span>
+              <input
+                data-orch-budget-cost
+                type="number"
+                min={0.01}
+                step={0.1}
+                inputMode="decimal"
+                aria-label={t('orch.budgetCost')}
+                placeholder={t('orch.budgetCost')}
+                value={config.budget?.budgetCostUsd ?? ''}
+                onChange={e => {
+                  const v = e.target.value.trim();
+                  updateBudget({ budgetCostUsd: v === '' ? null : Number(v) });
+                }}
+                className="w-28 rounded-lg px-2 py-1 text-body"
+                style={{
+                  backgroundColor: 'var(--tc-surface-content)',
+                  color: 'var(--td-text-color-primary)',
+                  border: '1px solid var(--tc-edge-strong)',
+                }}
+              />
+              <span className="tc-hint">USD</span>
+              <span className="tc-hint">{t('orch.budgetHint')}</span>
+            </div>
+            <div className="flex min-h-0 flex-1">
             {/* 左：成员槽位 */}
             <div className="flex w-[38%] min-w-0 flex-col" style={{ borderRight: '1px solid var(--tc-divider)' }}>
               <div className="px-4 pt-3">
@@ -724,6 +788,7 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                   }}
                 />
               </div>
+            </div>
             </div>
           </div>
         ) : (

@@ -136,7 +136,9 @@ export interface PipelineDeps {
     slot: PipelineSlot,
     prompt: string,
     phase: TurnPhase,
-    round?: number
+    round?: number,
+    /** M2：所属阶段 id —— 台账按阶段归因；不传 = 没有阶段信息 */
+    stageId?: string
   ): Promise<AgentTurnResult>;
 
   /** 编排叙述（前端以系统提示样式展示） */
@@ -368,7 +370,8 @@ async function runStageMembers(
             attempt, correction,
           }),
           'stage',
-          index
+          index,
+          stage.id
         ),
       }))
     );
@@ -388,7 +391,8 @@ async function runStageMembers(
         attempt, correction,
       }),
       'stage',
-      index
+      index,
+      stage.id
     );
     out.push({ slot, result });
     if (result.status !== 'ok') {
@@ -557,6 +561,14 @@ export async function runPipeline(
         return c;
       })()
     );
+    /* M2：预算触顶。不能走 judgeStage 的普通失败路径 —— 那会触发退回重试，
+       而重试同样会被预算挡住，用户只会看到一串「执行失败」。这里直接收口。 */
+    if (runs.some(r => r.result.budgetExceeded)) {
+      states[stage.id] = 'stopped';
+      deps.onStage({ ...base, state: 'stopped', reason: '编排预算已用尽' });
+      deps.note(`编排预算已用尽，停在阶段「${stage.name}」。提高上限或清空台账后再继续。`);
+      return result('failed', stage.id);
+    }
     const judgement = judgeStage(stage, runs, deps);
 
     if (judgement.ok) {
