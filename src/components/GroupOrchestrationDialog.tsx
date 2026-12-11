@@ -87,7 +87,7 @@ interface Preview {
 export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orch }: Props) {
   const { t } = useTranslation();
   const { config, setConfig, load, save, clear } = orch;
-  const [tab, setTab] = useState<'config' | 'preview'>('config');
+  const [tab, setTab] = useState<'config' | 'preview' | 'ledger'>('config');
   // 默认选中第一个「在线」的 Agent，而不是数组第一个：不可用的项在下拉里
   // 是 disabled 的，若默认值恰好是它，用户没得选却又能点「添加」，等于假控件。
   const [addAgent, setAddAgent] = useState(
@@ -346,7 +346,8 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
     return out;
   };
 
-  const switchTab = (next: 'config' | 'preview') => {
+  const switchTab = (next: 'config' | 'preview' | 'ledger') => {
+    // M2：台账是只读的运行数据，不依赖当前草稿是否合法 —— 配置有错也能看
     if (next === 'preview' && problem) {
       MessagePlugin.warning(problem);
       return;
@@ -464,6 +465,16 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                 style={tab === 'preview' ? { color: 'var(--td-brand-color)' } : undefined}
               >
                 {t('orch.tabPreview')}
+              </button>
+              <button
+                type="button"
+                data-orch-tab="ledger"
+                aria-pressed={tab === 'ledger'}
+                onClick={() => switchTab('ledger')}
+                className="tc-btn-secondary"
+                style={tab === 'ledger' ? { color: 'var(--td-brand-color)' } : undefined}
+              >
+                {t('orch.tabLedger')}
               </button>
             </div>
           </div>
@@ -791,7 +802,7 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
             </div>
             </div>
           </div>
-        ) : (
+        ) : tab === 'preview' ? (
           <div className="flex min-h-0 flex-1 flex-col">
             {/* 运行态：阶段胶囊 + 仿真控制 */}
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5" style={{ borderBottom: '1px solid var(--tc-divider)' }}>
@@ -877,6 +888,8 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
               </div>
             </div>
           </div>
+        ) : (
+          <OrchestrationLedgerPanel sessionId={sessionId ?? ''} />
         )}
 
         {/* 底部：校验反馈 + 保存 */}
@@ -903,5 +916,117 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
       </div>
     </div>,
     document.body
+  );
+}
+
+/**
+ * M2：编排台账面板（只读）。
+ *
+ * 数据来自 `GET /api/sessions/:id/orchestration-ledger`，与预算熔断用的是
+ * **同一份累计数**（SUM 台账），所以用户看到的余额和引擎判定不会打架。
+ *
+ * 为什么单独一个组件而不是塞进配置区：台账是「跑过什么」的运行数据，
+ * 与「将要怎么跑」的草稿互不影响 —— 配置有错时也应该能看历史。
+ */
+interface LedgerRow {
+  id: string;
+  agent_id: string;
+  phase: string;
+  status: string;
+  tokens: number | null;
+  cost_usd: number | null;
+  duration_ms: number | null;
+  created_at: string;
+  member_id: string | null;
+  stage_id: string | null;
+}
+
+function OrchestrationLedgerPanel({ sessionId }: { sessionId: string }) {
+  const { t } = useTranslation();
+  const [rows, setRows] = useState<LedgerRow[] | null>(null);
+  const [spend, setSpend] = useState<{ tokens: number; costUsd: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    let alive = true;
+    (async () => {
+      try {
+        const res = await api.get(`/api/sessions/${encodeURIComponent(sessionId)}/orchestration-ledger`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const body = (await res.json()) as {
+          entries?: LedgerRow[];
+          spend?: { tokens?: number; costUsd?: number };
+        };
+        if (!alive) return;
+        setRows(Array.isArray(body.entries) ? body.entries : []);
+        setSpend({
+          tokens: typeof body.spend?.tokens === 'number' ? body.spend.tokens : 0,
+          costUsd: typeof body.spend?.costUsd === 'number' ? body.spend.costUsd : 0,
+        });
+        setError(null);
+      } catch (e) {
+        if (alive) setError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [sessionId]);
+
+  const dash = '—';
+  return (
+    <div data-orch-ledger className="flex min-h-0 flex-1 flex-col">
+      <div
+        className="flex shrink-0 flex-wrap items-center gap-3 px-4 py-2"
+        style={{ borderBottom: '1px solid var(--tc-divider)' }}
+      >
+        <span className="text-body font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+          {t('orch.ledgerTitle')}
+        </span>
+        {spend && (
+          <span className="tc-hint" data-orch-ledger-spend>
+            {t('orch.ledgerSpend', {
+              tokens: spend.tokens.toLocaleString('en-US'),
+              cost: spend.costUsd.toFixed(4),
+            })}
+          </span>
+        )}
+      </div>
+      {error ? (
+        <div className="p-4 text-caption" style={{ color: 'var(--td-error-color)' }}>{error}</div>
+      ) : !rows ? (
+        <div className="p-4 tc-hint">{t('orch.ledgerLoading')}</div>
+      ) : rows.length === 0 ? (
+        <div className="p-4 tc-hint">{t('orch.ledgerEmpty')}</div>
+      ) : (
+        <div className="tc-scroll-fade min-h-0 flex-1 overflow-y-auto p-3">
+          <table className="w-full text-caption">
+            <thead>
+              <tr style={{ color: 'var(--td-text-color-placeholder)' }}>
+                <th className="py-1 text-left font-normal">{t('orch.ledgerAgent')}</th>
+                <th className="py-1 text-left font-normal">{t('orch.ledgerPhase')}</th>
+                <th className="py-1 text-left font-normal">{t('orch.ledgerStatus')}</th>
+                <th className="py-1 text-right font-normal">{t('orch.ledgerTokens')}</th>
+                <th className="py-1 text-right font-normal">{t('orch.ledgerCost')}</th>
+                <th className="py-1 text-right font-normal">{t('orch.ledgerDuration')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(r => (
+                <tr key={r.id} data-orch-ledger-row style={{ borderTop: '1px solid var(--tc-divider)' }}>
+                  <td className="py-1" style={{ color: 'var(--td-text-color-primary)' }}>{r.agent_id}</td>
+                  <td className="py-1">{r.phase}</td>
+                  <td className="py-1">{r.status}</td>
+                  <td className="py-1 text-right">{r.tokens == null ? dash : r.tokens.toLocaleString('en-US')}</td>
+                  <td className="py-1 text-right">{r.cost_usd == null ? dash : `$${r.cost_usd.toFixed(4)}`}</td>
+                  <td className="py-1 text-right">{r.duration_ms == null ? dash : `${(r.duration_ms / 1000).toFixed(1)}s`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }

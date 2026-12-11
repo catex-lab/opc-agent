@@ -18,6 +18,8 @@ import type {
   EventCapability,
 } from '../shared/capabilities.js';
 import { capabilityKeyString } from '../shared/capabilities.js';
+// M2：编排预算类型（与 shared 同一份，re-export 给调用方）
+import type { OrchestrationBudget } from '../shared/orchestration-budget.js';
 // B1：完整性检查与损坏隔离。纯函数模块，闸门可直接 import。
 import { checkIntegrity, listCorruptArchives, quarantineDatabase } from './db-safety.js';
 // B1：删除回收站（软删除）。表结构、保留期、清理都在那个模块。
@@ -1383,13 +1385,10 @@ export interface GroupOrchestrationInput {
 /**
  * M2：编排预算。`null` = 没设上限（不是 0 —— 0 会被理解成「一分都不许花」）。
  *
- * 两个上限是**或**的关系：任一触顶就停。只卡 token 会漏掉按金额计费的通道，
- * 只卡金额会漏掉没有账单价的 ACP/CLI。
+ * 类型与判据都定义在 `shared/orchestration-budget.ts`：路由、执行层、闸门
+ * 共用一份。这里只做 re-export，避免出现第二个「长得差不多」的定义。
  */
-export interface OrchestrationBudget {
-  budgetTokens: number | null;
-  budgetCostUsd: number | null;
-}
+export type { OrchestrationBudget } from '../shared/orchestration-budget.js';
 
 export function getOrchestrationBudget(sessionId: string): OrchestrationBudget {
   const row = db

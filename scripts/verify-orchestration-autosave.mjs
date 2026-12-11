@@ -107,26 +107,69 @@ const orderOf = selector => page.locator(selector).evaluateAll(
  * 真实鼠标长按拖动；返回松手**前**的 DOM 顺序，用于钉实时让位。
  * orderSelector 必须显式传：不能从 handleSelector 字符串替换推导（会拼错选择器，
  * 让 during 变空数组，`during[0] !== before[0]` 因 undefined 恒真而假绿）。
+ *
+ * 2026-12-11（M2 预算条）：配置区多了一行预算输入后，两列各自装不下「手柄 + 目标
+ * 整块」，`scrollIntoViewIfNeeded(target)` 会把第一个手柄顶出可视区，elementFromPoint
+ * 于是命中别的层。改为「手柄贴列顶 + 落点取目标与可视区交集中心」，两侧仍自证。
  */
 async function drag(handleSelector, targetSelector, orderSelector) {
   const handle = page.locator(handleSelector).first();
   const target = page.locator(targetSelector).first();
   if (!await handle.count() || !await target.count()) return { ok: false, why: 'anchor-missing' };
-  await handle.scrollIntoViewIfNeeded();
-  await target.scrollIntoViewIfNeeded();
-  const hb = await handle.boundingBox();
-  const tb = await target.boundingBox();
-  if (!hb || !tb) return { ok: false, why: 'no-box' };
-  const hx = hb.x + hb.width / 2, hy = hb.y + hb.height / 2;
+  const scrolled = await page.evaluate(([hs, ts]) => {
+    const h = document.querySelector(hs), t = document.querySelector(ts);
+    if (!h || !t) return 'anchor-missing';
+    const scrollable = el => {
+      for (let box = el.parentElement; box; box = box.parentElement) {
+        const s = getComputedStyle(box);
+        if (/(auto|scroll)/.test(s.overflowY) && box.scrollHeight > box.clientHeight + 1) return box;
+      }
+      return null;
+    };
+    const box = scrollable(h);
+    // 内容没超出时本来就没有滚动区 —— 不是错误，直接跳过滚动
+    if (box) box.scrollTop = Math.max(0, box.scrollTop + h.getBoundingClientRect().top - box.getBoundingClientRect().top - 4);
+    return 'ok';
+  }, [handleSelector, targetSelector]);
+  if (scrolled !== 'ok') return { ok: false, why: scrolled };
+  await page.waitForTimeout(120);
+  const geo = await page.evaluate(([hs, ts]) => {
+    const h = document.querySelector(hs), t = document.querySelector(ts);
+    if (!h || !t) return null;
+    const scrollable = el => {
+      for (let box = el.parentElement; box; box = box.parentElement) {
+        const s = getComputedStyle(box);
+        if (/(auto|scroll)/.test(s.overflowY) && box.scrollHeight > box.clientHeight + 1) return box;
+      }
+      return null;
+    };
+    const box = scrollable(t);
+    const hr = h.getBoundingClientRect(), tr = t.getBoundingClientRect();
+    const br = box ? box.getBoundingClientRect() : { top: 0, bottom: innerHeight, left: 0, right: innerWidth };
+    const top = Math.max(tr.top, br.top), bottom = Math.min(tr.bottom, br.bottom);
+    const left = Math.max(tr.left, br.left), right = Math.min(tr.right, br.right);
+    return {
+      hx: hr.left + hr.width / 2, hy: hr.top + hr.height / 2,
+      tx: left + (right - left) / 2, ty: top + (bottom - top) / 2,
+      visible: Math.round(bottom - top),
+    };
+  }, [handleSelector, targetSelector]);
+  if (!geo) return { ok: false, why: 'no-box' };
+  if (geo.visible < 24) return { ok: false, why: 'target-not-visible', visible: geo.visible };
   const hit = await page.evaluate(({ x, y }) => {
     const el = document.elementFromPoint(x, y);
     return !!el?.closest('[data-sortable-handle]');
-  }, { x: hx, y: hy });
+  }, { x: geo.hx, y: geo.hy });
   if (!hit) return { ok: false, why: 'handle-not-hittable' };
+  const hitTarget = await page.evaluate(({ x, y, ts }) => {
+    const el = document.elementFromPoint(x, y);
+    return !!el?.closest(ts);
+  }, { x: geo.tx, y: geo.ty, ts: targetSelector });
+  if (!hitTarget) return { ok: false, why: 'target-not-hittable' };
+  const hx = geo.hx, hy = geo.hy, tx = geo.tx, ty = geo.ty;
   await page.mouse.move(hx, hy);
   await page.mouse.down();
   await page.waitForTimeout(360);
-  const tx = tb.x + tb.width / 2, ty = tb.y + tb.height / 2;
   for (let s = 1; s <= 5; s += 1) {
     await page.mouse.move(hx + (tx - hx) * s / 5, hy + (ty - hy) * s / 5);
     await page.waitForTimeout(30);

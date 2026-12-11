@@ -38,6 +38,8 @@ import { errorTextOfBlocks, textOfBlocks, toolCallsOfBlocks, type RunEvent } fro
 // auth 类错误（401/凭据失效）的自动善后：对该 Agent 立刻 re-probe 一次，
 // 让名册尽快反映「需要登录」而不是继续挂「在线」。单聊走 /api/chat 的同款调用。
 import { maybeReprobeOnAuthError } from './agents/auth-recovery.js';
+// M2：预算判据（纯函数）。闸门直接 import 同一份，避免「源码字符串断言」那类假绿。
+import { budgetExceededReason } from '../shared/orchestration-budget.js';
 
 export interface TurnRunnerDeps {
   /** 所属会话（只需这几个字段，但整个 session 对象传进来也行） */
@@ -241,26 +243,17 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
    */
   let budgetExceeded = false;
   const budgetReason = (): string | null => {
-    let budget: db.OrchestrationBudget;
     try {
-      budget = db.getOrchestrationBudget(session.id);
+      const budget = db.getOrchestrationBudget(session.id);
+      // 没设上限时提前返回，省掉一次 SUM 查询（这是每一棒都会走的热路径）
+      if (budget.budgetTokens == null && budget.budgetCostUsd == null) return null;
+      // 判据在 shared/orchestration-budget.ts：闸门直接 import 它跑边界断言，
+      // 不必对着源码做字符串匹配
+      return budgetExceededReason(budget, db.getOrchestrationSpend(session.id));
     } catch {
-      return null; // 读不到预算 = 不设限，不能因为观测面故障把整轮停掉
-    }
-    if (budget.budgetTokens == null && budget.budgetCostUsd == null) return null;
-    let spend: { tokens: number; costUsd: number };
-    try {
-      spend = db.getOrchestrationSpend(session.id);
-    } catch {
+      // 读不到预算 / 台账 = 观测面故障，不能因此把整轮停掉
       return null;
     }
-    if (budget.budgetTokens != null && spend.tokens >= budget.budgetTokens) {
-      return `已用 ${spend.tokens} token，达到上限 ${budget.budgetTokens}`;
-    }
-    if (budget.budgetCostUsd != null && spend.costUsd >= budget.budgetCostUsd) {
-      return `已花费 $${spend.costUsd.toFixed(4)}，达到上限 $${budget.budgetCostUsd}`;
-    }
-    return null;
   };
 
   const runAgentImpl = async (

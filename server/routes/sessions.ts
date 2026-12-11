@@ -33,6 +33,8 @@ import { dataDirPath } from '../paths.js';
 import { FS_ERROR_TEXT, listDir, readFileInside, type FsErrorCode } from '../fs.js';
 import { nullableBoolToSql, parseNullableBool } from '../group-preferences.js';
 import { isGitWorkTree } from '../worktree.js';
+// M2：预算判据（纯函数）。路由与闸门共用同一份，避免两套实现漂移。
+import { parseOrchestrationBudget } from '../../shared/orchestration-budget.js';
 import { normalizeAdditionalDirectories } from '../../shared/acp-session-admin.js';
 
 /** 见 index.ts 迁出前的注释：坏 JSON 列退化成 null，不让一条坏消息拖垮整个会话。 */
@@ -597,31 +599,9 @@ export function registerSessionRoutes(app: Express): void {
    * 读取侧老群返回空数组 —— 「没配过」不是错误，界面据此显示「尚未编排」。
    */
   /**
-   * M2：编排预算解析。两项都可空（空 = 不设上限），但**有值就必须是正数**。
-   *
-   * 0 与负数不是「更严格的上限」，而是配置错误：静默当成不限，
-   * 用户会看到「我明明设了 0，怎么还在花钱」。
+   * M2：编排预算解析已挪到 `shared/orchestration-budget.ts` —— 闸门要直接
+   * import 同一份判据跑边界断言（0 / 负数 / 非整数 token 都必须报错）。
    */
-  function parseOrchestrationBudget(raw: unknown):
-    | { ok: true; value: db.OrchestrationBudget }
-    | { ok: false; error: string } {
-    const body =
-      raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-    const pick = (v: unknown): number | null | 'invalid' => {
-      if (v === undefined || v === null || v === '') return null;
-      const n = Number(v);
-      if (!Number.isFinite(n) || n <= 0) return 'invalid';
-      return n;
-    };
-    const tokens = pick(body.budgetTokens);
-    if (tokens === 'invalid') return { ok: false, error: '预算 token 上限必须是正数' };
-    if (tokens !== null && !Number.isInteger(tokens)) {
-      return { ok: false, error: '预算 token 上限必须是整数' };
-    }
-    const cost = pick(body.budgetCostUsd);
-    if (cost === 'invalid') return { ok: false, error: '预算金额上限必须是正数（美元）' };
-    return { ok: true, value: { budgetTokens: tokens, budgetCostUsd: cost } };
-  }
 
   /**
    * M2：编排台账（只读）。
