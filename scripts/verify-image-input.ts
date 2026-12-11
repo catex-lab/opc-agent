@@ -132,8 +132,10 @@ console.log('\n[4] 静态契约：按端口能力内联');
     /port\.capabilities\(\)\.images[\s\S]{0,160}buildImageBlocks/.test(chat),
     '4-1 只有 capabilities().images 为真才读盘'
   );
+  // B8 起 input 里还会并列资源块（...resourcePlan.blocks），判据钉「图片块
+  // 与正文同在 input 里」这个不变量，不钉整行字面量。
   ok(
-    /input: \[\{ type: 'text', text: promptWithImages \}, \.\.\.imagePlan\.blocks\]/.test(chat),
+    /input:\s*\[\{\s*type:\s*'text',\s*text:\s*promptWithImages\s*\},\s*\.\.\.imagePlan\.blocks/.test(chat),
     '4-2 图片块与正文一起进 input（不是只发正文）'
   );
   ok(chat.includes('skippedNote(imagePlan.skipped)'), '4-3 跳过原因拼进正文');
