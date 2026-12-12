@@ -12,6 +12,7 @@
 import type { Express } from 'express';
 import * as db from '../db.js';
 import { isValidAgentId, registry } from '../agents/registry.js';
+import { runHub } from '../run-hub.js';
 import { COMING_SOON_AGENTS } from '../agents/comingSoon.js';
 import { runCanary, scheduleAutoCanaries } from '../agents/canary.js';
 import { getLoginState, startLogin, stopLogin, writeLogin } from '../agents/loginRunner.js';
@@ -319,6 +320,39 @@ export function registerAgentRosterRoutes(app: Express): void {
     } catch (error: any) {
       console.error('[Agents] Show error:', error);
       res.status(500).json({ error: error?.message || '恢复 Agent 失败' });
+    }
+  });
+
+  /**
+   * M5：重启某个 Agent 的常驻进程。
+   *
+   * 复用 `registry.replaceProvider()`：它先 `dispose()` 旧适配器（关掉该
+   * Agent 缓存的 CLI 进程），再按同一份定义表重建，并清掉探测状态 ——
+   * 与「改配置后重启」走同一条路，不另写一套 kill 逻辑。
+   *
+   * 有在跑的 run 时返回 409：静默杀掉会让那一轮变成半截（消息停在流式中间，
+   * 服务端还以为有人在等授权）。让用户先停，比替他决定安全。
+   */
+  app.post('/api/agents/:agentId/restart', (req, res) => {
+    try {
+      const agentId = String(req.params.agentId);
+      if (!isValidAgentId(agentId)) {
+        return res.status(400).json({ error: 'Agent id 非法' });
+      }
+      const active = runHub.activeRuns().filter(r => r.agentId === agentId);
+      if (active.length > 0) {
+        return res.status(409).json({
+          error: `该 Agent 还有 ${active.length} 个任务在跑，请先停止再重启`,
+          activeRunIds: active.map(r => r.runId),
+        });
+      }
+      if (!registry.replaceProvider(agentId)) {
+        return res.status(404).json({ error: 'Agent 不存在' });
+      }
+      res.json({ ok: true, id: agentId });
+    } catch (error: any) {
+      console.error('[Agents] Restart error:', error);
+      res.status(500).json({ error: error?.message || '重启失败' });
     }
   });
 }

@@ -1,5 +1,7 @@
 import { useMemo, useState, useEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight, Search, Users, X, UserPlus, UserMinus, Plus } from 'lucide-react';
+import { Tooltip } from 'tdesign-react';
+import { useTranslation } from '../i18n';
 import { AgentAvatar } from './AgentAvatar';
 import { AgentHoverCard } from './AgentHoverCard';
 import { MENU_ITEM_SM_CLASS } from './menuItem';
@@ -66,6 +68,7 @@ interface GroupMemberPanelProps {
 }
 
 export function GroupMemberPanel({ members, allAgents, onMembersChange }: GroupMemberPanelProps) {
+  const { t } = useTranslation();
   const [keyword, setKeyword] = useState('');
   const [searching, setSearching] = useState(false);
   /**
@@ -361,21 +364,42 @@ export function GroupMemberPanel({ members, allAgents, onMembersChange }: GroupM
                     透明，用户在这一栏里看到的是一条「没有任何操作」的成员行，
                     于是反馈「这里加一个移出功能」。功能不缺，是入口看不见。
                     常驻低对比既保留了「不喧宾夺主」，也让人一眼知道这里能动。
-                    键盘可达性不受影响：focus-visible 会把它提到 100%。 */}
-                <button
-                  type="button"
-                  disabled={lastOne}
-                  onClick={() =>
-                    onMembersChange(members.filter(m => m.id !== member.id).map(m => m.id))
+                    键盘可达性不受影响：focus-visible 会把它提到 100%。
+
+                    M5：禁用态原先写 `disabled:opacity-0` —— 只剩一位成员时
+                    整颗按钮消失，`title` 就挂在一个看不见的东西上，等于没提示。
+                    改成可见的禁用态（30%）并包一层 Tooltip 载体：
+                    disabled 元素不派发鼠标事件，Tooltip 必须挂在外面这层
+                    `span` 上，否则悬停永远不触发。 */}
+                <Tooltip
+                  content={
+                    lastOne
+                      ? t('groupSettings.lastMember')
+                      : t('groupSettings.removeMember', { name: member.name })
                   }
-                  title={lastOne ? '至少保留一位成员' : `将 ${member.name} 移出群聊`}
-                  aria-label={lastOne ? '至少保留一位成员' : `将 ${member.name} 移出群聊`}
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md opacity-45 transition-opacity hover:bg-[var(--tc-hover-chrome)] hover:opacity-100 focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-0"
-                  style={{ color: 'var(--td-text-color-secondary)' }}
-                  data-remove-member={member.id}
+                  placement="left"
                 >
-                  <UserMinus size={13} />
-                </button>
+                  <span className="inline-flex shrink-0">
+                    <button
+                      type="button"
+                      disabled={lastOne}
+                      onClick={() =>
+                        onMembersChange(members.filter(m => m.id !== member.id).map(m => m.id))
+                      }
+                      aria-label={
+                        lastOne
+                          ? t('groupSettings.lastMember')
+                          : t('groupSettings.removeMember', { name: member.name })
+                      }
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md opacity-45 transition-opacity hover:bg-[var(--tc-hover-chrome)] hover:opacity-100 focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:opacity-30"
+                      style={{ color: 'var(--td-text-color-secondary)' }}
+                      data-remove-member={member.id}
+                      data-remove-disabled={lastOne ? '1' : undefined}
+                    >
+                      <UserMinus size={13} />
+                    </button>
+                  </span>
+                </Tooltip>
               </div>
             );
           })

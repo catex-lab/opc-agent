@@ -1490,6 +1490,8 @@ export const zh = {
   'orch.stageExecution': '执行方式',
   'orch.execSequential': '单人顺序',
   'orch.execParallel': '阶段内并发',
+  'orch.execCustom': '自定义顺序',
+  'orch.customOrder': '执行顺序（从上到下）',
   'orch.stageMembers': '本阶段参与成员',
   'orch.failPolicy': '失败判定',
   'orch.failManual': '人工判定',

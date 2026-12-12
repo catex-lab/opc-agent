@@ -17,7 +17,7 @@ import type {
 import type { MessageKey } from './i18n';
 
 export const ORCH_ROLES: GroupMemberRole[] = ['controller', 'executor', 'tester', 'reviewer', 'custom'];
-export const ORCH_EXECUTIONS: GroupStageExecution[] = ['sequential', 'parallel'];
+export const ORCH_EXECUTIONS: GroupStageExecution[] = ['sequential', 'parallel', 'custom'];
 export const ORCH_FAILURE_POLICIES: GroupFailurePolicy[] = ['manual', 'auto', 'off'];
 
 export const ROLE_LABEL_KEY: Record<GroupMemberRole, MessageKey> = {
@@ -66,6 +66,8 @@ export function makeStage(name: string, memberIds: string[]): GroupOrchestration
     maxRetries: 2,
     failurePolicy: 'manual',
     checklist: '',
+    // custom 才有意义；默认空数组 = 没有自定义顺序
+    order: [],
   };
 }
 
@@ -108,6 +110,17 @@ export function validateOrchestration(config: GroupOrchestrationConfig): string 
     }
     if ((s.checklist ?? '').length > 1000) return `阶段「${s.name}」的检查点补充最多 1000 字`;
     if (!ORCH_FAILURE_POLICIES.includes(s.failurePolicy)) return `阶段「${s.name}」的失败判定策略非法`;
+    /**
+     * M2 custom：前端先挡一次，别等 PUT 回来 400 才发现。
+     * 判据与服务端逐条一致：必须是 memberIds 的一个排列（不重不漏）。
+     */
+    if (s.execution === 'custom') {
+      const order = s.order ?? [];
+      if (new Set(order).size !== order.length) return `阶段「${s.name}」的执行顺序里有重复成员`;
+      if (order.length !== s.memberIds.length || order.some(id => !s.memberIds.includes(id))) {
+        return `阶段「${s.name}」的执行顺序必须恰好包含所有参与成员`;
+      }
+    }
     stageIds.add(s.id);
   }
   return null;

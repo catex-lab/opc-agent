@@ -36,7 +36,7 @@ export type OrchestrationMode = 'dispatch' | 'broadcast' | 'relay' | 'debate' | 
 /** 群自主编排：成员在一个群里的分工身份（与 Agent 身份正交，同一 Agent 可占多个槽位） */
 export type GroupMemberRole = 'controller' | 'executor' | 'tester' | 'reviewer' | 'custom';
 /** 阶段内执行方式：单人顺序 / 阶段内并发 */
-export type GroupStageExecution = 'sequential' | 'parallel';
+export type GroupStageExecution = 'sequential' | 'parallel' | 'custom';
 /**
  * 失败判定：manual = 人工在待审查里判；auto = 解析成员输出里的 PASS/FAIL；off = 不判。
  * 一期只存这个选择，自动判定与退回执行属二期；存档时先定好，二期不用再改数据形状。
@@ -68,6 +68,19 @@ export interface GroupOrchestrationStage {
    * 真实执行时逐字注入该阶段每个成员的 prompt —— 不是只给预览看的摆设。
    */
   checklist: string;
+  /**
+   * M2 custom：自定义成员顺序（槽位 id 数组）。
+   *
+   * 只有 `execution === 'custom'` 时生效，且必须是 `memberIds` 的**一个排列**
+   * （不重不漏，服务端校验）。其余模式下忽略，存空数组。
+   *
+   * 为什么不复用 memberIds 的顺序：memberIds 表达「谁参与」，order 表达
+   * 「按什么顺序」。合并成一个字段后，改顺序就会动到「谁参与」的语义，
+   * 界面上挪一位被当成增删成员，是这类合并最典型的坑。
+   *
+   * 可选：缺省 = 没有自定义顺序（非 custom 模式的历史配置）。
+   */
+  order?: string[];
 }
 
 export interface GroupOrchestrationConfig {

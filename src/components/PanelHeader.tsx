@@ -141,6 +141,17 @@ export interface PanelHeaderProps {
    * 会把它们从「相对视口」改成「相对 header」—— 浮层会被压进 52px 的条里。
    */
   rowClassName?: string;
+  /**
+   * 贴在下沿的一条「附加读数」（M5：会话头部的上下文进度条）。
+   *
+   * **绝对定位、不占高度**：会话头部的高度是硬约束（52px，群设置面板与
+   * 群成员栏的栏头都按它对齐），多一行会把三处一起顶歪。所以这里只给
+   * 一个 `inset-x-0 bottom-0` 的槽位，由调用方自己画 2px 的条。
+   *
+   * 槽位自带 `pointer-events-none`：它是读数不是控件，不许抢下面消息区的
+   * 鼠标事件。传入时根元素自动补 `relative`，调用方不必记得写。
+   */
+  bottomBar?: ReactNode;
 }
 
 export function PanelHeader({
@@ -160,6 +171,7 @@ export function PanelHeader({
   actionsAlign = 'center',
   className = '',
   rowClassName = '',
+  bottomBar,
 }: PanelHeaderProps) {
   const isPage = level === 'page';
   // 页面级用 h1、栏级用 h2：标题层级与视觉层级保持一致
@@ -167,7 +179,7 @@ export function PanelHeader({
 
   return (
     <header
-      className={`flex shrink-0 flex-col justify-center ${className}`}
+      className={`flex shrink-0 flex-col justify-center ${bottomBar ? 'relative' : ''} ${className}`}
       style={{
         // compact（会话头部）压到 52px：聊天区少一道横条，消息列表多 36px。
         // 其余位置保持统一高度，两栏并排时标题与分隔线才对得齐。
@@ -276,6 +288,12 @@ export function PanelHeader({
       </div>
 
       {children}
+
+      {bottomBar && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0" aria-hidden="true">
+          {bottomBar}
+        </div>
+      )}
     </header>
   );
 }

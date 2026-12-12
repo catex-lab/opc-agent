@@ -1496,6 +1496,8 @@ export const en: Record<MessageKey, string> = {
   'orch.stageExecution': 'Execution',
   'orch.execSequential': 'Sequential',
   'orch.execParallel': 'Within-stage parallel',
+  'orch.execCustom': 'Custom order',
+  'orch.customOrder': 'Run order (top to bottom)',
   'orch.stageMembers': 'Stage members',
   'orch.failPolicy': 'Failure check',
   'orch.failManual': 'Manual',

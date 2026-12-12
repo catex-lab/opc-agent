@@ -2981,6 +2981,37 @@ html[data-opc-glass='1'] [data-composer-send] {
   background-color: var(--td-error-color);
 }
 
+/* M5：会话头部下沿的上下文占用条。
+ *
+ * 贴底沿、绝对定位、不占高度 —— 头部 52px 是硬约束（群设置面板与群成员栏
+ * 的栏头都按它对齐）。高度与 `.tc-ctx-meter` 同为 3px：两处表达同一个量，
+ * 一个 2px 一个 3px 只会让「条有多粗」变成两个事实。
+ *
+ * 颜色三档与气泡元信息行共用同一套令牌，不新增色值。 */
+.tc-ctx-bar {
+  width: 100%;
+  height: 3px;
+  overflow: hidden;
+  background-color: var(--td-bg-color-component);
+}
+
+.tc-ctx-bar > i {
+  display: block;
+  height: 100%;
+  /* 1% 也要看得见：与 .tc-ctx-meter 同一条最小宽度 */
+  min-width: var(--space-1);
+  background-color: var(--td-text-color-placeholder);
+  transition: width 200ms ease;
+}
+
+.tc-ctx-bar[data-ctx-level='warning'] > i {
+  background-color: var(--td-warning-color);
+}
+
+.tc-ctx-bar[data-ctx-level='danger'] > i {
+  background-color: var(--td-error-color);
+}
+
 /* ── A33：答案全宽（去卡片化）────────────────────────────────────────
  *
  * 回答正文不再被气泡卡片包住，直接铺满消息列宽，

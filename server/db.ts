@@ -338,6 +338,9 @@ db.exec(`
     -- 真实执行时逐字注入该阶段每个成员的 prompt —— 用户写在这里的东西
     -- 必须真的下去，否则又是一个「界面上配了、执行里没有」的假控件。
     checklist TEXT,
+    -- M2 custom：自定义成员顺序（JSON 数组，槽位 id）。
+    -- NULL/空 = 按 member_ids 原序；只有 execution='custom' 时被读取。
+    member_order TEXT,
     position INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -669,6 +672,8 @@ ensureColumn('messages', 'blocks', 'blocks TEXT');
 ensureColumn('messages', 'subagent_name', 'subagent_name TEXT');
 // 二期：阶段检查点补充。老库为 NULL = 没写过，语义正确。
 ensureColumn('group_orchestration_stages', 'checklist', 'checklist TEXT');
+// M2 custom：自定义成员顺序。老库为 NULL = 按 member_ids 原序，语义正确。
+ensureColumn('group_orchestration_stages', 'member_order', 'member_order TEXT');
 
 /**
  * 二期：把隔离槽位的唯一键从「Agent」搬到「槽位」。
@@ -1370,6 +1375,8 @@ export interface DbGroupOrchestrationStage {
   failure_policy: string;
   /** 二期：检查点补充（验收要点）。NULL = 没写过 */
   checklist: string | null;
+  /** M2 custom：自定义成员顺序（JSON 数组）。NULL = 按 member_ids 原序 */
+  member_order: string | null;
   position: number;
   created_at: string;
   updated_at: string;
@@ -1393,6 +1400,8 @@ export interface GroupOrchestrationInput {
     failurePolicy: string;
     /** 二期：检查点补充；缺省 = 没写 */
     checklist?: string | null;
+    /** M2 custom：自定义成员顺序；缺省 = 按 memberIds 原序 */
+    order?: string[];
   }>;
 }
 
@@ -1540,14 +1549,16 @@ export function replaceGroupOrchestration(sessionId: string, input: GroupOrchest
     const stageStmt = db.prepare(
       `INSERT INTO group_orchestration_stages
         (id, session_id, name, execution, member_ids, on_fail_target, max_retries,
-         failure_policy, checklist, position, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         failure_policy, checklist, member_order, position, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     input.stages.forEach((s, i) => {
       stageStmt.run(
         bind(s.id), bind(sessionId), bind(s.name), bind(s.execution),
         bind(JSON.stringify(s.memberIds)), bind(s.onFailTarget || null),
         bind(s.maxRetries), bind(s.failurePolicy), bind(s.checklist || null),
+        // 非 custom 模式不落 order：省得库里留一份「看起来生效、实际没人读」的顺序
+        bind(s.execution === 'custom' && s.order?.length ? JSON.stringify(s.order) : null),
         bind(i), bind(now), bind(now)
       );
     });

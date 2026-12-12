@@ -48,9 +48,11 @@ import {
   type AgentTurnResult,
   type TurnPhase,
 } from './orchestrator.js';
+// M2 custom：成员顺序重排（纯模块，脱机可测）
+import { orderMembers as orderSlots } from './orchestration-order.js';
 
-/** 阶段内的执行方式 */
-export type PipelineExecution = 'sequential' | 'parallel';
+/** 阶段内的执行方式。custom = 按用户给的成员顺序串行（M2） */
+export type PipelineExecution = 'sequential' | 'parallel' | 'custom';
 
 /** 失败处置策略（三档语义见文件头 ③） */
 export type PipelineFailurePolicy = 'manual' | 'auto' | 'off';
@@ -63,6 +65,14 @@ export type PipelineStageState =
   | 'retrying'  // 失败，正在退回更早阶段重试
   | 'stopped'   // 失败且不能再重试，停在这里
   | 'aborted';  // 被用户中止
+
+/**
+ * M2 custom：按用户给的顺序重排成员。实现在 `orchestration-order.ts`
+ * （纯模块，脱机可测）；这里只负责接线。
+ */
+function orderMembers(members: PipelineSlot[], order: string[] | undefined): PipelineSlot[] {
+  return orderSlots(members, order);
+}
 
 /** 一个成员槽位。id 是槽位 id，不是 Agent id */
 export interface PipelineSlot {
@@ -84,6 +94,11 @@ export interface PipelineStage {
   failurePolicy: string;
   /** 二期：检查点补充（验收要点）。空串 = 没写 */
   checklist: string;
+  /**
+   * M2 custom：自定义成员顺序（槽位 id 数组）。缺省 / 空 = 按 memberIds 原序。
+   * 只有 `execution === 'custom'` 时被使用。
+   */
+  order?: string[];
 }
 
 /**
@@ -355,7 +370,12 @@ async function runStageMembers(
   correction?: StageCorrection
 ): Promise<SlotRun[]> {
   const wantVerdict = stage.failurePolicy === 'auto';
-  const execution: PipelineExecution = stage.execution === 'parallel' ? 'parallel' : 'sequential';
+  const execution: PipelineExecution =
+    stage.execution === 'parallel'
+      ? 'parallel'
+      : stage.execution === 'custom'
+        ? 'custom'
+        : 'sequential';
 
   if (execution === 'parallel') {
     return Promise.all(
@@ -377,17 +397,21 @@ async function runStageMembers(
     );
   }
 
+  // custom：按用户给的顺序串行。order 里没提到的成员（校验层已排除，
+  // 但库里的老数据可能不是排列）按原序补在后面 —— 少跑一个成员比顺序错更糟。
+  const ordered = execution === 'custom' ? orderMembers(members, stage.order) : members;
+
   const out: SlotRun[] = [];
   let prev: { name: string; result: AgentTurnResult } | null = null;
-  for (let k = 0; k < members.length; k++) {
+  for (let k = 0; k < ordered.length; k++) {
     if (deps.signal.aborted) break;
-    const slot = members[k];
+    const slot = ordered[k];
     const result = await deps.runSlot(
       slot,
       stagePrompt({
         stage, slot, task, index, total, wantVerdict,
         prev,
-        isLast: k === members.length - 1,
+        isLast: k === ordered.length - 1,
         attempt, correction,
       }),
       'stage',

@@ -64,7 +64,7 @@ function parseAvatarField(raw: unknown, field: string): { ok: true; value: strin
 
 /** 群自主编排的角色 / 执行方式 / 失败判定策略。非法值一律 400，不静默纠正。 */
 const ORCH_ROLES = new Set(['controller', 'executor', 'tester', 'reviewer', 'custom']);
-const ORCH_EXECUTIONS = new Set(['sequential', 'parallel']);
+const ORCH_EXECUTIONS = new Set(['sequential', 'parallel', 'custom']);
 const ORCH_FAILURE_POLICIES = new Set(['manual', 'auto', 'off']);
 
 type OrchestrationParse =
@@ -96,6 +96,11 @@ export function orchConfigFromDb(config: {
       maxRetries: s.max_retries,
       failurePolicy: s.failure_policy,
       checklist: s.checklist ?? '',
+      // M2 custom：自定义成员顺序。NULL = 按 memberIds 原序
+      order: (() => {
+        const raw = parseJsonColumn(s.member_order);
+        return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
+      })(),
     })),
   };
 }
@@ -189,8 +194,32 @@ function parseOrchestrationConfig(raw: unknown): OrchestrationParse {
     if (checklist.length > 1000) {
       return { ok: false, error: `阶段「${name}」的检查点补充过长（最多 1000 字）` };
     }
+    /**
+     * M2 custom：自定义成员顺序。
+     *
+     * 必须是 `memberIds` 的**一个排列**（不重不漏）—— 允许「只列一部分」会让
+     * 没列出的成员被静默跳过，而界面上仍显示「阶段通过」；允许重复则同一个人
+     * 被跑两次、预算按两次算。两种都不报错的错，只能在这里挡死。
+     */
+    let order: string[] = [];
+    if (execution === 'custom') {
+      const rawOrder = s.order;
+      if (!Array.isArray(rawOrder)) {
+        return { ok: false, error: `阶段「${name}」选了自定义顺序，但没给 order 数组` };
+      }
+      if (rawOrder.some(v => typeof v !== 'string')) {
+        return { ok: false, error: `阶段「${name}」的自定义顺序里有非字符串项` };
+      }
+      order = rawOrder as string[];
+      if (new Set(order).size !== order.length) {
+        return { ok: false, error: `阶段「${name}」的自定义顺序里有重复成员` };
+      }
+      if (order.length !== picked.size || order.some(id => !picked.has(id))) {
+        return { ok: false, error: `阶段「${name}」的自定义顺序必须恰好包含所有参与成员` };
+      }
+    }
     stageIds.add(id);
-    stages.push({ id, name, execution, memberIds: [...picked], onFailTarget, maxRetries, failurePolicy, checklist });
+    stages.push({ id, name, execution, memberIds: [...picked], onFailTarget, maxRetries, failurePolicy, checklist, order });
   }
 
   const agentIds = [...new Set(members.map(m => m.agentId))];

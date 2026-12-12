@@ -1,4 +1,4 @@
-import { ChevronLeft, MessageSquarePlus, Pencil, Trash2 } from 'lucide-react';
+import { ChevronLeft, MessageSquarePlus, Pencil, RotateCw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { MessagePlugin } from 'tdesign-react';
 import { AgentAvatar } from './AgentAvatar';
@@ -332,6 +332,28 @@ export function AgentDetailPanel({
             >
               <MessageSquarePlus size={16} />
               {canChat ? '发消息' : '当前不可对话'}
+            </TcButton>
+            {/* M5：「重启进程」——回收该 Agent 的常驻 CLI 进程并重建。
+                放在「发消息」旁边而不是「⋯」菜单里：用户找它时通常正因为
+                这个 Agent 状态不对（进程卡死、凭据换了没生效），藏在菜单里
+                等于没有。服务端在还有任务在跑时返回 409，这里原样报出来。 */}
+            <TcButton
+              intent="secondary"
+              className="mt-4 ml-2"
+              data-agent-restart
+              onClick={() => {
+                void api
+                  .post(`/api/agents/${encodeURIComponent(agent.id)}/restart`)
+                  .then(() => MessagePlugin.success('已重启，下一轮会用新进程'))
+                  .catch(err =>
+                    MessagePlugin.error(
+                      `重启失败：${err instanceof Error ? err.message : String(err)}`
+                    )
+                  );
+              }}
+            >
+              <RotateCw size={16} />
+              重启进程
             </TcButton>
             {!canChat && (
               <p

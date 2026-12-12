@@ -60,6 +60,8 @@ import {
   WORKSPACE_OPEN_URL_EVENT,
 } from './answer/linkRouter';
 import type { Message } from './types';
+import { lastContextUsage, type ContextUsageView } from './utils/formatUsage';
+import { messageBlocks } from './utils/messageBlocks';
 import { api } from './api';
 import { httpErrorText } from './lib/http-error';
 import { sessionAdditionalDirectories } from '../shared/acp-session-admin';
@@ -81,6 +83,26 @@ import { TcButton } from './components/TcButton';
 const ChatPage = lazy(() =>
   import('./pages/ChatPage').then(m => ({ default: m.ChatPage }))
 );
+
+/**
+ * M5：会话头部那条上下文进度条要读的数。
+ *
+ * 口径与消息流**完全同源**：都走 `messageBlocks` → `lastContextUsage`，
+ * 所以头顶的百分比与最后一条气泡里的「上下文 x%」不会出现两个值。
+ *
+ * 倒着找最近一条「带 contextUsage 块」的助手消息，而不是只看最后一条：
+ * 最后一条可能是失败回合或纯工具调用，没有占用数据，但它前面那条是有的。
+ * 找不到就返回 null —— 头部不画条，也不拿 session 上的旧值顶替。
+ */
+function headerContextUsageOf(messages: readonly Message[]): ContextUsageView | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (!m || m.role !== 'assistant') continue;
+    const view = lastContextUsage(messageBlocks(m));
+    if (view) return view;
+  }
+  return null;
+}
 
 function App() {
   return (
@@ -2387,6 +2409,9 @@ function AppContent() {
                             currentSession.messages.length === 0
                           }
                           scenario={currentScenario}
+                          // M5：上下文占用条。数据与消息流同源（messageBlocks →
+                          // lastContextUsage），拿不到分母时头部不画条。
+                          contextUsage={headerContextUsageOf(currentSession.messages ?? [])}
                           // A63：工作区徽标（方案二）。群聊有自己的头部，
                           // 那里不放工作区 —— 群成员各有各的 cwd，单个徽标
                           // 会谎报一个不存在的「共同工作目录」。

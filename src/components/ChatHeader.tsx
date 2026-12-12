@@ -17,6 +17,7 @@ import { agentStatusViewOf, type RegisteredAgent } from '../types';
 import type { ScenarioTemplate } from '../scenarios';
 import { useAgentRemarks } from '../agentRemarks';
 import { useTranslation, type MessageKey } from '../i18n';
+import type { ContextUsageView } from '../utils/formatUsage';
 
 /** 状态词仍由 `agentStatusViewOf` 判定，这里只把它的 key 映射到文案表 */
 const STATUS_KEY: Record<string, MessageKey> = {
@@ -104,6 +105,14 @@ interface ChatHeaderProps {
     onFork: () => Promise<{ ok: boolean; error?: string; title?: string }>;
     onAdopt: (remote: { sessionId: string; cwd: string; title: string }) => Promise<{ ok: boolean; error?: string }>;
   };
+  /**
+   * M5：当前会话的上下文占用（由上层按「最后一条助手消息」算出）。
+   *
+   * 传 null / 不传 = 不画那条进度条。拿不到分母（模型没声明窗口上限）时
+   * `percent` 是 undefined，同样不画 —— 顶部一条永远 0% 的条比没有更糟：
+   * 它看起来像「上下文是空的」。
+   */
+  contextUsage?: ContextUsageView | null;
 }
 
 /**
@@ -151,6 +160,7 @@ export function ChatHeader({
   onSubagentDispatch,
   canDispatchSubagent = false,
   acp,
+  contextUsage,
 }: ChatHeaderProps) {
   const { t } = useTranslation();
   const [showDetail, setShowDetail] = useState(false);
@@ -213,6 +223,23 @@ export function ChatHeader({
       // 三处框架面各自与相邻的栏一致，不要求全部相等。
       surface="chrome"
       className="relative"
+      // M5：上下文占用条贴在头部下沿。绝对定位、不占高度 ——
+      // 头部 52px 是硬约束，多一行会把群设置面板与成员栏的栏头一起顶歪。
+      // 没有分母（percent 缺失）时整条不画：一条永远 0% 的条看起来像
+      // 「上下文是空的」，比不显示更容易误读。
+      bottomBar={
+        contextUsage && typeof contextUsage.percent === 'number' ? (
+          <div
+            className="tc-ctx-bar"
+            data-chat-ctx-bar
+            data-ctx-level={contextUsage.level}
+            data-ctx-percent={contextUsage.percent}
+            title={contextUsage.tooltip}
+          >
+            <i style={{ width: `${Math.min(100, Math.max(0, contextUsage.percent))}%` }} />
+          </div>
+        ) : undefined
+      }
       onBack={onBack}
       backLabel={t('chat.back')}
       // 名字允许被截断，但截断后的完整名字要能读回来：

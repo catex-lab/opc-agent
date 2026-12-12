@@ -703,11 +703,31 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                         data-orch-stage-exec={s.id}
                         aria-label={t('orch.stageExecution')}
                         value={s.execution}
-                        onChange={e => updateStage(s.id, { execution: e.target.value as GroupOrchestrationStage['execution'] })}
+                        onChange={e => {
+                          const execution = e.target.value as GroupOrchestrationStage['execution'];
+                          updateStage(s.id, {
+                            execution,
+                            // 切到 custom 时用当前成员顺序做初值 —— 否则
+                            // 「选了自定义顺序但 order 是空的」会被服务端 400 挡回。
+                            // 切走时清空：非 custom 模式留着一份没人读的顺序，
+                            // 下次切回来会看到一份过期顺序。
+                            order: execution === 'custom' ? [...s.memberIds] : [],
+                          });
+                        }}
                         className="rounded-lg px-1.5 py-1 text-caption"
                         style={{ backgroundColor: 'var(--tc-surface-content)', color: 'var(--td-text-color-primary)', border: '1px solid var(--tc-edge-strong)' }}
                       >
-                        {ORCH_EXECUTIONS.map(x => <option key={x} value={x}>{t(x === 'parallel' ? 'orch.execParallel' : 'orch.execSequential')}</option>)}
+                        {ORCH_EXECUTIONS.map(x => (
+                          <option key={x} value={x}>
+                            {t(
+                              x === 'parallel'
+                                ? 'orch.execParallel'
+                                : x === 'custom'
+                                  ? 'orch.execCustom'
+                                  : 'orch.execSequential'
+                            )}
+                          </option>
+                        ))}
                       </select>
                       <button type="button" data-orch-stage-up={i} title={t('orch.moveUp')} aria-label={t('orch.moveUp')} onClick={() => moveStage(i, -1)} className="tc-icon-btn h-6 w-6" disabled={i === 0}><ArrowUp size={13} /></button>
                       <button type="button" data-orch-stage-down={i} title={t('orch.moveDown')} aria-label={t('orch.moveDown')} onClick={() => moveStage(i, 1)} className="tc-icon-btn h-6 w-6" disabled={i === config.stages.length - 1}><ArrowDown size={13} /></button>
@@ -724,9 +744,20 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                               type="button"
                               data-orch-stage-member={`${s.id}:${m.id}`}
                               aria-pressed={on}
-                              onClick={() => updateStage(s.id, {
-                                memberIds: on ? s.memberIds.filter(x => x !== m.id) : [...s.memberIds, m.id],
-                              })}
+                              onClick={() => {
+                                const memberIds = on
+                                  ? s.memberIds.filter(x => x !== m.id)
+                                  : [...s.memberIds, m.id];
+                                // custom：order 必须与 memberIds 保持同一集合
+                                // （不重不漏），否则服务端 400。增删成员时同步维护。
+                                const order =
+                                  s.execution === 'custom'
+                                    ? on
+                                      ? (s.order ?? []).filter(x => x !== m.id)
+                                      : [...(s.order ?? []), m.id]
+                                    : s.order;
+                                updateStage(s.id, { memberIds, ...(order ? { order } : {}) });
+                              }}
                               className="tc-btn-secondary"
                               style={on ? { color: 'var(--td-brand-color)', borderColor: 'var(--td-brand-color)' } : undefined}
                             >
@@ -736,6 +767,57 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
                         })}
                       </div>
                     </div>
+                    {s.execution === 'custom' && (
+                      <div className="mt-2" data-orch-order={s.id}>
+                        <span className="tc-hint block">{t('orch.customOrder')}</span>
+                        <ol className="mt-1 flex flex-col gap-1">
+                          {(s.order && s.order.length ? s.order : s.memberIds).map((mid, k, arr) => {
+                            const slot = config.members.find(x => x.id === mid);
+                            const move = (delta: number) => {
+                              const next = [...arr];
+                              const j = k + delta;
+                              if (j < 0 || j >= next.length) return;
+                              [next[k], next[j]] = [next[j], next[k]];
+                              updateStage(s.id, { order: next });
+                            };
+                            return (
+                              <li
+                                key={mid}
+                                className="flex items-center gap-1"
+                                data-orch-order-item={mid}
+                              >
+                                <span
+                                  className="min-w-0 flex-1 truncate text-caption"
+                                  style={{ color: 'var(--td-text-color-primary)' }}
+                                >
+                                  {k + 1}. {slot ? agentName(slot.agentId) : mid}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="tc-icon-btn h-6 w-6"
+                                  disabled={k === 0}
+                                  title={t('orch.moveUp')}
+                                  aria-label={t('orch.moveUp')}
+                                  onClick={() => move(-1)}
+                                >
+                                  <ArrowUp size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="tc-icon-btn h-6 w-6"
+                                  disabled={k === arr.length - 1}
+                                  title={t('orch.moveDown')}
+                                  aria-label={t('orch.moveDown')}
+                                  onClick={() => move(1)}
+                                >
+                                  <ArrowDown size={13} />
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      </div>
+                    )}
                     <div className="mt-2">
                       <span className="tc-hint block">{t('orch.stageChecklist')}</span>
                       <input

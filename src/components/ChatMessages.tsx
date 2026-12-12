@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Loading, MessagePlugin } from 'tdesign-react';
 import { Brain, Copy, GitBranch, PencilLine, Quote, RefreshCw, Share2, TextSelect, Image as ImageIcon } from 'lucide-react';
 import { Message, Model, RegisteredAgent, Block, ThinkingBlock, ToolBlock } from '../types';
-import { legacyToBlocks, runActivity, textOfBlocks, type CapabilityBlock, type KbCitationRef } from '../../shared/blocks';
+import { runActivity, textOfBlocks, type CapabilityBlock, type KbCitationRef } from '../../shared/blocks';
 import { partitionMessageBlocks } from '../../shared/partition';
 import { ExecutionTrace } from './trace/ExecutionTrace';
 import { BackgroundTasksPill } from './BackgroundTasksPill';
@@ -21,6 +21,7 @@ import { AnswerMarkdown } from './AnswerMarkdown';
 import { SMOOTH_SETTLE_MS } from '../hooks/useSmoothText';
 import { TypingText } from './TypingText';
 import { formatUsage, lastContextUsage } from '../utils/formatUsage';
+import { messageBlocks } from '../utils/messageBlocks';
 import { stripEmoji } from '../utils/plainText';
 import { useTranslation } from '../i18n';
 import { useAgentLogin } from '../agentLogin';
@@ -1891,41 +1892,7 @@ export function ChatMessages({
    * 三条分支最终都收敛到同一个渲染器 —— 这样「流式中」和「刷新后」
    * 不会再出现两种长相。
    */
-  const toBlocks = useCallback((message: Message): Block[] => {
-    if (message.blocks && message.blocks.length > 0) return message.blocks;
-
-    if (message.contentBlocks && message.contentBlocks.length > 0) {
-      return message.contentBlocks.map((b, i): Block => {
-        if (b.type === 'text') {
-          return { id: `cb-${i}`, type: 'text', text: b.text, state: 'done' };
-        }
-        if (b.type === 'image') {
-          return { id: `cb-${i}`, type: 'image', image: b.image };
-        }
-        const t = b.toolCall;
-        return {
-          id: `cb-${i}`,
-          type: 'tool',
-          toolId: t.id,
-          name: t.name,
-          input: t.input,
-          output: t.result,
-          status:
-            t.status === 'completed' ? 'completed' : t.status === 'error' ? 'failed' : 'running',
-          isError: t.isError,
-          startedAt: 0,
-          endedAt: 0,
-        };
-      });
-    }
-
-    return legacyToBlocks({
-      content: message.content,
-      thinking: message.thinking,
-      toolCalls: message.toolCalls,
-      images: message.images,
-    });
-  }, []);
+  const toBlocks = useCallback((message: Message): Block[] => messageBlocks(message), []);
 
   /** 把一条消息导出成 Markdown（分享按钮用）：答案 + 思考 + 工具摘要 */
   const messageToMarkdown = useCallback((message: Message): string => {

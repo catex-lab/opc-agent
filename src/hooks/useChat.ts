@@ -966,7 +966,7 @@ export function useChat(options: UseChatOptions) {
 
           case 'error':
             // 服务端明确报错 = 本轮结束，挂在它上面的待答复项不会再有人兑现
-            markSessionEnded(realSessionId);
+            markSessionEnded(realSessionId, turn.runId ?? undefined);
             errorText = data.message || '未知错误';
             patchAssistant({
               error: errorText,
@@ -998,14 +998,17 @@ export function useChat(options: UseChatOptions) {
                 expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : undefined,
               },
               'single',
-              Date.now()
+              Date.now(),
+              // M5：同一会话可能同时有两轮（立即发送打断重做）。
+              // runId 让「本轮收尾」只摘本轮的卡，不去动另一轮还在等的授权。
+              turn.runId ?? undefined
             );
             break;
 
           case 'run_end':
             // 本轮收尾：服务端 `PendingReplies.clear()` 已把这些按 cancelled 兑现，
             // 前端再留一张卡就是永远批不掉的僵尸卡
-            markSessionEnded(realSessionId);
+            markSessionEnded(realSessionId, turn.runId ?? undefined);
             if (typeof data.seq === 'number') lastSeq = data.seq;
             flushNow();
             /* A210：汇总这一轮的首字分段。

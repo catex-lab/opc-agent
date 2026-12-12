@@ -321,7 +321,11 @@ function createEventStreamSession(opts: {
             expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : undefined,
           },
           'group',
-          Date.now()
+          Date.now(),
+          // M5：群聊是多个 run 并行，卡必须带上是哪一轮的 ——
+          // 否则某个成员收尾时会把另一个成员还在等的授权一起摘掉。
+          // 事件没带 runId 就不填，收敛时退回会话级（不伪造）。
+          typeof data.runId === 'string' ? data.runId : undefined
         );
         break;
 
@@ -332,6 +336,9 @@ function createEventStreamSession(opts: {
         //
         // 刻意**不**在 `error` 里清：群聊的 error 是**单条 run** 级别的，
         // 一个 Agent 报错不该把同会话里另一条还在等授权的卡一起抹掉。
+        //
+        // 这里也**刻意不传 runId**：`done` 是整条流的终点（不是单条 run 的
+        // turn_done），此刻所有 run 都已收口，整会话的 pending 卡都该摘。
         markSessionEnded(opts.currentSessionId ?? '');
         break;
     }

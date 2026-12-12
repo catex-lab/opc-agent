@@ -45,6 +45,17 @@ export interface PendingPermission {
    * 单一来源：只在 `push()` 里从 `request.sessionId` 赋值一次，不存在两处各传一份。
    */
   sessionId: string;
+  /**
+   * 这一条属于哪一轮 run（M5）。
+   *
+   * 缺省 = 服务端这条事件没带 runId（老服务端 / 非 run 通道）。
+   * **不许伪造**：拿不到就不填，收敛时按会话级退化处理。
+   *
+   * 为什么需要它：同一会话可以同时跑两轮（用户点「立即发送」打断重做、
+   * 或群聊里多个成员并行）。只按 sessionId 摘卡时，先结束的那一轮会把
+   * 后一轮还在等的卡一起抹掉 —— 用户点了「允许」，服务端那边已经没人接。
+   */
+  runId?: string;
   source: PermissionSource;
   receivedAt: number;
   /** 缺省 = 该适配器没有超时兜底（ACP）。不许伪造 */
@@ -108,11 +119,18 @@ export function getSnapshot(): PermissionSnapshot {
 }
 
 /** 幂等：同一个 requestId 只记一次（SSE 重放或重复帧不该翻倍计数） */
-export function push(request: PermissionRequest, source: PermissionSource, receivedAt: number): void {
+export function push(
+  request: PermissionRequest,
+  source: PermissionSource,
+  receivedAt: number,
+  /** 本轮 runId（来自 run_start / SSE 事件）。缺省 = 没拿到，不伪造 */
+  runId?: string,
+): void {
   if (items.has(request.requestId)) return;
   items.set(request.requestId, {
     request,
     sessionId: request.sessionId,
+    ...(runId ? { runId } : {}),
     source,
     receivedAt,
     ...(typeof request.expiresAt === 'number' ? { expiresAt: request.expiresAt } : {}),
@@ -145,11 +163,17 @@ export function countFor(sessionId: string): number {
  *
  * 只摘 `pending`：`stale` 有 1.5s 自动清理，`failed` 是 bug 现场（服务端拒绝了
  * 我们发的 body），留着才有证据可看 —— 两者都不该被「收尾」顺手抹掉。
+ *
+ * M5：给了 `runId` 就**只摘同一轮**的卡。同一会话可能同时有两轮在跑
+ * （立即发送打断重做 / 群聊多成员并行），先结束的那一轮不该顺手清掉
+ * 后一轮还在等的授权 —— 那种「卡没了、服务端还在等」的错，用户完全无从察觉。
+ * 两边都缺 runId 时退回会话级（老路径行为不变）。
  */
-export function markSessionEnded(sessionId: string): void {
+export function markSessionEnded(sessionId: string, runId?: string): void {
   let hit = false;
   for (const [id, it] of [...items]) {
     if (it.sessionId !== sessionId || it.state !== 'pending') continue;
+    if (runId && it.runId && it.runId !== runId) continue;
     items.delete(id);
     hit = true;
   }
