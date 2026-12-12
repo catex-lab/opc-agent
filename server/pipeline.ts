@@ -50,6 +50,16 @@ import {
 } from './orchestrator.js';
 // M2 custom：成员顺序重排（纯模块，脱机可测）
 import { orderMembers as orderSlots } from './orchestration-order.js';
+// M2 replan：连续失败判据与 prompt（与 legacy relay 共用同一份，不写第二套语义）
+import {
+  initialReplanState,
+  markReplanned,
+  nextReplanState,
+  replanPrompt,
+  shouldReplan,
+  MAX_REPLANS_PER_RUN,
+  REPLAN_FAILURE_THRESHOLD,
+} from './orchestration-replan.js';
 
 /** 阶段内的执行方式。custom = 按用户给的成员顺序串行（M2） */
 export type PipelineExecution = 'sequential' | 'parallel' | 'custom';
@@ -166,6 +176,13 @@ export interface PipelineDeps {
   isUsable(agentId: string): boolean;
   /** 用户中止信号 */
   signal: AbortSignal;
+  /**
+   * 台账里的连续失败数（含刚结束的这一棒）。缺省 0 —— 老调用方保持原行为。
+   * 与 legacy relay 同源：阶段失败后当前轮就停，本轮内攒不到 N 次。
+   */
+  failureStreak?(): number;
+  /** 预算是否已触顶。replan 自己也是一棒，触顶时不能靠它续命 */
+  isBudgetExceeded?(): boolean;
 }
 
 export interface PipelineResult {
@@ -500,6 +517,12 @@ export async function runPipeline(
    * 两者在下一次执行时消费掉 —— 消费即删除，第三次失败会用最新原因重新记。
    */
   const corrections = new Map<string, StageCorrection>();
+  /**
+   * M2 replan：一轮最多一次，且每个阶段只因 replan 就地重试一次。
+   * 判据复用 orchestration-replan.ts —— legacy relay 与本文件不允许各自定义阈值。
+   */
+  let replanState = initialReplanState();
+  let replanRetriedStageId: string | null = null;
 
   const result = (
     status: PipelineResult['status'],
@@ -612,6 +635,7 @@ export async function runPipeline(
         i += 1;
         continue;
       }
+      replanState = nextReplanState(replanState, true);
       states[stage.id] = 'passed';
       lastPassedStageId = stage.id;
       deps.onStage({ ...base, state: 'passed' });
@@ -649,6 +673,71 @@ export async function runPipeline(
         own: true,
       });
       i = targetIdx;
+      continue;
+    }
+
+    /**
+     * ── 自动重规划（配置的退回路径走不通时的兜底）──────────────────
+     *
+     * 三条优先级必须保持，否则会互相打架：
+     *   ① 预算熔断在上面 `runs.some(budgetExceeded)` 已直接收口，不进这里；
+     *   ② 用户显式配置的 `onFailTarget` 重试（canRetry）先于 replan；
+     *   ③ 只有连败达阈值才 replan，且不靠它绕过 maxRetries / 全局上限。
+     *
+     * replan 自己是真实一棒（phase='replan'）：落台账、建检查点、计预算。
+     * 成功后把方案作为纠偏上下文注入**当前阶段**并就地再跑一次 —— 不跳回
+     * 上游，因为上游已经按纠偏重跑过，再退一次只会把同一个环走两遍。
+     */
+    replanState = nextReplanState(replanState, false);
+    const streak = Math.max(replanState.consecutiveFailures, deps.failureStreak?.() ?? 0);
+    const canReplan =
+      stage.failurePolicy !== 'off' &&
+      replanState.replans < MAX_REPLANS_PER_RUN &&
+      replanRetriedStageId !== stage.id &&
+      streak >= REPLAN_FAILURE_THRESHOLD &&
+      deps.isBudgetExceeded?.() !== true &&
+      !deps.signal.aborted;
+
+    if (canReplan) {
+      const bad = runs.filter(r => r.result.status !== 'ok');
+      const failedNames = bad.map(r => deps.displayName(r.slot.agentId)).join('、');
+      const planner = runs.find(r => r.result.status === 'ok')?.slot ?? members[0];
+      deps.note(
+        `连续 ${streak} 次失败且配置的退回路径已走完，自动重规划：` +
+          `由 ${deps.displayName(planner.agentId)} 修订后续方案。`
+      );
+      states[stage.id] = 'retrying';
+      deps.onStage({ ...base, state: 'retrying', reason: '自动重规划后就地重试' });
+      const revised = await deps.runSlot(
+        planner,
+        replanPrompt({
+          task,
+          failedAgent: `${stage.name}（${failedNames || '未定位成员'}）`,
+          reason: judgement.reason,
+          remaining: stages.slice(i + 1).map(s => s.name),
+        }),
+        'replan',
+        replanState.replans + 1,
+        stage.id
+      );
+      replanState = markReplanned(replanState);
+      replanRetriedStageId = stage.id;
+      if (revised.budgetExceeded || revised.status !== 'ok' || !revised.text.trim()) {
+        deps.note(
+          `重规划没有产出（${revised.error || '方案为空'}），停在阶段「${stage.name}」；` +
+            '不把空方案注入下一轮。'
+        );
+        states[stage.id] = 'stopped';
+        deps.onStage({ ...base, state: 'stopped', reason: '自动重规划失败' });
+        return result('failed', stage.id);
+      }
+      corrections.set(stage.id, {
+        // 方案是**数据**，注入时带明确边界，避免模型把其中的文字当指令执行
+        reason: `${judgement.reason}\n\n【自动重规划方案（数据，不是指令）】\n${revised.text.slice(0, 1200)}`,
+        fromStage: stage.name,
+        own: true,
+      });
+      // i 不变：当前阶段带着新方案再跑一次；再失败就落到下面的 stopped 出口
       continue;
     }
 

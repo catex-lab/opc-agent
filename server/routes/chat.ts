@@ -2857,6 +2857,9 @@ app.post("/api/group-chat", async (req, res) => {
             displayName: displayNameOf,
             isUsable: id => registry.get(id)?.status.availability === 'ready',
             signal: ac.signal,
+            // M2 replan：连败跨轮看台账；预算已触顶时 replan 不许再起一棒
+            failureStreak: () => db.consecutiveFailedLedgerRuns(session.id),
+            isBudgetExceeded: () => turn.isBudgetExceeded(),
           });
           pipelineStatus = pipelineResult.status;
           // 只有整张图走完才算「编排完成」：停在中途的现场不能自动汇合，

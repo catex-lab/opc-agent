@@ -1,0 +1,166 @@
+/**
+ * 编排回滚点面板（M2 ⑦b）。
+ *
+ * 与 groupReviewPanel 同一密度：右侧栏 236px，一行一个点，状态靠「文字 + 颜色」
+ * 两条线索，不靠颜色单独表意。回滚点是证据材料，不是操作面板，所以按钮收在
+ * 行末、只有可用的点才点亮。
+ */
+
+.ckp {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ckp-hd {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--td-text-color-secondary);
+}
+
+.ckp-title {
+  font-size: 12px;
+  color: var(--td-text-color-primary);
+  white-space: nowrap;
+}
+
+.ckp-count {
+  font-size: 11px;
+  color: var(--td-text-color-placeholder);
+}
+
+.ckp-refresh {
+  margin-left: auto;
+  height: 20px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background-color: transparent;
+  color: var(--td-text-color-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ckp-refresh:hover:not(:disabled) {
+  background-color: var(--tc-fill-hover);
+}
+
+.ckp-refresh:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.ckp-empty {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--td-text-color-placeholder);
+}
+
+.ckp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ckp-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background-color: var(--td-bg-color-component);
+}
+
+.ckp-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ckp-seq {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--td-text-color-placeholder);
+}
+
+.ckp-agent {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--td-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ckp-phase {
+  flex-shrink: 0;
+  max-width: 6em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--td-text-color-placeholder);
+}
+
+/* 文字 + 颜色双线索：pending 灰 / ok 绿 / unsupported 警示 / failed 红 */
+.ckp-state {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--td-text-color-secondary);
+  background-color: var(--tc-fill-hover);
+}
+
+.ckp-state.is-ok {
+  color: var(--td-success-color);
+  background-color: color-mix(in srgb, var(--td-success-color) 12%, transparent);
+}
+
+.ckp-state.is-unsupported {
+  color: var(--td-warning-color);
+  background-color: color-mix(in srgb, var(--td-warning-color) 12%, transparent);
+}
+
+.ckp-state.is-failed {
+  color: var(--td-error-color);
+  background-color: color-mix(in srgb, var(--td-error-color) 12%, transparent);
+}
+
+.ckp-reason {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--td-text-color-secondary);
+  word-break: break-all;
+}
+
+/* 20px：与 .ckp-refresh 同一档内联文字按钮，不新造控件几何 */
+.ckp-rollback {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background-color: transparent;
+  color: var(--td-text-color-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ckp-rollback:hover:not(:disabled) {
+  background-color: var(--tc-fill-hover);
+  color: var(--td-text-color-primary);
+}
+
+.ckp-rollback:disabled {
+  cursor: default;
+  opacity: 0.45;
+}

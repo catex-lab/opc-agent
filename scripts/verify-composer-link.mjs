@@ -108,7 +108,8 @@ await ctx.route('**/api/**', async route => {
 });
 
 await gotoReady(page, base + '/chat/s1');
-await page.waitForTimeout(900);
+// 不赌固定毫秒：冷启动下 composer 挂载可能晚于 900ms，等到被测元素本身在场再断言
+await page.locator('[data-chat-composer]').first().waitFor({ state: 'visible', timeout: 20000 });
 const diag = await page.evaluate(() => ({
   hasComposer: !!document.querySelector('[data-chat-composer]'),
   body: document.body.innerText.slice(0, 240),

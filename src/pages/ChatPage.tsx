@@ -33,6 +33,8 @@ import { GroupTaskPanel } from '../components/GroupTaskPanel';
 import { useGroupTasks } from '../hooks/useGroupTasks';
 import { useGroupReview } from '../hooks/useGroupReview';
 import { GroupReviewPanel } from '../components/GroupReviewPanel';
+import { useOrchestrationCheckpoints } from '../hooks/useOrchestrationCheckpoints';
+import { OrchestrationCheckpointPanel } from '../components/OrchestrationCheckpointPanel';
 import { AgentDetailModal } from '../components/AgentDetailModal';
 import { PermissionGapNotice } from '../components/PermissionGapNotice';
 import { WorkflowDialog } from '../components/WorkflowDialog';
@@ -500,6 +502,12 @@ export function ChatPage({
 
   /** 待审查变更（期四）：采纳/保留/丢弃，决策结果落一条 note 回群聊 */
   const groupReview = useGroupReview(isGroup ? currentSessionId : null, group.isLoading);
+
+  /** ⑦b：编排回滚点。每棒一个点，一轮结束自动重拉 */
+  const groupCheckpoints = useOrchestrationCheckpoints(
+    isGroup ? currentSessionId : null,
+    group.isLoading
+  );
 
   /**
    * 期四：把「采纳/保留/丢弃」的结果落成一条群 note。
@@ -1117,6 +1125,14 @@ export function ChatPage({
         // 群成员就是评审员候选：编排里带 reviewer 角色的槽位也在这份名单里，
         // 所以不需要为了一个下拉再去拉一遍编排配置（那会让面板依赖两条加载链）。
         reviewers={reviewerOptions}
+      />
+    ) : undefined,
+    checkpointPanel: isGroup ? (
+      <OrchestrationCheckpointPanel
+        entries={groupCheckpoints.entries}
+        loading={groupCheckpoints.loading}
+        onRefresh={groupCheckpoints.refresh}
+        onRollback={groupCheckpoints.rollback}
       />
     ) : undefined,
   };

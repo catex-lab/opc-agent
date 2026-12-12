@@ -553,7 +553,20 @@ try {
     // —— 悬浮提示：完整地址 + 两个次要动作
     const target = page.locator('t-chat-md-content a[data-opc-extlink]').first();
     await target.hover();
-    await page.waitForTimeout(250);
+    // tooltip 由同步 mouseover 触发；整链高负载下 hover 送达可能晚于固定 250ms。
+    // 等被测元素自身可见；超时不抛，继续走下面的 ok() 让真回归仍然变红。
+    try {
+      await page.waitForFunction(
+        () => {
+          const el = document.querySelector('[data-answer-link-tip]');
+          return !!el && el.getAttribute('data-show') === '1' && el.getBoundingClientRect().width > 0;
+        },
+        null,
+        { timeout: 5000 }
+      );
+    } catch {
+      // 留给下面的 ok() 报红
+    }
     const tip = await page.evaluate(() => {
       const el = document.querySelector('[data-answer-link-tip]');
       if (!el) return { missing: true };

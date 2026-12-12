@@ -111,7 +111,13 @@ async function shot(name) {
 
 // 「新建对话」页：进入一个「已存在但还没有消息」的直聊会话 → ChatPage 渲染 NewChatView
 await gotoReady(page, base + '/chat/new1');
-await page.waitForTimeout(1200);
+/**
+ * 场景卡由 NewChatView 在首轮数据落地后才挂载。原来固定等 1200ms，
+ * 整链冷启动（前面刚跑完 model-catalog，浏览器/磁盘都在忙）时不够，
+ * 六张卡一次都没渲染就被断言 → 一次性假红（单跑却 22/22）。
+ * 改成等被测元素本身可见，超时仍会红但不会再随机器负载漂移。
+ */
+await page.locator('[data-scenario="work"]').first().waitFor({ state: 'visible', timeout: 20000 });
 
 console.log('\n[1] 场景区渲染');
 const labels = ['工作', '问答', '开发', '代码', '写作', '生图'];

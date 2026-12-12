@@ -43,6 +43,8 @@ export interface GroupTaskPanelProps {
   onRefresh?: () => void;
   /** 期四：待审查变更区（可选）。传了就在任务列表下方挂一块 */
   reviewPanel?: ReactNode;
+  /** ⑦b：编排回滚点区（可选）。与审查区同槽位、上下排列 */
+  checkpointPanel?: ReactNode;
   /** 关掉看板（回到群成员栏）。缺省不渲染关闭键 */
   onClose?: () => void;
   /** 编排仍在跑：头部挂一条 14×2 扫描线 */
@@ -54,6 +56,7 @@ export function GroupTaskPanel({
   summary,
   onRefresh,
   reviewPanel,
+  checkpointPanel,
   onClose,
   isStreaming = false,
 }: GroupTaskPanelProps) {
@@ -158,6 +161,13 @@ export function GroupTaskPanel({
           <div className="gtp-review" data-panel-review ref={reviewRef}>
             <div className="gtp-review-title">{t('chat.review.open')}</div>
             {reviewPanel}
+          </div>
+        )}
+
+        {/* ⑦b：回滚点不并进任务行 —— 任务已结案的点仍然要能回滚 */}
+        {checkpointPanel && (
+          <div className="gtp-review" data-panel-checkpoint-slot>
+            {checkpointPanel}
           </div>
         )}
       </div>
