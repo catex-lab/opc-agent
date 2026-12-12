@@ -144,7 +144,9 @@ async function main() {
     'D-2 判据在**建消息/起进程之前**（否则已经花了钱才拦）'
   );
   ok(/isBudgetExceeded/.test(runner), 'D-3 TurnRunner 暴露触顶状态给调用方');
-  ok(/insertOrchestrationLedger/.test(runner), 'D-4 每一棒写台账');
+  // 2026-12-12：⑦ 后每一棒走同事务的「台账 + 回滚点」落库，
+  // 旧的单表写入已移除；钉住新出口，避免以后有人退回单表写入而断言还绿。
+  ok(/db\.insertLedgerAndCheckpoint\(/.test(runner), 'D-4 每一棒写台账（与回滚点同事务）');
 
   const pipeline = stripComments(src('server/pipeline.ts'));
   ok(/budgetExceeded/.test(pipeline), 'D-5 流水线识别预算触顶');

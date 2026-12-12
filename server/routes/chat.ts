@@ -2885,6 +2885,8 @@ app.post("/api/group-chat", async (req, res) => {
               // 只把真正可用的 Agent 纳入编排：把任务派给一个必然失败的人，
               // 只会浪费一轮调用并给用户一个空结果
               isUsable: id => registry.get(id)?.status.availability === 'ready',
+              // M2 replan：接力一失败就停，本轮内攒不到 N 次；连败必须跨轮看台账
+              failureStreak: () => db.consecutiveFailedLedgerRuns(session.id),
             }
           );
           orchestrationFinished = !ac.signal.aborted;

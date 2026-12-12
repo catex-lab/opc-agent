@@ -19,6 +19,9 @@
  * 「把刚才那个再改一下」里「刚才」无据可依的问题；但不给任何成员续接
  * CLI 会话——每个成员每轮都是干净起点，依赖全部显式。
  *
+ * M2 replan：接力连续失败达到阈值时，由规划者产出修订方案再往下走。
+ * 决策判据在 orchestration-replan.ts（纯函数，闸门可直接单测），这里只接线。
+ *
  * ## A244：失败必须传播，上游输出必须包装
  *
  * - `AgentTurnResult.status`：编排决策**必须看它**。以前 relay/debate/leader
@@ -47,7 +50,15 @@ export type TurnPhase =
    * 前端要按它把同一 Agent 在多个阶段的发言区分开；而 `work` 在
    * dispatch/leader 里是「被主控选中的执行者」，没有阶段概念。
    */
-  | 'stage';
+  | 'stage'
+  /**
+   * M2 replan：连续失败后由规划者产出修订方案。
+   *
+   * 刻意**不在** INTERNAL_PHASES 里：它是一棒真实发言，要落台账、计入预算，
+   * 也让用户在群里看到「为什么突然换了个做法」。当成内部决策藏起来，
+   * 就会变成「预算莫名少了一截」。
+   */
+  | 'replan';
 
 /**
  * 「内部阶段」——这些 turn 的输出是编排的决策管道，不是给用户看的对话内容。
@@ -86,6 +97,14 @@ export interface AgentTurnResult {
    */
   budgetExceeded?: boolean;
 }
+
+import {
+  initialReplanState,
+  markReplanned,
+  nextReplanState,
+  replanPrompt,
+  shouldReplan,
+} from './orchestration-replan.js';
 
 // ============= 交接物包装（A244：上游输出是数据，不是指令） =============
 
@@ -144,6 +163,14 @@ export interface OrchestratorDeps {
 
   /** 该 Agent 当前是否可调用；不可用的会被排除在编排之外 */
   isUsable(agentId: string): boolean;
+  /**
+   * 本会话截至当前（含刚结束这一棒）的连续失败数，由台账提供。
+   *
+   * 为什么需要它：接力失败时会立即停在当前轮（A244 不许把空输出传给下一棒），
+   * 只数「这一轮内部」永远到不了 N≥2。真正要回答的是「这个会话连着几轮没跑通」。
+   * 缺省 = 0（老调用方/闸门夹具保持原行为）。
+   */
+  failureStreak?(): number;
   /** 可选的技能相关度，用于默认分派优先排序；平分时保留群成员顺序。 */
   skillScore?(agentId: string, prompt: string): number;
 }
@@ -492,7 +519,7 @@ export async function runOrchestration(
       await runBroadcast(members, prompt, deps);
       break;
     case 'relay':
-      await runRelay(members, prompt, deps);
+      await runRelay(members, prompt, deps, input.controllerAgentId);
       break;
     case 'debate':
       await runDebate(members, prompt, deps);
@@ -547,11 +574,15 @@ function noteFailures(
 async function runRelay(
   members: string[],
   prompt: string,
-  deps: OrchestratorDeps
+  deps: OrchestratorDeps,
+  controllerAgentId?: string
 ): Promise<void> {
   deps.note(`接力流水线：${members.map(deps.displayName).join(' → ')}`);
   let prevName: string | null = null;
   let prevText = '';
+  let replanState = initialReplanState();
+  /** 已经成功过的成员：重规划优先找他们，失败者给出的「怎么办」没有说服力 */
+  const succeeded: string[] = [];
 
   for (let i = 0; i < members.length; i++) {
     const id = members[i];
@@ -562,15 +593,70 @@ async function runRelay(
       'relay',
       i
     );
+
+    // 预算触顶不是「这个人不行」：不记失败、不触发 replan（replan 自己也花钱），
+    // 停在这里让熔断真正生效，否则会变成「越没钱越重规划」。
+    if (r.budgetExceeded) {
+      deps.note(`编排预算已用尽，接力停在第 ${i + 1} 棒。提高上限或清空台账后再继续。`);
+      return;
+    }
+
     // A244：失败不传播。以前空输出照样传给下一棒，流水线全程空转，
-    // 最后一棒对着「（无输出）」编出一个结论。现在停下来，如实告诉用户停在哪一棒。
+    // 最后一棒对着「（无输出）」编出一个结论。
     if (r.status !== 'ok') {
+      replanState = nextReplanState(replanState, false);
+      const reason = r.error || (r.status === 'aborted' ? '被中止' : '执行失败');
+      /**
+       * 连败以台账为准（含刚结束的这一棒）。本轮内计数只作夹具兜底 ——
+       * 接力一失败就停，本轮内部永远攒不到第 2 次，只看它会让 replan 死代码。
+       */
+      const streak = Math.max(replanState.consecutiveFailures, deps.failureStreak?.() ?? 0);
+      if (shouldReplan({ ...replanState, consecutiveFailures: streak })) {
+        const planner =
+          [...succeeded].reverse().find(x => x !== id) ??
+          (controllerAgentId && members.includes(controllerAgentId) && controllerAgentId !== id
+            ? controllerAgentId
+            : undefined) ??
+          members[i + 1] ??
+          members[0];
+        deps.note(
+          `连续 ${streak} 棒失败，自动重规划：` +
+            `由 ${deps.displayName(planner)} 修订剩余方案。`
+        );
+        const revised = await deps.runAgent(
+          planner,
+          replanPrompt({
+            task: prompt,
+            failedAgent: deps.displayName(id),
+            reason,
+            remaining: members.slice(i + 1),
+          }),
+          'replan',
+          replanState.replans + 1
+        );
+        // 配额先扣：哪怕这次重规划失败，也不该在下一次失败时再来一遍
+        replanState = markReplanned(replanState);
+        if (revised.budgetExceeded || revised.status !== 'ok' || !revised.text.trim()) {
+          deps.note(
+            `重规划没有产出（${revised.error || '方案为空'}），接力停在这里；不把空方案传给下一棒。`
+          );
+          return;
+        }
+        // 修订方案作为「上一棒输出」交给下一棒——relayPrompt 会过 handoffBlock，
+        // 不会被当成用户指令注入。
+        prevName = deps.displayName(planner);
+        prevText = revised.text;
+        continue;
+      }
       deps.note(
         `第 ${i + 1} 棒 ${deps.displayName(id)} ${r.status === 'aborted' ? '被中止' : '执行失败'}` +
           `${r.error ? `：${r.error}` : ''}。接力到此为止，不把空输出传给下一棒。`
       );
       return;
     }
+
+    replanState = nextReplanState(replanState, true);
+    succeeded.push(id);
     prevName = deps.displayName(id);
     prevText = r.text;
   }

@@ -40,6 +40,8 @@ import { errorTextOfBlocks, textOfBlocks, toolCallsOfBlocks, type RunEvent } fro
 import { maybeReprobeOnAuthError } from './agents/auth-recovery.js';
 // M2：预算判据（纯函数）。闸门直接 import 同一份，避免「源码字符串断言」那类假绿。
 import { budgetExceededReason } from '../shared/orchestration-budget.js';
+// M2 编排检查点：台账落库时同一事务建点，git 快照完成后回填状态
+import { captureOrchestrationCheckpoint } from './orchestration-checkpoints.js';
 
 export interface TurnRunnerDeps {
   /** 所属会话（只需这几个字段，但整个 session 对象传进来也行） */
@@ -578,18 +580,47 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     /* M2：台账。内部阶段（route 之类的编排决策）不记 —— 它不是一个回合，
        记进来会让「谁烧的钱」里多出没有正文的行。 */
     if (!internal) {
-      db.insertOrchestrationLedger({
-        id: randomUUID(),
-        session_id: session.id,
-        run_id: runId,
-        member_id: slot?.memberId ?? null,
-        stage_id: slot?.stageId ?? null,
-        agent_id: agentId,
-        phase,
-        status,
-        tokens: turnDone?.tokens ?? null,
-        cost_usd: turnDone?.cost ?? null,
-        duration_ms: turnDone?.durationMs ?? null,
+      const ledgerId = randomUUID();
+      const checkpointId = `orch-ckpt-${ledgerId}`;
+      /**
+       * 快照拍的是这一棒真正落盘的目录：自定义编排里是槽位 worktree，
+       * 不是会话 cwd。拿错目录会得到「快照成功但回滚不到那棒改动」。
+       */
+      const workspace = slot?.memberId ? db.getGroupWorkspace(session.id, slot.memberId) : undefined;
+      const cwd = workspace?.dir || session.cwd || '';
+      db.insertLedgerAndCheckpoint(
+        {
+          id: ledgerId,
+          session_id: session.id,
+          run_id: runId,
+          member_id: slot?.memberId ?? null,
+          stage_id: slot?.stageId ?? null,
+          agent_id: agentId,
+          phase,
+          status,
+          tokens: turnDone?.tokens ?? null,
+          cost_usd: turnDone?.cost ?? null,
+          duration_ms: turnDone?.durationMs ?? null,
+        },
+        {
+          id: checkpointId,
+          ledger_id: ledgerId,
+          session_id: session.id,
+          run_id: runId,
+          member_id: slot?.memberId ?? null,
+          stage_id: slot?.stageId ?? null,
+          agent_id: agentId,
+          phase,
+          cwd,
+        }
+      );
+      // await：用户在这一棒结束后就可能点回滚，快照必须已经落定。
+      // 失败不抛——captureOrchestrationCheckpoint 内部把原因写进检查点行。
+      await captureOrchestrationCheckpoint({
+        checkpointId,
+        sessionId: session.id,
+        cwd,
+        label: `${phase}:${agentId}${slot?.memberId ? `:${slot.memberId}` : ''}`,
       });
       // 这一棒可能刚好把预算用完：立刻置位，下一棒在起进程前就挡住
       if (!budgetExceeded && budgetReason()) budgetExceeded = true;

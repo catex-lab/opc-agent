@@ -181,8 +181,11 @@ ok(!/api\/permission-response/.test(ugc), 'useGroupChat 同上');
 // 本轮结束必须清 pending：服务端已按 cancelled 兑现，留着就是永远批不掉的僵尸卡。
 // 窗口写 300 字符而不是紧邻：分支里允许带解释注释（注释正是「为什么」的载体，
 // 不该为了迁就正则而删掉）。
-ok(/case 'run_end':[\s\S]{0,300}?markSessionEnded\(realSessionId\)/.test(uc), 'useChat 在 run_end 收尾时摘 pending');
-ok(/case 'error':[\s\S]{0,300}?markSessionEnded\(realSessionId\)/.test(uc), 'useChat 在 error 收尾时摘 pending');
+// 2026-12-12：③ 加了 runId 隔离 —— 收尾只能摘**本轮**的卡，不能按 sessionId 一锅端。
+// 断言钉「第二参带 runId」这个契约，不钉 `?? undefined` 的具体写法（换个兜底不该假红）。
+ok(/case 'run_end':[\s\S]{0,300}?markSessionEnded\(realSessionId,\s*[^)]*runId/.test(uc), 'useChat 在 run_end 收尾时只摘本轮的 pending');
+ok(/case 'error':[\s\S]{0,300}?markSessionEnded\(realSessionId,\s*[^)]*runId/.test(uc), 'useChat 在 error 收尾时只摘本轮的 pending');
+ok(!/markSessionEnded\(realSessionId\)/.test(uc), 'useChat 不再按 sessionId 一锅端（会抹掉同会话另一轮的卡）');
 ok(/case 'done':[\s\S]{0,400}?markSessionEnded\(opts\.currentSessionId/.test(ugc), 'useGroupChat 在流结束（done）时摘 pending');
 // 反向探针：群聊的 error 是单条 run 级别的，清了会把同会话另一条仍在等授权的卡抹掉
 ok(!/case 'error':[\s\S]{0,300}?markSessionEnded/.test(ugc), 'useGroupChat 的 error 分支不清队列（单 run 报错不牵连别人）');

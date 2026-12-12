@@ -462,6 +462,18 @@ export function ChatPage({
     [groupMembers]
   );
 
+  /**
+   * 评审员候选（M2 review：多评审员取最高）。
+   *
+   * 身份用 `agentId` 而不是槽位 id：编排每改一次槽位 id 就换一批，已经落库的
+   * 分数会变成一串孤儿 id 挂在明细里；而「同一个 Agent 改主意」在服务端恰好
+   * 就是「覆盖自己那个分」，语义对得上。
+   */
+  const reviewerOptions = useMemo(
+    () => groupMembers.map(m => ({ id: m.id, name: m.name })),
+    [groupMembers]
+  );
+
   // 群聊自己的发送通道：多 Agent、按编排模式调度，与一对一的 useChat 分开
   const group = useGroupChat({
     currentSessionId: currentSession?.id ?? null,
@@ -1101,6 +1113,10 @@ export function ChatPage({
         onDecide={groupReview.decide}
         onRefresh={groupReview.refresh}
         onNote={pushGroupNote}
+        onScore={groupReview.submitScore}
+        // 群成员就是评审员候选：编排里带 reviewer 角色的槽位也在这份名单里，
+        // 所以不需要为了一个下拉再去拉一遍编排配置（那会让面板依赖两条加载链）。
+        reviewers={reviewerOptions}
       />
     ) : undefined,
   };

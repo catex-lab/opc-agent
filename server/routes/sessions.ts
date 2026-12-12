@@ -475,6 +475,35 @@ export function registerSessionRoutes(app: Express): void {
   });
 
   /**
+   * M2 review：记录一次评审打分（多评审员取最高）。
+   *
+   * 只收「一个评审员的一个分数」，整份明细由服务端合并 —— 同一 reviewerId
+   * 再次打分是覆盖，不是追加（评审员改主意时不该在面板上同时留着两个分）。
+   * 分数校验在 `groupReview.submitReviewScore` 里做，非法值 400 不静默纠正。
+   */
+  app.post("/api/group-workspaces/:sessionId/review-score", (req, res) => {
+    try {
+      const { sessionId } = req.params;
+      const { slotKey, reviewerId, reviewerName, score, note } = req.body ?? {};
+      if (!db.getSession(sessionId)) return res.status(404).json({ error: "会话不存在" });
+      if (typeof slotKey !== "string" || !slotKey) {
+        return res.status(400).json({ error: "缺少 slotKey" });
+      }
+      const result = groupReview.submitReviewScore(sessionId, slotKey, {
+        reviewerId: typeof reviewerId === "string" ? reviewerId : "",
+        reviewerName: typeof reviewerName === "string" ? reviewerName : undefined,
+        score: typeof score === "number" ? score : Number(score),
+        note: typeof note === "string" ? note : undefined,
+      });
+      if (!result.ok) return res.status(400).json({ error: result.error });
+      res.json(result);
+    } catch (error: any) {
+      console.error("[GroupReview] Score error:", error);
+      res.status(500).json({ error: error?.message || "记录评分失败" });
+    }
+  });
+
+  /**
    * 决策一个槽位：adopt / keep / discard。
    *
    * discard 必须带 `confirm: true`——删槽位是不可逆操作（虽然磁盘目录保留），
@@ -651,6 +680,47 @@ export function registerSessionRoutes(app: Express): void {
     } catch (error: any) {
       console.error('[Orchestration] Ledger read error:', error);
       res.status(500).json({ error: error?.message || '读取编排台账失败' });
+    }
+  });
+
+  /**
+   * M2 编排检查点（只读）：一棒一点，与台账逐行对得上。
+   *
+   * 不在这里删点：回滚点是审计材料，删了就再也回答不了「那一棒改了什么」。
+   */
+  app.get("/api/sessions/:sessionId/orchestration-checkpoints", (req, res) => {
+    try {
+      const raw = Number(req.query.limit);
+      const limit = Number.isFinite(raw) ? Math.max(1, Math.min(1000, raw)) : 200;
+      const sessionId = req.params.sessionId;
+      if (!db.getSession(sessionId)) return res.status(404).json({ error: "会话不存在" });
+      res.json({ entries: db.listOrchestrationCheckpoints(sessionId, limit) });
+    } catch (error: any) {
+      console.error('[Orchestration] Checkpoint read error:', error);
+      res.status(500).json({ error: error?.message || '读取编排检查点失败' });
+    }
+  });
+
+  /**
+   * M2 编排检查点回滚。
+   *
+   * 必须 `confirm: true`：恢复会覆盖工作区文件（虽然不删台账、不动对话），
+   * 和 discard 一样是不可逆的现场改动，不允许一次误点就执行。
+   */
+  app.post("/api/sessions/:sessionId/orchestration-checkpoints/:checkpointId/rollback", async (req, res) => {
+    try {
+      const { sessionId, checkpointId } = req.params;
+      if (!db.getSession(sessionId)) return res.status(404).json({ error: "会话不存在" });
+      if ((req.body ?? {}).confirm !== true) {
+        return res.status(400).json({ error: '请确认后再回滚', needConfirm: true });
+      }
+      const { restoreOrchestrationCheckpoint } = await import('../orchestration-checkpoints.js');
+      const result = await restoreOrchestrationCheckpoint(sessionId, checkpointId);
+      if (!result.ok) return res.status(400).json({ error: result.reason });
+      res.json(result);
+    } catch (error: any) {
+      console.error('[Orchestration] Checkpoint rollback error:', error);
+      res.status(500).json({ error: error?.message || '回滚编排检查点失败' });
     }
   });
 

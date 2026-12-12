@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { MessagePlugin, Dialog } from 'tdesign-react';
 import { TcButton } from './TcButton';
-import { Check, Archive, Trash2, AlertTriangle } from 'lucide-react';
+import { Check, Archive, Trash2, AlertTriangle, Star } from 'lucide-react';
 import { useTranslation, type MessageKey } from '../i18n';
-import type { ReviewSnapshot, ReviewSlot, ReviewAction } from '../hooks/useGroupReview';
+import type { ReviewSnapshot, ReviewSlot, ReviewAction, ScoreInput, ScoreResult } from '../hooks/useGroupReview';
 import { DialogCloseButton } from './DialogCloseButton';
 import '../trace/groupReviewPanel.css';
 
@@ -28,6 +28,21 @@ interface GroupReviewPanelProps {
   onRefresh: () => void;
   /** 决策结果回群聊（落一条 note，可追溯） */
   onNote?: (text: string) => void;
+  /**
+   * 记录一次评审打分（多评审员取最高）。
+   *
+   * 缺省 = 只显示明细、不给录入入口 —— 一对一路径与「没有成员」的空群
+   * 都不该长出一个点不动的按钮。
+   */
+  onScore?: (slotKey: string, input: ScoreInput) => Promise<ScoreResult>;
+  /**
+   * 可打分的评审员候选。
+   *
+   * 用 `agentId` 当 reviewerId 而不是槽位 id：编排改一次槽位 id 就换一批，
+   * 而库里已经落下的分数会变成一串孤儿 id 挂在明细里。同一个 Agent 改主意
+   * 就是「覆盖自己那个分」，正好是服务端的语义。
+   */
+  reviewers?: { id: string; name: string }[];
 }
 
 /**
@@ -56,10 +71,27 @@ const STATUS_LABEL: Record<string, MessageKey> = {
   abandoned: 'chat.review.status.abandoned',
 };
 
-export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNote }: GroupReviewPanelProps) {
+export function GroupReviewPanel({
+  snapshot,
+  loading,
+  onDecide,
+  onRefresh,
+  onNote,
+  onScore,
+  reviewers,
+}: GroupReviewPanelProps) {
   const { t } = useTranslation();
   const [pending, setPending] = useState<string | null>(null);
   const [discardTarget, setDiscardTarget] = useState<ReviewSlot | null>(null);
+  /** 正在打分的槽位；null = 没有展开的录入区（同一时刻只开一个） */
+  const [scoreTarget, setScoreTarget] = useState<string | null>(null);
+  const [scoreReviewer, setScoreReviewer] = useState('');
+  const [scoreValue, setScoreValue] = useState('');
+  const [scoreNote, setScoreNote] = useState('');
+  const [scoreSaving, setScoreSaving] = useState(false);
+
+  const candidates = reviewers ?? [];
+  const canScore = !!onScore && candidates.length > 0;
 
   if (!snapshot) {
     return <div className="grp-empty" data-review-empty>{t('chat.review.loading')}</div>;
@@ -85,6 +117,61 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
       }
     } finally {
       setPending(null);
+    }
+  };
+
+  /**
+   * 默认评审员：优先挑「不是这份产出的作者」的人。
+   *
+   * 自评不禁止（服务端也不拦，一个 Agent 完全可能审自己的产出），但默认值
+   * 给作者本人是没意义的 —— 用户每次都得手动改一次下拉，很快就懒得评分了。
+   */
+  const defaultReviewerId = (slot: ReviewSlot) =>
+    candidates.find(r => r.id !== slot.agentId)?.id ?? candidates[0]?.id ?? '';
+
+  const openScore = (slot: ReviewSlot) => {
+    const reviewerId = defaultReviewerId(slot);
+    const prev = slot.scores.find(s => s.reviewerId === reviewerId);
+    setScoreTarget(slot.slotKey);
+    setScoreReviewer(reviewerId);
+    // 预填这个人上次打的分：改分是「改一个数」，不是重新想一个数
+    setScoreValue(prev ? String(prev.score) : '');
+    setScoreNote(prev?.note ?? '');
+  };
+
+  const pickReviewer = (slot: ReviewSlot, reviewerId: string) => {
+    const prev = slot.scores.find(s => s.reviewerId === reviewerId);
+    setScoreReviewer(reviewerId);
+    setScoreValue(prev ? String(prev.score) : '');
+    setScoreNote(prev?.note ?? '');
+  };
+
+  const submitScore = async (slot: ReviewSlot) => {
+    if (!onScore) return;
+    // 前端先挡一次只为省一次往返；判定口径与 server/group-review.ts 完全一致
+    const value = Number(scoreValue);
+    if (!Number.isInteger(value) || value < 0 || value > 100) {
+      MessagePlugin.warning(t('chat.review.scoreInvalid'));
+      return;
+    }
+    const reviewer = candidates.find(r => r.id === scoreReviewer);
+    if (!reviewer) return;
+    setScoreSaving(true);
+    try {
+      const result = await onScore(slot.slotKey, {
+        reviewerId: reviewer.id,
+        reviewerName: reviewer.name,
+        score: value,
+        ...(scoreNote.trim() ? { note: scoreNote.trim() } : {}),
+      });
+      if (!result.ok) {
+        MessagePlugin.warning(result.error || t('chat.review.failed'));
+        return;
+      }
+      MessagePlugin.success(t('chat.review.scoreDone', { name: reviewer.name, n: value }));
+      setScoreTarget(null);
+    } finally {
+      setScoreSaving(false);
     }
   };
 
@@ -134,6 +221,96 @@ export function GroupReviewPanel({ snapshot, loading, onDecide, onRefresh, onNot
               {!slot.adoptable && slot.blockedReason && (
                 <div className="grp-blocked" data-review-blocked>
                   {slot.blockedReason}
+                </div>
+              )}
+
+              {/* 评分区：有分或能打分才占位。没有分数的槽位不长一行「暂无评分」——
+                  那只是把「没有」画出来，还会把每一行都撑高一级。 */}
+              {(slot.bestScore !== null || canScore) && (
+                <div className="grp-score" data-review-score-bar={slot.slotKey}>
+                  {slot.bestScore !== null && (
+                    <span className="grp-score-best" data-review-best={slot.bestScore}>
+                      <Star size={11} aria-hidden="true" />
+                      {t('chat.review.bestScore', { n: slot.bestScore })}
+                    </span>
+                  )}
+                  {slot.scores.length > 0 && (
+                    <span
+                      className="grp-score-detail"
+                      data-review-scores={slot.scores.length}
+                      title={slot.scores
+                        .map(s => `${s.reviewerName || s.reviewerId} ${s.score}${s.note ? `：${s.note}` : ''}`)
+                        .join('\n')}
+                    >
+                      {slot.scores.map(s => `${s.reviewerName || s.reviewerId} ${s.score}`).join(' · ')}
+                    </span>
+                  )}
+                  {canScore && scoreTarget !== slot.slotKey && (
+                    <button
+                      type="button"
+                      className="grp-score-open"
+                      onClick={() => openScore(slot)}
+                      data-review-score-open={slot.slotKey}
+                    >
+                      {slot.bestScore === null ? t('chat.review.score') : t('chat.review.rescore')}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {canScore && scoreTarget === slot.slotKey && (
+                <div className="grp-score-form" data-review-score-form={slot.slotKey}>
+                  <select
+                    className="tc-input grp-score-select"
+                    value={scoreReviewer}
+                    onChange={e => pickReviewer(slot, e.target.value)}
+                    aria-label={t('chat.review.scoreReviewer')}
+                    data-review-score-reviewer={slot.slotKey}
+                  >
+                    {candidates.map(r => (
+                      <option key={r.id} value={r.id}>{r.name}</option>
+                    ))}
+                  </select>
+                  <input
+                    className="tc-input grp-score-value"
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={1}
+                    inputMode="numeric"
+                    value={scoreValue}
+                    onChange={e => setScoreValue(e.target.value)}
+                    aria-label={t('chat.review.scoreValue')}
+                    data-review-score-value={slot.slotKey}
+                  />
+                  <input
+                    className="tc-input grp-score-note"
+                    type="text"
+                    maxLength={500}
+                    value={scoreNote}
+                    onChange={e => setScoreNote(e.target.value)}
+                    placeholder={t('chat.review.scoreNotePlaceholder')}
+                    aria-label={t('chat.review.scoreNote')}
+                    data-review-score-note={slot.slotKey}
+                  />
+                  <div className="grp-score-form-actions">
+                    <TcButton
+                      intent="primary"
+                      loading={scoreSaving}
+                      disabled={scoreSaving}
+                      onClick={() => void submitScore(slot)}
+                      data-review-score-submit={slot.slotKey}
+                    >
+                      {t('chat.review.scoreSubmit')}
+                    </TcButton>
+                    <TcButton
+                      disabled={scoreSaving}
+                      onClick={() => setScoreTarget(null)}
+                      data-review-score-cancel={slot.slotKey}
+                    >
+                      {t('chat.review.cancel')}
+                    </TcButton>
+                  </div>
                 </div>
               )}
 

@@ -129,7 +129,10 @@ console.log('\n[1] 能力事件在消息流内一等可见（2026-12-08 起不�
   // contextUsage 按设计不再画调试胶囊：数字合并进气泡底部元信息行
   ok((await h.page.locator('[data-capability-block="contextUsage"]').count()) === 0,
     '1-3 contextUsage 不画灰底胶囊（并入元信息行）');
-  const ctx = h.page.locator('[data-ctx-percent]').first();
+  // 2026-12-12：M5 头部也加了一条 data-ctx-percent 进度条（无文字），
+  // 这里要的是**消息元信息行**里的百分比数字，必须按 .tc-ctx 收窄，
+  // 否则 first() 命中头部空条 → textContent 为空 → 假红。
+  const ctx = h.page.locator('.tc-ctx[data-ctx-percent]').first();
   ok((await ctx.count()) >= 1, '1-4 上下文占用并入元信息行（data-ctx-percent）');
   const ctxText = (await ctx.textContent().catch(() => '')) ?? '';
   ok(/%/.test(ctxText), '1-5 上下文占用给的是百分比（不是原始 token 数）', ctxText.slice(0, 40));

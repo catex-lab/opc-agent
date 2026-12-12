@@ -292,6 +292,8 @@ db.exec(`
     branch TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('active', 'pending_review', 'merged', 'conflict', 'failed', 'abandoned')),
     changes_json TEXT,
+    -- M2 review：各评审员评分明细（JSON 数组）。最高分由读取方派生，不另存列。
+    review_scores TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
@@ -384,6 +386,35 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_group_orch_ledger_session
     ON group_orchestration_ledger(session_id, created_at);
+
+  -- M2 编排检查点：每一棒一个回滚点，与台账同一 id、同一事务落库。
+  --
+  -- 为什么不能只在内存里记 ref：回滚是跨重启的操作，进程一退就没了等于没有。
+  -- 为什么 ledger_id 唯一：一棒两点会让「回到第 N 棒」有两个答案；一棒无点
+  -- 则是「台账说跑过、回滚却找不到」——两种都必须靠唯一约束挡住。
+  -- status=pending 的行也算有主：git 快照没做成时写 unsupported/failed 与原因，
+  -- 而不是删行——用户至少要看到「这一棒没有回滚点，因为…」。
+  CREATE TABLE IF NOT EXISTS group_orchestration_checkpoints (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    ledger_id TEXT NOT NULL UNIQUE,
+    run_id TEXT,
+    member_id TEXT,
+    stage_id TEXT,
+    agent_id TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    ref TEXT,
+    commit_sha TEXT,
+    cwd TEXT,
+    reason TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_group_orch_checkpoints_session
+    ON group_orchestration_checkpoints(session_id, seq);
 
   -- 过程能力档的观测结果（P2）。
   --
@@ -674,6 +705,8 @@ ensureColumn('messages', 'subagent_name', 'subagent_name TEXT');
 ensureColumn('group_orchestration_stages', 'checklist', 'checklist TEXT');
 // M2 custom：自定义成员顺序。老库为 NULL = 按 member_ids 原序，语义正确。
 ensureColumn('group_orchestration_stages', 'member_order', 'member_order TEXT');
+// M2 review：评分明细。老库为 NULL = 还没人打分，语义正确。
+ensureColumn('group_workspaces', 'review_scores', 'review_scores TEXT');
 
 /**
  * 二期：把隔离槽位的唯一键从「Agent」搬到「槽位」。
@@ -1307,6 +1340,13 @@ export interface DbGroupWorkspace {
   status: GroupWorkspaceStatus;
   /** git status 的文件清单 JSON 数组字符串；没有则为 NULL */
   changes_json: string | null;
+  /**
+   * M2 review：各评审员的评分（JSON 数组）。
+   *
+   * 只存**明细**，不存「最高分」—— 最高分是派生值，两处各存一份迟早
+   * 出现「明细说 80、徽标显示 90」的不一致。
+   */
+  review_scores: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -1499,6 +1539,28 @@ export function getOrchestrationSpend(sessionId: string): { tokens: number; cost
   };
 }
 
+/**
+ * 会话最近「连续失败」的棒数（以台账为准，跨重启）。
+ *
+ * 为什么按会话而不是按 Agent：接力里连续两棒可能是两个不同成员失败，
+ * 那也是「这条流水线连着两次没跑通」，按 Agent 拆开反而永远数不到 2。
+ * 成功的任意一棒都会打断连败；replan 自己也是一棒，成功即打断。
+ */
+export function consecutiveFailedLedgerRuns(sessionId: string): number {
+  const rows = db
+    .prepare(
+      `SELECT status FROM group_orchestration_ledger
+        WHERE session_id = ? ORDER BY created_at DESC, rowid DESC`
+    )
+    .all(sessionId) as Array<{ status?: string }>;
+  let n = 0;
+  for (const row of rows) {
+    if (row.status === 'ok') break;
+    n += 1;
+  }
+  return n;
+}
+
 export function listOrchestrationLedger(sessionId: string, limit = 200): OrchestrationLedgerEntry[] {
   const rows = db
     .prepare(
@@ -1507,6 +1569,134 @@ export function listOrchestrationLedger(sessionId: string, limit = 200): Orchest
     )
     .all(bind(sessionId), bind(Math.max(1, Math.min(1000, limit)))) as unknown as OrchestrationLedgerEntry[];
   return rows;
+}
+
+// ── M2 编排检查点 ──────────────────────────────────────────────────────
+export type OrchestrationCheckpointStatus = 'pending' | 'ok' | 'unsupported' | 'failed';
+
+export interface OrchestrationCheckpointEntry {
+  id: string;
+  session_id: string;
+  /** 与台账行的 id 一一对应 */
+  ledger_id: string;
+  run_id: string | null;
+  member_id: string | null;
+  stage_id: string | null;
+  agent_id: string;
+  phase: string;
+  seq: number;
+  status: OrchestrationCheckpointStatus;
+  ref: string | null;
+  commit_sha: string | null;
+  cwd: string | null;
+  reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NewOrchestrationCheckpoint {
+  id: string;
+  session_id: string;
+  ledger_id: string;
+  run_id?: string | null;
+  member_id?: string | null;
+  stage_id?: string | null;
+  agent_id: string;
+  phase: string;
+  /** 缺省 = 在事务里取本会话的下一个序号（并行棒不能各自在事务外算） */
+  seq?: number;
+  cwd?: string | null;
+}
+
+/**
+ * 台账行与回滚点**同一事务**落库。
+ *
+ * 先写 checkpoint（pending）再写 ledger：万一进程在两步之间倒下，留下的是
+ * 「有点无账」（无害，列表里多一行 pending），而不是「有账无点」（用户被
+ * 告知这一棒能回滚，真点下去却找不到 ref）。任何一步失败都整体回滚。
+ *
+ * 观测面写失败不能让已经跑完的一棒变成失败，所以异常只告警不抛出。
+ */
+export function insertLedgerAndCheckpoint(
+  ledger: OrchestrationLedgerInput,
+  checkpoint: NewOrchestrationCheckpoint
+): void {
+  const now = new Date().toISOString();
+  db.exec('BEGIN');
+  try {
+    // 序号必须在事务内取：broadcast 一并行就是 N 棒，在事务外各自算会撞号
+    const seqRow = db
+      .prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM group_orchestration_checkpoints WHERE session_id = ?')
+      .get(checkpoint.session_id) as { n?: number } | undefined;
+    const seq = checkpoint.seq ?? (typeof seqRow?.n === 'number' ? seqRow.n : 1);
+    db.prepare(
+      `INSERT INTO group_orchestration_checkpoints
+        (id, session_id, ledger_id, run_id, member_id, stage_id, agent_id, phase,
+         seq, status, ref, commit_sha, cwd, reason, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?, NULL, ?, ?)`
+    ).run(
+      bind(checkpoint.id), bind(checkpoint.session_id), bind(checkpoint.ledger_id),
+      bind(checkpoint.run_id ?? null), bind(checkpoint.member_id ?? null),
+      bind(checkpoint.stage_id ?? null), bind(checkpoint.agent_id), bind(checkpoint.phase),
+      bind(seq), bind(checkpoint.cwd ?? null), bind(now), bind(now)
+    );
+    db.prepare(
+      `INSERT INTO group_orchestration_ledger
+        (id, session_id, run_id, member_id, stage_id, agent_id, phase, status, tokens, cost_usd, duration_ms, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      bind(ledger.id), bind(ledger.session_id), bind(ledger.run_id),
+      bind(ledger.member_id), bind(ledger.stage_id), bind(ledger.agent_id),
+      bind(ledger.phase), bind(ledger.status), bind(ledger.tokens),
+      bind(ledger.cost_usd), bind(ledger.duration_ms), bind(ledger.created_at ?? now)
+    );
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    console.warn('[Orchestration] 台账/检查点落库失败（不影响执行）:', (e as Error)?.message);
+  }
+}
+
+/** git 快照异步完成后回填；只允许 pending → 终态，避免后来的失败覆盖先前成功 */
+export function updateOrchestrationCheckpoint(
+  id: string,
+  patch: {
+    status: OrchestrationCheckpointStatus;
+    ref?: string | null;
+    commitSha?: string | null;
+    reason?: string | null;
+  }
+): boolean {
+  const r = db.prepare(
+    `UPDATE group_orchestration_checkpoints
+        SET status = ?, ref = ?, commit_sha = ?, reason = ?, updated_at = ?
+      WHERE id = ? AND status = 'pending'`
+  ).run(
+    bind(patch.status), bind(patch.ref ?? null), bind(patch.commitSha ?? null),
+    bind(patch.reason ?? null), bind(new Date().toISOString()), bind(id)
+  );
+  return toNumber(r.changes) > 0;
+}
+
+export function getOrchestrationCheckpoint(
+  sessionId: string,
+  id: string
+): OrchestrationCheckpointEntry | undefined {
+  return db
+    .prepare('SELECT * FROM group_orchestration_checkpoints WHERE session_id = ? AND id = ?')
+    .get(sessionId, id) as unknown as OrchestrationCheckpointEntry | undefined;
+}
+
+export function listOrchestrationCheckpoints(
+  sessionId: string,
+  limit = 200
+): OrchestrationCheckpointEntry[] {
+  return db
+    .prepare(
+      `SELECT * FROM group_orchestration_checkpoints
+        WHERE session_id = ? ORDER BY seq ASC, rowid ASC LIMIT ?`
+    )
+    .all(bind(sessionId), bind(Math.max(1, Math.min(1000, limit)))) as unknown as OrchestrationCheckpointEntry[];
 }
 
 export function getGroupOrchestration(sessionId: string): {
@@ -1655,6 +1845,8 @@ export function updateGroupWorkspaceSlot(
     changes?: string[] | null;
     taskId?: string | null;
     workspaceId?: string | null;
+    /** M2 review：评分明细（整份替换）。null = 清空 */
+    reviewScores?: unknown[] | null;
   }
 ): DbGroupWorkspace | undefined {
   const fields: string[] = [];
@@ -1675,6 +1867,10 @@ export function updateGroupWorkspaceSlot(
   if (patch.workspaceId !== undefined) {
     fields.push('workspace_id = ?');
     values.push(patch.workspaceId);
+  }
+  if (patch.reviewScores !== undefined) {
+    fields.push('review_scores = ?');
+    values.push(patch.reviewScores === null ? null : JSON.stringify(patch.reviewScores));
   }
   if (fields.length === 0) return getGroupWorkspace(sessionId, slotKey);
   fields.push('updated_at = ?');

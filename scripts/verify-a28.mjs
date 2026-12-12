@@ -534,10 +534,27 @@ console.log('\n[8] 成员移出：PATCH + 最后一人被锁');
   await page.locator('[data-remove-member="opencode"]').click();
   await page.waitForTimeout(350);
   ok(await page.locator('[data-member-row]').count() === 1, '再移出一个后只剩一人', String(await page.locator('[data-member-row]').count()));
-  const disabled = await page.locator('[data-remove-member]').first().isDisabled();
+  const removeBtn = page.locator('[data-remove-member]').first();
+  const disabled = await removeBtn.isDisabled();
   ok(disabled, '最后一名成员的「移出」被禁用（空群发不了消息）');
-  const title = await page.locator('[data-remove-member]').first().getAttribute('title');
-  ok(title === '至少保留一位成员', '禁用原因写在 title 上', String(title));
+  /**
+   * M5：禁用提示从 `title` 改成 Tooltip（+ aria-label 给读屏）。
+   * 旧闸门读 title 会拿到 null —— 那是闸门没跟上实现，不是产品回退。
+   * disabled 元素不派发鼠标事件，所以必须悬停外面那层 span 载体，
+   * 且用真鼠标坐标自证「提示真的画出来了」。
+   */
+  const aria = await removeBtn.getAttribute('aria-label');
+  ok(aria === '至少保留一位成员', '禁用原因写进 aria-label（读屏可达）', String(aria));
+  const wrap = await removeBtn.locator('..').boundingBox();
+  let tip = '';
+  if (wrap) {
+    await page.mouse.move(wrap.x + wrap.width / 2, wrap.y + wrap.height / 2, { steps: 4 });
+    await page.waitForTimeout(500);
+    tip = await page.locator('.t-tooltip:visible').first().innerText().catch(() => '');
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(200);
+  }
+  ok(tip.includes('至少保留一位成员'), '悬停禁用按钮出现原因 Tooltip', JSON.stringify(tip));
   await ctx.close();
 }
 

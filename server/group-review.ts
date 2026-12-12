@@ -26,6 +26,110 @@ import { mergeWorktree, worktreeChangedFiles, type WorktreeBatch, type WorktreeS
 
 export type ReviewAction = 'adopt' | 'keep' | 'discard';
 
+/**
+ * M2 review：一个评审员的评分。
+ *
+ * 语义是「多评审员取最高」：同一份产物可以有多个评审员各打一分，
+ * 面板上的徽标取最高分，明细全部保留 —— 只留最高分会让用户看不到
+ * 「谁给了低分、为什么」，而那往往才是要看的。
+ */
+export interface ReviewScore {
+  /** 评审员标识（Agent id / 用户 id）。同一评审员再次打分是**覆盖**，不是追加 */
+  reviewerId: string;
+  /** 展示名（可缺省，UI 退回 reviewerId） */
+  reviewerName?: string;
+  /** 0–100 的整数 */
+  score: number;
+  /** 一句话理由（可缺省） */
+  note?: string;
+  /** ISO 时间 */
+  at: string;
+}
+
+/** 解析库里存的明细；任何脏数据都当「没有」，不让一条坏记录打挂面板 */
+export function parseReviewScores(raw: string | null | undefined): ReviewScore[] {
+  if (!raw) return [];
+  try {
+    const list = JSON.parse(raw);
+    if (!Array.isArray(list)) return [];
+    return list.filter((x): x is ReviewScore => {
+      if (!x || typeof x !== 'object') return false;
+      const r = x as Record<string, unknown>;
+      return (
+        typeof r.reviewerId === 'string' &&
+        r.reviewerId.length > 0 &&
+        typeof r.score === 'number' &&
+        Number.isFinite(r.score) &&
+        typeof r.at === 'string'
+      );
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** 最高分；没人打分返回 null（不返回 0 —— 0 分和没打分是两件事） */
+export function bestScoreOf(scores: readonly ReviewScore[]): number | null {
+  if (scores.length === 0) return null;
+  return Math.max(...scores.map(s => s.score));
+}
+
+export interface SubmitScoreInput {
+  reviewerId: string;
+  reviewerName?: string;
+  score: number;
+  note?: string;
+}
+
+export interface SubmitScoreResult {
+  ok: boolean;
+  error?: string;
+  scores?: ReviewScore[];
+  best?: number | null;
+}
+
+/**
+ * 记录一次评审打分。
+ *
+ * 同一 `reviewerId` 再次打分**覆盖**旧值：评审员改主意时追加会让面板上
+ * 同时出现「80 和 60」，而最高分取 80 —— 用户看到的是自己已经撤回的判断。
+ */
+export function submitReviewScore(
+  sessionId: string,
+  slotKey: string,
+  input: SubmitScoreInput
+): SubmitScoreResult {
+  const reviewerId = String(input.reviewerId ?? '').trim();
+  if (!reviewerId) return { ok: false, error: '缺少评审员标识' };
+  if (reviewerId.length > 120) return { ok: false, error: '评审员标识过长' };
+  const score = Number(input.score);
+  if (!Number.isInteger(score) || score < 0 || score > 100) {
+    return { ok: false, error: '分数必须是 0～100 的整数' };
+  }
+  const note = typeof input.note === 'string' ? input.note.trim().slice(0, 500) : '';
+  const reviewerName =
+    typeof input.reviewerName === 'string' ? input.reviewerName.trim().slice(0, 80) : '';
+
+  const row = db.getGroupWorkspace(sessionId, slotKey);
+  if (!row) return { ok: false, error: '槽位不存在' };
+
+  const prev = parseReviewScores(row.review_scores);
+  const next: ReviewScore[] = [
+    ...prev.filter(s => s.reviewerId !== reviewerId),
+    {
+      reviewerId,
+      ...(reviewerName ? { reviewerName } : {}),
+      score,
+      ...(note ? { note } : {}),
+      at: new Date().toISOString(),
+    },
+  ];
+  // 按分数降序落库，读出来就是「从高到低」，UI 不必再排
+  next.sort((a, b) => b.score - a.score);
+  db.updateGroupWorkspaceSlot(sessionId, slotKey, { reviewScores: next });
+  return { ok: true, scores: next, best: bestScoreOf(next) };
+}
+
 export interface ReviewSlot {
   /**
    * 槽位键（`member_id`，非编排路径退化成 `agent_id`）。
@@ -56,6 +160,10 @@ export interface ReviewSlot {
   adoptable: boolean;
   /** 不能采纳的原因（冲突/已合并/失败），给 UI 直接显示 */
   blockedReason?: string;
+  /** M2 review：各评审员评分（按分数降序） */
+  scores: ReviewScore[];
+  /** 最高分；没人打分 = null（0 分是有效分数，不能和「没打分」混） */
+  bestScore: number | null;
 }
 
 export interface ReviewSnapshot {
@@ -188,6 +296,7 @@ export async function buildReviewSnapshot(sessionId: string): Promise<ReviewSnap
           : (await worktreeChangedFiles({ agentId: slot.agent_id, dir: slot.dir, branch: slot.branch }))
               .map(porcelainPath)
               .filter(Boolean);
+      const scores = parseReviewScores(slot.review_scores);
       return {
         slotKey: db.groupWorkspaceKey(slot),
         memberId: slot.member_id,
@@ -197,6 +306,9 @@ export async function buildReviewSnapshot(sessionId: string): Promise<ReviewSnap
         branch: slot.branch,
         dir: slot.dir,
         files,
+        // M2 review：明细从库里解析，最高分在这里派生（不另存列）
+        scores,
+        bestScore: bestScoreOf(scores),
       };
     })
   );
