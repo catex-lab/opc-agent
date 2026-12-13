@@ -1156,6 +1156,12 @@ function honestEmptySummary(catalogSrc: string): boolean {
     doubao: 'http 通道，模型由用户在设置里填',
     qwen: 'qwen 有 --list-models（help 原文 "List available models for the current session"），但 2026-12-01 本机实测只返回 "Warning: no models available."（未配置 provider）⇒ 输出格式无从核实，走手动填',
     grok: 'grok 有 models 子命令，但 2026-12-01 本机未登录，输出是未认证兜底清单（grok-4.6 / grok-4.5）+ "You are not authenticated."，登录后的形状未核实 ⇒ 不接静态目录，走手动填',
+    // 2026-12-13 接入 DevEco Code。它**有**枚举命令（`deveco models` 实测返回
+    // deveco/GLM-5.3 与 deveco/DeepSeek-V4.1-Flash-1017 两条），本期刻意不接：
+    // 拍板契约要求「只列实测过的这两个免费通道模型」，接动态目录会把账号侧
+    // 未验证的模型也铺进选择器，等于把失败甩给用户。要接时按 opencode 的
+    // provider-model 形态加一条 CATALOG_SOURCES 即可。
+    deveco: 'deveco 有 models 子命令（2026-12-13 实测两条），但契约要求只列实测的两个免费通道模型 ⇒ 不接动态目录，静态白名单 + 手动填',
   };
 
   const declared = [...defsSrc.matchAll(/^ {6}id: '([a-z][a-z0-9-]*)',$/gm)].map(m => m[1] as string);

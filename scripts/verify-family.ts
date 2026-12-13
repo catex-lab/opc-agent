@@ -59,6 +59,10 @@ const FROZEN_IDS = [
   'codex',
   'gemini',
   'opencode',
+  // 2026-12-13：DevEco Code（华为，基于 OpenCode 扩展）。**独立 family** ——
+  // 它不发 reasoning 事件、账号体系是华为账号，并进 opencode 族会让
+  // 「同族 = 同账号」这条分组语义说谎。
+  'deveco',
   'claude',
   'hermes',
   // DSH 2026-11-24 从 comingSoon 占位转正（kind: 'acp'），id 沿用占位期命名。

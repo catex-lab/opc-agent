@@ -356,7 +356,10 @@ function killTree(child: ReturnType<typeof spawn> | undefined) {
       const byId = new Map(roster.agents.map(a => [a.id, a]));
       ok(byId.size > 0, '[3] 名册非空');
       ok(byId.has('codex') && byId.has('pi') && byId.has('kimicli'), '[3] 有源与无源条目都在名册中');
-      const sourced = ['pi', 'qoder', 'opencode', 'codex', 'claude'];
+      // 手写清单：有 `updateSource` 的条目（其余一律必须 no-source）。
+      // 2026-12-13 接入 DevEco Code 时补 `deveco`（npm 包 @deveco/deveco-code）——
+      // 漏改这里会让它被判成「无源条目却不报 no-source」。
+      const sourced = ['pi', 'qoder', 'opencode', 'codex', 'claude', 'deveco'];
       let noSourceHonest = true;
       let noSourcePresent = true;
       let sourcedShapeValid = true;

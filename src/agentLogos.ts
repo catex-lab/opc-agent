@@ -32,6 +32,7 @@ import antigravityLogo from './assets/agent-logos/antigravity.png';
 import deepseekHarnessLogo from './assets/agent-logos/deepseek-harness.svg';
 import qwenLogo from './assets/agent-logos/qwen.svg';
 import grokLogo from './assets/agent-logos/grok.svg';
+import devecoLogo from './assets/agent-logos/deveco.png';
 
 export interface AgentLogo {
   /** Vite 解析后的资源地址 */
@@ -195,6 +196,24 @@ export const AGENT_LOGOS: Record<string, AgentLogo> = {
     fit: 'contain',
     hex: '#1A1A1A',
     source: 'https://asvg.app/assets/svg/grok/grok-logomark-mono.svg',
+  },
+  // 2026-12-13 接入 DevEco Code。**官方只提供 PNG**，没有 SVG —— 逐条查过：
+  //   ① 官方仓库 gitcode.com/openharmony-sig/deveco-code 的 assets/ 只有
+  //      readme/readme-screenshot.png，全仓无品牌 .svg；
+  //   ② 本机 @deveco/deveco-code@0.3.1-stable 包内（含 vendor/）无图标文件；
+  //   ③ 华为开发者官网该产品的图标是 DevEcocode-1784601043696.png，
+  //      官方文档 docs/deveco-code-docs.html 页头内嵌的是同一枚标志（base64 PNG）。
+  // 用户 2026-12-13 拍板：用官方 PNG，不自己描路径（描出来就是自造）。
+  // 这枚 PNG 是 500×500 透明底、自带圆角渐变的 app 图标，与 workbuddy 同型，
+  // 所以 tile:'none' + fit:'cover'（铺满裁圆，不额外加浅色底衬）。
+  deveco: {
+    src: devecoLogo,
+    tile: 'none',
+    fit: 'cover',
+    // 像素主色（解码官方 PNG 取最饱和簇：#C150FF / #9460FF / #70BEFF），取中间紫
+    hex: '#9460FF',
+    source:
+      '华为开发者官网 DevEco Code 图标 https://developer.huawei.com/allianceCmsResource/resource/HUAWEI_Developer_VUE/images/DevEcocode-1784601043696.png；同一枚标志内嵌于官方文档 gitcode.com/openharmony-sig/deveco-code 的 docs/deveco-code-docs.html（本文件取自该 500×500 透明底 PNG）',
   },
 };
 

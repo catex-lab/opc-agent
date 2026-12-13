@@ -1263,6 +1263,81 @@ export function createCodexLineageMapper(errorLabel: string): (obj: unknown) => 
   };
 }
 
+/**
+ * OpenCode 系 NDJSON 行映射器（2026-12-13 从 opencode 条目的内联实现抽出）。
+ *
+ * 为什么抽成具名导出：DevEco Code（`@deveco/deveco-code`）基于开源 OpenCode
+ * 扩展，`deveco run --format json` 的事件与字段逐字同构 —— 实测（2026-12-13）
+ * 只有 `step_start` / `text` / `step_finish` 三种，`text` 读 `o.part.text`、
+ * `step_finish` 读 `o.part.tokens.{input,output,reasoning}` 与 `o.part.cost`、
+ * 每行都带 `sessionID`。两份实现会各自漂移，所以只留一份。
+ *
+ * **不变量**：抽出来时逻辑一个字没改（`verify-agent-line-mappers` 与
+ * `verify:deveco-integration` 的 [2] 段同时钉它）。
+ *
+ * ⚠️ `case 'reasoning'` 留着但**不代表** deveco 会发思考事件：实测给它加
+ * `--thinking` 后仍只有 `reasoning:0`、无 reasoning 行，所以 deveco 的
+ * `eventCapabilities` 刻意不含 `thinking`（清单不许撒谎）。
+ */
+export function createOpenCodeMapper() {
+  return (obj: unknown): AgentEvent | AgentEvent[] | null => {
+    const o = obj as any;
+    if (!o || typeof o !== 'object') return null;
+
+    switch (o.type) {
+      case 'text': {
+        const t = o.part?.text;
+        return typeof t === 'string' && t ? { type: 'text', content: t } : null;
+      }
+      case 'reasoning': {
+        const t = o.part?.text ?? o.part?.reasoning;
+        return typeof t === 'string' && t ? { type: 'thinking', content: t } : null;
+      }
+      case 'tool_use': {
+        const p = o.part ?? {};
+        const state = p.state ?? {};
+        const id = String(p.id ?? p.callID ?? '');
+        const events: AgentEvent[] = [
+          {
+            type: 'tool',
+            id,
+            name: String(p.tool ?? 'tool'),
+            input: state.input,
+          },
+        ];
+        if (state.status === 'completed' || state.status === 'error') {
+          events.push({
+            type: 'tool_result',
+            toolId: id,
+            content: String(state.output ?? ''),
+            isError: state.status === 'error',
+          });
+        }
+        return events;
+      }
+      case 'step_finish': {
+        // 每一步都会报一次用量，但整轮没结束 —— 交给 CLI 适配器攒着，
+        // 由最终的 done 一并带上（不能在这里发 done，否则一轮会被切成多轮）
+        const p = o.part ?? {};
+        const tk = p.tokens ?? {};
+        const tokens =
+          Number(tk.input ?? 0) + Number(tk.output ?? 0) + Number(tk.reasoning ?? 0);
+        const cost = typeof p.cost === 'number' ? p.cost : undefined;
+        return tokens > 0 || cost != null
+          ? { type: 'usage', tokens: tokens || undefined, cost }
+          : null;
+      }
+      case 'error':
+        return {
+          type: 'error',
+          message: String(o.error?.message ?? o.message ?? 'OpenCode 错误'),
+        };
+      default:
+        return null;
+    }
+  };
+}
+
 const RAW_DEFS: AgentDefinition[] = [
   // ---------- 首批就绪 ----------
   {
@@ -1528,62 +1603,8 @@ cli: {
         const o = obj as { sessionID?: unknown };
         return typeof o.sessionID === 'string' ? o.sessionID : null;
       },
-      createMapper: () => (obj) => {
-        const o = obj as any;
-        if (!o || typeof o !== 'object') return null;
-
-        switch (o.type) {
-          case 'text': {
-            const t = o.part?.text;
-            return typeof t === 'string' && t ? { type: 'text', content: t } : null;
-          }
-          case 'reasoning': {
-            const t = o.part?.text ?? o.part?.reasoning;
-            return typeof t === 'string' && t ? { type: 'thinking', content: t } : null;
-          }
-          case 'tool_use': {
-            const p = o.part ?? {};
-            const state = p.state ?? {};
-            const id = String(p.id ?? p.callID ?? '');
-            const events: AgentEvent[] = [
-              {
-                type: 'tool',
-                id,
-                name: String(p.tool ?? 'tool'),
-                input: state.input,
-              },
-            ];
-            if (state.status === 'completed' || state.status === 'error') {
-              events.push({
-                type: 'tool_result',
-                toolId: id,
-                content: String(state.output ?? ''),
-                isError: state.status === 'error',
-              });
-            }
-            return events;
-          }
-          case 'step_finish': {
-            // 每一步都会报一次用量，但整轮没结束 —— 交给 CLI 适配器攒着，
-            // 由最终的 done 一并带上（不能在这里发 done，否则一轮会被切成多轮）
-            const p = o.part ?? {};
-            const tk = p.tokens ?? {};
-            const tokens =
-              Number(tk.input ?? 0) + Number(tk.output ?? 0) + Number(tk.reasoning ?? 0);
-            const cost = typeof p.cost === 'number' ? p.cost : undefined;
-            return tokens > 0 || cost != null
-              ? { type: 'usage', tokens: tokens || undefined, cost }
-              : null;
-          }
-          case 'error':
-            return {
-              type: 'error',
-              message: String(o.error?.message ?? o.message ?? 'OpenCode 错误'),
-            };
-          default:
-            return null;
-        }
-      },
+      // 2026-12-13：抽成具名导出，deveco 复用同一份（见 createOpenCodeMapper 的注释）。
+      createMapper: createOpenCodeMapper,
     },
     // 本机实测：~/.local/share/opencode 下只有 opencode.db，无 auth.json。
     //
@@ -1619,6 +1640,91 @@ cli: {
       'opencode/deepseek-v4.1-flash-free',
     ],
     defaultModel: 'zai/glm-4.7',
+  },
+  {
+    descriptor: {
+      id: 'deveco',
+      name: 'DevEco Code',
+      vendor: 'Huawei',
+      // 走 CLI 通道：`deveco run --format json` 的 NDJSON 与 opencode 逐字同构
+      // （2026-12-13 本机 0.3.1-stable 实测），所以复用 createOpenCodeMapper()。
+      // 不接 `deveco acp`（虽然可用）：CLI 已实测同构，改动更小；ACP 留作备选。
+      kind: 'cli',
+      // family 独立（2026-12-13 用户拍板）：它虽然基于 OpenCode 扩展，但**能力不同**
+      // ——实测不发 reasoning 事件、模型清单与账号体系（华为账号）都是自己的。
+      // 并进 opencode 族会让「同族 = 同账号」这条分组语义说谎。
+      family: 'deveco',
+      familyName: 'DevEco Code',
+      surface: 'cli',
+      region: 'cn',
+      regionName: '中国区',
+      // 机器键按 2026-12-13 契约写 'account'（账号制接入）；对外的官方叫法是「华为账号」。
+      // 单条目族，不参与「同族必须互不相同」的唯一性约束。
+      authScope: 'account',
+      authScopeName: '华为账号',
+      // 实测有 text 事件；`deveco` 自带工具集（build_project / hdc_log / verify_ui 等），
+      // 工具事件与 opencode 同形（tool_use + part.state）。
+      capabilities: ['chat', 'code', 'tools'],
+      description: '华为鸿蒙 AI 编程智能体，基于 OpenCode，内置 GLM/DeepSeek 免费模型',
+      // ⚠️ **不含 thinking**：2026-12-13 实测加 `--thinking` 后事件序列仍是
+      // step_start / text / step_finish，`reasoning:0`，一条 reasoning 行都不发。
+      // 声明了它，前端就会画出一张永远空着的思考面板 —— 清单在撒谎。
+      eventCapabilities: ['usage', 'cost'],
+      icon: 'deveco',
+      // 官方 PNG 图标（华为官网资源 + 官方文档内嵌同一枚标志）的像素主色：
+      // 最饱和簇为 #C150FF / #9460FF / #70BEFF，取中间紫作强调色。
+      color: '#9460FF',
+      command: 'deveco',
+      installHint: 'npm i -g @deveco/deveco-code，并运行 deveco auth login 登录华为账号',
+    },
+    updateSource: {
+      kind: 'npm',
+      pkg: '@deveco/deveco-code',
+    },
+    login: {
+      // 2026-12-13 本机实测：`deveco auth login` 存在（README「登录与登出」同款命令），
+      // 登录态落在 ~/.config/deveco/token.enc 与 ~/.local/share/deveco/auth.json。
+      command: 'deveco',
+      args: ['auth', 'login'],
+      checkedAt: '2026-12-13',
+      checkedFrom: '本机 deveco auth list 显示 deveco oauth 1 credentials；README 登录段实读',
+    },
+    cli: {
+      bin: 'deveco',
+      buildArgs: (prompt, ctx) => {
+        // `deveco run --help`（0.3.1-stable 实测）与 `opencode run --help` 逐字一致：
+        // --format default|json / --thinking / -m|--model / -s|--session /
+        // -c|--continue / --dir / --variant 全在，所以这里与 opencode 同构。
+        //
+        // `--thinking` 保留：它只是「显示思考块」的布尔开关。实测当前模型不发
+        // reasoning 事件（reasoning:0），不加也不会多出什么，但将来换到会思考的
+        // 模型时不用再改 argv —— 前端仍按 eventCapabilities 决定画不画面板。
+        const args = ['run', '--format', 'json', '--thinking'];
+        if (ctx.resumeToken) args.push('--session', ctx.resumeToken);
+        if (ctx.model) args.push('-m', ctx.model);
+        // `--variant` 与 opencode 同义（provider 侧思考档位），是 reasoningEffort 的原生落点。
+        if (ctx.reasoningEffort) args.push('--variant', ctx.reasoningEffort);
+        args.push(prompt);
+        return args;
+      },
+      parse: 'jsonl',
+      // 实测该目录存在（与 opencode 的 ~/.local/share/opencode/log/ 同构）。
+      logDir: '~/.local/share/deveco/log/',
+      // 实测每一行 JSON 都带会话的 sessionID，与 `--session` 同一个 ID 空间。
+      extractResumeToken: (obj) => {
+        const o = obj as { sessionID?: unknown };
+        return typeof o.sessionID === 'string' ? o.sessionID : null;
+      },
+      // 复用 opencode 的映射器：抽出具名导出后只留一份实现，避免两边各自漂移。
+      createMapper: createOpenCodeMapper,
+    },
+    // 2026-12-13 本机实测这两个文件都在位（`deveco auth list` 显示已登录）。
+    // 不列环境变量：DevEco Code 的免费模型通道只认华为账号 OAuth，不走 API Key。
+    authFiles: ['.config/deveco/token.enc', '.local/share/deveco/auth.json'],
+    // `deveco models` 实测只返回这两条（免费通道）。只列验证过的：
+    // 列一个跑不通的，等于把失败甩给用户。
+    models: ['deveco/GLM-5.3', 'deveco/DeepSeek-V4.1-Flash-1017'],
+    defaultModel: 'deveco/GLM-5.3',
   },
 
   // ---------- 待接入 ----------
@@ -2702,6 +2808,19 @@ const INSTALL_INFO: Record<string, AgentInstall> = {
     checkedAt: CHECKED,
     checkedFrom: 'npm registry 实查 opencode-ai@1.19.3（无 homepage 字段，站点另测 200）',
   },
+  deveco: {
+    method: 'npm',
+    pkg: '@deveco/deveco-code',
+    command: 'npm i -g @deveco/deveco-code',
+    // url 指向官方仓库（npm 包页只是 README 镜像，没有额外信息）。
+    // gitcode.com 因此进了 INSTALL_HOSTS —— 它是华为 OpenHarmony SIG 的官方托管点，
+    // 不是新开一家第三方站点。
+    url: 'https://gitcode.com/openharmony-sig/deveco-code',
+    requires: 'node',
+    note: '装完运行 deveco auth login 登录华为账号；鸿蒙编译/真机调试另需 DevEco Studio 与 DEVECO_HOME（本期不接）',
+    checkedAt: '2026-12-13',
+    checkedFrom: '本机 deveco --help / npm ls -g 实测 0.3.1-stable；仓库树与 README 实读',
+  },
   pi: {
     method: 'npm',
     pkg: '@earendil-works/pi-coding-agent',
@@ -2879,6 +2998,9 @@ export const INSTALL_HOSTS = [
   'cursor.com',
   'qoder.com',
   'www.trae.com.cn',
+  // 2026-12-13 接入 DevEco Code 时新增：华为 OpenHarmony SIG 的官方代码托管点
+  // （`@deveco/deveco-code` 的官方仓库）。与 github.com 同一性质，不是第三方下载站。
+  'gitcode.com',
 ] as const;
 
 /** 按 id 快速查找 */

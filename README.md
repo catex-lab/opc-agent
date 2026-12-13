@@ -43,14 +43,14 @@ OPC Agent 把它们收进一个 IM 界面：通讯录里每个 Agent 是一个�
 
 ## 内置 Agent
 
-当前可选 13 条内置 Agent：
+当前可选 14 条内置 Agent：
 
 | Agent | Agent | Agent | Agent |
 |---|---|---|---|
 | WorkBuddy | Codex | OpenCode | Claude Code |
 | Hermes | DeepSeek Harness | Cursor | Qoder |
 | Qoder CN | ZCode | Kimi Code CLI | Pi |
-| Antigravity CLI |  |  |  |
+| Antigravity CLI | DevEco Code |  |  |
 
 接入以**写死的白名单**为准，不做自由发现：CLI 探测只认定义里写死的命令名，在 `PATH` 与各自约定目录里查找；另有官方 SDK 直连（WorkBuddy / Claude Code / Codex）与 ACP（Hermes / DeepSeek Harness）两类。名单外的 CLI 即使装了也不会被自动发现 —— 这是刻意的，避免把 IDE 的图形启动器误判成 CLI。SDK 自带平台二进制，不依赖本机 `PATH`；Claude / Codex 的本体改为按需安装，不随包分发（见 [THIRD-PARTY.md](./THIRD-PARTY.md)）。
 

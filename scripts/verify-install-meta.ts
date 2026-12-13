@@ -77,6 +77,8 @@ const EXPECTED_HOST: Record<string, string> = {
   cursor: 'cursor.com',
   qoder: 'qoder.com',
   trae: 'www.trae.com.cn',
+  // 2026-12-13：DevEco Code 的官方仓库在华为 OpenHarmony SIG 的 GitCode 托管点。
+  deveco: 'gitcode.com',
 };
 
 // ============= [1] 字段齐全 + method 合法 =============
