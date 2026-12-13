@@ -281,6 +281,50 @@ const SHIM_JS_RE = /%dp0%[\\/]([^"%]+?\.(?:js|mjs|cjs))/i;
 const SHIM_BIN_RE = /%dp0%[\\/]([^"%]+?\.(?:exe|com))/gi;
 /** 垫片自带的 node 解释器引用，不是真正的入口 */
 const SHIM_NODE_RE = /(^|[\\/])node\.exe$/i;
+/**
+ * 垫片里**任意**一条 `%dp0%\…` 引用（不限定扩展名）。
+ *
+ * 为什么需要：npm 允许 `"bin": { "x": "bin/x" }` 指向**不带扩展名**的脚本。
+ * `@deveco/deveco-code` 就是这样（2026-12-13 本机实读，包内 0.3.1-stable）：
+ *
+ *   "%_prog%"  "%dp0%\node_modules\@deveco\deveco-code\bin\deveco" %*
+ *
+ * 上面 `SHIM_JS_RE` 要求 `.js|.mjs|.cjs`、`SHIM_BIN_RE` 要求 `.exe|.com`，
+ * 于是**两条都不匹配** ⇒ 垫片被原样返回 ⇒ `isUnresolvedShim` 判真 ⇒
+ * 明明装好的 CLI 被判「无法解析该命令的启动垫片」，永远探测不到版本。
+ */
+const SHIM_ANY_REF_RE = /%dp0%[\\/]([^"%]+)/gi;
+/** 已在 JS 入口 / 原生二进制两支里处理过的扩展名，无扩展名分支不再重复认 */
+const SHIM_KNOWN_EXT_RE = /\.(?:exe|com|js|mjs|cjs|bat|cmd)$/i;
+
+/**
+ * 这个文件是不是「node 脚本」——判据是**首行 shebang**，不是扩展名。
+ *
+ * 为什么不看扩展名：这一支存在的理由就是「入口没有扩展名」。
+ * 为什么不整文件读：垫片里引用的可能是几百 MB 的原生二进制（实测
+ * `@deveco/deveco-code/bin/deveco.exe` 181 MB），只为看第一行不值当。
+ * BOM 会挡在 `#!` 前面，所以先剥掉再判。
+ */
+function hasNodeShebang(file: string): boolean {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(64);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    const head = buf.subarray(0, n).toString('utf8').replace(/^\uFEFF/, '');
+    return /^#!.*\bnode\b/.test(head);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        /* 已经关了 */
+      }
+    }
+  }
+}
 
 /**
  * 解析 npm `.cmd` / `.bat` 垫片，提取真实的启动目标。
@@ -298,9 +342,11 @@ const SHIM_NODE_RE = /(^|[\\/])node\.exe$/i;
  * 如果按「找第一个像可执行文件的东西」去解析，会命中 node.exe，
  * 结果变成执行 `node --version` 并把它当成 codex 的版本号（实测踩过）。
  *
- * 两类垫片的形态：
- *   A) JS 入口 —— codex
- *   B) 原生二进制 —— opencode / claude
+ * 三类垫片的形态（按下面的解析顺序）：
+ *   A)  JS 入口 —— codex
+ *   B)  原生二进制 —— opencode / claude
+ *   A2) 无扩展名的 node 脚本 —— deveco（npm 允许 bin 指向不带 .js 的文件）
+ *       放在最后，只有 A)/B) 都没认出来时才用，既有两条判据因此逐字不变。
  */
 export function resolveLaunchTarget(binPath: string): LaunchTarget {
   const ext = path.extname(binPath).toLowerCase();
@@ -366,6 +412,31 @@ export function resolveLaunchTarget(binPath: string): LaunchTarget {
 
     const problem = checkNativeBinary(binPathAbs) ?? undefined;
     return { command: binPathAbs, prefixArgs: [], displayPath: binPath, problem };
+  }
+
+  // ---- A2) 无扩展名的 node 脚本入口 ----
+  // 放在 A)/B) 之后：上面两支的判据逐字不动，既有 Agent 的解析结果不变。
+  // 判据必须是 shebang，而不是「随便认一个无扩展名文件」—— .cmd 里也会
+  // 引用数据/配置文件，误认会把它们当脚本执行。
+  SHIM_ANY_REF_RE.lastIndex = 0;
+  let bareMatch: RegExpExecArray | null;
+  while ((bareMatch = SHIM_ANY_REF_RE.exec(content)) !== null) {
+    const rel = bareMatch[1];
+    if (SHIM_KNOWN_EXT_RE.test(rel)) continue; // A) / B) 已处理过
+    const scriptPath = toAbs(rel);
+    if (!isFile(scriptPath) || !hasNodeShebang(scriptPath)) continue;
+
+    const localNode = path.join(dir, 'node.exe');
+    const command = isFile(localNode) ? localNode : nodeExecutable();
+    // 与 A) 同一条守卫：打包后 nodeExecutable() 可能只能拿 Electron 主程序兜底，
+    // 少了 ELECTRON_RUN_AS_NODE 就会挂一个看不见的 GUI 窗口、stdout 永远不出东西。
+    const needNodeMode = command === process.execPath && isElectronRuntime();
+    return {
+      command,
+      prefixArgs: [scriptPath],
+      displayPath: binPath,
+      ...(needNodeMode ? { env: { ELECTRON_RUN_AS_NODE: '1' } } : {}),
+    };
   }
 
   return { command: binPath, prefixArgs: [], displayPath: binPath };

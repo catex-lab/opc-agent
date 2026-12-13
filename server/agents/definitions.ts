@@ -1677,6 +1677,10 @@ cli: {
       command: 'deveco',
       installHint: 'npm i -g @deveco/deveco-code，并运行 deveco auth login 登录华为账号',
     },
+    // P5 预算：单独跑 `--version` 1.9–2.4s，但 16 家并行探测 + npm .cmd
+    // → node → JS 启动器三层冷启动时，打包态实测撞破默认 3s 预算被误标
+    // 「未知」。同 pi 的先例放宽到 15s，只影响这一条，不拖慢其它 Agent。
+    probeBudgetMs: 15000,
     updateSource: {
       kind: 'npm',
       pkg: '@deveco/deveco-code',

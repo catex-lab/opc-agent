@@ -32,6 +32,7 @@
 import './lib/temp-data-dir.js';
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -174,6 +175,8 @@ if (deveco) {
   eq(deveco.login?.command, 'deveco', '1-33 登录引导的命令');
   eq(deveco.login?.args, ['auth', 'login'], '1-34 登录引导的参数（deveco auth login）');
   ok(agentAcceptsModel('deveco'), '1-35 认 -m ⇒ 界面可以给模型选择（不是假控件）');
+  eq(deveco.probeBudgetMs, 15000,
+    '1-36 版本探测预算 15s（.cmd→node→JS 三层冷启动，默认 3s 会误标未知）');
 }
 
 /* ═════════════════ [2] mapper 复用 ═════════════════ */
@@ -318,6 +321,63 @@ section('[4] 图标与安装登记');
     ok((INSTALL_HOSTS as readonly string[]).includes(host),
       '4-19 主机在 INSTALL_HOSTS 白名单里');
     eq(install.checkedAt, '2026-12-13', '4-20 核实日期可追溯');
+  }
+}
+
+/* ═════════════════ [4b] npm 垫片：无扩展名 node 入口 ═════════════════
+ * 打包预览实测（2026-12-13 22:4x）：deveco 在列表里能显示官方 logo，但状态是
+ * 「需要修复 · 无法解析该命令的启动垫片」，版本未上报。根因不是 deveco 定义，
+ * 而是 probe.ts 的两支垫片正则都要求扩展名：deveco 的 npm 垫片指向
+ * `node_modules\@deveco\deveco-code\bin\deveco`（无后缀的 node 脚本）。
+ *
+ * 这里用**夹具**复现那条垫片的形态，不依赖本机装没装 deveco。
+ * 期望值全部手写，不从被测模块派生（§34）。
+ * ═══════════════════════════════════════════════════════════════════ */
+section('[4b] 无扩展名 npm 入口：能解析，且不许放宽成「随便认」');
+{
+  const { resolveLaunchTarget, isUnresolvedShim } =
+    await import('../server/agents/probe.js');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-deveco-shim-'));
+  try {
+    const entryAbs = path.join(
+      tmp, 'node_modules', '@deveco', 'deveco-code', 'bin', 'deveco'
+    );
+    fs.mkdirSync(path.dirname(entryAbs), { recursive: true });
+    fs.writeFileSync(entryAbs, '#!/usr/bin/env node\nconsole.log("fixture");\n');
+
+    // 逐字照抄 deveco.cmd 的关键行：%dp0% 引用 + 无扩展名 bin
+    const shimLines = [
+      '@ECHO off', 'GOTO start', ':find_dp0', 'SET dp0=%~dp0', 'EXIT /b',
+      ':start', 'SETLOCAL', 'CALL :find_dp0',
+      'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@deveco\\deveco-code\\bin\\deveco" %*',
+      '',
+    ];
+    const shimAbs = path.join(tmp, 'deveco.cmd');
+    fs.writeFileSync(shimAbs, shimLines.join('\r\n'));
+
+    const target = resolveLaunchTarget(shimAbs);
+    ok(!isUnresolvedShim(target, shimAbs),
+      '4b-1 无扩展名 node 入口不再被判「无法解析垫片」');
+    ok(target.command !== shimAbs,
+      '4b-2 启动目标不是 .cmd 本身（直接 spawn .cmd 会 EINVAL）');
+    eq(target.prefixArgs, [entryAbs],
+      '4b-3 入口正是垫片指向的那个无扩展名文件');
+    ok(/\bnode(\.exe)?$/i.test(path.basename(target.command)),
+      '4b-4 用 node 当解释器（不是 Electron 主程序裸跑）', target.command);
+    ok(!target.env || target.env.ELECTRON_RUN_AS_NODE === '1',
+      '4b-5 若解释器只能落到 Electron，必须声明 node 模式');
+
+    // 负对照：同样无扩展名，但不是 node 脚本 —— 不许被顺手当成入口
+    const notNodeAbs = path.join(path.dirname(entryAbs), 'notnode');
+    fs.writeFileSync(notNodeAbs, '#!/bin/sh\necho hi\n');
+    const badShimAbs = path.join(tmp, 'bad.cmd');
+    fs.writeFileSync(badShimAbs, shimLines.join('\r\n').replace(/bin\\deveco/g, 'bin\\notnode'));
+    const badTarget = resolveLaunchTarget(badShimAbs);
+    ok(isUnresolvedShim(badTarget, badShimAbs),
+      '4b-6 负对照：无扩展名但非 node 脚本仍判不可解析（shebang 判据没被放宽）');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 
