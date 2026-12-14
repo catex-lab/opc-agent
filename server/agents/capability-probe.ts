@@ -212,10 +212,11 @@ export async function probeCapabilities(
     const { bin, error } = locateBin(agentId);
     if (!bin) return { ok: false, key, error };
     target = resolveAnyLaunchTarget(bin);
+    // 具体原因优先：`problem` 说明「为什么跑不起来」，比「不知道该怎么启动」更该报给用户
+    if (target.problem) return { ok: false, key, error: target.problem };
     if (isUnresolvedShim(target, bin)) {
       return { ok: false, key, error: '无法解析该命令的启动垫片，已跳过（不退回 shell 执行）' };
     }
-    if (target.problem) return { ok: false, key, error: target.problem };
     if (isIdeLauncher(target)) {
       return { ok: false, key, error: '找到的是 IDE 命令行入口，不是 agent CLI' };
     }

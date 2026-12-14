@@ -747,6 +747,8 @@ export function acpSpawnSpec(def: AgentDefinition): AcpSpawnSpec {
   const binPath = resolveAcpBin(def);
   if (!binPath) throw new Error(`未找到 ${def.descriptor.command}`);
   const target = resolveAnyLaunchTarget(binPath);
+  // 具体原因优先：「垫片指向的文件不存在」比「无法解析垫片」可行动得多
+  if (target.problem) throw new Error(target.problem);
   if (isUnresolvedShim(target, binPath)) {
     throw new Error('无法解析 ACP 启动垫片（不退回 shell 执行）');
   }

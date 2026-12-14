@@ -148,6 +148,14 @@ export class CliPort implements AgentPort {
            与 v1 `agents/adapters/cli.ts` 共用同一个解析器，否则同一条 CLI 在 v1 能跑、
            在 v2 报「启动失败：spawn EINVAL」。 */
         const target = resolveAnyLaunchTarget(bin);
+        /* 这一层原先只看「垫片能不能解析」，从不看 `target.problem`：垫片指向
+           的文件不存在时会被原样 spawn，表现成一条毫无信息量的 `spawn EINVAL`。
+           先拦 problem，把原因直接写进错误气泡。 */
+        if (target.problem) {
+          q.push({ type: 'error', message: `${port.agentId} 无法启动：${target.problem}` });
+          q.close();
+          return (yield* q);
+        }
         if (isUnresolvedShim(target, bin)) {
           q.push({
             type: 'error',

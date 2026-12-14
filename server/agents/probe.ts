@@ -296,6 +296,13 @@ const SHIM_NODE_RE = /(^|[\\/])node\.exe$/i;
 const SHIM_ANY_REF_RE = /%dp0%[\\/]([^"%]+)/gi;
 /** 已在 JS 入口 / 原生二进制两支里处理过的扩展名，无扩展名分支不再重复认 */
 const SHIM_KNOWN_EXT_RE = /\.(?:exe|com|js|mjs|cjs|bat|cmd)$/i;
+/**
+ * 「这确实是一个文件引用」的判据（用于判断垫片指向的东西缺失）。
+ *
+ * 不含 `.bat/.cmd`：垫片不会 spawn 另一个 `.bat`；含 `.exe/.com/.js/.mjs/.cjs`
+ * 就够覆盖 npm 与各类安装器的形态。
+ */
+const SHIM_FILE_EXT_RE = /\.(?:exe|com|js|mjs|cjs)$/i;
 
 /**
  * 这个文件是不是「node 脚本」——判据是**首行 shebang**，不是扩展名。
@@ -439,7 +446,44 @@ export function resolveLaunchTarget(binPath: string): LaunchTarget {
     };
   }
 
-  return { command: binPath, prefixArgs: [], displayPath: binPath };
+  return { command: binPath, prefixArgs: [], displayPath: binPath, ...missingRefProblem(content, dir) };
+}
+
+/**
+ * 垫片引用的文件到底在不在。
+ *
+ * ## 为什么需要这条
+ *
+ * 走到这里说明 A) / B) / A2) 三条都没解析出可用目标。但「解析不出来」有两种
+ * 完全不同的原因，文案必须分开，否则用户既看不懂也不知道该做什么：
+ *
+ *   · **引用的文件不存在** —— 安装本身坏了（npm 包目录被删 / 装了一半）。
+ *     实测本机 `claude.CMD` / `gemini.CMD` 就是这个形态：垫片指向
+ *     `node_modules\@anthropic-ai\claude-code\bin\claude.exe` 与
+ *     `node_modules\@google\gemini-cli\bundle\gemini.js`，两个目录都不存在。
+ *     这种垫片 spawn 出去只会 `EINVAL`，所以直接把原因写进 `problem`，
+ *     让调用方别去试（原来报的是「无法解析启动垫片」——把「安装坏了」
+ *     说成「格式不认识」，用户按那句话修不好）。
+ *   · **文件都在，但都不是 node 脚本 / 可执行程序** —— 形态不认识，
+ *     保持原样返回，由调用方按「不可解析垫片」跳过。
+ *
+ * 只认带**文件扩展名**的引用（`.exe/.com/.js/.mjs/.cjs`）：垫片里也会引用
+ * `%dp0%\..` 这类目录，把目录当成「缺失的文件」会让文案指向一个根本没打算
+ * 被 spawn 的路径。
+ */
+function missingRefProblem(content: string, dir: string): { problem?: string } {
+  SHIM_ANY_REF_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = SHIM_ANY_REF_RE.exec(content)) !== null) {
+    const rel = m[1];
+    if (SHIM_NODE_RE.test(rel)) continue; // 垫片自带的解释器，缺了也不是这条原因
+    if (!SHIM_FILE_EXT_RE.test(rel)) continue; // 目录 / 无扩展名引用不参与判定
+    const abs = path.join(dir, rel.replace(/[\\/]/g, path.sep));
+    if (!isFile(abs)) {
+      return { problem: `垫片指向的文件不存在：${abs}（该 CLI 的安装不完整，重装即可）` };
+    }
+  }
+  return {};
 }
 
 /**
@@ -758,7 +802,11 @@ export function resolveAnyLaunchTarget(binPath: string): LaunchTarget {
   const en = resolveElectronNodeShim(binPath);
   if (en) return en;
 
-  return { command: binPath, prefixArgs: [], displayPath: binPath };
+  /* 谁都没解析出来：**原样返回 `js` 而不是重新拼一个对象**。
+     重新拼会把 `resolveLaunchTarget` 查到的 `problem` 丢掉 —— 实测症状是
+     「垫片指向的文件不存在」这条原因永远传不到上层，用户还是看到那句笼统的
+     「无法解析启动垫片」。这条只在 `problem` 有值时才有区别，其它字段相同。 */
+  return js;
 }
 
 /** 是否是需要 shell 才能跑的垫片（即解析失败的 .cmd/.bat） */

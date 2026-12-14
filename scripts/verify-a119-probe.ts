@@ -28,7 +28,7 @@ import './lib/temp-data-dir.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { resolveAnyLaunchTarget, isIdeLauncher } from '../server/agents/probe.js';
+import { resolveAnyLaunchTarget, isIdeLauncher, isUnresolvedShim } from '../server/agents/probe.js';
 
 let total = 0;
 const failures: string[] = [];
@@ -130,12 +130,83 @@ console.log('\nA119 纯函数：IDE 启动器守卫');
   );
 }
 
+// ── 反例 5：垫片指向的文件不存在（本机 claude / gemini 的真实形态） ──
+//
+// 这两条 CLI 的 `.cmd` 里写着 `"%dp0%\node_modules\@anthropic-ai\claude-code\bin\claude.exe"`
+// 之类，而那个目录在本机并不存在（npm 包没装全 / 被删）。旧实现把它报成
+// 「无法解析该命令的启动垫片」，用户按那句话修不好；而且这类垫片 spawn 出去
+// 只会 `EINVAL`。现在要求：说清是哪个文件不见了，并且调用方据此不再去试。
+console.log('\nA119 纯函数：垫片指向的文件不存在');
+
+function makeBrokenShim(name: string, refRel: string): string {
+  const root = path.join(tmp, name);
+  fs.mkdirSync(path.join(root, 'bin'), { recursive: true });
+  const cmd = path.join(root, 'bin', `${name}.cmd`);
+  fs.writeFileSync(cmd, [
+    '@ECHO off',
+    'SETLOCAL',
+    'CALL :find_dp0',
+    `"%dp0%\\${refRel.replace(/\//g, '\\')}"   %*`,
+  ].join('\r\n'));
+  return cmd;
+}
+
+{
+  const cmd = makeBrokenShim('missing-exe', 'node_modules/@anthropic-ai/claude-code/bin/claude.exe');
+  const target = resolveAnyLaunchTarget(cmd);
+
+  ok(!!target.problem, '目标文件缺失时不再静默返回原垫片（problem 必须写原因）', target.problem);
+  ok(
+    (target.problem ?? '').includes('不存在'),
+    '文案写明「文件不存在」而不是「无法解析垫片」',
+    target.problem
+  );
+  ok(
+    (target.problem ?? '').includes('claude.exe'),
+    '文案点名缺失的那个文件（用户照着重装即可）',
+    target.problem
+  );
+  ok(target.command === cmd, '不假装能跑：command 仍是原垫片');
+  ok(isUnresolvedShim(target, cmd), 'isUnresolvedShim 同时为真（所以调用方必须先看 problem）');
+}
+
+// ── 负对照 A：把目标文件建出来，problem 必须消失 ──────────────────
+{
+  const cmd = makeBrokenShim('missing-js', 'node_modules/@google/gemini-cli/bundle/gemini.js');
+  const before = resolveAnyLaunchTarget(cmd);
+  ok(!!before.problem, '负对照前：JS 目标缺失时同样报 problem', before.problem);
+
+  const entryAbs = path.join(path.dirname(cmd), 'node_modules', '@google', 'gemini-cli', 'bundle', 'gemini.js');
+  fs.mkdirSync(path.dirname(entryAbs), { recursive: true });
+  fs.writeFileSync(entryAbs, '// entry');
+
+  const after = resolveAnyLaunchTarget(cmd);
+  ok(after.problem === undefined, '把目标文件补上后 problem 消失（不是永久判死）', after.problem);
+  ok(
+    after.prefixArgs[0] === entryAbs,
+    '补上之后按 node + 入口脚本解析（A) 分支）',
+    after.prefixArgs[0]
+  );
+  ok(after.command !== cmd, '启动目标不再是垫片本身', after.command);
+}
+
+// ── 负对照 B：只引用目录的垫片不能被说成「文件不存在」 ────────────
+{
+  const root = path.join(tmp, 'dir-only');
+  fs.mkdirSync(path.join(root, 'bin'), { recursive: true });
+  const cmd = path.join(root, 'bin', 'dir-only.cmd');
+  fs.writeFileSync(cmd, ['@ECHO off', '"%dp0%\\.." %*'].join('\r\n'));
+
+  const target = resolveAnyLaunchTarget(cmd);
+  ok(target.problem === undefined, '引用目录 / 无扩展名时不下「文件不存在」的结论', target.problem);
+  ok(target.command === cmd, '仍按不可解析垫片处理（由调用方跳过）');
+}
+
 try {
   fs.rmSync(tmp, { recursive: true, force: true });
 } catch {
   /* 临时目录清不掉不影响结论 */
 }
-
 console.log(`\n${failures.length === 0 ? '全部通过' : `${failures.length} 项失败`}：${total} 项`);
 if (failures.length) {
   console.log('失败项：');

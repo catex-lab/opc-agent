@@ -79,13 +79,14 @@ function at(...seg: string[]): string {
 }
 
 /**
- * 17 个受支持 Agent 的完整清单（2026-12-01 起，原 15 条 + qwen / grok）。
+ * 18 个受支持 Agent 的完整清单（2026-12-01 起，原 15 条 + qwen / grok；
+ * 2026-12-14 加 deveco）。
  *
- * 顺序刻意按「能用的在前」排：有目录的 9 个 → 只有注入的 4 个 → 什么都不行的。
+ * 顺序刻意按「能用的在前」排：有目录的 10 个 → 只有注入的 4 个 → 什么都不行的。
  * 界面上直接按这个顺序渲染，用户第一眼看到的就是能用的。
  */
 export const TARGETS: readonly TargetSpec[] = [
-  // ── 有技能目录的 9 个 ──────────────────────────────────────────────
+  // ── 有技能目录的 10 个 ─────────────────────────────────────────────
   { agentId: 'claude', label: 'claude', skillsDir: at('.claude', 'skills'), mode: 'prompt', note: '有技能目录；OPC 侧走 claude-sdk 提示词注入' },
   { agentId: 'qoder', label: 'qoder', skillsDir: at('.qoder', 'skills'), mode: 'flag', note: '技能走插件目录 --plugin-dir、MCP 走 --mcp-config（已接通）' },
   { agentId: 'qoder-cn', label: 'qoder-cn', skillsDir: at('.qoder-cn', 'skills'), mode: 'flag', note: '与 qoder 同构：插件目录 --plugin-dir + --mcp-config（已接通）' },
@@ -93,6 +94,12 @@ export const TARGETS: readonly TargetSpec[] = [
   { agentId: 'codex', label: 'codex', skillsDir: at('.codex', 'skills'), mode: 'unsupported', note: '有目录；codex-sdk 尚未接提示词注入（需先验证它接受 systemPrompt）' },
   { agentId: 'cursor', label: 'cursor', skillsDir: at('.cursor', 'skills'), mode: 'unsupported', note: '有目录，未查到外部挂载接口' },
   { agentId: 'opencode', label: 'opencode', skillsDir: at('.opencode', 'skills'), mode: 'unsupported', note: '有目录，未查到外部挂载接口' },
+  /* deveco（2026-12-14 补）：本机实测 `~/.config/deveco/skills` **存在**（deveco
+     自己安装时建的），但它是 OpenCode 系：`deveco --help` 只有 `plugin <module>`
+     这个装 npm 插件的子命令，**没有** `--plugin-dir` / `--mcp-config` 这类启动参数
+     ⇒ 零写入约束下 OPC 送不进去。目录照实写，mode 标 unsupported。
+     （与 opencode 那条同构：有目录 ≠ 能挂载，这两件事在这张表里必须分开。） */
+  { agentId: 'deveco', label: 'deveco', skillsDir: at('.config', 'deveco', 'skills'), mode: 'unsupported', note: '有目录（deveco 自建），未查到外部挂载接口' },
   { agentId: 'zcode', label: 'zcode', skillsDir: at('.zcode', 'skills'), mode: 'unsupported', note: '有目录，无 --model 类外部接口' },
   { agentId: 'workbuddy', label: 'workbuddy', skillsDir: at('.workbuddy', 'skills'), mode: 'prompt', note: '有技能目录；OPC 侧走腾讯 SDK 提示词注入' },
 

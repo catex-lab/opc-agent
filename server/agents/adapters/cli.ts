@@ -570,6 +570,21 @@ export class CliAdapter implements AgentProvider {
 
     this.target = resolveAnyLaunchTarget(binPath);
 
+    /* 具体原因优先于笼统原因：`problem` 是「知道为什么跑不起来」（比如垫片
+       指向的文件不存在），`isUnresolvedShim` 只是「我不知道怎么启动它」。
+       两者同时成立时必须先报前者 —— 反过来的话，用户看到的是「无法解析启动
+       垫片」，而真相是「这个 CLI 没装全」，按那句话修不好。 */
+    if (this.target.problem) {
+      this.status = {
+        availability: 'needs-setup',
+        installed: true,
+        binaryPath: binPath,
+        message: `${this.target.problem}。${this.def.descriptor.installHint ?? ''}`.trim(),
+        probedAt: now,
+      };
+      return { blocked: this.status };
+    }
+
     // 垫片解析失败：宁可标记不可用，也不退回 shell（会引入注入风险）
     if (isUnresolvedShim(this.target, binPath)) {
       this.status = {
@@ -577,18 +592,6 @@ export class CliAdapter implements AgentProvider {
         installed: true,
         binaryPath: binPath,
         message: '无法解析该命令的启动垫片，已跳过（不退回 shell 执行以保证安全）',
-        probedAt: now,
-      };
-      return { blocked: this.status };
-    }
-
-    // 目标文件存在但根本不是可执行程序（npm 占位脚本的典型症状）
-    if (this.target.problem) {
-      this.status = {
-        availability: 'needs-setup',
-        installed: true,
-        binaryPath: binPath,
-        message: `${this.target.problem}。${this.def.descriptor.installHint ?? ''}`.trim(),
         probedAt: now,
       };
       return { blocked: this.status };

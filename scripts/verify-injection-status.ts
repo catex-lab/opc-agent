@@ -79,6 +79,9 @@ const CONTRACT: Array<[string, string, string]> = [
   // 锚点改成「未核实」：哪天有人把 note 改成「已支持」，这条会立刻变红。
   ['qwen', 'unsupported', '未核实'],
   ['grok', 'unsupported', '零写入'],
+  // 2026-12-14：deveco 接入后补进矩阵。目录存在（deveco 自建），但它是 OpenCode 系，
+  // `--help` 里只有 `plugin <module>`，没有 --plugin-dir / --mcp-config ⇒ 技能送不进去。
+  ['deveco', 'unsupported', '外部挂载接口'],
 ];
 
 // 假 home 必须在 import targets 之前设好：TARGETS 在模块加载时把路径算死。
