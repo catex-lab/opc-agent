@@ -101,6 +101,30 @@ export function put(
   return id;
 }
 
+/**
+ * 给界面用的展示字段：把存储层的 `label` 拆回「标题 + 消息条数」。
+ *
+ * 为什么不在前端切字符串：消息类的 label 形如 `标题 · 8 条消息`，界面要把它
+ * 渲染成「标题 + 徽标」两个元素，还要能按类型筛、按标题搜。切字符串散在前端
+ * 就是第二套格式定义，服务端改了格式前端静默坏。
+ *
+ * 为什么不改存储层 label：`verify-db-safety` 断言 messages 行的 label 带条数
+ * （「一眼看出恢复的是什么」），那是给库表看的口径；界面口径在这里派生。
+ * 旧记录（label 已带后缀）与新建记录走同一套解析，不需要迁移。
+ */
+export function viewOf(row: Pick<TrashRow, 'kind' | 'label' | 'session_id'>): {
+  title: string;
+  messageCount: number | null;
+} {
+  if (row.kind === 'messages') {
+    const m = /^(.*) · (\d+) 条消息$/.exec(row.label);
+    if (m) {
+      return { title: m[1].trim() || row.session_id, messageCount: Number(m[2]) };
+    }
+  }
+  return { title: row.label, messageCount: null };
+}
+
 /** 列出未过期的回收站条目（新 → 旧）。 */
 export function list(db: DatabaseSync, now = new Date()): TrashRow[] {
   return db

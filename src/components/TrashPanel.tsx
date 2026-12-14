@@ -14,38 +14,87 @@
  *
  * ## 数据来源
  *
- * `GET /api/trash` 返回 `{ items: [{ id, kind, sessionId, label, deletedAt, expiresAt }] }`。
- * 一律按服务端给的 `expiresAt` 显示剩余天数 —— 前端不自己算保留期，
- * 否则改了 `OPC_TRASH_RETENTION_DAYS` 界面就会说谎。
+ * `GET /api/trash` 返回 `{ items: [{ id, kind, sessionId, label, messageCount, deletedAt, expiresAt }] }`。
+ * `label` 是**干净的标题**（消息类原本拼在后面的「· N 条消息」由服务端拆成
+ * `messageCount`，见 `server/trash.ts` 的 `viewOf`）；剩余天数一律按服务端
+ * 给的 `expiresAt` 算 —— 前端不自己算保留期，否则改了
+ * `OPC_TRASH_RETENTION_DAYS` 界面就会说谎（页头「保留 N 天」也是从条目的
+ * `deletedAt → expiresAt` 反推的，不是写死 30）。
+ *
+ * ## 版面（2026-12-14 改版）
+ *
+ * 页头（标题 + 数量 + 保留期）→ 说明 → 工具条（搜索 / 类型分段 / 排序）→
+ * 列表 / 空态 / 无结果态。样式在 TrashPanel.css，只服务这一个面板。
+ * 行内元信息 = `删除于 MM-DD HH:mm · 还剩 N 天`：3 天以内转警示色并加圆点，
+ * 不足一天改文案「今天到期」转危险色 —— 不只靠颜色表达紧迫度。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loading, MessagePlugin } from 'tdesign-react';
 import { TcButton } from './TcButton';
-import { Trash2, RotateCcw } from 'lucide-react';
+import { Trash2, RotateCcw, Search, X, ArrowDownUp, CircleCheck } from 'lucide-react';
 import { api } from '../api';
 import { httpErrorText } from '../lib/http-error';
 import { useTranslation } from '../i18n';
+import './TrashPanel.css';
 
 interface TrashItem {
   id: string;
   kind: 'session' | 'messages';
   sessionId: string;
+  /** 干净标题（不含「· N 条消息」后缀） */
   label: string;
+  /** 仅 kind === 'messages' 有值：那次删掉的消息条数 */
+  messageCount?: number | null;
   deletedAt: string;
   expiresAt: string;
 }
 
-/** 剩余天数：向上取整（「还剩 1 天」比「还剩 0 天」诚实）。 */
-function daysLeft(expiresAt: string): number {
-  const ms = new Date(expiresAt).getTime() - Date.now();
-  return Math.max(0, Math.ceil(ms / 86_400_000));
+type Urgency = 'normal' | 'warn' | 'danger';
+type KindFilter = 'all' | 'session' | 'messages';
+type SortMode = 'recent' | 'expiring';
+
+const DAY_MS = 86_400_000;
+/** 剩余不足一天 = 「今天到期」（danger）；≤3 天 = warn；其余 normal。 */
+export function expiryOf(expiresAt: string, now = Date.now()): { days: number; urgency: Urgency } {
+  const ms = new Date(expiresAt).getTime() - now;
+  if (!Number.isFinite(ms)) return { days: 0, urgency: 'danger' };
+  if (ms <= DAY_MS) return { days: 0, urgency: 'danger' };
+  const days = Math.ceil(ms / DAY_MS);
+  return { days, urgency: days <= 3 ? 'warn' : 'normal' };
 }
+
+/** 删除时间显示成「MM-DD HH:mm」（本地时区）。保留期内不会跨年太久，不显示年份。 */
+export function formatDeletedAt(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 保留天数从条目的 deletedAt → expiresAt 反推（服务端按同一保留期写）。 */
+function retentionOf(items: TrashItem[]): number | null {
+  const first = items[0];
+  if (!first) return null;
+  const ms = new Date(first.expiresAt).getTime() - new Date(first.deletedAt).getTime();
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  return Math.round(ms / DAY_MS);
+}
+
+const KINDS: Array<{ key: KindFilter; labelKey: 'settings.trash.filterAll' | 'settings.trash.filterSession' | 'settings.trash.filterMessages' }> = [
+  { key: 'all', labelKey: 'settings.trash.filterAll' },
+  { key: 'session', labelKey: 'settings.trash.filterSession' },
+  { key: 'messages', labelKey: 'settings.trash.filterMessages' },
+];
 
 export function TrashPanel() {
   const { t } = useTranslation();
   const [items, setItems] = useState<TrashItem[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<KindFilter>('all');
+  const [sort, setSort] = useState<SortMode>('recent');
+  const [notice, setNotice] = useState<{ id: number; title: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -68,13 +117,22 @@ export function TrashPanel() {
     void load();
   }, [load]);
 
+  // 成功反馈 2.6s 后自动消失。连续恢复时重置计时（notice 换了 id）。
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
   const restore = useCallback(
-    async (id: string) => {
-      setBusy(id);
+    async (item: TrashItem) => {
+      setBusy(item.id);
       try {
-        const res = await api.post(`/api/trash/${id}/restore`);
+        const res = await api.post(`/api/trash/${item.id}/restore`);
         if (res.ok) {
-          MessagePlugin.success(t('settings.trash.restored'));
+          // 先从本地列表移除这一行（用户立刻看到「救回来了」），再以服务端为准重拉。
+          setItems(prev => (prev ? prev.filter(i => i.id !== item.id) : prev));
+          setNotice({ id: Date.now(), title: item.label });
           // 恢复后会话列表要重拉才有这条 —— 用一个显式事件通知外层，
           // 不在这里直接 import 会话 hook（设置页不该依赖聊天状态）。
           window.dispatchEvent(new CustomEvent('opc:sessions-changed'));
@@ -105,6 +163,26 @@ export function TrashPanel() {
     [load, t]
   );
 
+  const trimmedQuery = query.trim();
+  const hasFilter = trimmedQuery.length > 0 || kind !== 'all';
+
+  const filtered = useMemo(() => {
+    if (!items) return [];
+    const q = trimmedQuery.toLowerCase();
+    const next = items.filter(item => {
+      if (kind !== 'all' && item.kind !== kind) return false;
+      if (q && !item.label.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    // 按最近删除 = deletedAt 降序（与服务端默认一致）；按即将到期 = expiresAt 升序
+    next.sort((a, b) => {
+      const ta = new Date(sort === 'recent' ? a.deletedAt : a.expiresAt).getTime();
+      const tb = new Date(sort === 'recent' ? b.deletedAt : b.expiresAt).getTime();
+      return sort === 'recent' ? tb - ta : ta - tb;
+    });
+    return next;
+  }, [items, trimmedQuery, kind, sort]);
+
   if (items === null) {
     return (
       <div className="flex items-center justify-center py-10">
@@ -121,48 +199,172 @@ export function TrashPanel() {
     );
   }
 
-  if (items.length === 0) {
-    // 空态要说明「删除的东西会来这里」，否则用户以为功能不存在
-    return (
-      <div data-trash-empty className="py-10 text-center" style={{ color: 'var(--td-text-color-placeholder)' }}>
-        <Trash2 size={28} className="mx-auto mb-3 opacity-60" aria-hidden />
-        <p>{t('settings.trash.empty')}</p>
-      </div>
-    );
-  }
+  const total = items.length;
+  const countText = hasFilter
+    ? t('settings.trash.countFiltered', { m: filtered.length, n: total })
+    : t('settings.trash.count', { n: total });
+  const retention = retentionOf(items);
 
   return (
-    <div data-trash-list className="flex flex-col">
-      <p className="mb-3" style={{ color: 'var(--td-text-color-placeholder)' }}>
-        {t('settings.trash.hint')}
-      </p>
-      {items.map(item => (
-        <div
-          key={item.id}
-          data-trash-item
-          className="flex items-center gap-3 py-2.5"
-          style={{ borderBottom: '1px solid var(--tc-rule)' }}
-        >
-          <div className="min-w-0 flex-1">
-            <div className="truncate" title={item.label}>
-              {item.label}
-            </div>
-            <div className="mt-0.5" style={{ color: 'var(--td-text-color-placeholder)', fontSize: 'var(--text-body-sm)' }}>
-              {t('settings.trash.daysLeft').replace('{n}', String(daysLeft(item.expiresAt)))}
-            </div>
+    <div className="tc-trash" data-trash-root>
+      <div className="tc-trash-head">
+        <div className="tc-trash-head-main">
+          <h3 className="tc-trash-title">{t('settings.section.trash')}</h3>
+          <span className="tc-trash-count" data-trash-count>
+            {countText}
+          </span>
+        </div>
+        {retention !== null && (
+          <span className="tc-trash-retention" data-trash-retention>
+            {t('settings.trash.retention', { n: retention })}
+          </span>
+        )}
+      </div>
+
+      <p className="tc-trash-hint">{t('settings.trash.hint')}</p>
+
+      {items.length > 0 && (
+        <div className="tc-trash-tools">
+          <div className="tc-trash-search-wrap">
+            <Search size={14} className="tc-trash-search-icon" aria-hidden />
+            <input
+              data-trash-search
+              type="text"
+              className="tc-input tc-trash-search"
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              onKeyDown={e => {
+                if (e.key !== 'Escape' || !query) return;
+                // 搜索框里的 Esc 只清搜索词，不顺手把整个设置页关掉（App 的 Esc 是关页面）
+                e.stopPropagation();
+                e.preventDefault();
+                setQuery('');
+              }}
+              placeholder={t('settings.trash.searchPlaceholder')}
+              aria-label={t('settings.trash.searchPlaceholder')}
+            />
+            {query.length > 0 && (
+              <button
+                type="button"
+                data-trash-search-clear
+                className="tc-trash-search-clear"
+                onClick={() => setQuery('')}
+                title={t('settings.trash.searchClear')}
+                aria-label={t('settings.trash.searchClear')}
+              >
+                <X size={12} aria-hidden />
+              </button>
+            )}
           </div>
+
+          <div className="tc-trash-seg" role="group" aria-label={t('settings.trash.filterLabel')}>
+            {KINDS.map(({ key, labelKey }) => (
+              <button
+                key={key}
+                type="button"
+                data-trash-filter={key}
+                className="tc-trash-seg-btn"
+                aria-pressed={kind === key}
+                onClick={() => setKind(key)}
+              >
+                {t(labelKey)}
+              </button>
+            ))}
+          </div>
+
           <TcButton
-            intent="default"
-            size="small"
-            variant="outline"
-            loading={busy === item.id}
-            onClick={() => void restore(item.id)}
+            intent="secondary"
+            data-trash-sort
+            title={t('settings.trash.sortHint')}
+            icon={<ArrowDownUp size={14} aria-hidden />}
+            onClick={() => setSort(s => (s === 'recent' ? 'expiring' : 'recent'))}
           >
-            <RotateCcw size={14} className="mr-1" aria-hidden />
-            {t('settings.trash.restore')}
+            {sort === 'recent' ? t('settings.trash.sortRecent') : t('settings.trash.sortExpiring')}
           </TcButton>
         </div>
-      ))}
+      )}
+
+      {notice && (
+        <div className="tc-trash-notice" role="status" data-trash-notice>
+          <CircleCheck size={14} className="tc-trash-notice-icon" aria-hidden />
+          <span>{t('settings.trash.restoredTitle', { title: notice.title })}</span>
+        </div>
+      )}
+
+      {items.length === 0 ? (
+        // 空态要说明「删除的东西会来这里」，否则用户以为功能不存在
+        <div className="tc-trash-state" data-trash-empty>
+          <Trash2 size={28} className="tc-trash-state-icon" aria-hidden />
+          <p className="tc-trash-state-text">{t('settings.trash.empty')}</p>
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="tc-trash-state" data-trash-no-results>
+          <Search size={28} className="tc-trash-state-icon" aria-hidden />
+          <p className="tc-trash-state-text">
+            {trimmedQuery
+              ? t('settings.trash.noResults', { query: trimmedQuery })
+              : t('settings.trash.noResultsPlain')}
+          </p>
+          <TcButton
+            intent="secondary"
+            data-trash-clear-filters
+            onClick={() => {
+              setQuery('');
+              setKind('all');
+            }}
+          >
+            {t('settings.trash.clearFilters')}
+          </TcButton>
+        </div>
+      ) : (
+        <div className="tc-trash-list" data-trash-list>
+          {filtered.map(item => {
+            const exp = expiryOf(item.expiresAt);
+            const deletedAtText = formatDeletedAt(item.deletedAt);
+            const expiryText =
+              exp.days === 0 ? t('settings.trash.today') : t('settings.trash.daysLeft', { n: exp.days });
+            const metaText = [deletedAtText ? t('settings.trash.deletedAt', { time: deletedAtText }) : '', expiryText]
+              .filter(Boolean)
+              .join(' · ');
+            return (
+              <div
+                key={item.id}
+                data-trash-item
+                data-trash-kind={item.kind}
+                className="tc-trash-row"
+              >
+                <div className="tc-trash-row-main">
+                  <div className="tc-trash-row-titleline">
+                    <span className="tc-trash-row-title" title={item.label}>
+                      {item.label}
+                    </span>
+                    {item.kind === 'messages' && typeof item.messageCount === 'number' && (
+                      <span className="tc-trash-badge" data-trash-badge>
+                        {t('settings.trash.messageCount', { n: item.messageCount })}
+                      </span>
+                    )}
+                  </div>
+                  <div className="tc-trash-meta" data-urgency={exp.urgency}>
+                    {exp.urgency !== 'normal' && <span className="tc-trash-dot" aria-hidden />}
+                    <span>{metaText}</span>
+                  </div>
+                </div>
+                <TcButton
+                  intent="secondary"
+                  className="tc-trash-row-action"
+                  data-trash-restore={item.id}
+                  loading={busy === item.id}
+                  disabled={busy !== null && busy !== item.id}
+                  icon={<RotateCcw size={14} aria-hidden />}
+                  onClick={() => void restore(item)}
+                >
+                  {t('settings.trash.restore')}
+                </TcButton>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

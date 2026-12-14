@@ -14,6 +14,7 @@ import type { Express } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import * as db from '../db.js';
 import { getOrCreateProject, getSessionProject } from '../db.js';
+import { viewOf as trashView } from '../trash.js';
 import { projectIdForCwd } from '../project-ownership.js';
 import { registry } from '../agents/registry.js';
 import { agentAcceptsModel, findDef } from '../agents/definitions.js';
@@ -1252,14 +1253,20 @@ export function registerSessionRoutes(app: Express): void {
   // 多一个按钮只多一次误点机会；过期自然清理。
   app.get("/api/trash", (_req, res) => {
     try {
-      const items = db.listTrash().map(t => ({
-        id: t.id,
-        kind: t.kind,
-        sessionId: t.session_id,
-        label: t.label,
-        deletedAt: t.deleted_at,
-        expiresAt: t.expires_at,
-      }));
+      const items = db.listTrash().map(t => {
+        // 界面要的是「干净的标题 + 消息条数」两个字段（徽标与搜索都依赖它），
+        // 存储层 label 的 `· N 条消息` 后缀在 trash.viewOf 里拆掉。
+        const view = trashView(t);
+        return {
+          id: t.id,
+          kind: t.kind,
+          sessionId: t.session_id,
+          label: view.title,
+          messageCount: view.messageCount,
+          deletedAt: t.deleted_at,
+          expiresAt: t.expires_at,
+        };
+      });
       res.json({ items });
     } catch (error: any) {
       console.error("[Trash] List Error:", error);

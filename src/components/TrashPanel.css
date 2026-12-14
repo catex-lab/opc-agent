@@ -1,0 +1,317 @@
+/* ── 设置 → 最近删除（B1 回收站改版，2026-12-14）────────────────────────
+ *
+ * 这一屏只有一个动作（恢复），所以信息层级全压在「找得到 + 到期感」上：
+ *
+ *   页头   标题(15/500) + 数量（筛选后变「显示 M / 共 N 条」）+ 右侧保留期
+ *   工具条 搜索（Esc 清空）· 类型分段 · 排序切换，三件套统一 32 高
+ *   行     14/500 标题 + 「N 条消息」徽标（仅消息类）+ 12px 元信息
+ *          元信息 = 删除于 MM-DD HH:mm · 还剩 N 天
+ *          不足一天 → 「今天到期」走 --tc-status-danger
+ *          3 天以内 → 走 --tc-status-warn，并加一颗 5px 圆点（不只靠颜色）
+ *
+ * ## 颜色为什么这样选
+ *
+ *   · 状态文字用 --tc-status-*（按 4.5:1 给 11–12px 文字定的一档），
+ *     不用 --td-warning-color / --td-success-color 这类给图形定的基色 ——
+ *     后者在浅色底上只有 3 点几比一，小字读不清。
+ *   · 12px 辅助文字用 --td-text-color-secondary（浅色 4.7:1），不用
+ *     --td-text-color-placeholder（3.9:1，只配占位符）。
+ *   · 分隔线用 --td-component-stroke：旧版写的 --tc-rule 在令牌表里根本
+ *     不存在，浏览器直接丢掉声明 —— 那条线其实一直没画出来。
+ *   · 分段控件：轨道走 --td-bg-color-component（设置面板作用域内被抬到
+ *     raised-2，与 TDesign 输入框同一块面），选中片走 --tc-surface-raised
+ *     （浅色白片压在浅灰轨道上；深色回到面板色，仍与轨道差一档）。
+ *
+ * ## 为什么独立成文件
+ *
+ * 只服务这一个面板，且 index.css 是并行改动的热点；与 settings-select.css /
+ * kb-ui.css 同一约定。类名一律 `.tc-trash-*`，不会撞到公共样式。
+ */
+
+.tc-trash {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  /* 窄宽度换行按「面板自己的宽度」判，不看视口 —— 设置页左侧还有导航栏 */
+  container-type: inline-size;
+  container-name: tc-trash;
+}
+
+/* ── 页头 ─────────────────────────────────────────────────────────── */
+.tc-trash-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.tc-trash-head-main {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* 不用 <h2>：`[data-settings-panel] h2` 被统一钉成 14/400，而页头标题
+   要的是 15/500 这一档（与 ProfilePanel 的 h2 同档，靠类名自己写） */
+.tc-trash-title {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: 500;
+  line-height: var(--leading-tight);
+  color: var(--td-text-color-primary);
+  white-space: nowrap;
+}
+
+.tc-trash-count {
+  font-size: var(--text-secondary);
+  line-height: var(--leading-normal);
+  color: var(--td-text-color-secondary);
+  white-space: nowrap;
+}
+
+.tc-trash-retention {
+  flex-shrink: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+  color: var(--td-text-color-secondary);
+  white-space: nowrap;
+}
+
+.tc-trash-hint {
+  margin: 0;
+  font-size: var(--text-secondary);
+  line-height: var(--leading-normal);
+  color: var(--td-text-color-secondary);
+}
+
+/* ── 工具条 ───────────────────────────────────────────────────────── */
+.tc-trash-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.tc-trash-search-wrap {
+  position: relative;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.tc-trash-search-icon {
+  position: absolute;
+  left: var(--space-2);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--td-text-color-placeholder);
+  pointer-events: none;
+}
+
+/* 与 `.tc-input` 叠用：`.tc-input` 给边框 / 圆角 / 聚焦阴影，这里只补几何。
+   特异性 (0,2,0) 压过 index.css 的 `.tc-input`（组件 CSS 的注入顺序在
+   index.css 之前，同特异性会被反压）。底色取 --td-bg-color-component，
+   与设置页里 TDesign 输入框同一块面（不写 --td-bg-color-container：
+   深色下它是 #1c1c1c，比面板还暗，像凹进去一块）。 */
+.tc-input.tc-trash-search {
+  height: 32px;
+  width: 100%;
+  padding: 0 var(--space-6) 0 30px;
+  font-size: var(--text-body);
+  background-color: var(--td-bg-color-component);
+}
+
+.tc-trash-search-clear {
+  position: absolute;
+  right: var(--space-1);
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--td-text-color-placeholder);
+  transition:
+    background-color var(--duration-fast) var(--ease-tencent),
+    color var(--duration-fast) var(--ease-tencent);
+}
+
+.tc-trash-search-clear:hover {
+  background-color: var(--tc-fill-hover);
+  color: var(--td-text-color-primary);
+}
+
+/* 类型分段：32 高轨道 + 28 高选中片（内边距 2px），与搜索框 / 排序键同高 */
+.tc-trash-seg {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 32px;
+  padding: 2px;
+  border-radius: var(--td-radius-default);
+  background-color: var(--td-bg-color-component);
+}
+
+.tc-trash-seg-btn {
+  height: 28px;
+  padding: 0 var(--space-3);
+  border-radius: var(--td-radius-default);
+  font-size: var(--text-secondary);
+  line-height: 1;
+  color: var(--td-text-color-secondary);
+  white-space: nowrap;
+  transition:
+    background-color var(--duration-fast) var(--ease-tencent),
+    color var(--duration-fast) var(--ease-tencent);
+}
+
+.tc-trash-seg-btn:hover:not([aria-pressed='true']) {
+  color: var(--td-text-color-primary);
+}
+
+.tc-trash-seg-btn[aria-pressed='true'] {
+  background-color: var(--tc-surface-raised);
+  color: var(--td-text-color-primary);
+  font-weight: 500;
+}
+
+/* ── 恢复成功反馈（2.6s 自动消失，替代浮层 toast）───────────────────── */
+.tc-trash-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--tc-radius-chip);
+  font-size: var(--text-secondary);
+  line-height: var(--leading-normal);
+  color: var(--tc-status-ok);
+  background-color: color-mix(in srgb, var(--tc-status-ok) 8%, transparent);
+}
+
+.tc-trash-notice-icon {
+  flex-shrink: 0;
+}
+
+/* ── 列表 ─────────────────────────────────────────────────────────── */
+.tc-trash-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.tc-trash-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--td-component-stroke);
+}
+
+.tc-trash-row:last-child {
+  border-bottom: none;
+}
+
+.tc-trash-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1;
+}
+
+.tc-trash-row-titleline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.tc-trash-row-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-body-lg);
+  font-weight: 500;
+  line-height: var(--leading-tight);
+  color: var(--td-text-color-primary);
+}
+
+.tc-trash-badge {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: var(--tc-radius-chip);
+  background-color: var(--td-bg-color-component);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  color: var(--td-text-color-secondary);
+  white-space: nowrap;
+}
+
+.tc-trash-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-secondary);
+  line-height: var(--leading-normal);
+  color: var(--td-text-color-secondary);
+}
+
+.tc-trash-meta[data-urgency='warn'] {
+  color: var(--tc-status-warn);
+}
+
+.tc-trash-meta[data-urgency='danger'] {
+  color: var(--tc-status-danger);
+}
+
+.tc-trash-dot {
+  flex-shrink: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background-color: currentColor;
+}
+
+.tc-trash-row-action {
+  flex-shrink: 0;
+}
+
+/* ── 空态 / 无结果态 ──────────────────────────────────────────────── */
+.tc-trash-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+}
+
+.tc-trash-state-icon {
+  color: var(--td-text-color-placeholder);
+  opacity: 0.6;
+}
+
+.tc-trash-state-text {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: var(--leading-normal);
+  color: var(--td-text-color-secondary);
+}
+
+/* 窄宽度（面板自身 < 420px）：操作键换到第二行靠右，标题行吃满整行。
+   否则标题会被按钮挤成一拃宽，「截断 + title 悬停」全成了摆设。 */
+@container tc-trash (max-width: 419px) {
+  .tc-trash-row {
+    flex-wrap: wrap;
+  }
+
+  .tc-trash-row-main {
+    flex-basis: 100%;
+  }
+
+  .tc-trash-row-action {
+    margin-left: auto;
+  }
+}
