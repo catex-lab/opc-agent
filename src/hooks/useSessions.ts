@@ -577,15 +577,32 @@ export function useSessions() {
    *
    * 未落库的本地空壳会话（isLocal）永远是「已就绪」—— 它本来就没有消息，
    * 后端也查不到，不该让界面等一个不存在的请求。
+   *
+   * 2026-12-14：内部判据改读「此刻值」镜像，函数身份**恒定**。
+   *
+   * 为什么必须身份恒定：`useChat` 里「接回还在跑的 run」那个 effect 把
+   * `isMessagesLoaded` 放进了依赖数组。它原来是
+   * `useCallback(..., [sessions, loadedSessions])` —— 每来一条消息、每标一次
+   * loaded 都换一个新身份，于是那个 effect 跟着重跑；而 effect 体自己又会
+   * `setSessions`（经 reloadSessionMessages）⇒ **effect 改自己的依赖** ⇒
+   * 自持循环。打包态实测 68 req/s、堆 +2MB/s，最终渲染进程被撑死。
+   *
+   * 判据只读「此刻」的值，不需要参与依赖比较：渲染期同步镜像，
+   * 对外暴露的函数身份永远是同一个。
    */
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const loadedSessionsRef = useRef(loadedSessions);
+  loadedSessionsRef.current = loadedSessions;
+
   const isMessagesLoaded = useCallback(
     (sessionId: string | null | undefined): boolean => {
       if (!sessionId) return false;
-      const session = sessions.find(s => s.id === sessionId);
+      const session = sessionsRef.current.find(s => s.id === sessionId);
       if (session?.isLocal) return true;
-      return loadedSessions.has(sessionId);
+      return loadedSessionsRef.current.has(sessionId);
     },
-    [sessions, loadedSessions]
+    []
   );
 
   return {

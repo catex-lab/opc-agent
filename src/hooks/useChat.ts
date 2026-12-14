@@ -1229,6 +1229,18 @@ export function useChat(options: UseChatOptions) {
    */
   const userStoppedRunIds = useRef<Set<string>>(new Set());
 
+  /**
+   * 2026-12-14：把「重拉会话历史」钉成稳定引用。
+   *
+   * 它来自 `useSessions` 的 useCallback，上游一换身份，下面
+   * `resumeActiveRun` 的 useCallback 就跟着换，而挂在 `[currentSessionId,
+   * …, resumeActiveRun]` 上的「接回」effect 就会再跑一次；接回本身又
+   * `setSessions` ⇒ effect 依赖漂移 ⇒ 请求风暴（实测 68 req/s）。
+   * 只在这里读最新值，函数身份保持恒定。
+   */
+  const reloadMessagesRef = useRef(reloadSessionMessages);
+  reloadMessagesRef.current = reloadSessionMessages;
+
   const resumeActiveRun = useCallback(async (sid: string) => {
     if (!sid) return;
     // 本会话已经有一轮在发（正常发送链）：不要抢，否则会出现两条流写同一条气泡
@@ -1251,7 +1263,7 @@ export function useChat(options: UseChatOptions) {
       if (turnsRef.current.has(sid)) return;
 
       // 先等历史落定，再挂占位气泡（顺序反了会被后到的历史覆盖）
-      await reloadSessionMessages?.(sid);
+      await reloadMessagesRef.current?.(sid);
       if (turnsRef.current.has(sid)) return;
 
       const messageId = `resume-${run.runId}`;
@@ -1336,22 +1348,45 @@ export function useChat(options: UseChatOptions) {
         turnsRef.current.delete(sid);
         setRunningIds(prev => prev.filter(id => id !== sid));
       }
-      notifyRunsChanged();
+      // 2026-12-14：这里原有一次 `notifyRunsChanged()`。
+      // 它是「后台任务清单变了」的广播，而接回路径**并没有改变** run 台账 ——
+      // 真正的收尾广播在 `run_end` 处理链里已经发过。留着它的后果是：
+      // 接回失败/无 run 时也会广播一次，两个 `useBackgroundTasks` 实例各 tick 两下
+      // ⇒ 每次进入 finally 多出 4 次 `/api/runs/active`，把抖动放大成风暴。
       // 用服务端真值覆盖本地占位：这一轮结束后助手消息已落库，
       // 覆盖才能保证「正文不丢、不重复、块顺序对」。
-      await reloadSessionMessages?.(sid);
+      await reloadMessagesRef.current?.(sid);
     }
-  }, [reloadSessionMessages, setSessions]);
+    // 依赖只留 `setSessions`（setState 身份恒定）：`reloadSessionMessages`
+    // 已改走 `reloadMessagesRef` 读最新值，不再进依赖，避免身份漂移。
+  }, [setSessions]);
 
   /**
    * 挂载 / 切会话时接一次。必须等历史消息落定（`isMessagesLoaded`），
    * 否则占位气泡会被随后返回的历史覆盖 —— 那正是「有 run 没气泡」的假象。
+   *
+   * 2026-12-14：这里原来写的是
+   *   `if (isMessagesLoaded && !isMessagesLoaded(currentSessionId)) return;`
+   * 靠「函数引用恒为真」才**碰巧**等价于 `if (!isMessagesLoaded(id)) return;`，
+   * 语义完全不可读；更致命的是两个依赖每次渲染都换身份
+   * （`isMessagesLoaded` 原来依赖 `[sessions, loadedSessions]`，
+   * `resumeActiveRun` 原来依赖 `[reloadSessionMessages, setSessions]`），
+   * 而 effect 体自己又经 `reloadSessionMessages → setSessions` 改自己的依赖
+   * ⇒ 自激请求风暴（实测 68 req/s、堆涨到 2.5GB 后渲染进程被杀）。
+   *
+   * 现在：判据写成「还没落定就退出」的正向语义，依赖只留**布尔值**
+   * （值不变就不重跑，值翻 false→true 时补跑一次，保留「等历史落定」的意图）
+   * 和两个身份恒定的引用。
    */
+  const currentMessagesLoaded = currentSessionId
+    ? !!isMessagesLoaded?.(currentSessionId)
+    : false;
+
   useEffect(() => {
     if (!currentSessionId) return;
-    if (isMessagesLoaded && !isMessagesLoaded(currentSessionId)) return;
+    if (!currentMessagesLoaded) return;
     void resumeActiveRun(currentSessionId);
-  }, [currentSessionId, isMessagesLoaded, resumeActiveRun]);
+  }, [currentSessionId, currentMessagesLoaded, resumeActiveRun]);
 
   // A132：`resolvePermission` 与 `permissionRequest` 都搬走了。
   // 答复的唯一出口是 `permissionStore.answer()`（它做送达判定：只有 200 才摘卡），
