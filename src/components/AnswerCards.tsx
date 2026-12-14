@@ -10,10 +10,11 @@
  * `--text-*` / `--font-mono`），浅深两套主题同一份样式，不写彩色。
  */
 import { useState, type ReactNode } from 'react';
-import { ArrowUpRight, ChevronDown, FileText, Link2 } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Copy, FileText, Link2, Terminal } from 'lucide-react';
 import type { AnswerChartData, AnswerLinkItem, AnswerTableSegment, TableAlign } from '../answer/renderPlan';
 import { MAX_TABLE_ROWS, sanitizeHttpUrl } from '../answer/renderPlan';
 import { openAnswerLink } from '../answer/linkRouter';
+import { useTranslation } from '../i18n';
 
 /** preload 桥（浏览器开发态是 undefined） */
 interface WindowBridge {
@@ -102,6 +103,70 @@ export function AnswerEvidence({
         <pre className="tc-answer-evidence-pre" data-answer-evidence-body>
           {output}
         </pre>
+      ) : null}
+    </div>
+  );
+}
+
+/* ── 密集行内代码 → 命令 / 路径清单 ─────────────────────────────────── */
+
+/** 一屏最多露出 6 项；更多项折叠，展开后同时显示 Markdown 原文，避免清单化丢上下文。 */
+const CODE_LIST_VISIBLE = 6;
+
+export function AnswerCodeListCard({ items, text }: { items: string[]; text: string }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const shown = open ? items : items.slice(0, CODE_LIST_VISIBLE);
+
+  const copyAll = async () => {
+    try {
+      await navigator.clipboard.writeText(items.join('\n'));
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <div className="tc-answer-codelist" data-answer-codelist data-items={items.length} data-open={open ? '1' : '0'}>
+      <div className="tc-answer-codelist-head">
+        <Terminal size={14} aria-hidden="true" className="tc-answer-codelist-icon" />
+        <span className="tc-answer-codelist-title">{t('chat.answer.codeListTitle')}</span>
+        <span className="tc-answer-codelist-count">{t('chat.answer.codeListCount', { n: items.length })}</span>
+        <button type="button" className="tc-answer-codelist-copy" onClick={() => void copyAll()}>
+          <Copy size={12} aria-hidden="true" />
+          {copied ? t('chat.copy.done') : t('chat.answer.codeListCopy')}
+        </button>
+      </div>
+
+      <ul className="tc-answer-codelist-items">
+        {shown.map((item, idx) => (
+          <li key={`${idx}:${item}`} className="tc-answer-codelist-item" data-code-item={idx}>
+            <span className="tc-answer-codelist-index">{String(idx + 1).padStart(2, '0')}</span>
+            <code className="tc-answer-codelist-code">{item}</code>
+          </li>
+        ))}
+      </ul>
+
+      {items.length > CODE_LIST_VISIBLE ? (
+        <button
+          type="button"
+          className="tc-answer-codelist-more"
+          onClick={() => setOpen(v => !v)}
+          aria-expanded={open}
+        >
+          {open
+            ? t('chat.answer.codeListCollapse')
+            : t('chat.answer.codeListMore', { n: items.length - CODE_LIST_VISIBLE })}
+        </button>
+      ) : null}
+
+      {open ? (
+        <div className="tc-answer-codelist-source">
+          <div className="tc-answer-codelist-source-title">{t('chat.answer.codeListSource')}</div>
+          <pre>{text}</pre>
+        </div>
       ) : null}
     </div>
   );

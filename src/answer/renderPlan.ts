@@ -2,7 +2,7 @@
  * 回答内容分级渲染（A174）—— 纯计划层。
  *
  * 这一层**不做 Markdown 解析**：它只按「整行」这种最粗的边界把答案切成
- * `md` / `links` / `evidence` / `table` / `coderef` 五种片段。`md` 片段仍然
+ * `md` / `codelist` / `links` / `evidence` / `table` / `coderef` 六种片段。`md` 片段仍然
  * 原样交给 ChatMarkdown（Cherry），所以语法、代码块这些能力一个都没丢；
  * 新加的四种卡片只是把**本来就自成一块**的内容换成更紧凑的呈现。
  *
@@ -49,6 +49,7 @@ export type AnswerTableSegment = {
 
 export type AnswerSegment =
   | { kind: 'md'; text: string }
+  | { kind: 'codelist'; items: string[]; text: string }
   | { kind: 'links'; items: AnswerLinkItem[] }
   | { kind: 'evidence'; command: string; output: string; lines: number }
   | AnswerTableSegment
@@ -316,6 +317,70 @@ function countLines(body: string): number {
   return body.split('\n').length;
 }
 
+/**
+ * 密集行内代码段落 → 命令 / 路径清单卡。
+ *
+ * 只处理「一整段普通正文」：列表、引用、表格、围栏代码块一律不碰；
+ * 命中条件刻意保守 —— 至少 4 个行内 code、代码可见字符 ≥80、代码占比 ≥35%，
+ * 且过半代码看起来像路径 / 命令 / 标识符。宁可漏判，也不把正常句子里的
+ * 两三个 code 词升级成卡片。
+ *
+ * `text` 带上原段落，卡片里可展开「原文」，避免清单化时丢掉上下文。
+ */
+function denseCodeOfParagraph(paragraph: string): { items: string[]; text: string } | null {
+  const trimmed = paragraph.trim();
+  if (!trimmed) return null;
+  if (/^\s*(?:```|~~~|#{1,6}\s|>|[-*+]\s|\d+[.)]\s|\|)/.test(trimmed)) return null;
+  if (trimmed.includes('```') || trimmed.includes('~~~')) return null;
+
+  const re = /`([^`\n]+)`/g;
+  const items: string[] = [];
+  let codeChars = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(trimmed)) !== null) {
+    const value = m[1]!.trim();
+    if (!value) continue;
+    items.push(value);
+    codeChars += value.replace(/\s/g, '').length;
+  }
+  if (items.length < 4 || codeChars < 80) return null;
+
+  const visible = trimmed.replace(/`/g, '').replace(/\s/g, '').length;
+  if (!visible || codeChars / visible < 0.35) return null;
+
+  const codeLike = items.filter(v =>
+    /[\\/.:=(){}\[\]<>$#@'*\-]|^\$/.test(v)
+    || /^(?:git|npm|pnpm|yarn|bun|cd|ls|cat|grep|curl|node|npx|tsx|python|pip)\b/.test(v)
+  ).length;
+  if (codeLike < Math.ceil(items.length / 2)) return null;
+
+  return { items, text: paragraph };
+}
+
+/** 按空行切段，只升级命中的普通段落；分隔符与其它内容逐字保留。 */
+function splitDenseCodeParagraphs(text: string): AnswerSegment[] {
+  const parts = text.split(/(\n\s*\n)/);
+  const out: AnswerSegment[] = [];
+  const pushMd = (value: string) => {
+    if (!value) return;
+    const last = out[out.length - 1];
+    if (last && last.kind === 'md') last.text += value;
+    else out.push({ kind: 'md', text: value });
+  };
+
+  parts.forEach((part, idx) => {
+    if (idx % 2 === 1) {
+      pushMd(part);
+      return;
+    }
+    const dense = denseCodeOfParagraph(part);
+    if (dense) out.push({ kind: 'codelist', ...dense });
+    else pushMd(part);
+  });
+
+  return out;
+}
+
 export function planAnswer(text: string, opts: { streaming?: boolean } = {}): AnswerSegment[] {
   const streaming = !!opts.streaming;
   const lines = text.split('\n');
@@ -434,7 +499,9 @@ export function planAnswer(text: string, opts: { streaming?: boolean } = {}): An
   }
 
   flushMd();
-  return out;
+  // 流式期间不升级：等段落闭合、收尾追赶结束后再换卡，避免闪一下卡片再变回去。
+  if (streaming) return out;
+  return out.flatMap(seg => (seg.kind === 'md' ? splitDenseCodeParagraphs(seg.text) : [seg]));
 }
 
 /** 单元格里的可用链接数：`[标题](http…)` 与裸 URL 都算，伪协议不计。

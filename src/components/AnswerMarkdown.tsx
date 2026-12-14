@@ -6,7 +6,7 @@ import { useTranslation } from '../i18n';
 import { chartOf, planAnswer, type AnswerSegment } from '../answer/renderPlan';
 // 2026-11-21：dev-server 回环 URL 自动预览（用户拍板「首现即开」→ 右侧工作区）
 import { autoOpenLoopbackPreview, firstLoopbackUrl } from '../answer/linkRouter';
-import { AnswerChartCard, AnswerCodeCard, AnswerEvidence, AnswerLinkCards, AnswerTableCard } from './AnswerCards';
+import { AnswerChartCard, AnswerCodeCard, AnswerCodeListCard, AnswerEvidence, AnswerLinkCards, AnswerTableCard } from './AnswerCards';
 
 /**
  * A3：给每个片段一个**内容稳定**的 key。
@@ -28,6 +28,9 @@ function segmentKeys(segments: AnswerSegment[]): string[] {
     switch (seg.kind) {
       case 'md':
         base = `md:${mdCount++}`;
+        break;
+      case 'codelist':
+        base = `codelist:${seg.items[0] ?? ''}:${seg.items.length}`;
         break;
       case 'links':
         base = `links:${seg.items[0]?.url ?? ''}`;
@@ -362,6 +365,8 @@ function AnswerMarkdownImpl({
       {segments.map((seg, idx) => {
         const key = keys[idx];
         switch (seg.kind) {
+          case 'codelist':
+            return <AnswerCodeListCard key={key} items={seg.items} text={seg.text} />;
           case 'links':
             return <AnswerLinkCards key={key} items={seg.items} />;
           case 'evidence':

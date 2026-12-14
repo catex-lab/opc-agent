@@ -5939,6 +5939,134 @@ html[data-opc-glass='1'] [data-composer-send] {
   white-space: pre;
 }
 
+/* ③.5 密集行内代码清单卡：保守命中后才出现，默认只露 6 项。
+ *     列表项走等宽，复制按钮走普通控件令牌，浅深主题同一份规则。 */
+.tc-answer-codelist {
+  margin: 10px 0 12px;
+  border: 1px solid var(--tc-edge);
+  border-radius: 10px;
+  background-color: var(--tc-layer-1);
+  overflow: hidden;
+}
+
+.tc-answer-codelist-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--tc-edge);
+}
+
+.tc-answer-codelist-icon {
+  flex: none;
+  color: var(--td-text-color-secondary);
+}
+
+.tc-answer-codelist-title {
+  flex: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--td-text-color-primary);
+}
+
+.tc-answer-codelist-count {
+  flex: none;
+  font-size: 11px;
+  color: var(--td-text-color-placeholder);
+  font-variant-numeric: tabular-nums;
+}
+
+.tc-answer-codelist-copy {
+  margin-left: auto;
+  flex: none;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 1px solid var(--tc-edge);
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--td-text-color-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.tc-answer-codelist-copy:hover {
+  background-color: var(--tc-fill-hover);
+  color: var(--td-text-color-primary);
+}
+
+.tc-answer-codelist-items {
+  margin: 0;
+  padding: 7px 11px 9px;
+  list-style: none;
+}
+
+.tc-answer-codelist-item {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 3px 0;
+}
+
+.tc-answer-codelist-index {
+  flex: none;
+  width: 18px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--td-text-color-placeholder);
+  font-variant-numeric: tabular-nums;
+}
+
+.tc-answer-codelist-code {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--td-text-color-primary);
+  overflow-wrap: anywhere;
+}
+
+.tc-answer-codelist-more {
+  width: 100%;
+  padding: 7px 11px;
+  border: 0;
+  border-top: 1px solid var(--tc-edge);
+  background-color: transparent;
+  color: var(--td-text-color-secondary);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tc-answer-codelist-more:hover {
+  background-color: var(--tc-fill-hover);
+  color: var(--td-text-color-primary);
+}
+
+.tc-answer-codelist-source {
+  padding: 9px 11px 11px;
+  border-top: 1px solid var(--tc-edge);
+  background-color: var(--tc-layer-2);
+}
+
+.tc-answer-codelist-source-title {
+  margin-bottom: 6px;
+  color: var(--td-text-color-secondary);
+  font-size: 11px;
+}
+
+.tc-answer-codelist-source pre {
+  margin: 0;
+  color: var(--td-text-color-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ④ 代码改动卡：整卡可点，但**不做按钮感** —— 无填充、无阴影、无强调色，
  *    只有一条发丝边；hover 才浮起底色，说明「有动作」而不是「这是按钮」。 */
 .tc-answer-codecard {
