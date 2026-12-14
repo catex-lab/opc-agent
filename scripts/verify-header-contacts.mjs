@@ -33,7 +33,7 @@ const MIME = {
 // ── 夹具 ──────────────────────────────────────────────────────────────
 // permissionSupport 必须带：ChatPage 的权限缺口提示靠它算，缺了会静默不显示。
 const AGENTS = [
-  // gemini 故意排在最前且不可用：通讯录按「在线的排最上面」排序，
+  // gemini 故意排在最前且不可用：通讯录按「在线与否 → 显示名字母序」排序，
   // 它必须在列表末尾 —— 顺序断言才有意义（见 [3] 的顺序检查）。
   { id: 'gemini', name: 'Gemini CLI', vendor: 'Google', kind: 'cli', icon: 'gemini', color: '#3186FF', description: '多模态与大规模检索', capabilities: ['chat', 'search', 'image'], status: { availability: 'needs-auth', version: '0.9.2', message: '请先完成登录授权' }, permissionSupport: { enforced: ['default', 'acceptEdits', 'plan', 'bypassPermissions'] } },
   { id: 'workbuddy', name: 'WorkBuddy', vendor: '腾讯', kind: 'sdk', icon: 'workbuddy', color: '#0EC8A9', description: '通用编码与自动化助手', capabilities: ['chat', 'code', 'tools'], status: { availability: 'ready', version: '2.4.1' }, permissionSupport: { enforced: ['default', 'acceptEdits', 'plan', 'bypassPermissions'] } },
@@ -44,8 +44,9 @@ const AGENTS = [
  * A68 用的夹具：带产品族元数据的一份名册。
  *
  * 刻意做成「一个同族两条 + 两个单条」：
- *   - Kimi 族两条、账号不同 → 必须成组，且资料页要说「额度不互通」；
- *   - Google / OpenCode 各一条 → **不成组**（单条目画标题只会把名单撑成目录树）；
+ *   - Kimi 族两条、账号不同 → 2026-12-14 起列表**不再成组**（平铺 + 在线/字母序），
+ *     但资料页仍要说「额度不互通」；
+ *   - Google / OpenCode 各一条 → 单条目本来就不成组；
  *   - OpenCode 的 region 是 `any` → **不画角标**（满屏角标等于没有重点）。
  * 老夹具 AGENTS 没有这些字段，用于验证「老后端下优雅降级」。
  */
@@ -507,7 +508,12 @@ for (const title of ['在线', '待处理', '未接入']) {
   );
   ok(rows.length === 4, '四个 Agent 都在同一条名单里', `rows=${rows.length}`);
   // 夹具里 Gemini CLI（未登录）排在最前，排序后必须落到末尾
-  ok(/^WorkBuddy/.test(rows[0] ?? ''), '第一个是在线的 WorkBuddy（在线优先）', rows[0]?.slice(0, 24));
+  ok(/^Claude Code/.test(rows[0] ?? ''), '第一个是在线的 Claude Code（在线优先 + 同档字母序）', rows[0]?.slice(0, 24));
+  ok(
+    /^Claude Code/.test(rows[0] ?? '') && /^Cursor Agent/.test(rows[1] ?? '') && /^WorkBuddy/.test(rows[2] ?? ''),
+    '在线的三条按显示名字母序排（Claude Code → Cursor Agent → WorkBuddy）',
+    rows.slice(0, 3).map(r => r.slice(0, 18)).join(' | ')
+  );
   ok(/Gemini CLI/.test(rows[rows.length - 1] ?? ''), '不可用的 Gemini CLI 被排到最末', rows[rows.length - 1]?.slice(0, 24));
   ok(rows[rows.length - 1]?.includes('未登录'), '不可用的行尾标出状态文字（不是只剩颜色）', rows[rows.length - 1]);
   // A134：在线行也必须有词 —— 这条是审查报告 P0-3 的正面证据
@@ -630,36 +636,36 @@ await page.locator('[data-orch-dialog] [data-dialog-close]').click();
 await page.waitForTimeout(300);
 ok((await page.locator('[data-orch-dialog]').count()) === 0, '编排弹窗可以正常关掉');
 
-// ============= [3c] 产品族分组 + 区域角标 + 身份小节（A68）=============
-console.log('\n[3c] 同族分组 + 区域角标 + 身份小节');
+// ============= [3c] 取消同族分组 + 在线优先/字母序 + 区域角标 + 身份小节（A68 / 2026-12-14 改版）=============
+console.log('\n[3c] 平铺名单（同族不再成组）+ 在线优先/字母序 + 身份小节');
 CURRENT_AGENTS = AGENTS_WITH_FAMILY;
 await go('/');
 await page.locator('nav button[aria-label="通讯录"]').click();
 await page.waitForTimeout(1200);
 {
-  // 只有 Kimi 同族两条 → 只有它成组
-  ok((await page.locator('[data-family-group="kimi"]').count()) === 1, '同族两条的 Kimi 成组');
+  // 2026-12-14：同族分组（A68 的折叠标题）取消 —— Kimi 同族两条不再成组，
+  // 名单平铺；排序键 = 在线与否 → 显示名字母序。
   ok(
-    (await page.locator('[data-family-group="google"]').count()) === 0,
-    '单条目族不成组（不画只有一行的标题）'
+    (await page.locator('[data-family-group]').count()) === 0,
+    '同族分组标题已取消（Kimi 两条不再成组）'
   );
-  const groupText = await page.locator('[data-family-group="kimi"]').innerText();
-  ok(groupText.includes('Kimi'), '组标题显示官方族名', groupText.replace(/\n/g, ' ').slice(0, 30));
-  ok(groupText.includes('Kimi Code CLI'), '组内成员默认展开可见（不用先点开）');
+  const rows = await page.evaluate(() =>
+    [...document.querySelectorAll('.tc-list-item')].map(el => el.innerText.replace(/\n/g, ' ').trim())
+  );
+  ok(rows.length === 4, '四条都在同一条平铺名单里（没有折叠藏起来的行）', `rows=${rows.length}`);
+  // 在线组按显示名字母序：Kimi → Kimi Code CLI → OpenCode；离线的 Gemini 排最后
+  ok(/^Kimi(?! Code)/.test(rows[0] ?? ''), '第一条是在线的 Kimi（在线优先 + 字母序）', rows[0]?.slice(0, 24));
+  ok(/^Kimi Code CLI/.test(rows[1] ?? ''), '第二条是 Kimi Code CLI（同族两条按字母序相邻）', rows[1]?.slice(0, 24));
+  ok(/^OpenCode/.test(rows[2] ?? ''), '第三条是 OpenCode（在线组内继续按字母序）', rows[2]?.slice(0, 24));
+  ok(
+    /^Gemini/.test(rows[3] ?? '') && rows[3]?.includes('未登录'),
+    '未登录的 Gemini 排在最后（不在线的都排在在线之后）',
+    rows[3]?.slice(0, 30)
+  );
 
   // 区域信息只留在资料页「身份」小节；列表行不再画 CN / INTL 角标
   const badges = await page.evaluate(() => document.querySelectorAll('[data-region-badge]').length);
   ok(badges === 0, '列表行不再显示区域角标（CN / INTL）', `实际 ${badges} 个`);
-
-  // 折叠 / 展开
-  await page.locator('[data-family-group="kimi"] button').first().click();
-  await page.waitForTimeout(250);
-  const collapsed = await page.evaluate(() => document.querySelectorAll('.tc-list-item').length);
-  ok(collapsed === 2, '收起后组内两行隐藏（只剩两条单条目）', `rows=${collapsed}`);
-  await page.locator('[data-family-group="kimi"] button').first().click();
-  await page.waitForTimeout(250);
-  const expanded = await page.evaluate(() => document.querySelectorAll('.tc-list-item').length);
-  ok(expanded === 4, '再点展开回来', `rows=${expanded}`);
 }
 
 // 资料页「身份」小节：同族不同账号必须明说「额度不互通」
@@ -718,9 +724,17 @@ await go('/');
 await page.locator('nav button[aria-label="通讯录"]').click();
 await page.waitForTimeout(1200);
 {
-  ok((await page.locator('[data-family-group="google"]').count()) === 1, 'Google 两条成组');
-  const g = await page.locator('[data-family-group="google"]').innerText();
-  ok(g.includes('Antigravity CLI'), '组标题下的两个成员都在', g.replace(/\n/g, ' ').slice(0, 40));
+  // 2026-12-14：同族不再成组；两条都在线 → 按显示名字母序：Antigravity CLI → Gemini
+  ok(
+    (await page.locator('[data-family-group]').count()) === 0,
+    'Google 同族两条也不再成组（同族分组已取消）'
+  );
+  const g = await page.evaluate(() =>
+    [...document.querySelectorAll('.tc-list-item')].map(el => el.innerText.replace(/\n/g, ' ').trim())
+  );
+  ok(g.length === 2, '两条都在同一条平铺名单里', `rows=${g.length}`);
+  ok(/^Antigravity CLI/.test(g[0] ?? ''), '同族两条按字母序：Antigravity CLI 在前', g[0]?.slice(0, 30));
+  ok(/^Gemini/.test(g[1] ?? ''), 'Gemini 在后（同族关系不再影响排序）', g[1]?.slice(0, 30));
 
   await page.getByText('Antigravity CLI', { exact: true }).first().click();
   await page.waitForTimeout(700);

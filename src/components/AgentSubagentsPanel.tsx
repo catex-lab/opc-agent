@@ -363,7 +363,7 @@ export function AgentSubagentsPanel({
           )}
 
           {/* B7：自定义子代理定义。与只读目录分开，失败互不影响。 */}
-          <div className="mt-5 border-t pt-4" style={{ borderColor: 'var(--tc-rule)' }}>
+          <div className="mt-5 border-t pt-4" style={{ borderColor: 'var(--td-component-stroke)' }}>
             <div className="mb-2 flex items-center justify-between gap-2">
               <span className="tc-section-title" style={{ color: 'var(--td-text-color-primary)' }}>
                 {t('subagents.customTitle')}

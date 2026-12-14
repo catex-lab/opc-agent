@@ -17,7 +17,8 @@
  *   · 12px 辅助文字用 --td-text-color-secondary（浅色 4.7:1），不用
  *     --td-text-color-placeholder（3.9:1，只配占位符）。
  *   · 分隔线用 --td-component-stroke：旧版写的 --tc-rule 在令牌表里根本
- *     不存在，浏览器直接丢掉声明 —— 那条线其实一直没画出来。
+ *     不存在，浏览器按「计算值阶段失效」回落到初始值 currentColor ——
+ *     实际画的是继承的文字色（浅色近黑 / 深色近白），比 7% 墨重得多。
  *   · 分段控件：轨道走 --td-bg-color-component（设置面板作用域内被抬到
  *     raised-2，与 TDesign 输入框同一块面），选中片走 --tc-surface-raised
  *     （浅色白片压在浅灰轨道上；深色回到面板色，仍与轨道差一档）。

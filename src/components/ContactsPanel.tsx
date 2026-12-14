@@ -7,8 +7,6 @@ import {
   Users,
   PencilLine,
   IdCard,
-  ChevronDown,
-  ChevronRight,
   Download,
   Plug,
   Terminal,
@@ -147,6 +145,10 @@ type Tab = 'agents' | 'groups';
  * （A134 起每一行都写，不再只写异常行），悬停名片里也有完整说明。
  * 也就是说：**去掉的是分类，不是信息**。
  *
+ * 2026-12-14 再收一层：同族分组（A68 的「Qoder 2」折叠标题）也去掉了 ——
+ * 分组标题把平铺名单又切回目录树，同族两条还得先展开才看得全。现在名单
+ * 永远平铺，排序键是「在线与否 → 显示名字母序」（见 `visibleAgents`）。
+ *
  * ## 发起群聊在哪发生（A48 改）
  *
  * 点右上角 `+` → 菜单里的「发起群聊」→ 打开**与会话栏同一个**建群弹窗
@@ -188,6 +190,8 @@ export function ContactsPanel({
   onKeywordChange,
 }: ContactsPanelProps) {
   const { t } = useTranslation();
+  /** Agent 备注（本地别名）。排序按「用户看到的名字」= 备注优先，与行内显示同源 */
+  const remarks = useAgentRemarks();
   // 关键词真源：受控（App 抬走了）或本地。两条路径都同步回调宿主。
   const [keywordInner, setKeywordInner] = useState('');
   const keyword = keywordProp !== undefined ? keywordProp : keywordInner;
@@ -239,21 +243,33 @@ export function ContactsPanel({
       : list;
 
   /**
-   * AGENT 列表：一条平铺的名单，**在线的排在最上面**。
+   * AGENT 列表：一条平铺的名单，**在线的排最上面，同档按显示名字母排**。
    *
-   * 排序而不是分段（见文件头注释）。`Array.prototype.sort` 在 V8 里是稳定排序，
-   * 所以同在线的几个之间、同不可用的几个之间，保持注册表本来的顺序 ——
-   * 不会因为「点了下搜索又清空」就换个队形。
+   * 排序而不是分段（见文件头注释）。2026-12-14 改版：
+   *   · 取消同族分组（A68 的「Qoder 2」折叠标题）—— Qoder / Qoder CN 各自
+   *     作为普通行平铺，不再需要先展开才看得全；
+   *   · 排序键 1：状态词是不是绿色「在线」（`agentStatusViewOf().key === 'ready'`）。
+   *     用显示状态词而不是 `availability === 'ready'`：额度受限 / 未验证这类
+   *     诊断事实会把 availability 覆盖成非在线（行尾已是橙字），排序必须与
+   *     用户看到的词一致；
+   *   · 排序键 2：显示名 A→Z（备注优先，与行内显示同源；不区分大小写，
+   *     中文按拼音 —— 与 NewGroupDialog 的 `localeCompare(..., 'zh-Hans-CN')`
+   *     同一口径）。同名用 id 兜底，保证顺序稳定。
    */
   const visibleAgents = useMemo(() => {
     const filtered = filter(agents);
+    const nameOf = (a: RegisteredAgent) => remarks[a.id] || a.name;
+    const rankOf = (a: RegisteredAgent) => (agentStatusViewOf(a).key === 'ready' ? 0 : 1);
     return [...filtered].sort((a, b) => {
-      const ra = a.status.availability === 'ready' ? 0 : 1;
-      const rb = b.status.availability === 'ready' ? 0 : 1;
-      return ra - rb;
+      const ra = rankOf(a);
+      const rb = rankOf(b);
+      if (ra !== rb) return ra - rb;
+      const byName = nameOf(a).localeCompare(nameOf(b), 'zh-Hans-CN', { sensitivity: 'base' });
+      if (byName !== 0) return byName;
+      return a.id.localeCompare(b.id);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agents, keyword]);
+  }, [agents, keyword, remarks]);
 
   const total = agents.length;
   /** 一条都没就绪 = 真正的新用户场景（安装包里不带任何 CLI），值得在列表顶上提示 */
@@ -296,54 +312,9 @@ export function ContactsPanel({
       ? { onHide: () => setHideTarget({ id: agent.id, name: agent.name }) }
       : {};
 
-  /**
-   * 同族分组（A68）。
-   *
-   * 规则：**只有同族 ≥2 条**才成组（14 条里只有 Kimi 与 Google 两组）。
-   * 单条目不成组 —— 否则会冒出十几个只有一行的标题，把名单撑成一棵目录树。
-   *
-   * 位置取该族**排名最高那个成员**的名次。为什么不把组统一挪到最前或最后：
-   * 那会让一个在线的成员排到一个离线的单条目下面，直接破坏上面那条
-   * 「在线的排最上」—— 用户扫名单的第一诉求就是它。
-   */
-  const sections = useMemo(() => {
-    const byFamily = new Map<string, RegisteredAgent[]>();
-    for (const a of visibleAgents) {
-      if (!a.family) continue;
-      const list = byFamily.get(a.family) ?? [];
-      list.push(a);
-      byFamily.set(a.family, list);
-    }
-    const multi = new Set(
-      [...byFamily.entries()].filter(([, members]) => members.length > 1).map(([key]) => key)
-    );
-
-    type Section =
-      | { type: 'single'; agent: RegisteredAgent }
-      | { type: 'family'; key: string; label: string; members: RegisteredAgent[] };
-
-    const out: Section[] = [];
-    const emitted = new Set<string>();
-    for (const a of visibleAgents) {
-      if (a.family && multi.has(a.family)) {
-        if (emitted.has(a.family)) continue;
-        emitted.add(a.family);
-        out.push({
-          type: 'family',
-          key: a.family,
-          // 显示名用后端的 `familyName`（官方产品族名），不用 family 这个机器键
-          label: a.familyName ?? a.family,
-          members: byFamily.get(a.family) ?? [a],
-        });
-      } else {
-        out.push({ type: 'single', agent: a });
-      }
-    }
-    return out;
-  }, [visibleAgents]);
-
-  /** 折叠状态：默认全部展开 —— 要展开才能看见谁在线，那就不是名单了 */
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  /* 同族分组（A68）已于 2026-12-14 取消：分组标题把平铺名单又切回目录树，
+     同族两条还得先展开才看得全；`family` / `familyName` 字段仍保留（资料页
+     「身份」小节与同族互跳在用），只是列表不再按它成组。 */
 
   /**
    * 群聊 Tab 的列表：先按标题过滤，再按「置顶优先 + 最近活跃倒序」排。
@@ -678,7 +649,7 @@ export function ContactsPanel({
             {t('contacts.loading')}
           </div>
         ) : tab === 'agents' ? (
-          /* ── AGENT Tab：一条平铺名单，在线的排最上 ── */
+          /* ── AGENT Tab：一条平铺名单，在线的排最上、同档按显示名字母序 ── */
           <div data-contacts-list>
             {visibleAgents.length === 0 ? (
               /* 共性 3 / E-1：搜索无结果走统一空态（图标 + 标题 + 一行说明 +
@@ -712,72 +683,27 @@ export function ContactsPanel({
               />
             ) : (
             <div className="flex flex-col gap-0.5">
-              {sections.map(s =>
-                s.type === 'single' ? (
-                  <ContactRow
-                    key={s.agent.id}
-                    agent={s.agent}
-                    onViewDetail={() => onViewDetail(s.agent.id)}
-                    onOpenLogin={() => setLoginTerminalAgent(s.agent)}
-                    {...(() => {
-                      const p = agentPinOf(s.agent.id);
-                      return p ? { pinned: p.pinned, onTogglePin: p.toggle } : {};
-                    })()}
-                    {...(s.agent.custom
-                      ? {
-                          onEdit: () => {
-                            setEditingCliId(s.agent.id);
-                            setAddCliOpen(true);
-                          },
-                          onRemove: () => setRemoveCli({ id: s.agent.id, name: s.agent.name }),
-                        }
-                      : hideMenuOf(s.agent))}
-                  />
-                ) : (
-                  /* 同族分组：标题可折叠。标题行本身不是 Agent，不可点开资料页 ——
-                     点它只做一件事：收起/展开。 */
-                  <section key={s.key} className="pt-1 first:pt-0" data-family-group={s.key}>
-                    <button
-                      type="button"
-                      onClick={() => setCollapsed(c => ({ ...c, [s.key]: !c[s.key] }))}
-                      aria-expanded={!collapsed[s.key]}
-                      className="flex w-full items-center gap-1 rounded-md px-2.5 py-1 text-left"
-                      style={{ color: 'var(--td-text-color-placeholder)' }}
-                      title={t('contacts.family', {
-                        label: s.label,
-                        n: s.members.length,
-                        action: collapsed[s.key] ? t('contacts.expand') : t('contacts.collapse'),
-                      })}
-                    >
-                      {collapsed[s.key] ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
-                      <span className="truncate text-caption">{s.label}</span>
-                      <span className="shrink-0 text-caption">{s.members.length}</span>
-                    </button>
-                    {!collapsed[s.key] &&
-                      s.members.map(agent => (
-                        <ContactRow
-                          key={agent.id}
-                          agent={agent}
-                          onViewDetail={() => onViewDetail(agent.id)}
-                          onOpenLogin={() => setLoginTerminalAgent(agent)}
-                          {...(() => {
-                            const p = agentPinOf(agent.id);
-                            return p ? { pinned: p.pinned, onTogglePin: p.toggle } : {};
-                          })()}
-                          {...(agent.custom
-                            ? {
-                                onEdit: () => {
-                                  setEditingCliId(agent.id);
-                                  setAddCliOpen(true);
-                                },
-                                onRemove: () => setRemoveCli({ id: agent.id, name: agent.name }),
-                              }
-                            : hideMenuOf(agent))}
-                        />
-                      ))}
-                  </section>
-                )
-              )}
+              {visibleAgents.map(agent => (
+                <ContactRow
+                  key={agent.id}
+                  agent={agent}
+                  onViewDetail={() => onViewDetail(agent.id)}
+                  onOpenLogin={() => setLoginTerminalAgent(agent)}
+                  {...(() => {
+                    const p = agentPinOf(agent.id);
+                    return p ? { pinned: p.pinned, onTogglePin: p.toggle } : {};
+                  })()}
+                  {...(agent.custom
+                    ? {
+                        onEdit: () => {
+                          setEditingCliId(agent.id);
+                          setAddCliOpen(true);
+                        },
+                        onRemove: () => setRemoveCli({ id: agent.id, name: agent.name }),
+                      }
+                    : hideMenuOf(agent))}
+                />
+              ))}
             </div>
           )}
           </div>
