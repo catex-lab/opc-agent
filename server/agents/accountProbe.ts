@@ -367,9 +367,9 @@ function probeZcode(home: string): AgentAccountProbe | null {
     modelSelectable: agentAcceptsModel('zcode'),
     modelNote: agentAcceptsModel('zcode')
       ? '本应用可以把选中的模型传给 zcode。'
-      : 'zcode 的 CLI 没有 --model：套餐与模型只能在 ZCode 设置里切换，本应用只读取展示。',
+      : 'zcode 的 CLI 没有 --model 参数；OPC 传了也不会生效，因此模型选择在这里是只读的。',
     switchHint:
-      '在 ZCode 里打开「设置 → 模型 / 套餐」刷新或切换；选好后从这里发起对话就会用它。若刷新后仍显示未订阅，请核对领取权益时用的是哪个账号。',
+      '请在 ZCode 客户端「设置 → 模型 / 套餐」里切换。OPC 只按 ZCode 当前配置发起对话，不读取、也不修改具体模型选择；账号权益与可用模型以 ZCode 客户端显示为准。',
   };
 }
 

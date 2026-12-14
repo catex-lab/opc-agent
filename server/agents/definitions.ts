@@ -2198,7 +2198,7 @@ cli: {
       color: '#534AB7',
       command: 'zcode',
       installHint:
-        '安装 ZCode 桌面版即可（应用会自动在开始菜单快捷方式与默认安装目录里找引擎 resources/glm/zcode.cjs，也可手动把引擎软链到 PATH）；模型在 ~/.zcode/cli/config.json 里配，本应用不代管',
+        '安装 ZCode 桌面版即可（应用会自动在开始菜单快捷方式与默认安装目录里找引擎 resources/glm/zcode.cjs，也可手动把引擎软链到 PATH）；模型与套餐在 ZCode 客户端自己的设置里切换，本应用只按 ZCode 当前配置发起对话，不代管模型配置',
     },
     cli: {
       bin: 'zcode',
@@ -2212,9 +2212,9 @@ cli: {
         //   --json            结束时输出一个完整 JSON（response + usage + sessionId）
         //   --no-color        免得 ANSI 颜色码混进解析
         //   --mode            yolo / build / edit / plan
-        // ⚠️ 没有 --model：实测该 flag 会让 zcode 打印帮助后退出，模型只能走
-        //    ~/.zcode/cli/config.json。这里**不**把 ctx.model 编进 argv ——
-        //    编了就是给用户一个静默失效的选项。
+        // ⚠️ 没有 --model：实测该 flag 会让 zcode 打印帮助后退出；模型与套餐由
+        //    ZCode 客户端自己的设置管理（本机对应 ~/.zcode/v2 下的配置）。
+        //    这里**不**把 ctx.model 编进 argv —— 编了就是给用户一个静默失效的选项。
         const args = ['--prompt', prompt, '--json', '--no-color'];
         if (ctx.cwd) args.push('--cwd', ctx.cwd);
         const mode = ctx.permissionMode ?? 'default';
