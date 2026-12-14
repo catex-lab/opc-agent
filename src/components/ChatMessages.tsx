@@ -15,6 +15,7 @@ import { installCherryCodeIconFix } from './cherryCodeIcon';
 import { installAnswerLinkDecor } from '../answer/linkDecor';
 import { AgentAvatar } from './AgentAvatar';
 import { UserAvatar } from './UserAvatar';
+import { UserMessageBody } from './UserMessageBody';
 import { useUserProfile } from '../userProfile';
 import { ImageBubble } from './ImageBubble';
 import { AnswerMarkdown } from './AnswerMarkdown';
@@ -1591,7 +1592,9 @@ const MessageRow = memo(function MessageRow({
             样式顺序，改一次打包可能就变一次。 */}
         {message.role === 'user' && (
           <div className="tc-bubble-user px-4 py-3 break-words">
-            {message.content}
+            {/* 长消息三档呈现：≤6 行原样 / 7–20 行渐隐可展开 / >20 行转文本卡。
+                折叠只发生在显示层，message.content 原文一字不改地留在库和状态里。 */}
+            <UserMessageBody content={message.content} />
           </div>
         )}
 

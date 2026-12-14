@@ -2667,6 +2667,7 @@ html[data-opc-glass='1'] [data-composer-send] {
    放在一起像两套品牌色。
    纯色反而更稳，也更接近 IM 里「我的消息」那种一块实色的观感。 */
 .tc-bubble-user {
+  position: relative; /* 长消息的「展开全文」贴气泡右下角（见下方三档样式） */
   background-color: var(--td-brand-color);
   color: var(--tc-on-brand);
   border-radius: var(--tc-radius-panel) var(--tc-radius-panel) 4px var(--tc-radius-panel);
@@ -2687,6 +2688,203 @@ html[data-opc-glass='1'] [data-composer-send] {
    * 语义是标题）。要更大的阅读档得先加一条令牌并说明为什么现有档不够。 */
   font-size: var(--text-body-lg);
   line-height: var(--leading-loose);
+}
+
+/* ===== 长用户消息：三档呈现（2026-12-14，方案 D）=====
+ *
+ * 判据是「渲染后行数」（由 UserMessageBody 量出来写进 data-tier）：
+ *   plain  ≤6 行   原样，绝大多数消息零视觉变化
+ *   clamp  7–20 行 锁 6 行 + 底部渐隐 + 「展开全文」
+ *   card   >20 行  2 行摘要 + 文本卡，全文进右侧抽屉
+ *
+ * 关键约束：A/B 两个方案展开后会随字数线性涨回去，这里的两档上界必须
+ * 与字数无关 —— 否则一条 3,000 字的粘贴又会把对话区吃满。
+ *
+ * 颜色一律从 currentColor / 主题令牌取：用户气泡在浅色、深色、玻璃态三档
+ * 下底色与反色文字会换，写死 rgba 必有一档看不清。 */
+.tc-user-msg-body {
+  /* 用户粘贴的多行内容要保留原排版；否则换行会被 HTML 压成空格，
+     「N 行」的行数判定也失去意义。 */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 卡片形态下，摘要被 clamp 成 2 行后内容盒的固有宽度会塌成一条窄柱
+   （实测 175px），卡片跟着挤没。给外层那一列一个明确宽度。 */
+.tc-user-msg:has(.tc-user-msg-card) { width: 80%; }
+
+.tc-user-msg-body.is-clipped {
+  /* 6 行 = --leading-loose × --text-body-lg × 6，改字号自动跟着走 */
+  max-height: calc(var(--leading-loose) * var(--text-body-lg) * 6);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, black 55%, rgb(0 0 0 / 0.32) 80%, transparent 100%);
+  mask-image: linear-gradient(to bottom, black 55%, rgb(0 0 0 / 0.32) 80%, transparent 100%);
+}
+
+.tc-user-msg-body.is-summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tc-user-msg-more {
+  position: absolute;
+  right: var(--space-2);
+  bottom: var(--space-1);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 24px;
+  padding: 0 var(--space-3);
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--text-caption);
+  cursor: pointer;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.14);
+}
+.tc-user-msg-more:hover {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+/* 展开后不再浮在正文上，落到气泡底部右对齐（max-content + auto 外边距） */
+.tc-user-msg-more.is-open {
+  position: static;
+  width: max-content;
+  margin: var(--space-2) 0 0 auto;
+  box-shadow: none;
+}
+.tc-user-msg-chev {
+  transition: transform 0.18s ease;
+}
+.tc-user-msg-more.is-open .tc-user-msg-chev {
+  transform: rotate(180deg);
+}
+
+.tc-user-msg-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--td-radius-medium);
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tc-user-msg-card:hover {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.tc-user-msg-card-icon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: var(--td-radius-medium);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  display: grid;
+  place-items: center;
+}
+.tc-user-msg-card-main {
+  min-width: 0;
+  flex: 1;
+}
+.tc-user-msg-card-title,
+.tc-user-msg-card-meta {
+  display: block;
+  line-height: 1.5;
+}
+.tc-user-msg-card-title { font-size: var(--text-body-lg); }
+.tc-user-msg-card-meta {
+  font-size: var(--text-caption);
+  opacity: 0.72;
+}
+.tc-user-msg-card-go {
+  flex: none;
+  font-size: var(--text-caption);
+  opacity: 0.8;
+}
+.tc-user-msg-card-go::after { content: " →"; }
+
+/* 全文抽屉：portal 到 body，避免被消息区的 overflow / transform 裁掉 */
+.tc-longmsg-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--tc-mask-soft);
+}
+.tc-longmsg-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 61;
+  width: min(560px, 88vw);
+  display: flex;
+  flex-direction: column;
+  background: var(--tc-overlay-surface-strong);
+  border-left: 1px solid var(--td-component-stroke);
+  box-shadow: var(--td-shadow-3);
+}
+.tc-longmsg-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--td-component-stroke);
+}
+.tc-longmsg-head-main { min-width: 0; flex: 1; }
+.tc-longmsg-title {
+  font-size: var(--text-body-lg);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--td-text-color-primary);
+}
+.tc-longmsg-meta {
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  color: var(--td-text-color-secondary);
+}
+.tc-longmsg-close {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border: 0;
+  border-radius: var(--td-radius-medium);
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.tc-longmsg-close:hover { background: var(--tc-fill-hover); }
+.tc-longmsg-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-4) var(--space-5) var(--space-6);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-body-lg);
+  line-height: var(--leading-loose);
+  color: var(--td-text-color-primary);
+}
+.tc-longmsg-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--td-component-stroke);
+}
+.tc-longmsg-esc {
+  margin-left: auto;
+  font-size: var(--text-caption);
+  color: var(--td-text-color-secondary);
 }
 
 .tc-bubble-assistant {
