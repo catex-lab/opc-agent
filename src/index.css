@@ -5952,7 +5952,7 @@ html[data-opc-glass='1'] [data-composer-send] {
 .tc-answer-codelist-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   padding: 8px 11px;
   border-bottom: 1px solid var(--tc-edge);
 }
@@ -5982,7 +5982,7 @@ html[data-opc-glass='1'] [data-composer-send] {
   height: 24px;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   padding: 0 8px;
   border: 1px solid var(--tc-edge);
   border-radius: 6px;
@@ -6006,7 +6006,7 @@ html[data-opc-glass='1'] [data-composer-send] {
 .tc-answer-codelist-item {
   display: flex;
   align-items: baseline;
-  gap: 9px;
+  gap: var(--space-2);
   padding: 3px 0;
 }
 
