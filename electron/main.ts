@@ -990,6 +990,59 @@ async function createWindow() {
   });
 
   mainWindow.once('ready-to-show', () => mainWindow?.show());
+
+  /**
+   * 2026-12-14：渲染进程「死了」不能留一个冻结的窗口。
+   *
+   * 现场：开着不管、过一段时间回来整个页面卡死。实测是渲染进程堆一路涨到
+   * 2.5GB 被系统杀掉 —— 主进程还活着、窗口还在，但里面已经没有任何东西
+   * 在跑，所以既没有白屏也没有报错，只是「点什么都没反应」。
+   *
+   * 全仓原先只有 `browser-view.ts`（内嵌浏览器视图）挂了
+   * `render-process-gone`，**主窗口没有**，于是进程没了也没人知道、没人自愈。
+   *
+   * 策略：第一次自动重载（无感自愈）；60 秒内再崩就弹窗说明并让用户选，
+   * 避免陷入「重载 → 再崩」的死循环而不自知。数据都在本地库里，重载不丢。
+   */
+  let lastRenderCrashAt = 0;
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    if (isQuitting) return;
+    const now = Date.now();
+    const repeated = now - lastRenderCrashAt < 60_000;
+    lastRenderCrashAt = now;
+    console.error(
+      `[Main] 渲染进程退出：${details.reason}（exitCode=${details.exitCode}）`
+    );
+    const win = mainWindow;
+    if (!win || win.isDestroyed()) return;
+    // 正常退出（窗口销毁 / 退出应用）不是故障，不打扰用户。
+    if (details.reason === 'clean-exit') return;
+    if (!repeated) {
+      console.warn('[Main] 自动重载渲染进程');
+      win.webContents.reload();
+      return;
+    }
+    void dialog
+      .showMessageBox(win, {
+        type: 'error',
+        title: '页面已停止运行',
+        message: '界面进程意外退出，通常是内存占用过高导致的。',
+        detail: `原因：${details.reason}\n\n重新加载会保留全部会话记录（数据都存在本地）。`,
+        buttons: ['重新加载', '退出'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      })
+      .then(({ response }) => {
+        if (response === 0) {
+          const w = mainWindow;
+          if (w && !w.isDestroyed()) w.webContents.reload();
+        } else {
+          app.quit();
+        }
+      });
+  });
+
   mainWindow.on('closed', () => {
     // P4：shell 是一个能执行任意命令的活对象，不能比窗口活得久。
     // 与 browserPanel.destroy() 同一个理由，同一处收尾。
