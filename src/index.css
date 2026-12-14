@@ -2492,7 +2492,19 @@ html[data-opc-glass='1'].dark .t-button--variant-base.t-button--theme-primary:ho
  * 视觉契约保持 A93/A30：常态只有底色 + 投影，整圈透明描边；
  * 聚焦只把投影从「贴地」换成「抬起」，不变色、不描边、不出光环。
  */
+/* D 方案：查询容器挂在 composer 根节点。根节点的左右 px-4 内边距恰好等于
+ * 卡片 border-box 两侧的收缩量，所以这里的内容盒宽度就是卡片宽度；
+ * 卡片本身仍是普通 flex 列，容器查询只改后代继承变量。 */
+[data-chat-composer] {
+  container-type: inline-size;
+  container-name: opc-composer;
+}
+
 [data-composer-card] {
+  /* 默认常规档；@container 会按卡片实际宽度覆盖这两个变量。 */
+  --tc-composer-active-font-size: var(--tc-composer-font-size-wide);
+  --tc-composer-active-line-height: var(--tc-composer-line-height-wide);
+
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -2516,15 +2528,15 @@ html[data-opc-glass='1'].dark .t-button--variant-base.t-button--theme-primary:ho
 [data-composer-input] {
   display: block;
   width: 100%;
-  min-height: var(--tc-composer-line-height);
+  min-height: var(--tc-composer-active-line-height);
   padding: 0;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--td-text-color-primary);
   font-family: inherit;
-  font-size: var(--text-title);
-  line-height: var(--tc-composer-line-height);
+  font-size: var(--tc-composer-active-font-size);
+  line-height: var(--tc-composer-active-line-height);
   resize: none;
   overflow-y: auto;
   overflow-wrap: break-word;
@@ -2550,8 +2562,39 @@ html[data-opc-glass='1'].dark .t-button--variant-base.t-button--theme-primary:ho
   color: transparent;
   caret-color: transparent;
   font-family: inherit;
-  font-size: var(--text-title);
-  line-height: var(--tc-composer-line-height);
+  /* 必须和 textarea 共用同一组变量，否则 URL 下划线会在换行处错位。 */
+  font-size: var(--tc-composer-active-font-size);
+  line-height: var(--tc-composer-active-line-height);
+}
+
+/* 宽度分档：阈值是 composer 卡片宽度，不是窗口宽度。
+ * 四个区间互斥，顺序写全是为了让窄档不被后面的宽档覆盖。 */
+@container opc-composer (max-width: 359px) {
+  [data-composer-card] {
+    --tc-composer-active-font-size: var(--tc-composer-font-size-narrow);
+    --tc-composer-active-line-height: var(--tc-composer-line-height-narrow);
+  }
+}
+
+@container opc-composer (min-width: 360px) and (max-width: 519px) {
+  [data-composer-card] {
+    --tc-composer-active-font-size: var(--tc-composer-font-size-narrow);
+    --tc-composer-active-line-height: var(--tc-composer-line-height-medium);
+  }
+}
+
+@container opc-composer (min-width: 520px) and (max-width: 719px) {
+  [data-composer-card] {
+    --tc-composer-active-font-size: var(--tc-composer-font-size-wide);
+    --tc-composer-active-line-height: var(--tc-composer-line-height-wide);
+  }
+}
+
+@container opc-composer (min-width: 720px) {
+  [data-composer-card] {
+    --tc-composer-active-font-size: var(--tc-composer-font-size-wide);
+    --tc-composer-active-line-height: var(--tc-composer-line-height-xwide);
+  }
 }
 
 .opc-composer-url-mirror .opc-url-wash {

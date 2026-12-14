@@ -101,7 +101,17 @@
 
 行高三档：`--leading-tight` 1.4（标题）· `--leading-normal` 1.5（正文）· `--leading-loose` 1.75（长文）。
 
-输入区单行高度另有 `--tc-composer-line-height: 22px`（A93 盒高基线，15px 字号沿用旧 ChatSender 的实测值）。它只服务于 `[data-composer-input]` / 镜像层，不是第九档字号；改它必须同时确认单行输入卡高度没跳。
+输入区排版按 **composer 卡片宽度**分四档（D 方案）；查询容器挂在 composer 根节点，根节点内容盒宽度恰好等于卡片宽度，由 `@container opc-composer` 切换，不按视口宽：
+
+| 卡片宽度 | 字号令牌 | 行高令牌 | 实际 |
+|---|---|---|---|
+| `< 360px` | `--tc-composer-font-size-narrow` | `--tc-composer-line-height-narrow` | 14 / 22px |
+| `360–519px` | `--tc-composer-font-size-narrow` | `--tc-composer-line-height-medium` | 14 / 23px |
+| `520–719px` | `--tc-composer-font-size-wide` | `--tc-composer-line-height-wide` | 15 / 24px |
+| `≥ 720px` | `--tc-composer-font-size-wide` | `--tc-composer-line-height-xwide` | 15 / 25px |
+
+字号只取八档里的 14 / 15px，没有第九档；行高四个值是这一处控件的几何常量。
+`--tc-composer-line-height` 保留为 narrow(22px) 别名，老引用不会断。它只服务于 `[data-composer-input]` / URL 镜像层；改这些值必须同时确认单行输入卡高度与镜像层对齐没跳，自增高最小值从 computed line-height 取、不写死 22px。
 
 > **A136 改动**：`--leading-loose` 原写 1.7，但**全项目没有消费者**，而长文正文
 > （`.chat-markdown` 的 `md_p`）一直手写 1.75。令牌要么描述现实、要么删掉 ——

@@ -127,23 +127,42 @@ export function ComposerTextarea({
   onCommand,
 }: ComposerTextareaProps) {
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
   const [completion, setCompletion] = useState<CompletionState | null>(null);
   const [completionCursor, setCompletionCursor] = useState(0);
 
-  /** 自适应高度：minRows=1，上限 min(32vh, 260px)（替换原 autosize.maxRows=6） */
+  /** 自适应高度：minRows=1，上限 min(32vh, 260px)（替换原 autosize.maxRows=6）。
+   *  最小高度取当前档位的 computed line-height，不再写死 22px —— D 方案下行高
+   *  会随卡片宽度在 22–25px 之间切换，写死会让窄档多出一截空白。 */
   const resize = useCallback(() => {
     const ta = taRef.current;
     if (!ta) return;
     ta.style.height = 'auto';
+    const lineHeight = parseFloat(window.getComputedStyle(ta).lineHeight);
+    const minHeight = Number.isFinite(lineHeight) ? lineHeight : 22;
     const max = Math.min(window.innerHeight * 0.32, 260);
-    ta.style.height = `${Math.min(Math.max(ta.scrollHeight, 22), max)}px`;
+    ta.style.height = `${Math.min(Math.max(ta.scrollHeight, minHeight), max)}px`;
   }, []);
 
   useLayoutEffect(resize, [resize, value]);
   useEffect(() => {
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
+  }, [resize]);
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap || typeof ResizeObserver === 'undefined') return;
+    let lastWidth = wrap.getBoundingClientRect().width;
+    // 只认宽度变化：高度变化是自增高自己造成的，认了会自激。
+    const observer = new ResizeObserver(entries => {
+      const width = entries[0]?.contentRect.width ?? lastWidth;
+      if (Math.abs(width - lastWidth) < 0.5) return;
+      lastWidth = width;
+      resize();
+    });
+    observer.observe(wrap);
+    return () => observer.disconnect();
   }, [resize]);
 
   const completionItems = useMemo(() => {
@@ -280,7 +299,7 @@ export function ComposerTextarea({
 
   return (
     <>
-      <div className="opc-composer-textarea-wrap">
+      <div ref={wrapRef} className="opc-composer-textarea-wrap">
         <div
           ref={mirrorRef}
           className="opc-composer-url-mirror"
