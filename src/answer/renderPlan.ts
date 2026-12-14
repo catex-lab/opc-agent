@@ -499,9 +499,13 @@ export function planAnswer(text: string, opts: { streaming?: boolean } = {}): An
   }
 
   flushMd();
-  // 流式期间不升级：等段落闭合、收尾追赶结束后再换卡，避免闪一下卡片再变回去。
-  if (streaming) return out;
-  return out.flatMap(seg => (seg.kind === 'md' ? splitDenseCodeParagraphs(seg.text) : [seg]));
+  // 密集行内代码 → 命令清单卡在 327f62a 上线后暴露了用户可见回归：交接报告、变更
+  // 摘要这类叙述段落里反引号密度很高，会被 `denseCodeOfParagraph` 误判成清单，
+  // 正文被替换成「展开全部 / 收起 / 原文（Markdown）」。先熔断自动升级，保留
+  // 组件与判定函数供后续结构化块方案使用；段落在这一层一律保持 Markdown。
+  //
+  // 2026-12-14：不要把这段改回「调阈值」。根因是「在正文上猜结构」，不是阈值偏低。
+  return out;
 }
 
 /** 单元格里的可用链接数：`[标题](http…)` 与裸 URL 都算，伪协议不计。
