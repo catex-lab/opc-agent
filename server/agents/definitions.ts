@@ -2609,15 +2609,17 @@ cli: {
           : null;
       },
     },
-    // 登录态：Qwen Code 是 Gemini CLI 的分支，OAuth 凭据落在 ~/.qwen/oauth_creds.json。
-    // 本机当前没有这个文件（`qwen --list-models` 也报 no models available），
-    // 所以会如实显示「需要登录/配置」，而不是假装可用。
-    //
-    // ⚠️ 这个文件名是**按 gemini-cli 分支同构推断**的，本机无凭据文件可对照。
-    // 若将来有已登录机器发现路径不同，改这里即可（判错的后果只是「已登录却
-    // 显示未登录」，不会反向误报）。
+    // 登录态：两个历史凭据位置都认。
+    //  - `~/.qwen/oauth_creds.json`：gemini-cli 分支同构推断的旧路径，QwenLM 官方仓库
+    //    issue #2795 也用它作「删除 OAuth 凭据」的判据（结案说明旧 OAuth 浏览器路径
+    //    已被 provider setup 流程取代，但文件在已登录机器上仍可能存在）。
+    //  - `~/.qwen/qoder_oauth_creds.json`：本机 1.0.0-preview.2 实测的真实路径。
+    //    文件里 accounts.global 带 accessToken/refreshToken 等键，且
+    //    `qwen --list-models` 能列出 Qwen4-Max / Qwen3.8-Max / Qwen3.8-Flash。
+    // 只做「文件在不在」的低成本检查，不读 token 值、不发真实请求；命中任一即
+    // 「已检测到凭据（未校验）」。缺任一不再把已登录用户误报成 needs-auth。
     extraPaths: ['%USERPROFILE%\\.qwen\\bin\\qwen', '%USERPROFILE%\\.qwen\\bin'],
-    authFiles: ['.qwen/oauth_creds.json'],
+    authFiles: ['.qwen/oauth_creds.json', '.qwen/qoder_oauth_creds.json'],
   },
 
   // ── Grok Build（2026-12-01 接入）────────────────────────────────
