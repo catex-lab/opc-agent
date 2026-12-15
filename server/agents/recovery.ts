@@ -28,9 +28,9 @@ const RECOVERY_HINTS: Record<string, string> = {
     '重启 Hermes 后端（终端运行 `hermes gateway restart`）或 Hermes 桌面端后重试；若提示未登录，再在终端运行 `hermes`（凭据在 ~/.hermes/auth.json 或 %LOCALAPPDATA%/hermes/auth.json）',
   cursor: '在终端运行 `cursor-agent login`，或在「设置 → 登录配置 → Agent API Key」填 CURSOR_API_KEY',
   qoder:
-    '在终端运行 `qodercli` 完成 Qoder 国际版登录（凭据在 ~/.qoder/.auth/user）',
+    '在终端运行 `qodercli` 完成 Qoder 国际版登录（凭据在 ~/.qoder/.auth/user，配置根可用 QODER_CONFIG_DIR 覆盖）；也可设置 QODER_PERSONAL_ACCESS_TOKEN',
   'qoder-cn':
-    '在终端运行 `qodercli` 完成 Qoder 国内版登录（凭据在 ~/.qoder-cn/.auth/user）',
+    '在终端运行 `qoderclicn` 完成 Qoder 国内版登录（凭据在 ~/.qoder-cn/.auth/user，本地凭据优先于环境变量）；也可设置 QODERCN_PERSONAL_ACCESS_TOKEN',
   doubao:
     '在「设置 → 登录配置 → Agent API Key」填 ARK_API_KEY（或 DOUBAO_API_KEY）',
   zcode: '打开 ZCode 桌面端重新登录（凭据在 ~/.zcode/cli/config.json），然后点「重新探测」',

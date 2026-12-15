@@ -316,6 +316,120 @@ console.log('\n[8] 子进程环境净化：全局 TLS 校验开关不许继承')
 }
 
 
+// ============= [9] Qoder P0：官方 PAT + 配置根覆盖 + CN 优先级（纯函数夹具） =============
+//
+// 不跑 `qodercli status`：受限沙箱里跑 qodercli 会污染/误读真实凭据
+// （HANDOFF 2026-12-15 实测记录）。这里只断言定义表口径与纯函数解析结果。
+console.log('\n[9] Qoder 凭据入口：官方 PAT 环境变量 / QODER_CONFIG_DIR / CN 优先级');
+{
+  const { resolveCliCredentialSources, resolveAuthFilePath } = await import(
+    '../server/agents/credentialSources.js'
+  );
+  const qoder = findDef('qoder')!;
+  const qoderCn = findDef('qoder-cn')!;
+
+  ok(
+    !!qoder.authEnvs?.includes('QODER_PERSONAL_ACCESS_TOKEN'),
+    'qoder 认官方 PAT 环境变量 QODER_PERSONAL_ACCESS_TOKEN',
+    JSON.stringify(qoder.authEnvs)
+  );
+  eq(qoder.authFileBaseEnv, 'QODER_CONFIG_DIR', 'qoder 的凭据根可被 QODER_CONFIG_DIR 覆盖');
+  eq(qoder.authFileBaseDir, '.qoder', 'qoder 的默认配置根是 .qoder');
+  ok(
+    !!qoderCn.authEnvs?.includes('QODERCN_PERSONAL_ACCESS_TOKEN'),
+    'qoder-cn 认官方 PAT 环境变量 QODERCN_PERSONAL_ACCESS_TOKEN',
+    JSON.stringify(qoderCn.authEnvs)
+  );
+  ok(qoderCn.authFileFirst === true, 'qoder-cn 声明本地凭据优先于环境变量（官方 CN 口径）');
+  ok(!qoderCn.authFileBaseEnv, 'qoder-cn 未凭猜测声明配置根覆盖（未实测）');
+
+  const cnHint = recoveryHintFor('qoder-cn');
+  ok(cnHint.includes('`qoderclicn`'), 'qoder-cn 恢复话术用 qoderclicn（不是 qodercli）', cnHint);
+  ok(!/`qodercli`/.test(cnHint), 'qoder-cn 恢复话术不再误写成 qodercli');
+  ok(recoveryHintFor('qoder').includes('QODER_PERSONAL_ACCESS_TOKEN'), 'qoder 恢复话术提到官方 PAT');
+
+  // 夹具 1：只设 PAT → 命中环境变量
+  {
+    const r = resolveCliCredentialSources(qoder, {
+      env: { QODER_PERSONAL_ACCESS_TOKEN: 'pat-1' },
+      home: '/home/u',
+      isFile: () => false,
+    });
+    ok(r.ok && r.hit?.kind === 'env' && r.hit.name === 'QODER_PERSONAL_ACCESS_TOKEN',
+      '夹具：只设 QODER_PERSONAL_ACCESS_TOKEN → 命中环境变量', JSON.stringify(r.hit));
+  }
+  // 夹具 2：QODER_CONFIG_DIR 指向自定义根，凭据文件在自定义根下
+  {
+    const customRoot = path.resolve(tmp, 'custom-qoder-root');
+    const userFile = path.join(customRoot, '.auth', 'user');
+    const r = resolveCliCredentialSources(qoder, {
+      env: { QODER_CONFIG_DIR: customRoot },
+      home: '/home/u',
+      isFile: p => p === userFile,
+    });
+    ok(r.ok && r.hit?.kind === 'file',
+      '夹具：QODER_CONFIG_DIR 覆盖配置根 → 能命中自定义根下的 .auth/user', JSON.stringify(r.hit));
+    eq(r.hit?.kind === 'file' ? r.hit.absPath : '', userFile, '夹具：解析出的绝对路径在自定义根下');
+    eq(r.hit?.kind === 'file' ? r.hit.label : '', '$QODER_CONFIG_DIR/.auth/user', '夹具：展示标签标明来自环境变量根');
+  }
+  // 夹具 3：未设 QODER_CONFIG_DIR → 回落 ~/.qoder
+  {
+    const expected = path.join('/home/u', '.qoder', '.auth', 'user');
+    const r = resolveCliCredentialSources(qoder, {
+      env: {},
+      home: '/home/u',
+      isFile: p => p === expected,
+    });
+    ok(r.ok && r.hit?.kind === 'file' && r.hit.absPath === expected,
+      '夹具：未设 QODER_CONFIG_DIR → 回落 ~/.qoder/.auth/user', JSON.stringify(r.hit));
+    eq(r.hit?.kind === 'file' ? r.hit.label : '', '~/.qoder/.auth/user', '夹具：回落时展示标签仍是 ~/...');
+  }
+  // 夹具 4：国际版 env-first —— PAT 与本地凭据同时存在时先报 PAT
+  {
+    const r = resolveCliCredentialSources(qoder, {
+      env: { QODER_PERSONAL_ACCESS_TOKEN: 'pat-1' },
+      home: '/home/u',
+      isFile: () => true,
+    });
+    ok(r.hit?.kind === 'env', '夹具：qoder 国际版 PAT 优先于本地 /login 凭据（官方口径）', JSON.stringify(r.hit));
+  }
+  // 夹具 5：CN 版 file-first —— 本地凭据与环境变量同时存在时先报本地凭据
+  {
+    const r = resolveCliCredentialSources(qoderCn, {
+      env: { QODERCN_PERSONAL_ACCESS_TOKEN: 'pat-cn' },
+      home: '/home/u',
+      isFile: p => p === path.join('/home/u', '.qoder-cn', '.auth', 'user'),
+    });
+    ok(r.ok && r.hit?.kind === 'file',
+      '夹具：qoder-cn 本地 /login 凭据优先于 QODERCN_PERSONAL_ACCESS_TOKEN', JSON.stringify(r.hit));
+    // 反向探针：去掉 authFileFirst → 命中顺序立刻反转，证明该字段真的在起作用
+    const reversed = resolveCliCredentialSources(
+      { ...qoderCn, authFileFirst: false },
+      {
+        env: { QODERCN_PERSONAL_ACCESS_TOKEN: 'pat-cn' },
+        home: '/home/u',
+        isFile: p => p === path.join('/home/u', '.qoder-cn', '.auth', 'user'),
+      }
+    );
+    ok(reversed.hit?.kind === 'env', '夹具反向探针：关掉 authFileFirst → 命中顺序反转为 env');
+  }
+  // 夹具 6：都没命中时 declared=true / ok=false，检查清单同时列出环境变量与文件
+  {
+    const r = resolveCliCredentialSources(qoder, { env: {}, home: '/home/u', isFile: () => false });
+    ok(!r.ok && r.declared, '夹具：PAT 未设且文件不存在 → 确定未登录（declared=true）');
+    eq(r.sources.length, 2, '夹具：检查清单含 1 个环境变量 + 1 个凭据文件');
+  }
+  // 夹具 7：resolveAuthFilePath 对非配置根路径不做误替换
+  {
+    const p = resolveAuthFilePath(qoder, '.other/auth.json', {
+      env: { QODER_CONFIG_DIR: '/custom' },
+      home: '/home/u',
+    });
+    ok(!p.fromEnvBase && p.absPath === path.join('/home/u', '.other', 'auth.json'),
+      '夹具：不在配置根下的路径仍按 home 解析（不误替换）');
+  }
+}
+
 // 导入 db.ts 会打开 SQLite 连接（模块副作用），Windows 上 chat.db 被持有，
 // 删不掉是**预期**的 —— 不因为清理失败让整个断言脚本红掉。
 try {

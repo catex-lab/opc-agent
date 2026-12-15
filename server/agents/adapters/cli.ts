@@ -35,6 +35,7 @@ import {
   formatLocalMinute,
   type CredentialVerdict,
 } from '../credentialStatus.js';
+import { resolveCliCredentialSources } from '../credentialSources.js';
 import { appendFailureAdvice, recoveryHintFor } from '../recovery.js';
 import { withAnswerLanguagePrefix } from '../../answer-language.js';
 import type { AgentDefinition, CliSpec } from '../definitions.js';
@@ -749,16 +750,6 @@ export class CliAdapter implements AgentProvider {
   private checkAuth(): { ok: boolean; hint: string; declared: boolean } {
     const d = this.def;
 
-    if (d.authEnvs?.length) {
-      const hit = d.authEnvs.find(name => {
-        const v = process.env[name];
-        return typeof v === 'string' && v.trim().length > 0;
-      });
-      if (hit) {
-        return { ok: true, declared: true, hint: `已通过环境变量 ${hit} 配置凭据（未校验）` };
-      }
-    }
-
     // Kimi Code：凭据是 credentials/kimi-code.json，不是 config.toml。
     // 它带 expires_at / refresh_token，所以能预知过期；有刷新令牌不判死。
     if (d.descriptor.id === 'kimicli') {
@@ -766,38 +757,28 @@ export class CliAdapter implements AgentProvider {
       return { declared: true, ...resolved };
     }
 
-    if (d.authFiles?.length) {
-      const home = os.homedir();
-      const hit = d.authFiles.find(rel => {
-        try {
-          return fs.statSync(path.join(home, rel)).isFile();
-        } catch {
-          return false;
-        }
-      });
-      if (hit) {
-        return { ok: true, declared: true, hint: `已检测到凭据（未校验）：~/${hit}` };
-      }
-
-      // 声明了凭据文件但一个都不在 —— 这是**确定的**未登录，不是「检测不到」。
-      const files = d.authFiles.map(f => `~/${f}`).join('、');
-      return {
-        ok: false,
-        declared: true,
-        hint: `未检测到登录凭据（已检查 ${files}）。怎么恢复：${recoveryHintFor(
-          d.descriptor.id
-        )}`,
-      };
+    // 其余 Agent 统一走纯函数解析（支持 authFileBaseEnv 覆盖配置根与
+    // authFileFirst 优先级），命中顺序与文案都从这里出。
+    const resolved = resolveCliCredentialSources(d, { env: process.env, home: os.homedir() });
+    if (resolved.hit) {
+      const hint =
+        resolved.hit.kind === 'env'
+          ? `已通过环境变量 ${resolved.hit.name} 配置凭据（未校验）`
+          : `已检测到凭据（未校验）：${resolved.hit.label}`;
+      return { ok: true, declared: true, hint };
     }
 
-    // 只声明了环境变量（没有凭据文件）：环境变量也没命中就是确定的未登录。
-    if (d.authEnvs?.length) {
+    if (resolved.declared) {
+      // 声明了凭据入口但一个都不在 —— 这是**确定的**未登录，不是「检测不到」。
+      const checked = resolved.sources
+        .map(s => (s.kind === 'env' ? `环境变量 ${s.name}` : s.label))
+        .join('、');
       return {
         ok: false,
         declared: true,
-        hint: `未检测到登录凭据（已检查环境变量 ${d.authEnvs.join(
-          '、'
-        )}）。怎么恢复：${recoveryHintFor(d.descriptor.id)}`,
+        hint: `未检测到登录凭据（已检查 ${checked}）。怎么恢复：${recoveryHintFor(
+          d.descriptor.id
+        )}`,
       };
     }
 

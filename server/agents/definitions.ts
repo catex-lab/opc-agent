@@ -560,6 +560,21 @@ export interface AgentDefinition {
   /** 凭据检查：相对 home 目录的凭据文件路径 */
   authFiles?: string[];
   /**
+   * 凭据配置根目录可被环境变量覆盖（例如 Qoder 的 `QODER_CONFIG_DIR`，默认
+   * `~/.qoder`）。与 `authFileBaseDir` 成对使用：`authFiles` 中以该目录开头
+   * 的路径改为 `$<authFileBaseEnv>/<剩余部分>`；环境变量未设置/为空时仍按
+   * home 解析。不声明则 `authFiles` 永远相对 home。
+   */
+  authFileBaseEnv?: string;
+  /** 上述环境变量覆盖的默认配置根（相对 home，如 `.qoder`） */
+  authFileBaseDir?: string;
+  /**
+   * 凭据判定优先级改为「本地登录凭据文件优先于环境变量」。
+   * 默认 env-first；Qoder CN 官方口径相反（`/login` 本地凭据优先于 PAT），
+   * 故单独声明。只影响文案里先报哪个来源与命中顺序。
+   */
+  authFileFirst?: boolean;
+  /**
    * 额外搜索目录（支持 `%LOCALAPPDATA%` 这类模板）。
    * 用于装在 PATH 之外的工具，例如 Hermes 的 bin 目录。
    */
@@ -2078,7 +2093,14 @@ cli: {
     // 2026-10-30 因授权依据不足移除，理由见上面 `SdkSpec` 那段注释。
     // qodercli 装在 PATH 之外，必须显式加搜索目录（目录名与可执行名同名）
     extraPaths: ['%USERPROFILE%\\.qoder\\bin\\qodercli'],
-    // 登录态在 ~/.qoder/.auth/（实测 user 文件存在即为已登录，qodercli login 写入）
+    // 凭据入口（官方 docs.qoder.com/cli/authentication，2026-12-15 核对）：
+    //   · PAT=`QODER_PERSONAL_ACCESS_TOKEN`，**优先于**本地 `/login`；
+    //   · 配置根 `QODER_CONFIG_DIR` 默认 `~/.qoder`，`/login` 写入 `<root>/.auth/user`。
+    // 只声明 authEnvs、不声明 credential：PAT 是 CLI 自己的环境变量，不是
+    // 「应用内填 Key」的入口（面板输入框只给真正走 API Key 的厂商）。
+    authEnvs: ['QODER_PERSONAL_ACCESS_TOKEN'],
+    authFileBaseEnv: 'QODER_CONFIG_DIR',
+    authFileBaseDir: '.qoder',
     authFiles: ['.qoder/.auth/user'],
   },
   {
@@ -2172,6 +2194,10 @@ cli: {
     extraPaths: ['%USERPROFILE%\\.qoder-cn\\bin', '%USERPROFILE%\\.qoder-cn\\bin\\qoderclicn'],
     // 登录态位置按国际版同构推断（未实测）。探测只看「文件在不在」，
     // 猜错的表现是「显示未登录」而不是「假装已登录」—— 方向是安全的。
+    // 官方 CN 口径（2026-12-15 核对）：PAT=`QODERCN_PERSONAL_ACCESS_TOKEN`，
+    // 且**本地 `/login` 凭据优先于环境变量**（与国际版相反）→ authFileFirst。
+    authEnvs: ['QODERCN_PERSONAL_ACCESS_TOKEN'],
+    authFileFirst: true,
     authFiles: ['.qoder-cn/.auth/user'],
   },
   {
