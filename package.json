@@ -25,6 +25,7 @@
     "build": "tsc -b && vite build",
     "test:unit": "vitest run",
     "gate": "node scripts/gate.mjs",
+    "handoff:status": "node scripts/handoff-status.mjs",
     "build:electron": "node scripts/build-electron.mjs",
     "clean": "node scripts/clean-builds.mjs",
     "clean:all": "node scripts/clean-builds.mjs --all",
