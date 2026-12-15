@@ -948,6 +948,10 @@ export function registerSessionRoutes(app: Express): void {
    *
    * `localOnly: true` 是给前端的明确信号：这个 Agent 没有服务端切换通道，
    * 照老路记本地即可 —— 前端不需要知道什么是 ACP、也不需要猜 Agent 类型。
+   *
+   * ACP 但正式会话还没建立时返回 `pending: true`：用户选择会落库并由适配器
+   * 记下，下一次 send 建好原生会话后补发。前端据此显示「待生效」，不会把
+   * 没下发的选择误报成已切换。
    */
   app.post("/api/sessions/:sessionId/model-option", async (req, res) => {
     try {
@@ -978,11 +982,21 @@ export function registerSessionRoutes(app: Express): void {
       const value = route.providerId
         ? JSON.stringify([route.providerId, route.modelId])
         : route.modelId;
-      await acp.setModelOption(sessionId, switchConfig.configId, value);
+      const result = await acp.setModelOption(sessionId, switchConfig.configId, value);
+
+      // pending 时选择本身已经落在会话里，但还没有原生会话可供下发；前端会
+      // 标成「待生效」，下一次真正建立 ACP 会话时由适配器补发。这里绝不
+      // 报 applied —— 那条路会让人以为这一轮就已经用上新模型。
       db.updateSession(sessionId, { model: modelId });
       return res.json({
         ok: true,
         localOnly: false,
+        ...(result === 'pending'
+          ? {
+              pending: true,
+              message: '模型已记录，将在会话建立后自动生效',
+            }
+          : { pending: false }),
         configId: switchConfig.configId,
         value,
       });

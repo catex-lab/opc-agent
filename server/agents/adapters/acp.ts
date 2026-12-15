@@ -829,6 +829,16 @@ export class AcpAdapter implements AgentProvider {
 
   /** 本应用的会话 ID → ACP 的 sessionId */
   private acpSessions = new Map<string, string>();
+  /**
+   * 已选但还没下发成功的模型配置项：OPC sessionId → { configId, value }。
+   *
+   * 模型探测会创建临时 ACP 会话，探测完就 cancel；它不属于任何 OPC 会话，
+   * 因此用户可能在正式 ACP 会话建立之前就选好了模型。这个 map 只记用户的
+   * 明确选择，不伪造「已切换」：等 send() 真正拿到正式 acpSessionId，再把
+   * 这份选择下发。连接被重置时 acpSessions 作废，但这里的内容要留着 ——
+   * 进程重建后的第一个 ACP 会话仍应兑现用户刚才的选择。
+   */
+  private pendingModelOptions = new Map<string, { configId: string; value: unknown }>();
   /** ACP sessionId → 当前正在消费的事件队列 */
   private streams = new Map<string, AsyncQueue<AgentEvent>>();
   /**
@@ -1429,6 +1439,15 @@ export class AcpAdapter implements AgentProvider {
       }
     }
 
+    /* pending 模型补发必须早于本轮任何真正执行：用户选的模型还没下发成功
+       就让 Agent 开跑，等于这一轮偷偷用了旧模型。连接重建后 acpSessions
+       已清空，但 pendingModelOptions 留着，这里补发到新的 acpSessionId。 */
+    const pendingModelFailure = await this.flushPendingModel(ctx.sessionId, acpSessionId);
+    if (pendingModelFailure) {
+      yield { type: 'error', message: pendingModelFailure };
+      return;
+    }
+
     /* B3：权限模式下发。每轮都过一遍（用户可能中途改档），但只在值真的
        变了时才发请求；Agent 没列这个选项就一个字节都不发。
 
@@ -1640,20 +1659,20 @@ export class AcpAdapter implements AgentProvider {
   }
 
   /**
-   * 在**已建立的** ACP 会话上切换模型配置项。
+   * 切换模型配置项；正式 ACP 会话还没建立时先记成 pending。
    *
    * 只接受当前适配器自己发现过的 configId —— 调用方拿不到别人的 configId
    * 来乱写（配置 id 是会话级事实，不是全局常量）。
    *
-   * 成功后同步 currentValue 与模型清单：回包若带 configOptions，那就和
-   * `config_option_update` 通知是同一份事实，必须走同一个消费口，不能
-   * 两处各写一遍导致菜单状态漂移。
+   * `pending` 不是「成功」的同义词：它只表示用户选择已经被可靠接住，等
+   * send() 建好正式 ACP 会话后会真下发。若那次下发失败，本轮会明确报错，
+   * 绝不继续按旧模型跑还假装用户选的模型已经生效。
    */
   async setModelOption(
     sessionId: string,
     configId: string,
     value: unknown
-  ): Promise<void> {
+  ): Promise<'applied' | 'pending'> {
     const cfg = this.modelSwitchConfig;
     if (!cfg) {
       throw new Error('这个 Agent 没有可切换的模型配置项（只上报了 availableModels）');
@@ -1661,10 +1680,63 @@ export class AcpAdapter implements AgentProvider {
     if (cfg.configId !== configId) {
       throw new Error(`模型配置项不匹配：当前是 ${cfg.configId}，收到 ${configId}`);
     }
+
     const acpSessionId = this.acpSessions.get(sessionId);
     if (!acpSessionId) {
-      throw new Error('ACP 会话还没建立；先发一条消息，再切换模型');
+      this.pendingModelOptions.set(sessionId, { configId, value });
+      return 'pending';
     }
+
+    await this.applyModelConfigValue(acpSessionId, configId, value);
+    // 会话已存在时不存在 pending；仍删一次，避免历史残留的旧选择留到下一轮。
+    this.pendingModelOptions.delete(sessionId);
+    return 'applied';
+  }
+
+  /**
+   * 正式 ACP 会话建立后兑现 pending 模型。
+   *
+   * 失败时返回可直接展示的原因，但**保留** pending：用户选过一次不该因为
+   * 一次 RPC 抖动就静默丢掉；下次 send 还会再试，直到成功或被新选择覆盖。
+   */
+  private async flushPendingModel(
+    sessionId: string,
+    acpSessionId: string
+  ): Promise<string | null> {
+    const pending = this.pendingModelOptions.get(sessionId);
+    if (!pending) return null;
+
+    const cfg = this.modelSwitchConfig;
+    if (!cfg) {
+      return '待生效模型暂时无法下发：这个 Agent 没有报告可切换的模型配置项';
+    }
+    if (cfg.configId !== pending.configId) {
+      // 进程重建后 configId 变了：旧的 pending 已经没有可靠目标，不能拿新
+      // configId 硬套旧值（那正是「看起来切了、其实写错地方」的假成功）。
+      this.pendingModelOptions.delete(sessionId);
+      return `待生效模型已失效：配置项从 ${pending.configId} 变成 ${cfg.configId}，请重新选择模型`;
+    }
+
+    try {
+      await this.applyModelConfigValue(acpSessionId, pending.configId, pending.value);
+    } catch (err) {
+      return `待生效模型下发失败：${(err as Error).message}`;
+    }
+    this.pendingModelOptions.delete(sessionId);
+    return null;
+  }
+
+  /**
+   * 真正下发一次 `session/set_config_option`，并走回包校验与清单更新。
+   *
+   * 独立出来是为了让「用户当场切换」和「会话建立后补发」共用同一条成功
+   * 判据 —— 两条路径若各写一遍，迟早一边认为成功、一边认为失败。
+   */
+  private async applyModelConfigValue(
+    acpSessionId: string,
+    configId: string,
+    value: unknown
+  ): Promise<void> {
     const rpc = this.rpc;
     if (!rpc || rpc.isClosed) {
       throw new Error('ACP 连接已断开；重试即可，模型选择没有被改掉');

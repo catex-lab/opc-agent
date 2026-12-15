@@ -183,6 +183,17 @@ console.log('\n[4] 源码契约：失败语义与老服务端兼容');
     app.indexOf('await api.post(') < app.indexOf('setSelectedModel(modelId);'),
     '4-6 先等下发结果，再改本地选中值（失败不假装成功）'
   );
+
+  ok(
+    acp.includes('pendingModelOptions') &&
+      acp.includes("return 'pending'") &&
+      acp.includes('flushPendingModel'),
+    '4-7 ACP 会话未建立时记 pending，正式会话建立后再补发'
+  );
+  ok(
+    sessions.includes('pending: true') && app.includes('body.pending'),
+    '4-8 后端明确回报 pending，前端显示待生效而不是成功或报错'
+  );
 }
 
 // ============= [5] ACP `mode` 配置项：权限档下发（B3） =============

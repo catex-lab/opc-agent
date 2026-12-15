@@ -147,6 +147,48 @@ const waitPortClosed = async (port, timeoutMs = 25000) => {
   return false;
 };
 
+/**
+ * 进程是否真的不在了。
+ *
+ * Windows 上 taskkill /F 属于「按信号杀」：`exitCode` 仍是 null，真值在
+ * `signalCode`。更麻烦的是 exit 事件可能在我们挂 once('exit') 之前就已经
+ * 发过（launch 里那个永久 exit 监听会先跑），于是「只等事件 + 只看 exitCode」
+ * 会在进程确实已死、端口也已释放时假红（2026-12-15 整链实测 32/33）。
+ *
+ * 这里用三重证据：Node 的 exitCode / signalCode、exit+close 事件、以及
+ * OS 级 `process.kill(pid, 0)` 探活。EPERM 表示进程还在但无权限探测，
+ * 同样按「还活着」处理 —— 不把权限问题误判成死亡。
+ */
+function processGone(proc) {
+  if (!proc || !proc.pid) return true;
+  if (proc.exitCode !== null || proc.signalCode !== null) return true;
+  try {
+    process.kill(proc.pid, 0);
+    return false;
+  } catch (err) {
+    return err?.code === 'ESRCH';
+  }
+}
+
+const waitProcessGone = (proc, timeoutMs = 30000) =>
+  new Promise(resolve => {
+    if (processGone(proc)) return resolve(true);
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearInterval(poll);
+      clearTimeout(timeout);
+      resolve(processGone(proc));
+    };
+    const poll = setInterval(() => {
+      if (processGone(proc)) finish();
+    }, 250);
+    const timeout = setTimeout(finish, timeoutMs);
+    proc.once('exit', finish);
+    proc.once('close', finish);
+  });
+
 if (!existsSync(EXE)) {
   console.error(`✗ 找不到可执行文件: ${EXE}\n  先跑 npm run electron:build，或显式传入路径。`);
   process.exit(2);
@@ -536,19 +578,19 @@ try {
   // 先证明老进程**真的死了**，再起新的。顺序反了就会「跟正在被杀的老进程
   // 说话」，那样下面几条会全绿，但绿的是一具尸体（A114 的教训）。
   const firstPid = first.child.pid;
-  const exited = new Promise(resolve => {
-    if (first.child.exitCode !== null) return resolve(true);
-    first.child.once('exit', () => resolve(true));
-    setTimeout(() => resolve(false), 30000);
-  });
-  killTree(child);
+  const reallyExitedPromise = waitProcessGone(first.child);
+  killTree(first.child);
   // 第一刀 15 秒还没退，补第二刀：本机 EDR 下 taskkill 偶发首次不生效（实测）
   const rekill = setTimeout(() => {
-    if (first.child.exitCode === null) killTree(first.child);
+    if (!processGone(first.child)) killTree(first.child);
   }, 15000);
-  const reallyExited = await exited;
+  const reallyExited = await reallyExitedPromise;
   clearTimeout(rekill);
-  ok(reallyExited, '老进程在起新进程之前真的退出了', `pid=${firstPid}`);
+  ok(
+    reallyExited,
+    '老进程在起新进程之前真的退出了',
+    `pid=${firstPid} exitCode=${first.child.exitCode} signalCode=${first.child.signalCode}`
+  );
   const portFreed = await waitPortClosed(first.port);
   ok(portFreed, '老进程的端口已释放（不是还在应答）', `port=${first.port}`);
 

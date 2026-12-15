@@ -73,9 +73,11 @@ async function main() {
       '1-2 事件侧复用同一个 CapabilityKind（没有手抄镜像）');
 
     const viewSrc = read('src/components/CapabilityViews.tsx');
-    for (const fn of ['PlanCard', 'ModeChip', 'SlashPalette', 'CompactionNote', 'TerminalPane', 'DiffView']) {
+    for (const fn of ['PlanCard', 'ModeChip', 'CompactionNote', 'TerminalPane', 'DiffView']) {
       ok(viewSrc.includes(`function ${fn}`), `1-3 ${fn} 有专属语义视图`);
     }
+    // 2026-12-15：命令字不再呈现在正文里（事件仍透传/落库，只有视图收口）
+    ok(!/data-slash-command=/.test(viewSrc), '1-3b SlashPalette 已退役，命令字不再渲染');
     ok(!/type:\s*'(plan|mode|commands|terminal|diff|compaction)'/.test(blocksSrc),
       '1-4 没有给六类能力各造独立 Block（不碎片化）');
   }

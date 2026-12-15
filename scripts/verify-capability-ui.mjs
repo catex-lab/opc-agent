@@ -117,11 +117,13 @@ console.log('\n[1] 能力事件在消息流内一等可见（2026-12-08 起不�
   const h = await open(true);
   // Phase 3 删掉四态过程面板后，能力事件的出口是消息流内的胶囊
   // （`[data-capability-block]`）与两条旁流轨迹（SubagentTrace / CheckpointStrip）。
-  const KINDS = ['commands', 'mode', 'subagent', 'checkpoint', 'compaction', 'terminal', 'diff'];
+  const KINDS = ['mode', 'subagent', 'checkpoint', 'compaction', 'terminal', 'diff'];
   for (const k of KINDS) {
     const n = await h.page.locator(`[data-capability-block="${k}"]`).count();
     ok(n >= 1, `1-1 ${k} 胶囊挂进消息流`, `count=${n}`);
   }
+  ok((await h.page.locator('[data-capability-block="commands"]').count()) === 0,
+    '1-1b commands 不画胶囊（命令字不再呈现，数据仍透传）');
   // plan 是夹具里**第一个**能力块：它同时承载旁流轨迹的挂载位与自己的胶囊
   //（Phase 2 曾把首个之后的胶囊整段吞掉，capability-ui 抓到后已修）。
   ok((await h.page.locator('[data-capability-block="plan"]').count()) >= 1,
@@ -141,7 +143,7 @@ console.log('\n[1] 能力事件在消息流内一等可见（2026-12-08 起不�
   ok(!/cost|费用|\$/.test(ctxText), '1-6 上下文占用不出现 cost / 金额');
   // 胶囊要真的可见：高度为 0 = 被 overflow/布局吃掉
   const pillH = await h.page
-    .locator('[data-capability-block="commands"]')
+    .locator('[data-capability-block="mode"]')
     .first()
     .evaluate(el => Math.round(el.getBoundingClientRect().height));
   ok(pillH > 0, '1-7 胶囊有真实几何（不是零高的假节点）', `${pillH}px`);
@@ -165,7 +167,7 @@ console.log('\n[2] 子代理层级与 checkpoint 渲染位');
 console.log('\n[2b] 六类原生语义视图：按原生语义呈现，不是灰胶囊');
 {
   const h = await open(true);
-  const views = ['plan', 'commands', 'mode', 'compaction', 'terminal', 'diff'];
+  const views = ['plan', 'mode', 'compaction', 'terminal', 'diff'];
   for (const kind of views) {
     const sel = `[data-capability-view="${kind}"]`;
     ok((await h.page.locator(sel).count()) >= 1, `2b-1 ${kind} 有专属语义视图`, sel);
@@ -173,10 +175,12 @@ console.log('\n[2b] 六类原生语义视图：按原生语义呈现，不是灰
       .evaluate(el => Math.round(el.getBoundingClientRect().height));
     ok(height > 0, `2b-2 ${kind} 视图有真实几何（不是零高假节点）`, `${height}px`);
   }
+  ok((await h.page.locator('[data-capability-view="commands"]').count()) === 0,
+    '2b-1b commands 专属视图不再呈现');
+  ok((await h.page.locator('[data-slash-command]').count()) === 0,
+    '2b-4 命令字不再出现在正文');
   ok((await h.page.locator('[data-plan-status]').count()) >= 2,
     '2b-3 plan 逐项列出（不是一行字）', `count=${await h.page.locator('[data-plan-status]').count()}`);
-  ok((await h.page.locator('[data-slash-command="/review"]').count()) === 1,
-    '2b-4 commands 列出真实命令名（不是 JSON）');
   const planTexts = await h.page.locator('[data-capability-view="plan"]').allTextContents();
   ok(
     planTexts.some(x => /读文件/.test(x) && /进行中/.test(x)),

@@ -6,13 +6,15 @@
  * 都是同一种「原生旁流」语义，共用 `capability` 事件与 `CapabilityBlock`。
  * 若每种能力各造一个块型、一个渲染分支，就是用户明令禁止的碎片化。
  *
- * 三类例外：
+ * 四类例外：
  *   · `contextUsage` —— 已并入气泡底部元信息行，这里返回 null（同一事实一个出口）
+ *   · `commands` —— 原生给的命令字只是宿主 CLI 的内部入口，用户不需要在正文里看到；
+ *     事件仍照常落库/透传，只是这里不画胶囊也不列条目（2026-12-15 用户拍板）
  *   · `subagent` / `checkpoint` —— 有自己的旁流轨迹组件，但仍保留小胶囊：
  *     C2/C3 闸门钉的是 `[data-capability-block]`，且胶囊本身也是可查的落库证据
  *
- * 纪律：不画假控件。计划项只展示状态不供勾选，命令表只展示不供点击 ——
- * 它们都不是宿主能执行的动作（见 DESIGN-SYSTEM §6）。
+ * 纪律：不画假控件。计划项只展示状态不供勾选 —— 它不是宿主能执行的动作
+ * （见 DESIGN-SYSTEM §6）。
  */
 import type { CapabilityBlock } from '../../shared/blocks';
 
@@ -89,27 +91,6 @@ function ModeChip({ data }: { data: Record<string, unknown> }) {
       >
         模式 · {mode}
       </span>
-    </div>
-  );
-}
-
-function SlashPalette({ data }: { data: Record<string, unknown> }) {
-  const commands = Array.isArray(data.commands) ? data.commands.map(planeOf) : [];
-  // 空命令表不画卡片（调用方已先判空，这里兜底保持组件自洽）
-  if (commands.length === 0) return null;
-  return (
-    <div className={CARD} data-capability-view="commands">
-      <div className="text-caption text-secondary mb-1">可用命令 · {commands.length}</div>
-      {commands.map((cmd, i) => {
-        const name = String(cmd.name ?? '');
-        const desc = String(cmd.description ?? '');
-        return (
-          <div key={i} className="text-body" data-slash-command={name}>
-            <span className="text-secondary">{name}</span>
-            {desc ? <span> — {desc}</span> : null}
-          </div>
-        );
-      })}
     </div>
   );
 }
@@ -221,20 +202,14 @@ function LegacyPill({ block }: { block: CapabilityBlock }) {
 export function CapabilityView({ block }: { block: CapabilityBlock }) {
   // 同一事实一个出口：占用已在气泡元信息行里，这里不再画胶囊
   if (block.kind === 'contextUsage') return null;
-  // 原生没有给出任何命令时不画空卡片（旧实现会显示「可用命令 · 0（原生未给出命令）」）：
-  // 没有可展示的事实就不占版面，和 contextUsage 同一个原则。
-  if (
-    block.kind === 'commands' &&
-    !(Array.isArray(block.data.commands) && block.data.commands.length > 0)
-  ) {
-    return null;
-  }
+  // 命令字是宿主 CLI 的内部入口，不需要呈现在正文里。事件仍照常投影/落库，
+  // 只是不画卡片也不列条目 —— 不因为「0 条」或「14 条」占版面。
+  if (block.kind === 'commands') return null;
 
   const body = (() => {
     switch (block.kind) {
       case 'plan': return <PlanCard data={block.data} />;
       case 'mode': return <ModeChip data={block.data} />;
-      case 'commands': return <SlashPalette data={block.data} />;
       case 'compaction': return <CompactionNote data={block.data} />;
       case 'terminal': return <TerminalPane block={block} />;
       case 'diff': return <DiffView data={block.data} />;

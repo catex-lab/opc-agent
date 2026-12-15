@@ -1048,9 +1048,20 @@ function AppContent() {
               const body = await res.json().catch(() => ({} as { error?: string }));
               throw new Error(body.error || httpErrorText(res.status));
             }
+            // ACP 正式会话还没建立时，后端接住了选择但无法立刻下发；
+            // 明确告诉用户「待生效」，等下一轮建立原生会话后自动补发。
             // 404 = 老服务端（或 UI 夹具）还没有这条路由：退回「本地选择」
             // 老行为。不该让一次升级把模型切换整个弄坏 —— 新链路是增强，
             // 不是把旧路拆掉。
+            if (res.ok) {
+              const body = await res.json().catch(() => ({} as {
+                pending?: boolean;
+                message?: string;
+              }));
+              if (body.pending) {
+                MessagePlugin.info(body.message || '模型已记录，将在会话建立后自动生效');
+              }
+            }
           }
           setSelectedModel(modelId);
           // A135：用户亲手选过的模型成为下次启动的默认（原来只落在 localStorage，
