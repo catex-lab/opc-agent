@@ -283,6 +283,56 @@ async function main() {
     );
   }
 
+  // —— 9. 消息分页：最新一页 / before 游标 / 同毫秒 tie-break / 计数（2026-12-15） ——
+  {
+    db.createSession({
+      id: 'page-1',
+      title: '分页',
+      model: 'm',
+      created_at: '2026-12-15T10:00:00.000Z',
+      updated_at: '2026-12-15T10:00:00.000Z',
+    } as any);
+    const base = '2026-12-15T10:00:00.000Z';
+    for (let i = 0; i < 120; i++) {
+      db.createMessage({
+        id: `pg-${String(i).padStart(3, '0')}`,
+        session_id: 'page-1',
+        role: i % 2 === 0 ? 'user' : 'assistant',
+        content: `c${i}`,
+        model: null,
+        author_agent_id: null,
+        // 一半消息同时间戳：靠 rowid 保持稳定全序，翻页不重不漏
+        created_at: i % 2 === 0 ? base : new Date(Date.parse(base) + i * 1000).toISOString(),
+        tool_calls: null,
+        images: null,
+      } as any);
+    }
+    const allIds = db.getMessagesBySession('page-1').map(m => m.id);
+    eq(allIds.length, 120, '分页夹具 120 条');
+
+    const p1 = db.getMessagesPage('page-1');
+    eq(p1.messages.length, 50, '默认每页 50 条');
+    ok(p1.hasMore && !!p1.nextCursor, '第一页 hasMore=true 且有游标');
+    eq(p1.messages.map(m => m.id), allIds.slice(-50), '第一页 = 全量顺序最后 50 条（正序）');
+
+    const p2 = db.getMessagesPage('page-1', { before: p1.nextCursor! });
+    eq(p2.messages.map(m => m.id), allIds.slice(20, 70), '第二页紧邻第一页，不重不漏');
+
+    const p3 = db.getMessagesPage('page-1', { before: p2.nextCursor! });
+    eq(p3.messages.map(m => m.id), allIds.slice(0, 20), '第三页是剩余 20 条');
+    ok(!p3.hasMore && p3.nextCursor === null, '最后一页 hasMore=false 且无游标');
+
+    const small = db.getMessagesPage('page-1', { before: allIds[50], limit: 5 });
+    eq(small.messages.map(m => m.id), allIds.slice(45, 50), 'before 取严格更早的 limit 条');
+    eq(small.nextCursor, allIds[45], '小页游标指向本页最旧一条');
+
+    const bad = db.getMessagesPage('page-1', { before: 'no-such-id' });
+    ok(bad.messages.length === 50 && bad.hasMore, '未知游标退化为最新一页（不 500）');
+
+    eq(db.getLatestMessage('page-1')?.id, allIds[allIds.length - 1], 'getLatestMessage 取最新一条');
+    eq(db.getMessageCountsBySession().get('page-1'), 120, 'getMessageCountsBySession 计数正确');
+  }
+
   // 收尾：尽力删除临时目录（连接仍打开，Windows 上可能删不掉，忽略即可）
   try {
     fs.rmSync(tmpDir, { recursive: true, force: true });

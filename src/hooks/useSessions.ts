@@ -26,6 +26,39 @@ function parseAgentIds(raw: unknown): string[] | undefined {
   }
 }
 
+/**
+ * 把服务端消息行映射成前端 `Message`。
+ * 首屏加载与向上翻页共用这一份，避免两处字段映射漂移。
+ */
+function mapServerMessage(m: any): Message {
+  return {
+    id: m.id,
+    role: m.role,
+    // M3：来路。老消息该列为 NULL / 'chat' → undefined，渲染层按普通提问处理。
+    kind: typeof m.kind === 'string' && m.kind !== 'chat' ? m.kind : undefined,
+    content: m.content,
+    model: m.model,
+    // 群聊里这句话是哪个 Agent 说的，前端据此渲染独立气泡
+    agentId: m.author_agent_id ?? undefined,
+    timestamp: new Date(m.created_at),
+    toolCalls: m.tool_calls || undefined,
+    // 有序块序列（E2）。新消息只有它，老消息为 undefined → 渲染层退回旧字段
+    blocks: Array.isArray(m.blocks) && m.blocks.length > 0 ? m.blocks : undefined,
+    // P4-4：生图消息的图片块。后端已解析成数组；这里再兜一层，
+    // 只有确实是数组且非空才带上（坏值不该让整条消息渲染失败）
+    images: Array.isArray(m.images) && m.images.length > 0 ? m.images : undefined,
+    // P6 成本统计：库里有才带。老消息这三列是 NULL，还原成 undefined，
+    // 前端据此不渲染统计行 —— 而不是显示 0 秒 / $0 冒充「这次没花钱」
+    durationMs: typeof m.duration_ms === 'number' ? m.duration_ms : undefined,
+    cost: typeof m.cost === 'number' ? m.cost : undefined,
+    tokens: typeof m.tokens === 'number' ? m.tokens : undefined,
+    // 群聊编排叙述（不落库，但夹具/内存中可能携带）
+    note: m.note || undefined,
+    // B8：子代理归因。老消息该列为 NULL → undefined，不画徽标
+    subagentName: typeof m.subagent_name === 'string' && m.subagent_name ? m.subagent_name : undefined,
+  };
+}
+
 export function useSessions() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
@@ -166,32 +199,7 @@ export function useSessions() {
       const data = await res.json();
 
       if (data.messages) {
-        const messages: Message[] = data.messages.map((m: any) => ({
-          id: m.id,
-          role: m.role,
-          // M3：来路。老消息该列为 NULL / 'chat' → undefined，渲染层按普通提问处理。
-          kind: typeof m.kind === 'string' && m.kind !== 'chat' ? m.kind : undefined,
-          content: m.content,
-          model: m.model,
-          // 群聊里这句话是哪个 Agent 说的，前端据此渲染独立气泡
-          agentId: m.author_agent_id ?? undefined,
-          timestamp: new Date(m.created_at),
-          toolCalls: m.tool_calls || undefined,
-          // 有序块序列（E2）。新消息只有它，老消息为 undefined → 渲染层退回旧字段
-          blocks: Array.isArray(m.blocks) && m.blocks.length > 0 ? m.blocks : undefined,
-          // P4-4：生图消息的图片块。后端已解析成数组；这里再兜一层，
-          // 只有确实是数组且非空才带上（坏值不该让整条消息渲染失败）
-          images: Array.isArray(m.images) && m.images.length > 0 ? m.images : undefined,
-          // P6 成本统计：库里有才带。老消息这三列是 NULL，还原成 undefined，
-          // 前端据此不渲染统计行 —— 而不是显示 0 秒 / $0 冒充「这次没花钱」
-          durationMs: typeof m.duration_ms === 'number' ? m.duration_ms : undefined,
-          cost: typeof m.cost === 'number' ? m.cost : undefined,
-          tokens: typeof m.tokens === 'number' ? m.tokens : undefined,
-          // 群聊编排叙述（不落库，但夹具/内存中可能携带）
-          note: m.note || undefined,
-          // B8：子代理归因。老消息该列为 NULL → undefined，不画徽标
-          subagentName: typeof m.subagent_name === 'string' && m.subagent_name ? m.subagent_name : undefined,
-        }));
+        const messages: Message[] = data.messages.map(mapServerMessage);
 
         setSessions(prev => prev.map(s => {
           if (s.id !== sessionId) return s;
@@ -230,6 +238,9 @@ export function useSessions() {
           return {
             ...s,
             messages: tail.length ? [...messages, ...tail] : messages,
+            // 分页：这一页是最新一页，hasMore 决定还能不能往上翻
+            hasMoreMessages: data.hasMore === true,
+            messageCursor: typeof data.nextCursor === 'string' ? data.nextCursor : null,
             // A100：后端算好的「上一轮没有产出回复」。只在拿到响应时更新，
             // 不做本地推断 —— 前端看不到别的标签页是否正在跑这一轮。
             dangling: data.dangling ?? null,
@@ -246,6 +257,53 @@ export function useSessions() {
       console.error('Failed to load session messages:', error);
     }
   }, [markLoaded]);
+
+  /**
+   * 消息分页：向上翻页（加载更早的一页）。
+   *
+   * 游标是当前已加载最旧一条消息的 id；服务端按 (created_at, rowid) 严格更早
+   * 取一页并按正序返回。这里只做「去重后 prepend + 更新游标」，不动当前滚动
+   * 位置（滚动补偿在 ChatPage 里按 scrollHeight 差值做）。
+   */
+  const loadingOlderRef = useRef<Set<string>>(new Set());
+  const sessionsForOlderRef = useRef<Session[]>(sessions);
+  sessionsForOlderRef.current = sessions;
+
+  const loadOlderMessages = useCallback(async (sessionId: string): Promise<boolean> => {
+    if (loadingOlderRef.current.has(sessionId)) return false;
+    const session = sessionsForOlderRef.current.find(s => s.id === sessionId);
+    const cursor = session?.messageCursor;
+    if (!session || !session.hasMoreMessages || !cursor) return false;
+    loadingOlderRef.current.add(sessionId);
+    try {
+      const res = await api.get(
+        `/api/sessions/${sessionId}?before=${encodeURIComponent(cursor)}`
+      );
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (!Array.isArray(data.messages)) return false;
+      const older: Message[] = data.messages.map(mapServerMessage);
+      setSessions(prev =>
+        prev.map(s => {
+          if (s.id !== sessionId) return s;
+          const existing = new Set(s.messages.map(m => m.id));
+          const fresh = older.filter(m => !existing.has(m.id));
+          return {
+            ...s,
+            messages: fresh.length ? [...fresh, ...s.messages] : s.messages,
+            hasMoreMessages: data.hasMore === true && typeof data.nextCursor === 'string',
+            messageCursor: typeof data.nextCursor === 'string' ? data.nextCursor : null,
+          };
+        })
+      );
+      return true;
+    } catch (error) {
+      console.error('Failed to load older messages:', error);
+      return false;
+    } finally {
+      loadingOlderRef.current.delete(sessionId);
+    }
+  }, []);
 
   /**
    * C4 补口（2026-11-30）：写操作后强制重拉当前会话消息。
@@ -614,6 +672,7 @@ export function useSessions() {
     sessionModels,
     fetchSessions,
     loadSessionMessages,
+    loadOlderMessages,
     reloadSessionMessages,
     isMessagesLoaded,
     deleteSession,

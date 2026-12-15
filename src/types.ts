@@ -419,6 +419,13 @@ export interface Session {
   pinned?: boolean;
   createdAt: Date;
   messages: Message[];
+  /**
+   * 消息分页状态：服务端只先给最新一页（默认 50 条）。
+   * `hasMoreMessages` = 还有更早的消息未加载；`messageCursor` = 已加载最旧
+   * 一条消息的 id，向上翻页时作为 `?before=` 游标。undefined 表示尚未加载过。
+   */
+  hasMoreMessages?: boolean;
+  messageCursor?: string | null;
   /** 'direct' 一对一（默认）| 'group' 群聊 */
   kind?: SessionKind;
   /** 群聊成员 Agent id 列表 */

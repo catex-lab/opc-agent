@@ -110,6 +110,10 @@ interface ChatPageProps {
    * 后者只能显示骨架。判错的代价是一整屏闪烁（见下方 showNewChatView）。
    */
   messagesLoaded: boolean;
+  /** 还有更早的消息未加载（消息分页） */
+  hasMoreMessages?: boolean;
+  /** 向上翻页：加载更早一页消息 */
+  onLoadOlderMessages?: () => void | Promise<unknown>;
   /** 追加/合并一条群聊消息 */
   upsertGroupMessage: (sessionId: string, message: Message) => void;
   isLoading: boolean;
@@ -222,6 +226,8 @@ export function ChatPage({
   currentSessionId,
   orchestrationAutoOpen,
   messagesLoaded,
+  hasMoreMessages,
+  onLoadOlderMessages,
   upsertGroupMessage,
   isLoading,
   inputValue,
@@ -358,6 +364,14 @@ export function ChatPage({
   }, []);
 
   const lastScrollHeightRef = useRef(0);
+  /**
+   * 消息分页：向上翻页的滚动锚点。
+   * prepend 更早消息会让内容整体变高，浏览器保持 scrollTop 不变 → 视口跳到
+   * 更早的位置。记住翻页前的 scrollHeight/scrollTop 与首条消息 id，等 React
+   * 提交后按差值补回 scrollTop，用户看到的还是原来那一屏。
+   */
+  const olderAnchorRef = useRef<{ firstId: string | null; prevScrollHeight: number; prevScrollTop: number } | null>(null);
+  const loadingOlderRef = useRef(false);
   const handleScrollFollow = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
@@ -376,7 +390,33 @@ export function ChatPage({
       // 同一个值不重复提交，滚动事件每帧都在触发
       setShowJumpToLatest(prev => (prev ? false : prev));
     }
-  }, []);
+    // 滚到接近顶部 → 拉更早一页（同会话只允许一个在途请求）
+    if (
+      container.scrollTop <= 80 &&
+      hasMoreMessages &&
+      onLoadOlderMessages &&
+      !loadingOlderRef.current &&
+      (currentSession?.messages.length ?? 0) > 0
+    ) {
+      const anchor = {
+        firstId: currentSession?.messages[0]?.id ?? null,
+        prevScrollHeight: container.scrollHeight,
+        prevScrollTop: container.scrollTop,
+      };
+      olderAnchorRef.current = anchor;
+      loadingOlderRef.current = true;
+      Promise.resolve(onLoadOlderMessages())
+        .catch(() => {})
+        .finally(() => {
+          loadingOlderRef.current = false;
+          // 没有新消息进来（失败 / 没有更多）时锚点不会在布局 effect 里被消费，
+          // 这里兜底清掉，避免下一次正常滚动被旧锚点误补偿
+          window.setTimeout(() => {
+            if (olderAnchorRef.current === anchor) olderAnchorRef.current = null;
+          }, 0);
+        });
+    }
+  }, [hasMoreMessages, onLoadOlderMessages, currentSession?.messages]);
 
   // 新对话页面状态
   const [newChatAgentId, setNewChatAgentId] = useState('default');
@@ -622,11 +662,24 @@ export function ChatPage({
       // 上滑留下的 false 会让新会话永远不跟）
       stickToBottomRef.current = true;
       setShowJumpToLatest(false);
+      olderAnchorRef.current = null;
     }
 
     const el = messagesEndRef.current;
     const container = scrollContainerRef.current;
     if (!el || !container) return;
+
+    // 向上翻页刚 prepend 了更早消息：按高度差补回 scrollTop，保持视口不动
+    const olderAnchor = olderAnchorRef.current;
+    if (olderAnchor) {
+      const firstId = currentSession?.messages[0]?.id ?? null;
+      if (firstId !== olderAnchor.firstId) {
+        olderAnchorRef.current = null;
+        container.scrollTop =
+          olderAnchor.prevScrollTop + (container.scrollHeight - olderAnchor.prevScrollHeight);
+        return;
+      }
+    }
 
     // 注意：消息容器带 24px 底部内边距（p-6），`scrollIntoView(block:end)`
     // 对齐的是「零高度锚点的底部」，会停在 padding 之上，留下约 23px 空档，
@@ -1265,7 +1318,17 @@ export function ChatPage({
             ) : showMessagesSkeleton ? (
               <MessagesSkeleton />
             ) : (
-              <ChatMessages
+              <>
+                {hasMoreMessages && (
+                  <div
+                    data-older-messages-hint
+                    className="py-2 text-center text-xs"
+                    style={{ color: 'var(--td-text-color-placeholder)' }}
+                  >
+                    上滑加载更早消息
+                  </div>
+                )}
+                <ChatMessages
                 messages={currentSession!.messages}
                 models={models}
                 messagesEndRef={messagesEndRef}
@@ -1292,7 +1355,8 @@ export function ChatPage({
                 sessionTitle={currentSession?.title ?? ''}
                 // A97：验证面板要按这个目录探测「能跑哪些检查」
                 sessionCwd={currentSession?.cwd}
-              />
+                />
+              </>
             )}
 
             {/* A207 补充（方案 C）：悬空回合只在对话流里留一条 38px 状态行，

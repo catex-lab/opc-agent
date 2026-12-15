@@ -342,13 +342,13 @@ export function registerSessionRoutes(app: Express): void {
   app.get("/api/sessions", (req, res) => {
     try {
       const sessions = db.getAllSessions();
-      const sessionsWithMessages = sessions.map(session => {
-        const messages = db.getMessagesBySession(session.id);
-        return {
-          ...session,
-          messageCount: messages.length
-        };
-      });
+      // 一次 GROUP BY 取全部计数：以前对每个会话全量拉一遍消息（N+1 全表扫），
+      // 会话一多列表接口就跟着聊天记录大小线性变慢。
+      const counts = db.getMessageCountsBySession();
+      const sessionsWithMessages = sessions.map(session => ({
+        ...session,
+        messageCount: counts.get(session.id) ?? 0,
+      }));
       res.json({ sessions: sessionsWithMessages });
     } catch (error: any) {
       console.error("[Sessions] Error:", error);
@@ -356,7 +356,7 @@ export function registerSessionRoutes(app: Express): void {
     }
   });
 
-  // 获取单个会话及其消息
+  // 获取单个会话及其消息（分页：默认最新 50 条，?before=<msgId>&limit=50 往前翻）
   app.get("/api/sessions/:sessionId", async (req, res) => {
     try {
       const { sessionId } = req.params;
@@ -366,7 +366,13 @@ export function registerSessionRoutes(app: Express): void {
         return res.status(404).json({ error: "会话不存在" });
       }
 
-      const messages = db.getMessagesBySession(sessionId);
+      const before = typeof req.query.before === 'string' && req.query.before ? req.query.before : undefined;
+      const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : NaN;
+      const page = db.getMessagesPage(sessionId, {
+        before,
+        limit: Number.isFinite(limitRaw) ? limitRaw : undefined,
+      });
+      const messages = page.messages;
 
       // 解析 tool_calls / images / blocks 的 JSON。
       // 坏值（历史遗留、手改过库）不能让整个会话打不开，所以逐条兜住。
@@ -395,7 +401,7 @@ export function registerSessionRoutes(app: Express): void {
       //
       // 措辞上刻意说「没有产出回复」而不是「被中断」：用户手动中止、进程崩溃、
       // 应用被强关，在这里留下的痕迹完全一样，硬要区分就是在编。
-      const lastMessage = messages[messages.length - 1];
+      const lastMessage = db.getLatestMessage(sessionId);
       const hasActiveRun = runHub.activeRuns().some(r => r.sessionId === sessionId);
       const dangling =
         !hasActiveRun && lastMessage?.role === "user"
@@ -408,6 +414,9 @@ export function registerSessionRoutes(app: Express): void {
         session,
         project: getSessionProject(sessionId) ?? null,
         messages: parsedMessages,
+        // 分页元信息：老客户端忽略这两个字段时行为与以前一致（只是只看到最新一页）
+        hasMore: page.hasMore,
+        nextCursor: page.nextCursor,
         dangling,
         cwdIsGit,
       });

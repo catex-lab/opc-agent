@@ -377,6 +377,7 @@ function AppContent() {
     currentSession,
     sessionModels,
     fetchSessions,
+    loadOlderMessages,
     reloadSessionMessages,
     deleteSession,
     updateSessionModel,
@@ -2511,6 +2512,8 @@ function AppContent() {
                         // 二期⑤：建群勾了「直接进编排」→ 计数器变化即打开编排弹窗
                         orchestrationAutoOpen={orchestrationAutoOpen}
                         messagesLoaded={isMessagesLoaded(currentSession.id)}
+                        hasMoreMessages={!!currentSession.hasMoreMessages}
+                        onLoadOlderMessages={() => loadOlderMessages(currentSession.id)}
                         models={activeModels}
                         modelSource={activeModelSource}
                         configuredModels={configuredModels}

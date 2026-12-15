@@ -163,6 +163,8 @@ db.exec(`
 
   -- 为会话 ID 创建索引
   CREATE INDEX IF NOT EXISTS idx_messages_session_id ON messages(session_id);
+  -- 消息分页：按 (session_id, created_at) 取最近 N 条 / before 游标翻页都走它
+  CREATE INDEX IF NOT EXISTS idx_messages_session_created ON messages(session_id, created_at);
 
   -- 验证结果（A97）：一次命令执行 = 一行。
   --
@@ -2274,8 +2276,106 @@ export function deleteMessagesBySession(sessionId: string): number {
 
 // 获取会话的所有消息
 export function getMessagesBySession(sessionId: string): DbMessage[] {
-  const stmt = db.prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY created_at ASC');
+  const stmt = db.prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC');
   return stmt.all(sessionId) as unknown as DbMessage[];
+}
+
+/** 消息分页默认每页条数 / 上限（前端一次只渲染一屏，往上滑再取更早的） */
+export const MESSAGE_PAGE_DEFAULT_LIMIT = 50;
+export const MESSAGE_PAGE_MAX_LIMIT = 200;
+
+export interface MessagePage {
+  /** 按时间正序（旧 → 新）的当前页消息 */
+  messages: DbMessage[];
+  /** 更早的方向还有没有消息 */
+  hasMore: boolean;
+  /** 下一页（更早）游标：本页最旧一条消息的 id；没有更多为 null */
+  nextCursor: string | null;
+}
+
+/**
+ * 会话消息分页（最新一页 / 以 `before` 为游标往前翻）。
+ *
+ * 游标是消息 id：先定位它的 (created_at, rowid)，再取严格更早的 limit+1 条。
+ * 排序统一用 `created_at, rowid` —— 同一毫秒写入的多条消息靠 rowid 保持稳定
+ * 全序，否则翻页边界会重复或漏条（`getLatestUserMessageId` 也是同口径）。
+ * 返回按正序排列，前端可直接 prepend。
+ */
+export function getMessagesPage(
+  sessionId: string,
+  opts: { before?: string; limit?: number } = {}
+): MessagePage {
+  const rawLimit = Number(opts.limit);
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0
+    ? Math.min(Math.floor(rawLimit), MESSAGE_PAGE_MAX_LIMIT)
+    : MESSAGE_PAGE_DEFAULT_LIMIT;
+
+  let beforeRow: { created_at: string; rid: number } | undefined;
+  if (opts.before) {
+    beforeRow = db
+      .prepare(
+        'SELECT created_at, rowid AS rid FROM messages WHERE session_id = ? AND id = ?'
+      )
+      .get(bind(sessionId), bind(opts.before)) as { created_at: string; rid: number } | undefined;
+    // 游标不存在（消息被删 / 传错会话）：退化为取最新一页，不报 500
+  }
+
+  const rows = (
+    beforeRow
+      ? db
+          .prepare(
+            `SELECT * FROM messages
+             WHERE session_id = ?
+               AND (created_at < ? OR (created_at = ? AND rowid < ?))
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT ?`
+          )
+          .all(bind(sessionId), bind(beforeRow.created_at), bind(beforeRow.created_at), bind(beforeRow.rid), bind(limit + 1))
+      : db
+          .prepare(
+            `SELECT * FROM messages
+             WHERE session_id = ?
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT ?`
+          )
+          .all(bind(sessionId), bind(limit + 1))
+  ) as unknown as DbMessage[];
+
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  page.reverse();
+  return {
+    messages: page,
+    hasMore,
+    nextCursor: hasMore && page.length > 0 ? page[0].id : null,
+  };
+}
+
+/** 会话里最新一条消息（只取判定 dangling 需要的三列） */
+export function getLatestMessage(
+  sessionId: string
+): { id: string; role: string; created_at: string } | undefined {
+  return db
+    .prepare(
+      `SELECT id, role, created_at FROM messages
+       WHERE session_id = ?
+       ORDER BY created_at DESC, rowid DESC
+       LIMIT 1`
+    )
+    .get(bind(sessionId)) as { id: string; role: string; created_at: string } | undefined;
+}
+
+/**
+ * 每个会话的消息条数（一次 GROUP BY 取完，避免会话列表对每个会话全量拉消息）。
+ * 没有任何消息的会话不在返回的 map 里，调用方按 0 处理。
+ */
+export function getMessageCountsBySession(): Map<string, number> {
+  const rows = db
+    .prepare('SELECT session_id, COUNT(*) AS n FROM messages GROUP BY session_id')
+    .all() as unknown as Array<{ session_id: string; n: number }>;
+  const map = new Map<string, number>();
+  for (const row of rows) map.set(row.session_id, toNumber(row.n));
+  return map;
 }
 
 /**
