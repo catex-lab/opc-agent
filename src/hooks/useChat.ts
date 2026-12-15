@@ -5,9 +5,10 @@ import { Message, PermissionMode, Session, CustomAgent, ImageBlock } from '../ty
 // A132：答复口与待授权队列都收到全局 store 里，这里只负责把流事件喂进去。
 // 以前这里既攥单值 state、又自己 fetch 答复，导致并行会话后来的顶掉前一条。
 import { push as pushPermission, markSessionEnded } from '../permissions/permissionStore';
-// C8：SSE 静默看门狗。后端心跳注释帧唤醒 read()；这里检测 60s 无任何帧并重连。
-import { createSilenceWatchdog } from '../lib/sse-watchdog';
-// F0-02②：SSE 分帧/解析与群聊共用一份，不再各写一遍。
+// 3.3：看门狗 / after-seq 重连 / rAF 合并 / 停止收口都由共享引擎负责。
+// 这里只保留「事件 → 单聊气泡字段」的领域映射。
+import { createRunStream, type RunStreamEngine, type RunStreamRun } from '../lib/run-stream';
+// 工作流脚本那条独立端点仍直接读 SSE，不走 run 引擎。
 import { readSseStream } from '../lib/sse-parse';
 import { notifyRunsChanged } from './useBackgroundTasks';
 import {
@@ -269,10 +270,17 @@ function persistResumePrompt(prompt: ResumePrompt | null) {
  * 拿到后端真值后会改写它 —— 所以它必须是**可变字段**，而且改写时要同步搬
  * `turnsRef` 的 key（否则停止键会按旧 id 找一个已经不存在的句柄）。
  */
+/** 单聊一轮在共享引擎里的状态；runId 在 run_start 前是占位值，不会被提交 */
+interface ChatRun extends RunStreamRun {
+  messageId: string;
+}
+
 interface Turn {
   controller: AbortController;
   runId: string | null;
   stopped: boolean;
+  /** 3.3：本轮的流引擎，停止时要连重连后的 attempt 把手一起掐掉 */
+  stream?: RunStreamEngine<ChatRun>;
   /** 流式气泡的落点；run_start 之后要换成后端返回的真 id */
   sessionId: string;
   messageId: string;
@@ -382,6 +390,10 @@ export function useChat(options: UseChatOptions) {
       // 失败也不管 —— 最坏退回到「断开宽限后中止」，仍然会停。
       api.post(`/api/runs/${turn.runId}/stop`).catch(() => {});
     }
+    // 共享引擎同时掐首连与重连后的 attempt 把手（重连后 controller 已 abort，
+    // 只 abort 它会让续接流继续长字），并立起它自己的 stopped 防自动重连。
+    // 服务端 stop 上面已经单独发过，这里不重复发。
+    turn.stream?.stop({ notifyServer: false, drain: false });
     turn.controller.abort();
     // 第四段绳：SSE 一断，服务端 finish() 补发的 block_close 就到不了了。
     // 不在这里收口，thinking 块的 spinner 和「已用 Ns」会一直挂着。
@@ -605,33 +617,15 @@ export function useChat(options: UseChatOptions) {
     let modelResolvedDone = false;
     let errorText = '';
     /**
-     * 本轮的块序列（E3）。
-     *
-     * 流式期间**原地累积**，按帧（requestAnimationFrame）刷进 React 状态：
-     * 每个 token 都 setSessions 会让长回复每帧重渲染几十次，实测明显掉帧。
-     * 一次 rAF 内的所有 delta 合并成一次提交，视觉上仍是逐字，成本却低一个量级。
+     * 本轮的块序列（E3）：领域数据。何时提交、何时收口由共享引擎决定，
+     * 这里只负责把块翻译成气泡字段。
      */
-    let blocks: Block[] = [];
-    let rafId: number | null = null;
-    /**
-     * rAF 的兜底定时器。
-     *
-     * rAF 一度是 flushNow 的唯一出路，而 Electron 的 backgroundThrottling
-     * 默认开启：窗口被遮挡/最小化时 rAF 根本不触发，且 rafId 一旦非空
-     * schedule() 就再不排新帧 —— 整轮 delta 闷在内存里，直到切回窗口
-     * 才「一整块跳出来」（2026-10-19 用户实测复现的形态）。
-     * 所以每次 schedule() 都同时挂一个 120ms 的 setTimeout 双保险。
-     */
-    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    const blocks: Block[] = [];
     let runId: string | null = null;
-    let lastSeq = 0;
+    /** 「正在重连」提示只登记一次，收到首帧时由 handleEvent 清掉 */
+    let reconnectingShown = false;
 
     const flushNow = () => {
-      rafId = null;
-      if (fallbackTimer != null) {
-        clearTimeout(fallbackTimer);
-        fallbackTimer = null;
-      }
       if (blocks.length === 0) return;
       patchAssistant({
         blocks: [...blocks],
@@ -642,21 +636,30 @@ export function useChat(options: UseChatOptions) {
       });
     };
 
-    const schedule = () => {
-      // 两条路谁先到都只提交一次（flushNow 开头把另一条取消），
-      // 内容最迟 120ms 后必达 React 状态，不再依赖窗口可见。
-      if (rafId == null) rafId = requestAnimationFrame(flushNow);
-      if (fallbackTimer == null) fallbackTimer = setTimeout(flushNow, 120);
-    };
+    /** 领域事件映射的槽位：handleEvent 在 try 块里赋值，引擎只经这里转发 */
+    let handleEvent: ((data: any, ctx: RunStreamEngine<ChatRun>) => void) | null = null;
+
+    const stream = createRunStream<ChatRun>({
+      flush: () => flushNow(),
+      resume: (r, after, signal) =>
+        api.stream(`/api/runs/${r.runId}/stream?after=${after}`, { signal }),
+      onSilentReconnect: () => {
+        reconnectingShown = true;
+        patchAssistant({ reconnecting: true });
+      },
+      // 原来续接非 2xx 会抛错贴「请求失败」，别因为抽引擎把错误吞掉
+      onResumeNotOk: resp => { throw new Error(`断线重连失败（${resp.status}）`); },
+      onEvent: (data, ctx) => handleEvent?.(data, ctx),
+    });
+    turn.stream = stream;
 
     /**
-     * A122 第四段绳的把手。`handleStop` 掐断 SSE 之后，服务端在 finish()
-     * 里补发的 block_close 就再也送不到了（stopped 分支还不许重连），
-     * 所以必须在本地把开着的块收口并**立刻**刷进 React —— 等 finally
-     * 那次读流 reject 中间还会隔一帧，用户先看到的就是没停干净的画面。
+     * A122 第四段绳：停止时先让引擎逐轮收口并立刻提交；
+     * run_start 还没到（引擎里没有 run）时收口本地数组兜底。
      */
     turn.seal = () => {
-      if (sealOpenBlocks(blocks)) flushNow();
+      stream.sealAll();
+      if (stream.runs.size === 0 && sealOpenBlocks(blocks)) flushNow();
     };
 
     /** 统一更新助手消息的可变字段，避免每个分支重复写一大段 */
@@ -877,8 +880,8 @@ export function useChat(options: UseChatOptions) {
         }));
       };
 
-      /** 把一条 SSE 事件应用到本地状态 */
-      const handleEvent = (data: any) => {
+      /** 把一条 SSE 事件应用到本地状态（机制交给共享引擎，这里只做领域映射） */
+      handleEvent = (data: any, ctx: RunStreamEngine<ChatRun>) => {
         // C8：重连后收到第一个真实事件 = 连接恢复，撤掉「正在重连」提示。
         // 只在登记过提示时清一次，避免每个事件都 setState。
         if (reconnectingShown) {
@@ -920,8 +923,10 @@ export function useChat(options: UseChatOptions) {
             if (turn.stopped && turn.runId) {
               api.post(`/api/runs/${turn.runId}/stop`).catch(() => {});
             }
-            if (typeof data.seq === 'number') lastSeq = data.seq;
+            if (typeof data.seq === 'number' && runId) ctx.noteSeq(runId, data.seq);
             applyInit(data.sessionId, data.messageId, data.model, data.modelEffective);
+            // 引擎此刻才知道真 runId；blocks 是同一个数组引用，之前攒的帧不丢
+            if (runId) ctx.addRun({ runId, messageId: realAssistantMessageId, blocks, streaming: true }, realAssistantMessageId);
             /* A210 归因：run_start 事件本身带 agentId + modelEffective（服务端真值），
                run_end 汇总时传给 buildTimingSummary，使 window.__OPC_TIMING_STATS__()
                能按通道分组算 p50/p95。agentId 缺失时兜底取当前会话的 agentId。 */
@@ -938,7 +943,7 @@ export function useChat(options: UseChatOptions) {
 
           case 'kb_refs':
             // A175：知识库引用只挂在消息上，不参与块状态
-            if (typeof data.seq === 'number') lastSeq = data.seq;
+            if (typeof data.seq === 'number' && runId) ctx.noteSeq(runId, data.seq);
             patchAssistant({ kbRefs: Array.isArray(data.citations) ? data.citations : [] });
             break;
 
@@ -947,7 +952,7 @@ export function useChat(options: UseChatOptions) {
           case 'block_patch':
           case 'block_close':
           case 'snapshot':
-            if (typeof data.seq === 'number') lastSeq = data.seq;
+            if (typeof data.seq === 'number' && runId) ctx.noteSeq(runId, data.seq);
             // A210：t3 与服务端 t2 用同一判据 —— 非 thinking 的
             // block_delta / text 型 block_open 才算「首字」，工具块不算。
             // 判据两边写死同一条，否则分段相减会量到不同的东西。
@@ -958,7 +963,7 @@ export function useChat(options: UseChatOptions) {
             ) {
               firstContentAt = Date.now();
             }
-            if (applyRunEvent(blocks, data as RunEvent)) schedule();
+            if (applyRunEvent(blocks, data as RunEvent) && runId) ctx.schedule(runId);
             break;
 
           case 'error':
@@ -1006,7 +1011,7 @@ export function useChat(options: UseChatOptions) {
             // 本轮收尾：服务端 `PendingReplies.clear()` 已把这些按 cancelled 兑现，
             // 前端再留一张卡就是永远批不掉的僵尸卡
             markSessionEnded(realSessionId, turn.runId ?? undefined);
-            if (typeof data.seq === 'number') lastSeq = data.seq;
+            if (typeof data.seq === 'number' && runId) ctx.noteSeq(runId, data.seq);
             flushNow();
             /* A210：汇总这一轮的首字分段。
                t0/t1/t2 来自 run_end.timing，t3 是本地首个正文增量，
@@ -1034,46 +1039,9 @@ export function useChat(options: UseChatOptions) {
         }
       };
 
-      /** C8：静默看门狗。60s 无任何帧（含后端心跳）→ abort 走 seq 重连，不再永久转圈。 */
-      let silentReconnect = false;
-      /** 「正在重连」提示是否已经登记到 UI（收到首个事件时清一次） */
-      let reconnectingShown = false;
-      const watchdog = createSilenceWatchdog({
-        onSilent: () => {
-          silentReconnect = true;
-          // abort 让阻塞中的 reader.read() 抛错 → 落到下面的 catch 走重连。
-          // 不碰 turn.stopped：那是「用户主动停止」的专属标记，不能混淆。
-          controller.abort();
-        },
-      });
-
-      /** 读一条 SSE 流（分帧/解析见 src/lib/sse-parse.ts，与群聊共用同一份） */
-      const consume = (resp: Response) =>
-        // 读到任何字节就算「连接活着」——心跳注释帧也在这里 refresh。
-        readSseStream(resp, handleEvent, { onChunk: () => watchdog.touch() });
-
-      try {
-        watchdog.start();
-        await consume(response);
-      } catch (err) {
-        // 用户点了停止：这条异常是**我们自己**造成的，绝不能走重连 ——
-        // 接回去等于「按了停止、字还在往下长」，而服务端还会白跑一轮。
-        if (turn.stopped) throw err;
-        // 断线重连（E5）：带着最后收到的 seq 接回去，不重发整轮
-        if (runId && lastSeq > 0) {
-          // C8：静默超时触发的重连给用户一句可见说明，不假装还在正常生成。
-          // 用不阻塞的方式挂到正在流的消息上；重连一旦读到帧（consume 里 touch）
-          // 就会由首个事件把状态覆盖掉。
-          if (silentReconnect) { reconnectingShown = true; patchAssistant({ reconnecting: true }); }
-          const resumed = await api.stream(`/api/runs/${runId}/stream?after=${lastSeq}`);
-          if (!resumed.ok) throw err;
-          await consume(resumed);
-        } else {
-          throw err;
-        }
-      } finally {
-        watchdog.stop();
-      }
+      // 静默看门狗、after-seq 重连、重连时的可见提示都在共享引擎里；
+      // 引擎内部会在 stopped 时拒绝重连，避免「按了停止字还在长」。
+      await stream.consumeWithReconnect(response);
 
     } catch (error) {
       const userStopped = turn.stopped === true;

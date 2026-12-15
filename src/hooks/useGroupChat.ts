@@ -6,7 +6,6 @@ import { groupAutoMergeState, groupWorktreeState } from '../sessionFlags';
 import { push as pushPermission, markSessionEnded } from '../permissions/permissionStore';
 import {
   applyRunEvent,
-  sealOpenBlocks,
   textOfBlocks,
   thinkingOfBlocks,
   toolCallsOfBlocks,
@@ -18,10 +17,9 @@ import { api } from '../api';
 // 与单聊同口径：把知识库面板选的范围带给服务端，首轮注入据此决定是否引用历史。
 import { readSavedKbScope } from '../components/kb/KnowledgeBasePanel';
 import { httpErrorText } from '../lib/http-error';
-// C8：SSE 静默看门狗。后端心跳注释帧唤醒 read()；这里检测 60s 无任何帧并重连。
-import { createSilenceWatchdog } from '../lib/sse-watchdog';
-// F0-02②：SSE 分帧/解析与单聊共用一份，不再各写一遍。
-import { readSseStream } from '../lib/sse-parse';
+// 3.3：分帧/静默看门狗/rAF 合并/after-seq 重连/停止收口都在共享引擎里，
+// 这里只保留「事件 → 气泡」的领域映射。
+import { createRunStream, type RunStreamEngine } from '../lib/run-stream';
 import { groupAvatar, groupAvatarImage } from '../sessionFlags';
 
 /**
@@ -97,10 +95,10 @@ interface UseGroupChatOptions {
 }
 
 /**
- * 一次 SSE 会话的完整状态机：run 表、帧解析、块累积、落消息、断线重连。
+ * 一次 SSE 会话的领域映射层：群聊与工作流共用。
  *
- * 抽成独立工厂函数（而不是留在 sendGroupMessage 闭包里）就是为了让
- * 工作流复用 —— 群聊与工作流的差异只在「请求发到哪个端点」。
+ * 机制层（run 表 / rAF 合并 / 停止 / after-seq 重连 / seal / 看门狗）已提到
+ * `lib/run-stream.ts`；这里只回答「一条事件落到哪个气泡的哪个字段」。
  */
 function createEventStreamSession(opts: {
   upsertMessage: (message: Message) => void;
@@ -110,37 +108,6 @@ function createEventStreamSession(opts: {
   onStage?: (entry: StageProgressEntry) => void;
 }) {
   const { upsertMessage } = opts;
-
-  /** runId → 本轮状态 */
-  const runs = new Map<string, RunState>();
-  /** messageId → runId（turn_done 只带 messageId） */
-  const runByMessage = new Map<string, string>();
-  const lastSeq = new Map<string, number>();
-  const dirty = new Set<string>();
-  /**
-   * A122：本端的停止把手。
-   *
-   * `stopped` 与「网络断了」必须区分开 —— 两者在 catch 里都是同一个读流异常，
-   * 不区分就会在用户按下停止后立刻自动重连回去（等于停止无效）。
-   */
-  const controller = new AbortController();
-  /**
-   * 当前这一次读流的 abort 把手。
-   *
-   * 首连用 `controller`（调用方把 `stream.signal` 传给 fetch）；断线重连必须
-   * 换一个新的 AbortController —— 旧的 signal 一旦 abort 就永久处于 aborted，
-   * 复用它会让重连 fetch 立刻失败（静默看门狗触发后尤其如此）。
-   */
-  let attemptAbort: AbortController = controller;
-  let stopped = false;
-  let rafId: number | null = null;
-  /**
-   * rAF 兜底定时器，与 useChat 同一套道理：Electron 的
-   * backgroundThrottling 默认开启，窗口被遮挡/最小化时 rAF 不触发，
-   * 而 rafId 一旦非空就再不排新帧 —— 多 Agent 的 delta 会一起闷在
-   * 内存里，直到切回窗口才整块跳出来（2026-10-19 用户实测的形态）。
-   */
-  let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   const pushMessage = (r: RunState) => {
     upsertMessage({
@@ -160,33 +127,18 @@ function createEventStreamSession(opts: {
     });
   };
 
-  /** 按帧合并：一次 rAF 内多个 Agent 的 delta 只提交一轮 */
-  const flush = () => {
-    rafId = null;
-    if (fallbackTimer != null) {
-      clearTimeout(fallbackTimer);
-      fallbackTimer = null;
-    }
-    for (const messageId of dirty) {
-      const runId = runByMessage.get(messageId);
-      const r = runId ? runs.get(runId) : undefined;
-      if (r) pushMessage(r);
-    }
-    dirty.clear();
-  };
+  const engine = createRunStream<RunState>({
+    flush: pushMessage,
+    resume: (r, after, signal) =>
+      api.stream(`/api/runs/${r.runId}/stream?after=${after}`, { signal }),
+    stopRun: r => { api.post(`/api/runs/${r.runId}/stop`).catch(() => {}); },
+    onEvent: (data, ctx) => handleEvent(data, ctx),
+  });
 
-  const schedule = (messageId: string) => {
-    dirty.add(messageId);
-    // rAF 与 setTimeout 双路，谁先到只提交一次，另一条被 flush 开头取消。
-    // 最迟 120ms 必达 React 状态，不依赖窗口是否可见。
-    if (rafId == null) rafId = requestAnimationFrame(flush);
-    if (fallbackTimer == null) fallbackTimer = setTimeout(flush, 120);
-  };
-
-  const openRun = (data: any) => {
+  const openRun = (data: any, ctx: RunStreamEngine<RunState>) => {
     const runId: string = data.runId;
     if (!runId) return;
-    const existing = runs.get(runId);
+    const existing = ctx.runs.get(runId);
     if (existing) return;
     const r: RunState = {
       runId,
@@ -196,13 +148,12 @@ function createEventStreamSession(opts: {
       blocks: [],
       streaming: true,
     };
-    runs.set(runId, r);
-    runByMessage.set(r.messageId, runId);
+    ctx.addRun(r, r.messageId);
     // 先落一个空气泡：用户能立刻看到「谁开始说话了」
     pushMessage(r);
   };
 
-  const handleEvent = (data: any) => {
+  const handleEvent = (data: any, ctx: RunStreamEngine<RunState>) => {
     switch (data.type) {
       case 'group_init':
         // 工作流的 group_init 带的是 'workflow'（不在五种模式里）——
@@ -213,17 +164,17 @@ function createEventStreamSession(opts: {
         break;
 
       case 'run_start':
-        if (typeof data.seq === 'number') lastSeq.set(data.runId, data.seq);
-        openRun(data);
+        if (typeof data.seq === 'number') ctx.noteSeq(data.runId, data.seq);
+        openRun(data, ctx);
         break;
 
       case 'kb_refs': {
         // A175：知识库引用挂在气泡上，不进 blocks（不影响折叠/快照）
-        if (typeof data.seq === 'number' && data.runId) lastSeq.set(data.runId, data.seq);
-        const r = runs.get(data.runId);
+        if (typeof data.seq === 'number' && data.runId) ctx.noteSeq(data.runId, data.seq);
+        const r = ctx.runs.get(data.runId);
         if (!r) break;
         r.kbRefs = Array.isArray(data.citations) ? data.citations : [];
-        schedule(r.messageId);
+        ctx.schedule(r.runId);
         break;
       }
 
@@ -232,21 +183,21 @@ function createEventStreamSession(opts: {
       case 'block_patch':
       case 'block_close':
       case 'snapshot': {
-        if (typeof data.seq === 'number' && data.runId) lastSeq.set(data.runId, data.seq);
-        const r = runs.get(data.runId);
+        if (typeof data.seq === 'number' && data.runId) ctx.noteSeq(data.runId, data.seq);
+        const r = ctx.runs.get(data.runId);
         if (!r) break;
-        if (applyRunEvent(r.blocks, data as RunEvent)) schedule(r.messageId);
+        if (applyRunEvent(r.blocks, data as RunEvent)) ctx.schedule(r.runId);
         break;
       }
 
       case 'turn_done': {
-        const runId = data.runId || runByMessage.get(data.messageId);
-        const r = runId ? runs.get(runId) : undefined;
+        const runId = data.runId || ctx.runByMessage.get(data.messageId);
+        const r = runId ? ctx.runs.get(runId) : undefined;
         if (!r) break;
         r.streaming = false;
         // 防御性收口：turn_done 理论上排在所有 block_close 之后，但少一帧就会
         // 让 thinking/tool spinner 永久转下去；seal 只动仍处于流式态的块，幂等。
-        sealOpenBlocks(r.blocks);
+        ctx.seal(r);
         // 用量随 turn_done 下发；没有就是没有，不写 0 冒充「免费」
         pushMessage(r);
         upsertMessage({
@@ -265,12 +216,12 @@ function createEventStreamSession(opts: {
 
       case 'error': {
         // 有归属的错误挂到当前 run；没有归属的（编排层整体失败）单独一条
-        const r = data.runId ? runs.get(data.runId) : undefined;
+        const r = data.runId ? ctx.runs.get(data.runId) : undefined;
         if (r) {
           r.error = data.message || '未知错误';
           // auth 类错误带结构化分类（单聊与群聊同一份契约）
           r.errorKind = data.errorKind ? String(data.errorKind) : undefined;
-          schedule(r.messageId);
+          ctx.schedule(r.runId);
         } else {
           upsertMessage({
             id: uuidv4(),
@@ -358,100 +309,17 @@ function createEventStreamSession(opts: {
     }
   };
 
-  /**
-   * 读一条 SSE 流（分帧/解析见 src/lib/sse-parse.ts，与单聊共用同一份）。
-   *
-   * 每次读流各挂一只静默看门狗（C8，与单聊同一份实现）：60s 内没有任何字节
-   * （含后端心跳注释帧）→ abort 本次读流，让 `consumeWithReconnect` 的 catch
-   * 按 seq 接回去。看门狗是 per-attempt 的：重连后重新计时，不会一次静默就
-   * 永久失去保护。
-   */
-  const consume = (resp: Response, abortTarget: AbortController) => {
-    const watchdog = createSilenceWatchdog({ onSilent: () => abortTarget.abort() });
-    watchdog.start();
-    return readSseStream(resp, handleEvent, { onChunk: () => watchdog.touch() }).finally(() =>
-      watchdog.stop()
-    );
-  };
-
-  /**
-   * 带断线重连地消费：断了就把还在跑的 run 各带 seq 接回去（E5）。
-   * 群聊与工作流都走这里 —— 工作流的每一次 assign/broadcast 都是真 run。
-   */
-  const consumeWithReconnect = async (resp: Response) => {
-    try {
-      await consume(resp, attemptAbort);
-    } catch (err) {
-      // 用户点了停止：不重连。接回去等于「按了停止、字还在往下长」
-      if (stopped) throw err;
-      const active = [...runs.values()].filter(r => r.streaming);
-      if (active.length === 0) throw err;
-      for (const r of active) {
-        if (stopped) throw err;
-        const after = lastSeq.get(r.runId) ?? 0;
-        if (after <= 0) continue;
-        // 每次重连换一只新的 AbortController：旧 signal 已 abort，不能复用
-        attemptAbort = new AbortController();
-        const resumed = await api.stream(`/api/runs/${r.runId}/stream?after=${after}`, {
-          signal: attemptAbort.signal,
-        });
-        if (resumed.ok) await consume(resumed, attemptAbort);
-      }
-    }
-  };
-
-  /**
-   * 兜底：流正常结束 / 用户停止 / 中途报错时，解除流式状态并做**块级收口**。
-   *
-   * 块级收口与单聊 finally 里的 `sealOpenBlocks` 同一口径：停止时客户端主动
-   * 掐断 SSE，服务端补发的 block_close 送不到；错误出口同理。不把开着的
-   * text/thinking/tool 块落成 interrupted，前端 spinner 就会一直转下去。
-   */
-  const drain = () => {
-    for (const r of runs.values()) {
-      const sealed = sealOpenBlocks(r.blocks);
-      if (!r.streaming && !sealed) continue;
-      r.streaming = false;
-      pushMessage(r);
-    }
-  };
-
-  /** 收尾：取消还没执行的合并帧（必须在 finally 里调，见 hook） */
-  const dispose = () => {
-    if (rafId != null) cancelAnimationFrame(rafId);
-    if (fallbackTimer != null) clearTimeout(fallbackTimer);
-  };
-
-  /**
-   * 用户按「停止」（A122）：一次收掉这一轮里**所有**还在跑的路。
-   *
-   * 群播与工作流会同时有多路在跑，而服务端的中止是按 run 计的
-   * （每一棒只杀自己那个子进程），所以要逐路发；不逐路就会留下
-   * 「界面停了、某个成员还在写文件」的半停状态。
-   */
-  const stop = () => {
-    if (stopped) return;
-    stopped = true;
-    for (const r of runs.values()) {
-      if (!r.streaming) continue;
-      api.post(`/api/runs/${r.runId}/stop`).catch(() => {});
-    }
-    attemptAbort.abort();
-    controller.abort();
-    drain();
-  };
-
+  // 停止/收口/重连/看门狗都在 engine 里；这里保持原来的返回形状，
+  // 群聊发言与工作流脚本两处调用方一行都不用改。
   return {
-    handleEvent,
-    consume,
-    consumeWithReconnect,
-    drain,
-    dispose,
-    stop,
-    /** 给 fetch 用：停止时掐掉本端这条 SSE */
-    signal: controller.signal,
-    /** 给调用方用：区分「用户停的」与「断线的」，前者不该贴错误气泡 */
-    isStopped: () => stopped,
+    handleEvent: (data: any) => engine.handleEvent(data),
+    consume: engine.consume,
+    consumeWithReconnect: engine.consumeWithReconnect,
+    drain: engine.drain,
+    dispose: engine.dispose,
+    stop: engine.stop,
+    signal: engine.signal,
+    isStopped: engine.isStopped,
   };
 }
 

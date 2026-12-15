@@ -599,13 +599,16 @@ async function main() {
 
     const chat = read('src/hooks/useChat.ts');
     ok(/signal: controller\.signal/.test(chat), '[4] 一对一：fetch 带上了 AbortController');
-    /* A142 把全局 `turnRef.current` 换成了每会话一个 `turn` 局部句柄，
-       这一行跟着改。断言的**意图**没变：用户按了停止就必须 throw 出去，
-       不许落进下面的断线重连分支（接回去 = 「按了停止，字还在往下长」）。
-       所以除了匹配新写法，还要确认重连分支本身还在 —— 只钉住 if 那半句时，
-       把整个重连块删掉也能绿（TRAPS §4 的「否定式必须配肯定式」）。 */
-    ok(/if \(turn\.stopped\) throw err/.test(chat)
-      && /if \(runId && lastSeq > 0\)/.test(chat),
+    /* 3.3：机制层提到 lib/run-stream.ts，断言跟着搬，意图不变：
+       用户按了停止就必须 throw 出去，不许落进断线重连分支
+       （接回去 = 「按了停止，字还在往下长」）。否定式必须配肯定式：
+       同时确认按 seq 的重连分支仍在，否则把整块删掉也会绿。 */
+    const engine = read('src/lib/run-stream.ts');
+    const stopGuard = /if \(stopped\) throw err/.test(engine)
+      && /opts\.resume\(run, after, attemptAbort\.signal\)/.test(engine);
+    ok(stopGuard
+      && /turn\.stream\?\.stop\(\{ notifyServer: false, drain: false \}\)/.test(chat)
+      && /stream\.consumeWithReconnect\(response\)/.test(chat),
     '[4] 一对一：停止时躲过断线重连（不能把流接回来）');
     ok(/api\/runs\/\$\{turn\.runId\}\/stop/.test(chat), '[4] 一对一：停止打的是后端即时中止接口');
 
@@ -613,8 +616,8 @@ async function main() {
     const signalHits = (group.match(/signal: stream\.signal/g) ?? []).length;
     ok(signalHits === 2, '[4] 群聊与工作流各挂一次 signal（只修一条就是半修）', `命中 ${signalHits}`);
     ok(/api\/runs\/\$\{r\.runId\}\/stop/.test(group), '[4] 群聊：逐路 POST 中止（多路并行不留半停）');
-    ok(/if \(stopped\) throw err/.test(group), '[4] 群聊：停止后不重连');
-    ok(/isStopped: \(\) => stopped/.test(group), '[4] 群聊：区分「用户停的」与「断线的」');
+    ok(stopGuard && /stop: engine\.stop/.test(group), '[4] 群聊：停止后不重连');
+    ok(/isStopped: engine\.isStopped/.test(group), '[4] 群聊：区分「用户停的」与「断线的」');
 
     const page = read('src/pages/ChatPage.tsx');
     ok(/isGroup \? group\.stopRun : onStop/.test(page), '[4] 群聊的停止接到群聊自己的把手（不再借用 1:1）');

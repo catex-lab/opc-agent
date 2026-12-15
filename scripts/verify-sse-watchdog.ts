@@ -108,14 +108,20 @@ function main() {
     ok(fired === 1, '反向探针：无心跳必触发（touch 断言有效）');
   }
 
-  // [7] 静态闸门：useChat 真的把看门狗接进了收发链路（只写模块=没做）
+  // [7] 静态闸门：看门狗真的接进了收发链路（只写模块=没做）
+  // 3.3 机制层搬到 run-stream.ts；断言跟着搬，但要求两个 hook 都经它消费流。
   const chat = readFileSync(new URL('../src/hooks/useChat.ts', import.meta.url), 'utf8');
-  ok(chat.includes('createSilenceWatchdog'), 'useChat 引入看门狗');
-  ok(/watchdog\.touch\(\)/.test(chat), '读到字节时 touch');
-  ok(/controller\.abort\(\)/.test(chat) && /onSilent/.test(chat), '静默时 abort 当前流');
-  ok(/silentReconnect/.test(chat) && /runId && lastSeq > 0/.test(chat), '静默走按 seq 重连路径');
+  const group = readFileSync(new URL('../src/hooks/useGroupChat.ts', import.meta.url), 'utf8');
+  const engine = readFileSync(new URL('../src/lib/run-stream.ts', import.meta.url), 'utf8');
+  ok(chat.includes('createRunStream') && group.includes('createRunStream')
+    && engine.includes('createSilenceWatchdog'), '单聊与群聊都经共享引擎引入看门狗');
+  ok(/watchdog\.touch\(\)/.test(engine), '读到字节时 touch');
+  ok(/abortTarget\.abort\(\)/.test(engine) && /onSilent/.test(engine), '静默时 abort 当前流');
+  ok(/silentReconnect = true/.test(engine) && /opts\.resume\(run, after/.test(engine)
+    && /stream\.consumeWithReconnect\(response\)/.test(chat)
+    && /stream\.consumeWithReconnect\(response\)/.test(group), '静默走按 seq 重连路径');
   ok(/reconnecting: true/.test(chat), '重连时给用户可见提示');
-  ok(/watchdog\.start\(\)/.test(chat) && /watchdog\.stop\(\)/.test(chat), '看门狗有 start/stop 生命周期');
+  ok(/watchdog\.start\(\)/.test(engine) && /watchdog\.stop\(\)/.test(engine), '看门狗有 start/stop 生命周期');
 
   // [8] 静态闸门：UI 渲染重连提示 + i18n 两语对齐
   const cm = readFileSync(new URL('../src/components/ChatMessages.tsx', import.meta.url), 'utf8');
