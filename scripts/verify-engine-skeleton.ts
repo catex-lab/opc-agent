@@ -16,6 +16,7 @@
  * 判据：末行 `ENGINE-SKELETON EXIT=0`。
  */
 import fs from 'node:fs';
+import { readChatRouteSources } from './lib/chat-source.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1751,7 +1752,7 @@ function sectionGroupRuns(): void {
   const chatPath = path.resolve(process.cwd(), 'server/routes/chat.ts');
   const runner = stripComments(fs.readFileSync(runnerPath, 'utf8'));
   const factory = stripComments(fs.readFileSync(factoryPath, 'utf8'));
-  const chat = stripComments(fs.readFileSync(chatPath, 'utf8'));
+  const chat = stripComments(readChatRouteSources());
 
   say('turn-runner 引 engine 与端口工厂',
     /getEngineService/.test(runner) && /createPort/.test(runner) && /startPortRun/.test(runner));
@@ -1814,7 +1815,13 @@ function sectionGroupRuns(): void {
     (() => {
       const useChat = fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useChat.ts'), 'utf8');
       const useGroup = fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useGroupChat.ts'), 'utf8');
-      return /\/api\/runs\/\$\{runId\}\/stream/.test(useChat) && /\/api\/runs\/\$\{r\.runId\}\/stream/.test(useGroup);
+      // 3.3：游标端点搬到共享引擎里，两个 hook 只负责调用它
+      const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/run-stream.ts'), 'utf8');
+      const endpoint = /\/api\/runs\/\$\{r\.runId\}\/stream\?after=/.test(useChat)
+        && /\/api\/runs\/\$\{r\.runId\}\/stream\?after=/.test(useGroup);
+      return endpoint && /opts\.resume\(run, after/.test(engineSrc)
+        && /stream\.consumeWithReconnect\(response\)/.test(useChat)
+        && /stream\.consumeWithReconnect\(response\)/.test(useGroup);
     })());
 }
 
@@ -1861,7 +1868,7 @@ async function sectionPortCoverage(): Promise<void> {
     `实际=${wb ? (createPort(wb)?.constructor?.name ?? 'null') : 'def 缺失'}`);
 
   // 前端接回链路：V4 的根因是「挂载时从不问本会话有没有在跑的 run」
-  const chat = stripComments(fs.readFileSync(path.resolve(process.cwd(), 'server/routes/chat.ts'), 'utf8'));
+  const chat = stripComments(readChatRouteSources());
   say('/api/runs/active 支持按 sessionId 查（不只 exclude）',
     /req\.query\.sessionId/.test(chat) && /r\.sessionId === sessionId/.test(chat));
 
@@ -1885,7 +1892,7 @@ async function sectionPortCoverage(): Promise<void> {
   // 子代理人设，写成 `withUserIdentity(systemPrompt)` 会假红。这里只钉
   // 「同一个字段、同一个函数、参数里仍带着用户设置的 systemPrompt」。
   say('单聊 v2 的 systemAppend 经过 withUserIdentity（与 v1 同语义）',
-    /import\s*\{\s*withUserIdentity\s*\}\s*from\s*'\.\.\/user-profile\.js'/.test(chat) &&
+    /import\s*\{\s*withUserIdentity\s*\}\s*from\s*["'][^"']*user-profile\.js["']/.test(chat) &&
       /systemAppend:\s*withUserIdentity\([\s\S]{0,240}\bsystemPrompt\b/.test(chat),
     '与 v1 注册表同一函数、同一位置（只追加不替换）');
 }

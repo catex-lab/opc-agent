@@ -31,6 +31,7 @@
  */
 // 必须先于所有 server/** import：把 OPC_DATA_DIR 指向临时目录，绝不触碰真实 data/
 import './lib/temp-data-dir.js';
+import { readChatRouteSources } from './lib/chat-source.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -245,7 +246,7 @@ type Contract = ReturnType<typeof srcContract>;
 const SRC = code('server/agents/adapters/sdk.ts');
 const TYPES = code('server/agents/types.ts');
 // F0-02③：/api/chat 轮次恢复契约已迁 routes/chat.ts
-const CHAT = code('server/routes/chat.ts');
+const CHAT = readChatRouteSources();
 const RUNNER = code('server/turn-runner.ts');
 const good = srcContract(SRC, TYPES, CHAT, RUNNER);
 {

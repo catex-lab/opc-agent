@@ -33,6 +33,7 @@
  */
 
 import fs from 'node:fs';
+import { readChatRouteSources } from './lib/chat-source.mjs';
 import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -623,7 +624,7 @@ async function main() {
     ok(/isGroup \? group\.stopRun : onStop/.test(page), '[4] 群聊的停止接到群聊自己的把手（不再借用 1:1）');
 
     // F0-02③：停止路由与中止接线已随聊天区迁 routes/chat.ts，判据跟着搬。
-    const api = read('server/routes/chat.ts');
+    const api = readChatRouteSources();
     ok(/app\.post\("\/api\/runs\/:runId\/stop"/.test(api), '[4] 后端注册了即时停止路由');
     const handlerHits = (api.match(/runHub\.setAbortHandler/g) ?? []).length;
     ok(handlerHits === 1, '[4] 一对一路由注册了中止动作', `命中 ${handlerHits}`);

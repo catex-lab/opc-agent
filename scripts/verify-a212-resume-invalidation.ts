@@ -23,6 +23,7 @@
  */
 // 必须先于所有 server/** import：把 OPC_DATA_DIR 指向临时目录，绝不触碰真实 data/
 import './lib/temp-data-dir.js';
+import { readChatRouteSources } from './lib/chat-source.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -257,7 +258,7 @@ group('[8] 源码契约（调用点）');
 // F0-02③：发送路径迁 routes/chat.ts、rebind 迁 routes/custom-agents.ts；启动调用点在 index.ts。
 const indexSrc =
   fs.readFileSync(fileURLToPath(new URL('../server/index.ts', import.meta.url)), 'utf8') +
-  fs.readFileSync(fileURLToPath(new URL('../server/routes/chat.ts', import.meta.url)), 'utf8') +
+  readChatRouteSources() +
   fs.readFileSync(fileURLToPath(new URL('../server/routes/custom-agents.ts', import.meta.url)), 'utf8');
 ok(
   indexSrc.includes(

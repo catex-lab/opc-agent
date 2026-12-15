@@ -27,6 +27,7 @@
  *   npx tsx scripts/verify-a220-project-ownership.ts --probe=no-chat-ownership
  */
 import fs from 'node:fs';
+import { readChatRouteSources } from './lib/chat-source.mjs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -264,7 +265,8 @@ function srcContract(chat: string, sessions: string, helper: string) {
     helperGetOrCreate: hasLine(helper, /getOrCreateProject\(cwd\)/),
     helperGuardsEmpty: hasLine(helper, /typeof cwd === 'string' && cwd \?/),
     chatCall: hasLine(chat, /project_id: projectIdForCwd\(cwd\),/),
-    chatImport: hasLine(chat, /import \{ projectIdForCwd \} from ["']\.\.?\/project-ownership\.js["'];/),
+    // 拆域后 direct.ts 在 server/routes/chat/ 下，相对层级多一级；只钉住同一个入口模块
+    chatImport: hasLine(chat, /import \{ projectIdForCwd \} from ["'][^"']*project-ownership\.js["'];/),
     patchCall: (sessions.match(/updates\.project_id = projectIdForCwd\(cwd\);/g) ?? []).length === 1,
     sessionsCall: hasLine(sessions, /getOrCreateProject\(cwd\) : undefined/),
     routeGuards:
@@ -276,7 +278,7 @@ function srcContract(chat: string, sessions: string, helper: string) {
 }
 type Contract = ReturnType<typeof srcContract>;
 // F0-02③：/api/chat 也已迁 routes/chat.ts——三条写入路径横跨 index.ts（chat 在 routes/chat.ts）
-const CHAT = code('server/routes/chat.ts');
+const CHAT = readChatRouteSources();
 const SESSIONS = code('server/routes/sessions.ts');
 const HELPER = code('server/project-ownership.ts');
 const good = srcContract(CHAT, SESSIONS, HELPER);

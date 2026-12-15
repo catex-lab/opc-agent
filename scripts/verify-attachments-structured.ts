@@ -25,6 +25,7 @@
  * 运行：npx tsx scripts/verify-attachments-structured.ts
  */
 import fs from 'node:fs';
+import { readChatRouteSources } from './lib/chat-source.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -170,7 +171,7 @@ export default async function run(ctx) {
 
 console.log('\n[4] 静态契约：三个入口都认这个字段');
 {
-  const chat = stripComments('server/routes/chat.ts');
+  const chat = readChatRouteSources().replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   ok(chat.includes('parseAttachmentRefs(rawAttachments)'), '4-1 单聊入口走同一份归一化');
   ok(chat.includes('parseAttachmentRefs(rawGroupAttachments)'), '4-2 群聊入口认 attachments');
   ok(chat.includes('parseAttachmentRefs(rawWorkflowAttachments)'), '4-3 工作流入口认 attachments');
@@ -238,7 +239,7 @@ console.log('\n[5] 资源块：文本类附件按原生 resource 下发');
   eq(plan.blocks[0]?.uri, 'file:///C:/x/a.md', '5-11 uri 是 file URI');
   eq(plan.skipped.length, 3, '5-12 超限 / 空 / 读失败都留原因');
 
-  const chat = stripComments('server/routes/chat.ts');
+  const chat = readChatRouteSources().replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   ok(
     /port\.capabilities\(\)\.resources[\s\S]{0,120}buildResourceBlocks/.test(chat),
     '5-13 单聊按端口 resources 能力门控'
@@ -274,7 +275,7 @@ console.log('\n[6] 附件路径边界：任意路径 / 凭据文件不得被读�
   const defaults = defaultAttachmentRoots('C:/proj');
   ok(defaults.some(r => r.toLowerCase().includes('c:\\proj') || r.toLowerCase().includes('c:/proj')), '6-6 默认根包含会话 cwd');
   ok(defaults.some(r => r.toLowerCase().includes('downloads')), '6-7 默认根包含用户可见目录');
-  const chat = stripComments('server/routes/chat.ts');
+  const chat = readChatRouteSources().replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   ok(chat.includes('partitionAttachmentsByRoots') && chat.includes('defaultAttachmentRoots'), '6-8 单聊入口走路径边界');
   const turn = stripComments('server/turn-runner.ts');
   ok(turn.includes('partitionAttachmentsByRoots') && turn.includes('defaultAttachmentRoots'), '6-9 群聊/工作流入口走路径边界');

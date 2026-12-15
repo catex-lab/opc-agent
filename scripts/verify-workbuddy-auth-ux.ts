@@ -28,6 +28,7 @@
  * 运行：npx tsx scripts/verify-workbuddy-auth-ux.ts（UI 层需先 npm run build）
  */
 import './lib/temp-data-dir.js';
+import { readChatRouteSources } from './lib/chat-source.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -263,7 +264,7 @@ function reverseProbes() {
   const projectorSrc = readSrc('server/agents/projector.ts');
   const turnSrc = readSrc('server/turn-runner.ts');
   // F0-02③：/api/chat 触发点已随聊天区迁 routes/chat.ts
-  const chatSrc = readSrc('server/routes/chat.ts');
+  const chatSrc = readChatRouteSources();
   const chatMsgSrc = readSrc('src/components/ChatMessages.tsx');
 
   // R1：删掉 errorKind 分类（连同 import 一起删，模拟「口径没接上」）
@@ -289,8 +290,9 @@ function reverseProbes() {
   );
 
   // R2：删掉自动 re-probe 的两处触发点
-  const r2a = turnSrc.replace(/maybeReprobeOnAuthError\(agentId,\s*ev\.message\);/, '/* 反向探针：触发点被删 */;');
-  const r2b = chatSrc.replace(/maybeReprobeOnAuthError\(agentId,\s*ev\.message\);/, '/* 反向探针：触发点被删 */;');
+  // 拆域后 chatSrc 是各域源码的拼接，可能含多处触发点；必须全删才叫「删掉」
+  const r2a = turnSrc.replace(/maybeReprobeOnAuthError\(agentId,\s*ev\.message\);/g, '/* 反向探针：触发点被删 */;');
+  const r2b = chatSrc.replace(/maybeReprobeOnAuthError\(agentId,\s*ev\.message\);/g, '/* 反向探针：触发点被删 */;');
   ok(
     r2a !== turnSrc && r2b !== chatSrc &&
       !reprobeWiringContract(r2a, chatSrc) && !reprobeWiringContract(turnSrc, r2b) &&

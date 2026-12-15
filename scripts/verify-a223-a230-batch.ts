@@ -20,6 +20,7 @@
 
 // 必须是第一个 import：把 OPC_DATA_DIR 指到临时目录，db 链不碰真实 data/
 import './lib/temp-data-dir.js';
+import { readChatRouteSources } from './lib/chat-source.mjs';
 
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -94,7 +95,7 @@ const MUTATIONS: Record<string, { file: string; apply: (src: string) => string; 
   // 坏形态④：转交摘要读出不清空（每轮重复注入）
   'no-handoff-clear': {
     // F0-02③：摘要消费已迁 routes/chat.ts，变异体跟着改文件
-    file: 'server/routes/chat.ts',
+    file: 'server/routes/chat/direct.ts',
     apply: src => src.replace('db.updateSession(session.id, { handoff_context: null });', '/* probe: no clear */'),
     expect: 'A226 一次性摘要契约',
   },
@@ -127,7 +128,7 @@ function contractChecks(mutate?: (src: string, file: string) => string): void {
   if (!probe || probe === 'no-handoff-clear') {
     check('A226 一次性摘要契约：交接摘要消费后必须清空', () => {
       // F0-02③：/api/chat 摘要消费已迁 routes/chat.ts
-      assert.match(S('server/routes/chat.ts'), /handoff_context: null/, '读出后必须置 null');
+      assert.match(S('server/routes/chat/direct.ts'), /handoff_context: null/, '读出后必须置 null');
     });
   }
   if (!probe || probe === 'no-once-token') {
@@ -145,7 +146,7 @@ function contractChecks(mutate?: (src: string, file: string) => string): void {
     });
     check('A225 群聊路由：汇合在 finally（编排抛错也要收检出）', () => {
       // F0-02③：群聊路由已迁 routes/chat.ts
-      assert.match(S('server/routes/chat.ts'), /finally \{\n[\s\S]*?mergeWorktree/);
+      assert.match(S('server/routes/chat/group.ts'), /finally\s*\{[\s\S]*?mergeWorktree/);
     });
     check('A227 打断追加：旧轮 finally 不得无条件摘掉新轮的把手', () => {
       assert.match(S('src/hooks/useChat.ts'), /turnsRef\.current\.get\(turn\.sessionId\) === turn/);

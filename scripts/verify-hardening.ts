@@ -16,7 +16,7 @@
 // 必须先于所有 server/** import：把 OPC_DATA_DIR 指向临时目录，绝不触碰真实 data/
 import './lib/temp-data-dir.js';
 
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -63,10 +63,15 @@ console.log('\n[1] 日志脱敏：服务端内部值不许明文入日志');
   // F0-02②③：路由已全部迁出 server/routes/*，敏感日志点分散在 index.ts 与
   // 各路由文件——契约按「服务端全部源码」执行，不再只查 index.ts。
   const indexSrc = read('server/index.ts');
-  const routesSrc = readdirSync(path.join(ROOT, 'server/routes'))
+  const routeFiles = readdirSync(path.join(ROOT, 'server/routes'))
     .filter(f => f.endsWith('.ts'))
-    .map(f => read(`server/routes/${f}`))
-    .join('\n');
+    .map(f => `server/routes/${f}`);
+  // 3.1：chat.ts 已按域拆到 server/routes/chat/，敏感日志点跟着搬了
+  const chatDir = path.join(ROOT, 'server/routes/chat');
+  if (existsSync(chatDir)) {
+    routeFiles.push(...readdirSync(chatDir).filter(f => f.endsWith('.ts')).map(f => `server/routes/chat/${f}`));
+  }
+  const routesSrc = routeFiles.map(f => read(f)).join('\n');
   const serverSrc = indexSrc + '\n' + routesSrc;
   /** 不变量：凡是引用了敏感变量的日志行，必须过脱敏函数；且至少有三处调用点。 */
   const logRedactionContract = (src: string): boolean => {

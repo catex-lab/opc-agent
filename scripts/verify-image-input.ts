@@ -21,6 +21,7 @@
  * 运行：npx tsx scripts/verify-image-input.ts
  */
 import fs from 'node:fs';
+import { readChatRouteSources } from './lib/chat-source.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -127,7 +128,7 @@ console.log('\n[3] 跳过的图片要留可读说明');
 // ============= [4] 服务端只在声明了能力时内联 =============
 console.log('\n[4] 静态契约：按端口能力内联');
 {
-  const chat = fs.readFileSync(path.join(ROOT, 'server/routes/chat.ts'), 'utf8');
+  const chat = readChatRouteSources(ROOT);
   ok(
     /port\.capabilities\(\)\.images[\s\S]{0,160}buildImageBlocks/.test(chat),
     '4-1 只有 capabilities().images 为真才读盘'
@@ -138,7 +139,10 @@ console.log('\n[4] 静态契约：按端口能力内联');
     /input:\s*\[\{\s*type:\s*'text',\s*text:\s*promptWithImages\s*\},\s*\.\.\.imagePlan\.blocks/.test(chat),
     '4-2 图片块与正文一起进 input（不是只发正文）'
   );
-  ok(chat.includes('skippedNote(imagePlan.skipped)'), '4-3 跳过原因拼进正文');
+  // 路径边界加固后，被拒的附件与图片跳过原因分两行拼进正文；两处都要在
+  ok(/skippedNote\(\[\.\.\.blockedAttachments, \.\.\.imagePlan\.skipped\]\)/.test(chat)
+    && chat.includes("skippedNote([...blockedAttachments, ...resourcePlan.skipped], '附件未内联')"),
+  '4-3 跳过原因拼进正文');
 
   const composer = fs.readFileSync(
     path.join(ROOT, 'src/components/composer/ChatComposer.tsx'),

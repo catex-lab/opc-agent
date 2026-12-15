@@ -21,6 +21,7 @@
  * 运行：npx tsx scripts/verify-workspace.ts
  */
 import fs from 'node:fs';
+import { readChatRouteSources } from './lib/chat-source.mjs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -166,7 +167,9 @@ async function main() {
     // —— 3b. 后端：三个写入口同一把尺子 + 生效顺序 ——
     const srv = read('server/index.ts');
     // 引号无关：index.ts 用的是双引号，别把断言钉死在一种引号风格上
-    ok(/import\s*\{\s*validateDirectory\s*\}\s*from\s*["']\.\/workspaceDir\.js["']/.test(srv), '契约：server 从 workspaceDir 引入校验');
+    // 校验入口已从 index.ts 移到 chat 路由域；断言问的是「server 侧确实引入了」
+    const validateImport = /import\s*\{\s*validateDirectory\s*\}\s*from\s*["'][^"']*workspaceDir\.js["']/;
+    ok(validateImport.test(srv) || validateImport.test(readChatRouteSources()), '契约：server 从 workspaceDir 引入校验');
 
     // F0-02②：会话路由已迁 server/routes/sessions.ts，会话体的接线判据跟着搬。
     const sessionsRoutes = read('server/routes/sessions.ts');
@@ -183,7 +186,7 @@ async function main() {
     ok(postBody.includes("validateDirectory(cwd) === 'not-found'"), '契约：建会话同样校验工作目录');
 
     // POST /api/chat：开流之前校验 + 生效顺序（路由已迁 server/routes/chat.ts）
-    const chatRoutes = read('server/routes/chat.ts');
+    const chatRoutes = readChatRouteSources();
     const chatIdx = chatRoutes.indexOf('app.post("/api/chat"');
     const chatBody = chatRoutes.slice(chatIdx, chatRoutes.indexOf('app.post("/api/group-chat"'));
     ok(chatBody.includes("validateDirectory(cwd) === 'not-found'"), '契约：/api/chat 在建会话/起流之前校验');

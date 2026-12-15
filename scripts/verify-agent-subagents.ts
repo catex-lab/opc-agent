@@ -17,6 +17,7 @@
  * 运行：npx tsx scripts/verify-agent-subagents.ts
  */
 import { spawn } from 'node:child_process';
+import { readChatRouteSources } from './lib/chat-source.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -312,7 +313,7 @@ console.log('\n[6] B7 下发链静态契约');
   );
   const ctx = stripComments('server/engine/types.ts');
   ok(/customSubagents\?:.*CustomSubagentDef/.test(ctx), '6-5 OpenContext 带 customSubagents');
-  const chat = stripComments('server/routes/chat.ts');
+  const chat = readChatRouteSources().replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   ok(chat.includes('customSubagents: listCustomSubagents(agentId)'), '6-6 chat 按 agentId 填定义');
   const port = stripComments('server/engine/ports/cli.ts');
   ok(port.includes('customSubagents: ctx.customSubagents'), '6-7 CLI 端口把定义传给 buildArgs');
@@ -366,7 +367,7 @@ console.log('\n[7] B8 派发入口：人设与目标解析');
   eq(longDesc?.description?.length, 240, '7-14 前端回传的描述按 240 截断');
 
   // 静态契约：人设真进系统提示、归因真进事件与库
-  const chat = stripComments('server/routes/chat.ts');
+  const chat = readChatRouteSources().replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   ok(chat.includes('resolveDispatchTargetChecked(agentId, rawSubagent)'), '7-15 chat 解析派发目标');
   const srv = stripComments('server/agent-subagents.ts');
   ok(

@@ -36,6 +36,7 @@
  */
 
 import fs from 'node:fs';
+import { readChatRouteSources } from './lib/chat-source.mjs';
 import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -584,7 +585,7 @@ async function main() {
 
     // F0-02②③：permissionModeOf 校验入口随会话路由迁 sessions.ts；三处回落
     //（一对一/群聊/工作流）随聊天区迁 chat.ts。
-    const chatRoutes = read('server/routes/chat.ts');
+    const chatRoutes = readChatRouteSources();
     const sessionRoutes = read('server/routes/sessions.ts');
     ok(/permissionMode \|\| session\.permission_mode \|\| 'default'/.test(chatRoutes), '[5] 一对一：请求体 > 会话值 > default');
     const fallbackHits = (chatRoutes.match(/permissionMode \|\| session\.permission_mode/g) ?? []).length;

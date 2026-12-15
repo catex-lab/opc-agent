@@ -19,6 +19,7 @@
  * 运行：npx tsx scripts/verify-steering-buffer.ts
  */
 import fs from 'node:fs';
+import { readChatRouteSources } from './lib/chat-source.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fileURLToPath } from 'node:url';
@@ -181,7 +182,7 @@ async function main() {
   eq(b4.drain('s').map(e => e.id), [], 'D-13 不传收件人时也必须按会话取');
 
   console.log('\n[E] 服务端接线（静态，钉不变量不钉变量名字面量）');
-  const chat = stripComments(src('server/routes/chat.ts'));
+  const chat = stripComments(readChatRouteSources());
   const hub = stripComments(src('server/run-hub.ts'));
   const db = stripComments(src('server/db.ts'));
   const sessions = stripComments(src('src/hooks/useSessions.ts'));
