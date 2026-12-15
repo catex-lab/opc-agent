@@ -97,7 +97,8 @@ function resolveChrome() {
 console.log('\n[1] 源码接线');
 {
   // F0-02③：扩展归一化路由已迁 routes/chat.ts
-  const idx = fs.readFileSync(path.join(ROOT, 'server', 'routes', 'chat.ts'), 'utf8');
+  const idx = ['chat.ts', path.join('chat', 'extensions.ts')]
+    .map(f => fs.readFileSync(path.join(ROOT, 'server', 'routes', f), 'utf8')).join('\n');
   const norm = fs.readFileSync(path.join(ROOT, 'server', 'extensions', 'normalize.ts'), 'utf8');
   const dist = fs.readFileSync(path.join(ROOT, 'server', 'extensions', 'distribute.ts'), 'utf8');
   const defs = fs.readFileSync(path.join(ROOT, 'server', 'agents', 'definitions.ts'), 'utf8');
