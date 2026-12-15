@@ -37,6 +37,16 @@ git push origin vX.Y.Z        # tag push 触发 release-update.yml 自动出三�
 Release 三件套：`app-<version>.asar`、`OPC-Agent-<version>-x64-full.zip`、`latest.json`（已签名）。
 `releases/latest` 必须指向本次 Release——客户端固定读这个地址。
 
+### 版本文案的单一事实源
+
+- `CHANGELOG.md` 是版本变更文案的**唯一事实源**（用户可感知口径）；`release-notes/v<version>.md`
+  是同一内容的发布页版本，按**实际发出去的版本**补齐，不先于发版创建。
+- 版本号允许跳号：仓库从无 `1.0.30` 产物也未发过该版（1.0.29 之后直接 1.0.31），
+  因此 `release-notes/v1.0.30.md` **刻意不存在**，不是缺口。`CHANGELOG.md` 同样没有
+  `[1.0.30]` 节。审计里把「缺 v1.0.27/v1.0.30」都算缺口是误报：v1.0.27 已补齐，v1.0.30 无此版本。
+- `verify-release-consistency` 只校验**当前版本**（package.json.version）的 note 存在且非占位；
+  历史版本不逐个校验，避免跳号被误判为红。
+
 ## 发版后
 
 1. 确认 GitHub Release 页面三个附件都在、`latest.json` 的 `version` 正确。

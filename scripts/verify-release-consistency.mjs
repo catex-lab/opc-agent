@@ -74,10 +74,43 @@ const pkg = JSON.parse(read('package.json'));
 const version = String(pkg.version ?? '').trim();
 ok(SEMVER_RE.test(version), `package.json 版本号合法（${version || '空'}）`);
 
+// 批次 4.4：Node 运行时窗口单一事实源 = package.json engines.node。
+// 上限必须存在且钉在 24 之前（node:sqlite 自 22 引入，24 有破坏性变更）；
+// .npmrc 必须开 engine-strict，否则 engines 只是「声明了没人执行」。
+const engineRange = String(pkg.engines?.node ?? '');
+ok(
+  /^\s*>=22\s+<24\s*$/.test(engineRange),
+  'engines.node 窗口为 >=22 <24',
+  `实际 "${engineRange || '空'}"`
+);
+ok(
+  /^engine-strict=true\s*$/m.test(read('.npmrc')),
+  '.npmrc 已开 engine-strict（engines 真正生效）',
+  '缺 engine-strict=true，engines 仅告警不拦截'
+);
+// 运行时依赖不得混入编译工具：typescript 属 devDependencies。
+ok(
+  !(pkg.dependencies && pkg.dependencies.typescript) && !!(pkg.devDependencies && pkg.devDependencies.typescript),
+  'typescript 归 devDependencies（非运行时依赖）',
+  '仍在 dependencies 或两处都缺'
+);
+
 const lock = JSON.parse(read('package-lock.json'));
 ok(lock.version === version, 'package-lock.json 顶层版本一致', `实际 ${lock.version}，期望 ${version}`);
 const lockRoot = lock.packages?.['']?.version;
 ok(lockRoot === version, 'package-lock.json packages[""].version 一致', `实际 ${lockRoot}，期望 ${version}`);
+const lockPkg = lock.packages?.[''] ?? {};
+ok(
+  lockPkg.engines?.node === engineRange,
+  'package-lock.json packages[""].engines.node 与 package.json 一致',
+  `实际 "${lockPkg.engines?.node ?? '空'}"，期望 "${engineRange}"`
+);
+ok(
+  !(lockPkg.dependencies?.typescript) && !!(lockPkg.devDependencies?.typescript) &&
+    lock.packages?.['node_modules/typescript']?.dev === true,
+  'lockfile 中 typescript 分类为 dev（与 package.json 同口径）',
+  'dependencies/devDependencies/dev 标记未同步'
+);
 
 const configSrc = read('src/config.ts');
 ok(
