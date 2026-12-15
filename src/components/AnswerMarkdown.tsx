@@ -4,6 +4,7 @@ import { useSmoothText } from '../hooks/useSmoothText';
 import { stripEmoji } from '../utils/plainText';
 import { useTranslation } from '../i18n';
 import { chartOf, planAnswer, type AnswerSegment } from '../answer/renderPlan';
+import { splitMarkdownChunks } from '../answer/markdownChunks';
 // 2026-11-21：dev-server 回环 URL 自动预览（用户拍板「首现即开」→ 右侧工作区）
 import { autoOpenLoopbackPreview, firstLoopbackUrl } from '../answer/linkRouter';
 import { AnswerChartCard, AnswerCodeCard, AnswerCodeListCard, AnswerEvidence, AnswerLinkCards, AnswerTableCard } from './AnswerCards';
@@ -113,13 +114,77 @@ const CODEBLOCK_MARGIN_CSS = `div[data-type='codeBlock'] { margin-bottom: 0 !imp
  * 监听挂在 shadowRoot 上而不是按钮上：Cherry 的按钮是**hover 时重建**的，
  * 挂在按钮上的监听下一次 hover 就丢了；影子根的生命周期跟着宿主走，稳定得多。
  */
-function MarkdownSegment({ text, flushTail }: { text: string; flushTail: boolean }) {
+/**
+ * 块级增量渲染：已定型前缀（head）与增长中的末块（tail）各占一个 ChatMarkdown。
+ *
+ * 为什么是「前缀 + 末块」而不是每块一个实例：Cherry 的每个实例都会初始化一份
+ * 引擎，按块数乘实例会让长会话的常驻内存翻好几倍；两段式只多一个实例，却已经
+ * 把「每帧重解析整篇」降成「每帧只重解析正在长的末块」。head 的 text 只在跨过
+ * 块边界时变化，memo 直接挡住重渲染。
+ */
+const MarkdownChunk = memo(function MarkdownChunk({
+  part,
+  text,
+}: {
+  /** head / tail：流式两段；solo：收尾后复用 head 宿主整篇呈现（不重建 Cherry 实例） */
+  part: 'head' | 'tail' | 'solo';
+  text: string;
+}) {
+  return (
+    <div className="min-w-0 max-w-full" data-md-part={part}>
+      <ChatMarkdown content={text} />
+    </div>
+  );
+});
+
+function MarkdownSegment({
+  text,
+  flushTail,
+  revealing,
+}: {
+  text: string;
+  flushTail: boolean;
+  /** 正文还在揭示（流式 / 收尾 / 首帧整段揭示）：启用块级增量渲染 */
+  revealing: boolean;
+}) {
   const { t } = useTranslation();
   const boxRef = useRef<HTMLDivElement>(null);
   const [flash, setFlash] = useState<{ top: number; right: number; ok: boolean } | null>(null);
   const flashTimer = useRef<number | null>(null);
   /** 还原被临时换成勾的图标；连点两次时先还原再存新值，避免把勾当成原图标 */
   const iconUndo = useRef<(() => void) | null>(null);
+
+  const chunks = useMemo(
+    () => (revealing ? splitMarkdownChunks(text) : null),
+    [text, revealing]
+  );
+  const splitNow = !!chunks?.split;
+  const tailStartNow = chunks?.split ? chunks.tailStart : 0;
+  const tailStartRef = useRef(tailStartNow);
+  /**
+   * 新段落开始（切分点前移）时给末块一个很轻的淡入：旧段刚被并进 head，
+   * 新段第一次出现时不是硬切出来，而是从 3px 下方淡入。只在新块真的换了时播一次，
+   * 同一块内的逐字增长不触发；减弱动态偏好下不播。
+   */
+  useEffect(() => {
+    if (!revealing || !splitNow) {
+      tailStartRef.current = 0;
+      return;
+    }
+    const previous = tailStartRef.current;
+    tailStartRef.current = tailStartNow;
+    if (tailStartNow <= previous) return;
+    const box = boxRef.current?.querySelector<HTMLElement>('[data-md-part="tail"]');
+    if (!box || typeof box.animate !== 'function') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    box.animate(
+      [
+        { opacity: 0, transform: 'translateY(3px)' },
+        { opacity: 1, transform: 'none' },
+      ],
+      { duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+    );
+  }, [revealing, splitNow, tailStartNow]);
 
   useEffect(() => {
     const box = boxRef.current;
@@ -226,7 +291,11 @@ function MarkdownSegment({ text, flushTail }: { text: string; flushTail: boolean
         marginStyle.textContent = CODEBLOCK_MARGIN_CSS;
         sr.appendChild(marginStyle);
       }
-      if (flushTail && !sr.querySelector('style[data-tc-md-flush]')) {
+      // 块级增量渲染时 head 的最后一块必须保留自己的下边距 —— 它正是 head 与 tail
+      // 之间的块间距；只有 tail（或未切分时的唯一宿主）才归零末段留白。
+      const hostEl = sr.host as Element | null;
+      const part = hostEl?.closest?.('[data-md-part]')?.getAttribute('data-md-part') ?? null;
+      if (flushTail && part !== 'head' && !sr.querySelector('style[data-tc-md-flush]')) {
         const style = document.createElement('style');
         style.setAttribute('data-tc-md-flush', '1');
         style.textContent = FLUSH_TAIL_CSS;
@@ -259,11 +328,19 @@ function MarkdownSegment({ text, flushTail }: { text: string; flushTail: boolean
       }
       clearIcon();
     };
-  }, [flushTail]);
+  }, [flushTail, revealing]);
 
   return (
     <div ref={boxRef} className="relative min-w-0 max-w-full">
-      <ChatMarkdown content={text} />
+      {/* 第一个宿主恒在：流式时它是 head（已定型前缀），收尾后原地变成 solo（整篇正文）。
+          这样收尾那一下只是更新 content，不会重新初始化一份 Cherry 引擎而闪一帧空白。 */}
+      <MarkdownChunk
+        part={revealing ? 'head' : 'solo'}
+        text={revealing ? (chunks?.split ? chunks.head : '') : text}
+      />
+      {revealing && (
+        <MarkdownChunk part="tail" text={chunks?.split ? chunks.tail : text} />
+      )}
       {flash && (
         <span
           className="tc-copy-flash"
@@ -341,10 +418,10 @@ function AnswerMarkdownImpl({
   at?: string;
 }) {
   const plain = stripEmoji(text);
-  const { shown, settling } = useSmoothText(plain, streaming, { fresh });
-  // 收尾追赶期间仍按「流式」规划分段：正文还没揭示完，不能提前把
+  const { shown, settling, revealing } = useSmoothText(plain, streaming, { fresh });
+  // 收尾追赶 / 首帧整段揭示期间仍按「流式」规划分段：正文还没揭示完，不能提前把
   // 未闭合的表格/列表当成已收尾的结构（否则会闪一下卡片再变回去）
-  const planStreaming = streaming || settling;
+  const planStreaming = revealing || settling;
   const segments = useMemo(
     () => planAnswer(planStreaming ? trimTrailingEmptyFence(shown) : shown, { streaming: planStreaming }),
     [shown, planStreaming]
@@ -412,6 +489,7 @@ function AnswerMarkdownImpl({
               <MarkdownSegment
                 key={key}
                 text={seg.text}
+                revealing={planStreaming}
                 /* 只有整条回答的**最后一段**才吃掉末段留白：中间片段后面还跟着
                    表格卡 / 证据卡，保留 16px 才有可能读的块间距。 */
                 flushTail={idx === segments.length - 1}

@@ -13,6 +13,8 @@
  * 运行：npx tsx scripts/verify-smooth-text.ts
  */
 import { nextRevealLength, syntaxSafeLength, SMOOTH_FRAME_MS, SYNTAX_HOLD_MS } from '../src/hooks/useSmoothText';
+import { advancePacing, arriveText, createPacing, wordEdge, REVEAL_SPREAD_MS } from '../src/hooks/revealPacing';
+import { splitMarkdownChunks } from '../src/answer/markdownChunks';
 
 let pass = 0;
 const fails: string[] = [];
@@ -109,6 +111,77 @@ console.log('\n[5] 语法保护：未闭合结构内不揭示，闭合后放行'
   ok(safe('abc', 10) === 3, '候选长度不超过文本长度', String(safe('abc', 10)));
   ok(safe('', 0) === 0, '空文本返回 0');
   ok(SYNTAX_HOLD_MS === 400, '兜底时长为 400ms（不会让正文永久卡住）', String(SYNTAX_HOLD_MS));
+}
+
+console.log('\n[6] 到达节拍：按到达时间线性展开，晚到自动追平');
+{
+  const source = '中文正文逐字展开';
+  let state = arriveText(createPacing('', 0), source, 0);
+  ok(state.arrivals.length === 1, '首批到达登记一条批次');
+  ok(advancePacing(state, 0).shown === 0, '到达瞬间不抢跑');
+  const half = advancePacing(state, REVEAL_SPREAD_MS / 2);
+  ok(half.shown > 0 && half.shown < source.length, '中途揭示一部分', `${half.shown}/${source.length}`);
+  const done = advancePacing(state, REVEAL_SPREAD_MS);
+  ok(done.shown === source.length, '到期时收敛到全文', `${done.shown}/${source.length}`);
+  ok(done.arrivals.length === 0, '到期批次被清掉');
+
+  // 第二批在 100ms 后到达：两批各自计时，后一批不应让前一批倒退
+  let two = arriveText(createPacing('中文', 2), '中文正文', 100);
+  two = arriveText(two, '中文正文逐字', 200);
+  let prev = 2;
+  for (let t = 100; t <= 1000; t += 16) {
+    two = advancePacing(two, t);
+    if (two.shown < prev) break;
+    prev = two.shown;
+  }
+  ok(prev === 6, '多批叠加仍单调收敛', String(prev));
+  ok(advancePacing(createPacing('abc', 0), 1000).shown === 0, '没有批次时不擅自推进');
+  ok(advancePacing(createPacing('abc', 3), 1000).shown === 3, '已追平时幂等');
+
+  // 大积压：超过 MAX_LAG 直接跳到尾部，不会慢放
+  const huge = arriveText(createPacing('前'.repeat(100), 100), '前'.repeat(100) + '后'.repeat(500), 0);
+  const jumped = advancePacing(huge, 16);
+  ok(jumped.shown > 400, '积压 500 字时立即跳到尾部附近', String(jumped.shown));
+  ok(jumped.shown <= 600, '跳帧不越过目标', String(jumped.shown));
+}
+
+console.log('\n[7] 词边界：不把英文词拆成两半');
+{
+  ok(wordEdge('hello world', 3, true) === 5, '词已写完 → 整词放出', String(wordEdge('hello world', 3, true)));
+  ok(wordEdge('hello', 3, true) === 0, '词还在末尾生长 → 先停在词首', String(wordEdge('hello', 3, true)));
+  ok(wordEdge('hello', 3, false) === 5, '到期后不再扣留', String(wordEdge('hello', 3, false)));
+  ok(wordEdge('中文abc', 2, true) === 2, '汉字逐字是边界，英文词从词首起算');
+  ok(wordEdge('中文abc!', 2, true) === 5, '标点也是词的终点');
+  ok(wordEdge('abc', 0, true) === 0 && wordEdge('abc', 3, false) === 3, '两端是幂等边界');
+  ok(wordEdge('', 1, true) === 0, '空文本不越界');
+}
+
+console.log('\n[8] 块级增量切分：只在确定安全的边界下刀');
+{
+  const two = splitMarkdownChunks('第一段。\n\n第二段。');
+  ok(two.split && two.head.includes('第一段') && two.tail === '第二段。', '两个段落切成 head + tail');
+
+  const three = splitMarkdownChunks('第一段。\n\n第二段。\n\n第三段。');
+  ok(three.split && three.head.includes('第二段') && three.tail === '第三段。', '多段时只切最后一刀');
+  ok(three.tailStart > 0 && three.head.length + three.tail.length === '第一段。\n\n第二段。\n\n第三段。'.length, '切分点位置与原文对齐');
+
+  const list = splitMarkdownChunks('- a\n\n- b\n\n正文');
+  ok(!list.split, '松散列表不被劈开', JSON.stringify(list));
+
+  const heading = splitMarkdownChunks('正文一段\n\n## 标题\n\n更多');
+  ok(heading.split && heading.head.includes('## 标题') && heading.tail === '更多', '标题是新块边界');
+
+  const fence = splitMarkdownChunks('前文\n\n```js\nconst a = 1\n```\n\n结尾');
+  ok(fence.split && fence.head.includes('const a') && fence.tail === '结尾', '围栏内部不切，围栏结束后可切');
+
+  const openFence = splitMarkdownChunks('第一段\n\n```js\nconst a = 1');
+  ok(openFence.split && openFence.tail.includes('```'), '未闭合围栏留在增长块里');
+
+  const refs = splitMarkdownChunks('正文\n\n[x]: https://example.com\n\n更多');
+  ok(!refs.split, '跨块引用定义时整篇回退');
+  ok(!splitMarkdownChunks('<div>\nhi\n</div>\n\n更多').split, '顶层 HTML 时整篇回退');
+  ok(!splitMarkdownChunks('只有一段').split, '单段不切');
+  ok(!splitMarkdownChunks('').split, '空文本不切');
 }
 
 console.log(`\n${pass}/${pass + fails.length} 通过`);

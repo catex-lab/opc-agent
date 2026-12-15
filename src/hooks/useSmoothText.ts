@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { noteReveal } from '../utils/runTiming';
+import {
+  advancePacing,
+  arriveText,
+  createPacing,
+  nextRevealLength,
+  REVEAL_SPREAD_MS,
+  SMOOTH_FRAME_MS,
+  type PacingState,
+} from './revealPacing';
+
+export { nextRevealLength, SMOOTH_FRAME_MS };
 
 /* ── 正文的「匀速揭示」（方案 C 配套）────────────────────────────────────
  *
@@ -9,6 +20,13 @@ import { noteReveal } from '../utils/runTiming';
  * 直接把 `block.text` 塞给 markdown，观感是「停一下、窜一截、再停一下」——
  * 文字在跳，不是在流。这里做的是**内容侧的节流**：目标文本照常到达，
  * 但屏幕上只按稳定速率把前缀吐出来，积压越多吐得越快（永不明显落后）。
+ *
+ * ## 2026-12-15：从「每帧推一步」升级为「到达时间戳 + 线性展开」
+ *
+ * 旧实现按固定 32ms 节拍、每帧按积压量推一段：慢模型下要么一帧全出、要么
+ * 卡住不动；快模型下按帧率抖动。现在每批新到文本都记下到达时刻，各自在
+ * {@link REVEAL_SPREAD_MS} 内线性展开，揭示游标再做词边界对齐（见
+ * revealPacing.ts）—— 帧率只决定采样密度，不决定吐字节奏。
  *
  * ## 为什么不是给每个字套动画（像 TypingText 那样）
  *
@@ -23,48 +41,18 @@ import { noteReveal } from '../utils/runTiming';
  *   · 积压超过 MAX_LAG（断线补帧、粘贴）：跳到尾部附近，不做「慢放」。
  * ────────────────────────────────────────────────────────────────────── */
 
-/** 推进间隔（ms）。32ms ≈ 30fps：比 rAF 慢一档，够顺滑，markdown 解析也扛得住 */
-export const SMOOTH_FRAME_MS = 32;
-/** 每帧至少推进的字数 —— 再慢也要动，否则慢速模型下会「卡住」 */
-const MIN_STEP = 1;
-/** 积压 ÷ 这个数 = 每帧推进量。积压越多越快，稳定在 ~0.2s 的滞后 */
-const CATCH_UP_DIVISOR = 3;
-/** 落后超过这么多字就不再逐字补 */
-const MAX_LAG = 400;
-/** 跳帧后保留的尾巴长度（留一点让用户看到「在动」） */
-const JUMP_TAIL = 120;
-
-/**
- * 一轮结束后的「收尾追赶」时长（ms）。
+/** 一轮结束后的「收尾追赶」时长（ms）。
  *
  * 以前 `streaming` 落假就立刻换全文：屏幕上攒着的那截尾巴会在一帧内补完，
  * 多出一行，贴底的消息再被拽一下。现在改成固定时长线性追完 ——
  * 取 160ms（需求给的是 120–200ms），理由：
- *   · 约 5 个 32ms 小帧，肉眼看得出「在收尾」，又不会让人觉得回合还没完；
+ *   · 肉眼看得出「在收尾」，又不会让人觉得回合还没完；
  *   · 典型收尾积压只有几十字，160ms 下每帧推进量与流式稳态同量级，
  *     不会出现「最后一段突然窜出来」；
  *   · 再短就接近瞬补，再长会和「状态行收起 / 操作行出现」抢注意力。
  * 这段时间里高度仍由消息区的贴底逻辑兜住，追完才撤光标占位。
  */
 export const SMOOTH_SETTLE_MS = 160;
-
-/**
- * 下一帧应该揭示到第几个字符。纯函数，供 L1 直接断言。
- *
- * 三条性质（脚本按这三条打靶）：
- *   1. 单调不减、不越过目标；
- *   2. 积压越大单帧推进越多（追得上）；
- *   3. 积压超过 MAX_LAG 时直接跳到尾部附近（不慢放）。
- */
-export function nextRevealLength(shownLength: number, targetLength: number): number {
-  if (targetLength <= shownLength) return targetLength;
-  const backlog = targetLength - shownLength;
-  if (backlog > MAX_LAG) return targetLength - JUMP_TAIL;
-  return Math.min(
-    targetLength,
-    shownLength + Math.max(MIN_STEP, Math.ceil(backlog / CATCH_UP_DIVISOR))
-  );
-}
 
 /**
  * 语法保护的兜底时长（ms）。
@@ -94,8 +82,8 @@ type OpenSyntax = {
  * 该结构的起点（最早的那个）；否则原样返回候选长度。转义字符（`\*`）
  * 与代码内部的符号不参与配对。
  *
- * 只做延迟、不做截断以外的加工：它给 `useSmoothText` 的每帧步长加一道
- * 上限，结构闭合后该怎么快就怎么快。
+ * 只做延迟、不做截断以外的加工：它给揭示游标加一道上限，结构闭合后
+ * 该怎么快就怎么快。
  */
 export function syntaxSafeLength(text: string, candidate: number): number {
   const limit = Math.max(0, Math.min(candidate, text.length));
@@ -235,6 +223,15 @@ interface IntroState {
   done: boolean;
 }
 
+/** 用户有输入（按键 / 点击）正排队等主线程时，这一帧不推进揭示，先让输入被处理 */
+function inputPending(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const scheduling = (navigator as Navigator & {
+    scheduling?: { isInputPending?: () => boolean };
+  }).scheduling;
+  return typeof scheduling?.isInputPending === 'function' && scheduling.isInputPending() === true;
+}
+
 /**
  * 平滑揭示：`streaming` 或收尾追赶中返回已揭示的前缀，否则返回全文。
  *
@@ -244,12 +241,15 @@ interface IntroState {
  *
  * 一轮结束时不再瞬补：把剩下的字在 {@link SMOOTH_SETTLE_MS} 内线性追完，
  * 期间 `settling` 为真（调用方据此保留光标占位，追完再撤）。
+ *
+ * 返回值里的 `revealing` 表示「屏幕上还有字没揭示完」（流式 / 收尾 / intro 任一
+ * 在跑），调用方据此决定要不要继续做块级增量渲染。
  */
 export function useSmoothText(
   text: string,
   streaming: boolean,
   options: SmoothTextOptions = {}
-): { shown: string; settling: boolean } {
+): { shown: string; settling: boolean; revealing: boolean } {
   /**
    * fresh 只在块第一次出现那一帧为真；挂载时定死，后续 prop 变回 false 不影响
    * 已经在跑的动画。intro 也只在挂载时决定一次（首帧文本够长才做）。
@@ -260,11 +260,14 @@ export function useSmoothText(
     const duration = Math.min(INTRO_MAX_MS, Math.max(INTRO_MIN_MS, text.length * INTRO_MS_PER_CHAR));
     introRef.current = { startAt: performance.now(), duration, total: text.length, done: false };
   }
-  const [shown, setShown] = useState(() => (introRef.current ? '' : text));
+  const initialShown = introRef.current ? '' : text;
+  const [shown, setShown] = useState(initialShown);
   const [settling, setSettling] = useState(false);
   const [introRunning, setIntroRunning] = useState(() => !!introRef.current);
-  const shownRef = useRef(introRef.current ? '' : text);
+  const shownRef = useRef(initialShown);
   const targetRef = useRef(text);
+  /** 到达时间戳揭示游标（见 revealPacing.ts） */
+  const pacingRef = useRef<PacingState>(createPacing(text, initialShown.length));
   const streamingRef = useRef(streaming);
   streamingRef.current = streaming;
   const prevStreamingRef = useRef(streaming);
@@ -293,6 +296,18 @@ export function useSmoothText(
   }, [text, streaming]);
 
   /**
+   * 到达登记：文本变长时把新增区间记成一批（带到达时刻）。
+   * 重复执行是幂等的（`source === text` 直接返回），StrictMode 双跑也安全。
+   */
+  useEffect(() => {
+    if (!streaming) return;
+    if (introRef.current && !introRef.current.done) return;
+    const pacing = pacingRef.current;
+    if (pacing.source === text) return;
+    pacingRef.current = arriveText(pacing, text, performance.now());
+  }, [text, streaming]);
+
+  /**
    * 首帧整段揭示：从空到首帧全文的限时线性动画（一次性通道专用）。
    * 独立于 `streaming` —— 整段正文到达后 run_end 往往几十毫秒内就到，
    * 不能让 160ms 的收尾追平把动画一把抹平（那又会变回「闪现」）。
@@ -307,6 +322,7 @@ export function useSmoothText(
       // 目标被整体替换：放弃旧前缀，直接对齐并收尾
       if (cur.length > 0 && !target.startsWith(cur)) {
         shownRef.current = target;
+        pacingRef.current = createPacing(target, target.length);
         setShown(target);
         intro.done = true;
         setIntroRunning(false);
@@ -348,11 +364,16 @@ export function useSmoothText(
         return;
       }
       intro.done = true;
-      // 动画结束时整轮已结束：把 intro 期间新到的尾巴对齐（仍在流式则交给常规循环）
       if (!streamingRef.current) {
+        // 动画结束时整轮已结束：把 intro 期间新到的尾巴对齐
         const t = targetRef.current;
         shownRef.current = t;
+        pacingRef.current = createPacing(t, t.length);
         setShown(t);
+      } else {
+        // 仍在流式：intro 没来得及揭示的尾巴交给到达队列接着平滑吐
+        const curLen = shownRef.current.length;
+        pacingRef.current = createPacing(targetRef.current.slice(0, curLen), curLen);
       }
       setIntroRunning(false);
     };
@@ -375,6 +396,7 @@ export function useSmoothText(
     /** 直接对齐：目标被整体替换 / 变短 / 不是前缀时，追旧前缀没有意义 */
     const align = () => {
       shownRef.current = target;
+      pacingRef.current = createPacing(target, target.length);
       setShown(target);
       setSettling(false);
     };
@@ -392,6 +414,7 @@ export function useSmoothText(
     const startLen = cur.length;
     const budget = target.length - startLen;
     const startedAt = performance.now();
+    pacingRef.current = createPacing(target.slice(0, startLen), startLen);
     let raf = 0;
     setSettling(true);
     const tick = (now: number) => {
@@ -404,6 +427,8 @@ export function useSmoothText(
       if (p < 1) {
         raf = requestAnimationFrame(tick);
       } else {
+        shownRef.current = target;
+        pacingRef.current = createPacing(target, target.length);
         setSettling(false);
       }
     };
@@ -416,40 +441,51 @@ export function useSmoothText(
     holdSinceRef.current = null;
     bypassSyntaxRef.current = false;
     let raf = 0;
-    let last = 0;
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
-      const elapsed = now - last;
-      if (elapsed < SMOOTH_FRAME_MS) return;
-      /**
-       * 按「经过了几帧」推进，而不是每个 rAF 回调只推一次。
-       *
-       * 旧写法 `last = now` + 单次 nextRevealLength：渲染一重（长正文的
-       * markdown 重解析）rAF 掉到 10fps 时，揭示速度就跟着掉到 10 字/秒 ——
-       * 明明目标文本早已到达，屏幕却越吐越慢。现在掉帧会补推对应帧数，
-       * 揭示速率与帧率解耦（上限仍由 nextRevealLength 的 MAX_LAG 跳帧兜住）。
-       */
-      const steps = Math.max(1, Math.floor(elapsed / SMOOTH_FRAME_MS));
-      last += steps * SMOOTH_FRAME_MS;
       // 首帧整段揭示动画进行中：由 intro 动画独占揭示，常规循环让位
       if (introRef.current && !introRef.current.done) return;
+      // 有按键 / 点击在排队：这一帧让路（下一帧接着走，deadline 不会丢）
+      if (inputPending()) return;
       const target = targetRef.current;
       const cur = shownRef.current;
-      if (cur.length >= target.length) return;
       // 目标被整体替换：旧前缀已经不是新文本的前缀，追它没有意义
       if (!target.startsWith(cur)) {
         shownRef.current = target;
+        pacingRef.current = createPacing(target, target.length);
         setShown(target);
         return;
       }
-      let next = cur.length;
-      for (let i = 0; i < steps && next < target.length; i++) {
-        next = nextRevealLength(next, target.length);
+      if (cur.length >= target.length) return;
+
+      /**
+       * 到达时间戳揭示：把新到的文本登记成批次，按「到达后 REVEAL_SPREAD_MS
+       * 线性展开」推进游标。没有新批次时游标不动，等 deadline 到了再走。
+       */
+      let pacing = pacingRef.current;
+      if (pacing.source !== target) {
+        pacing = target.startsWith(pacing.source)
+          ? arriveText(pacing, target, now)
+          : createPacing(target.slice(0, cur.length), cur.length);
+        if (pacing.source !== target) pacing = arriveText(pacing, target, now);
+        pacingRef.current = pacing;
       }
+      const advanced = advancePacing(pacing, now, REVEAL_SPREAD_MS);
+      if (advanced !== pacing) {
+        pacing = advanced;
+        pacingRef.current = advanced;
+      }
+      let next = Math.max(pacing.shown, cur.length);
+      if (next <= cur.length) {
+        // 批次还在途中：等下一帧；批次已空却仍有积压（异常路径）：用每帧估算器兜底
+        if (pacing.arrivals.length > 0 || cur.length >= target.length) return;
+        next = nextRevealLength(cur.length, target.length);
+      }
+
       /**
        * A5：语法感知的延迟揭示。
        *
-       * 揭示位置落在未闭合的 `**` / `__` / 反引号 / `/`[` / 代码围栏里时，
+       * 揭示位置落在未闭合的 `**` / `__` / 反引号 / `[` / 代码围栏里时，
        * 先停在结构起点，等它闭合再一次性放出来 —— 半截语法会让 Cherry 先
        * 按字面量排版、闭合后再跳成粗体/代码块。
        *
@@ -472,9 +508,10 @@ export function useSmoothText(
         }
       }
       if (next <= cur.length) return;
-      const text = target.slice(0, next);
-      shownRef.current = text;
-      setShown(text);
+      const nextText = target.slice(0, next);
+      shownRef.current = nextText;
+      pacingRef.current = { ...pacing, shown: next };
+      setShown(nextText);
       // A210：首字真正出现在屏幕上的那一刻上报一次揭示延迟。
       // 只报一次，由 runTiming 的 takeReveal() 在 run_end 时配对取走。
       if (
@@ -490,9 +527,11 @@ export function useSmoothText(
     return () => cancelAnimationFrame(raf);
   }, [streaming]);
 
+  const revealing = streaming || settling || introRunning;
   // 只在前缀关系成立时才用 shown —— 目标变短的那一帧立刻回到全文
   return {
-    shown: (streaming || settling || introRunning) && text.startsWith(shown) ? shown : text,
+    shown: revealing && text.startsWith(shown) ? shown : text,
     settling,
+    revealing,
   };
 }
