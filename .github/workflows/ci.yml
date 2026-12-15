@@ -53,6 +53,11 @@ jobs:
       - name: 类型检查
         run: npx tsc -b
 
+      - name: 纯函数单元测试（Vitest）
+        # 只跑 tests/unit：状态机 / cron / 权限规则 / 轨迹 / run 投影都是纯内存逻辑，
+        # 不需要本机 Agent 凭据，也不与 verify:ui 的本机端到端链重复。
+        run: npm run test:unit
+
       - name: 发布一致性（版本号 / CHANGELOG / 发布说明）
         run: npm run verify:release-consistency
 
