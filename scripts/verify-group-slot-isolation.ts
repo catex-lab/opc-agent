@@ -338,7 +338,11 @@ async function slotRest(lead: WorktreeSlot, rev: WorktreeSlot): Promise<void> {
     '接线：turn-runner 调 cwdFor 时带上槽位 id',
     '少了第二个参数 ⇒ 同 Agent 两槽位命中同一个目录，隔离静默失效'
   );
-  const chatSrc = fs.readFileSync(path.join(process.cwd(), 'server/routes/chat.ts'), 'utf8');
+  const chatDir = path.join(process.cwd(), 'server/routes/chat');
+  const chatSrc = fs.readdirSync(chatDir)
+    .map(f => fs.readFileSync(path.join(chatDir, f), 'utf8'))
+    .concat(fs.readFileSync(path.join(process.cwd(), 'server/routes/chat.ts'), 'utf8'))
+    .join('\n');
   ok(
     chatSrc.includes('wtBatch?.slots.get(memberId)?.dir'),
     '接线：群聊路由的 cwdFor 先按槽位找目录'

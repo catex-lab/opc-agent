@@ -330,7 +330,8 @@ group('5. failureStreak 从台账读，跨轮不丢');
   add(5, 'relay', 'aborted');
   eq(db.consecutiveFailedLedgerRuns(sessionId), 2, 'aborted 也算失败，再次达阈值');
 
-  const routes = read('server/routes/chat.ts');
+  const routes = fs.readdirSync('server/routes/chat')
+    .map(f => read('server/routes/chat/' + f)).concat(read('server/routes/chat.ts')).join('\n');
   ok(/failureStreak: \(\) => db\.consecutiveFailedLedgerRuns\(session\.id\)/.test(routes), '路由把台账连败读数接给编排器');
 }
 

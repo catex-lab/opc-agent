@@ -230,7 +230,8 @@ group('4. 与 legacy relay / 路由的接线');
   ok(/stage\.failurePolicy === 'auto' &&/.test(src), 'canRetry（配置退回）仍在 replan 之前');
   ok(/replanPrompt\(\{/.test(src), '方案 prompt 带真实失败原因');
 
-  const chat = read('server/routes/chat.ts');
+  const chat = fs.readdirSync('server/routes/chat')
+    .map(f => read('server/routes/chat/' + f)).concat(read('server/routes/chat.ts')).join('\n');
   ok(/failureStreak: \(\) => db\.consecutiveFailedLedgerRuns\(session\.id\)/.test(chat), 'pipeline deps 接入台账连败');
   ok(/isBudgetExceeded: \(\) => turn\.isBudgetExceeded\(\)/.test(chat), 'pipeline deps 接入预算状态');
 }

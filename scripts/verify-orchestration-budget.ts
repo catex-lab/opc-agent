@@ -155,7 +155,8 @@ async function main() {
     'D-6 触顶判断在 judgeStage 之前（否则会走退回重试，白跑）'
   );
 
-  const groupRoute = stripComments(src('server/routes/chat.ts'));
+  const groupRoute = stripComments(fs.readdirSync('server/routes/chat')
+    .map(f => src('server/routes/chat/' + f)).concat(src('server/routes/chat.ts')).join('\n'));
   ok(/isBudgetExceeded\(\)/.test(groupRoute), 'D-7 群路由读取触顶状态');
   ok(/'blocked'/.test(groupRoute), 'D-8 触顶把任务标成 blocked（不是 stopped）');
 
