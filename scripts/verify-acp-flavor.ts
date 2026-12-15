@@ -104,7 +104,7 @@ if (acpMod && flavorMod) {
   eq(kindOf({ sessionUpdate: 'plan', entries: [{ content: '读文件' }] }), 'plan', '2-1 plan → capability(plan)');
   eq(kindOf({ sessionUpdate: 'plan_update', entries: [] }), 'plan', '2-2 plan_update → capability(plan)');
   eq(kindOf({ sessionUpdate: 'plan_removed' }), 'plan', '2-3 plan_removed → capability(plan)');
-  eq(kindOf({ sessionUpdate: 'available_commands_update', commands: [{ name: 'review' }] }), 'commands', '2-4 available_commands_update → capability(commands)');
+  eq(kindOf({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'review' }] }), 'commands', '2-4 available_commands_update → capability(commands)');
   eq(kindOf({ sessionUpdate: 'current_mode_update', currentModeId: 'plan' }), 'mode', '2-5 current_mode_update → capability(mode)');
   eq(kindOf({ sessionUpdate: 'subagent_update', subagentId: 's1', status: 'started' }), 'subagent', '2-6 subagent_update → capability(subagent)');
   // B1：上下文压缩是原生通知，原样翻成 capability，绝不算本轮消耗

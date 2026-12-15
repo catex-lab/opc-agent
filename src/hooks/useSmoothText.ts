@@ -302,8 +302,18 @@ export function useSmoothText(
     let last = 0;
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
-      if (now - last < SMOOTH_FRAME_MS) return;
-      last = now;
+      const elapsed = now - last;
+      if (elapsed < SMOOTH_FRAME_MS) return;
+      /**
+       * 按「经过了几帧」推进，而不是每个 rAF 回调只推一次。
+       *
+       * 旧写法 `last = now` + 单次 nextRevealLength：渲染一重（长正文的
+       * markdown 重解析）rAF 掉到 10fps 时，揭示速度就跟着掉到 10 字/秒 ——
+       * 明明目标文本早已到达，屏幕却越吐越慢。现在掉帧会补推对应帧数，
+       * 揭示速率与帧率解耦（上限仍由 nextRevealLength 的 MAX_LAG 跳帧兜住）。
+       */
+      const steps = Math.max(1, Math.floor(elapsed / SMOOTH_FRAME_MS));
+      last += steps * SMOOTH_FRAME_MS;
       const target = targetRef.current;
       const cur = shownRef.current;
       if (cur.length >= target.length) return;
@@ -313,7 +323,10 @@ export function useSmoothText(
         setShown(target);
         return;
       }
-      let next = nextRevealLength(cur.length, target.length);
+      let next = cur.length;
+      for (let i = 0; i < steps && next < target.length; i++) {
+        next = nextRevealLength(next, target.length);
+      }
       /**
        * A5：语法感知的延迟揭示。
        *

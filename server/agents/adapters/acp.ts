@@ -1946,12 +1946,22 @@ export function mapUpdate(update: Json, flavor: AcpFlavor = VANILLA): AgentEvent
         kind: 'plan',
         data: { phase: kind, entries: Array.isArray(normalized.entries) ? normalized.entries : [] },
       };
-    case 'available_commands_update':
+    case 'available_commands_update': {
+      // ACP 协议真名是 `availableCommands`（camelCase；Hermes 实测就是
+      // `{ availableCommands: [{ name, description, input }] }`），旧夹具/部分
+      // 实现写成 `commands`。之前只读 `commands`，真字段落空 ⇒ 命令表恒为
+      // 空数组，界面显示「可用命令 · 0（原生未给出命令）」。两种都认，优先真名。
+      const list = Array.isArray(normalized.availableCommands)
+        ? normalized.availableCommands
+        : Array.isArray(normalized.commands)
+          ? normalized.commands
+          : [];
       return {
         type: 'capability',
         kind: 'commands',
-        data: { commands: Array.isArray(normalized.commands) ? normalized.commands : [] },
+        data: { commands: list },
       };
+    }
     case 'current_mode_update':
       return {
         type: 'capability',

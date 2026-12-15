@@ -2231,6 +2231,27 @@ export function ChatMessages({
     const segments = partitionMessageBlocks(blocks);
 
     /**
+     * 活跃过程前沿：实时状态胶囊（正在读取 / 深度思考中 / 等待模型响应）
+     * 只属于消息**最后一个有效段**，且那一段必须是过程段。
+     *
+     * 以前把整轮 `isStreaming` + 消息级 `hasAnswer` 直接传给每个过程段：
+     * 正文一开始输出，消息里**所有**已跑完的历史过程段都会挂上「正在输出答案」
+     * （同一屏两条轨迹同时转）。正文在流时由正文自己反馈，不挂胶囊；能力块是
+     * 旁流，不打断前沿归属；空文本块（还没来第一个 delta）也不抢占前沿。
+     */
+    let liveTraceKey: string | null = null;
+    for (let i = segments.length - 1; i >= 0; i--) {
+      const seg = segments[i]!;
+      if (seg.kind === 'trace') {
+        liveTraceKey = seg.key;
+        break;
+      }
+      if (seg.block.type === 'capability') continue;
+      if (seg.block.type === 'text' && seg.block.text.trim().length === 0) continue;
+      break;
+    }
+
+    /**
      * 正文锚点（只服务**光标行**，不再用来划分过程区与答案区）。
      *
      * `StreamCursorLine` 占着 1lh 的行盒；它该挂在「最后一段非空正文」上，
@@ -2288,6 +2309,7 @@ export function ChatMessages({
                 key={seg.key}
                 blocks={seg.blocks}
                 isStreaming={!!message.isStreaming}
+                live={!!message.isStreaming && seg.key === liveTraceKey}
                 durationMs={message.durationMs}
                 contentStarted={hasAnswer}
               />

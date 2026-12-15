@@ -861,7 +861,6 @@ export const zh = {
   'chat.trace.phase.legend': '阶段图例',
   'chat.trace.phase.understand': '理解',
   'chat.trace.phase.verify': '验证',
-  'chat.trace.pill.answering': '正在输出答案',
   'chat.trace.pill.doingPrefix': '正在',
   'chat.trace.pill.waiting': '等待模型响应',
   'chat.trace.pill.done': '已完成',

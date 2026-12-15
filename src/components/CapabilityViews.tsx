@@ -79,23 +79,21 @@ function ModeChip({ data }: { data: Record<string, unknown> }) {
 
 function SlashPalette({ data }: { data: Record<string, unknown> }) {
   const commands = Array.isArray(data.commands) ? data.commands.map(planeOf) : [];
+  // 空命令表不画卡片（调用方已先判空，这里兜底保持组件自洽）
+  if (commands.length === 0) return null;
   return (
     <div className={CARD} data-capability-view="commands">
       <div className="text-caption text-secondary mb-1">可用命令 · {commands.length}</div>
-      {commands.length > 0 ? (
-        commands.map((cmd, i) => {
-          const name = String(cmd.name ?? '');
-          const desc = String(cmd.description ?? '');
-          return (
-            <div key={i} className="text-body" data-slash-command={name}>
-              <span className="text-secondary">{name}</span>
-              {desc ? <span> — {desc}</span> : null}
-            </div>
-          );
-        })
-      ) : (
-        <div className="text-body">（原生未给出命令）</div>
-      )}
+      {commands.map((cmd, i) => {
+        const name = String(cmd.name ?? '');
+        const desc = String(cmd.description ?? '');
+        return (
+          <div key={i} className="text-body" data-slash-command={name}>
+            <span className="text-secondary">{name}</span>
+            {desc ? <span> — {desc}</span> : null}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -207,6 +205,14 @@ function LegacyPill({ block }: { block: CapabilityBlock }) {
 export function CapabilityView({ block }: { block: CapabilityBlock }) {
   // 同一事实一个出口：占用已在气泡元信息行里，这里不再画胶囊
   if (block.kind === 'contextUsage') return null;
+  // 原生没有给出任何命令时不画空卡片（旧实现会显示「可用命令 · 0（原生未给出命令）」）：
+  // 没有可展示的事实就不占版面，和 contextUsage 同一个原则。
+  if (
+    block.kind === 'commands' &&
+    !(Array.isArray(block.data.commands) && block.data.commands.length > 0)
+  ) {
+    return null;
+  }
 
   const body = (() => {
     switch (block.kind) {

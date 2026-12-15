@@ -208,11 +208,25 @@ async function drain(q: AsyncQueue<AgentEvent>): Promise<AgentEvent[]> {
 }
 
 {
-  // 用协议真名（旧夹具的 availableCommands 已不是合法 SessionUpdate）
-  const ev = mapUpdate({ sessionUpdate: 'available_commands_update', commands: [{ name: '/review' }] });
-  const event = (Array.isArray(ev) ? ev[0] : ev) as { type?: string; kind?: string } | null;
+  // 协议真名是 availableCommands（Hermes 实测就是这个字段）；旧夹具写的 commands
+  // 也兼容。2026-12-15 之前只读 commands ⇒ Hermes 的命令表恒为 []（界面显示
+  // 「可用命令 · 0」）—— 这里必须断言**命令条目真的带出来了**，不能只看 kind。
+  const ev = mapUpdate({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: '/review' }] });
+  const event = (Array.isArray(ev) ? ev[0] : ev) as { type?: string; kind?: string; data?: { commands?: unknown[] } } | null;
   say('2-5 ACP available_commands_update 有归属', !!event && (event.type === 'capability' || event.type === 'raw'), String(event?.type));
   say('2-5 结构化后 kind=commands', event?.kind === 'commands', String(event?.kind));
+  say(
+    '2-5 协议真名 availableCommands 的命令表原样带出（不是空数组）',
+    Array.isArray(event?.data?.commands) && event.data.commands.length === 1,
+    JSON.stringify(event?.data ?? null)
+  );
+  const legacy = mapUpdate({ sessionUpdate: 'available_commands_update', commands: [{ name: '/review' }] });
+  const legacyEv = (Array.isArray(legacy) ? legacy[0] : legacy) as { data?: { commands?: unknown[] } } | null;
+  say(
+    '2-5 旧字段 commands 仍兼容（不丢条目）',
+    Array.isArray(legacyEv?.data?.commands) && legacyEv.data.commands.length === 1,
+    JSON.stringify(legacyEv?.data ?? null)
+  );
   // A111 红线仍在：协议外的未知变体必须走 raw，不许被新 case 吞掉
   const unknown = mapUpdate({ sessionUpdate: 'vendor_specific_update', payload: 1 });
   say('2-5 未知变体仍走 raw（A111 红线未破）', !!unknown && !Array.isArray(unknown) && unknown.type === 'raw');

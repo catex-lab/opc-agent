@@ -84,6 +84,16 @@ export interface ExecutionTraceProps {
   blocks: readonly (ThinkingBlock | ToolBlock)[];
   /** 这一段所属回合是否仍在流式 */
   isStreaming?: boolean;
+  /**
+   * 这一段是不是消息的**活跃过程前沿**（最后一个有效段且是过程段）。
+   *
+   * 实时胶囊（正在读取 / 深度思考中 / 等待模型响应）、进行中耗时与
+   * 「进行中」结果档只属于前沿：一条消息里可能有多个过程段，正文已经开始
+   * 输出后，前面那些早已跑完的段不该继续挂着「正在输出答案」转圈。
+   * 正文流式时前沿是正文段，这里传 false —— 正文本身就是反馈。
+   * 缺省 true：单独渲染一个过程段（无消息上下文）时保持原有行为。
+   */
+  live?: boolean;
   /** 服务端 `run_end` 盖章的整轮时长；回合结束后优先用它 */
   durationMs?: number;
   /**
@@ -93,11 +103,12 @@ export interface ExecutionTraceProps {
   contentStarted?: boolean;
 }
 
-type PillState = 'tool' | 'thinking' | 'answering' | 'waiting' | 'done';
+type PillState = 'tool' | 'thinking' | 'waiting' | 'done';
 
 export function ExecutionTrace({
   blocks,
   isStreaming = false,
+  live = true,
   durationMs,
   contentStarted = false,
 }: ExecutionTraceProps) {
@@ -124,17 +135,21 @@ export function ExecutionTrace({
   const groups = useMemo(() => groupTraceRuns(steps), [steps]);
   const phases = useMemo(() => groupPhases(steps), [steps]);
 
+  /** 本段是否真的在跑（活跃前沿 + 整轮仍在流式） */
+  const liveStreaming = isStreaming && live;
+
   /** 每秒一跳：运行中的耗时现算（Date.now() 取，不累计漂移） */
   const [, setTick] = useState(0);
   useEffect(() => {
-    if (!isStreaming) return;
+    if (!liveStreaming) return;
     const iv = setInterval(() => setTick(n => n + 1), 1000);
     return () => clearInterval(iv);
-  }, [isStreaming]);
+  }, [liveStreaming]);
 
   /**
    * 整段耗时。回合结束后优先用服务端盖章值（块时间戳只覆盖过程块，
    * 答案段不在里面）；流式中按最早 startedAt 现算。
+   * 非活跃的历史段即使整轮还在流也不该继续涨秒 —— 它已经跑完了。
    */
   const elapsedMs = (() => {
     if (!isStreaming && typeof durationMs === 'number' && durationMs > 0) return durationMs;
@@ -147,7 +162,7 @@ export function ExecutionTrace({
       if (e > 0) end = Math.max(end, e);
     }
     if (!Number.isFinite(start)) return durationMs ?? null;
-    if (isStreaming) return Math.max(0, Date.now() - start);
+    if (liveStreaming) return Math.max(0, Date.now() - start);
     return end > start ? end - start : null;
   })();
 
@@ -179,12 +194,14 @@ export function ExecutionTrace({
   }, [isStreaming, shouldFold]);
   const folded = manualFold !== null ? manualFold : shouldFold && foldArmed;
 
-  const runningTool = isStreaming
+  const runningTool = liveStreaming
     ? [...steps].reverse().find(i => i.kind === 'tool' && i.status === 'running')
     : undefined;
-  const runningThink = isStreaming && steps.some(i => i.kind === 'thinking' && i.status === 'running');
+  const runningThink = liveStreaming && steps.some(i => i.kind === 'thinking' && i.status === 'running');
 
   const pill: { state: PillState; text: string } | null = (() => {
+    // 实时胶囊只挂在活跃前沿段：历史过程段哪怕整轮还在流，也不该继续报状态
+    if (!liveStreaming) return null;
     if (runningTool) {
       const verb = verbText(runningTool.verb, t, true);
       const target = targetText(runningTool, t);
@@ -195,34 +212,32 @@ export function ExecutionTrace({
         text: `${t('chat.trace.pill.doingPrefix')}${verb}${target ? ` ${target}` : ''}${secs ? ` · ${secs}` : ''}`,
       };
     }
-    if (isStreaming && contentStarted) return { state: 'answering', text: t('chat.trace.pill.answering') };
     if (runningThink) return { state: 'thinking', text: t('chat.trace.thinkingLive') };
-    if (isStreaming) {
-      // 步骤之间的静默期（模型在生成下一步 / 非流式通道在攒整段）也要有
-      // 可动的反馈：挂上「等待模型响应 · 12.3s」，每秒随 tick 刷新，不再只
-      // 摆一句静态的「等待下一步」。
-      let lastAt = 0;
-      for (const s of steps) {
-        const b = s.block;
-        if (b) {
-          const st = typeof b.startedAt === 'number' ? b.startedAt : 0;
-          const en = typeof b.endedAt === 'number' ? b.endedAt : 0;
-          lastAt = Math.max(lastAt, en || st);
-        }
-        const th = s.thinking;
-        if (th) {
-          const st = typeof th.startedAt === 'number' ? th.startedAt : 0;
-          const en = typeof th.endedAt === 'number' ? th.endedAt : 0;
-          lastAt = Math.max(lastAt, en || st);
-        }
+    // 正文流式期间不挂「正在输出答案」：正文本身就在屏幕上逐字出现，再挂一条
+    // 状态只是重复噪音（且正文段才是前沿时本段 live=false，不会走到这里）。
+    // 只有真的在等（没有在跑的工具/思考）才显示等待计时。
+    // 步骤之间的静默期（模型在生成下一步 / 非流式通道在攒整段）也要有可动的
+    // 反馈：挂上「等待模型响应 · 12.3s」，每秒随 tick 刷新。
+    let lastAt = 0;
+    for (const s of steps) {
+      const b = s.block;
+      if (b) {
+        const st = typeof b.startedAt === 'number' ? b.startedAt : 0;
+        const en = typeof b.endedAt === 'number' ? b.endedAt : 0;
+        lastAt = Math.max(lastAt, en || st);
       }
-      const waitSecs = lastAt > 0 ? formatStepDuration(Date.now() - lastAt) : null;
-      return {
-        state: 'waiting',
-        text: `${t('chat.trace.pill.waiting')}${waitSecs ? ` · ${waitSecs}` : ''}`,
-      };
+      const th = s.thinking;
+      if (th) {
+        const st = typeof th.startedAt === 'number' ? th.startedAt : 0;
+        const en = typeof th.endedAt === 'number' ? th.endedAt : 0;
+        lastAt = Math.max(lastAt, en || st);
+      }
     }
-    return null;
+    const waitSecs = lastAt > 0 ? formatStepDuration(Date.now() - lastAt) : null;
+    return {
+      state: 'waiting',
+      text: `${t('chat.trace.pill.waiting')}${waitSecs ? ` · ${waitSecs}` : ''}`,
+    };
   })();
 
   /**
@@ -235,31 +250,38 @@ export function ExecutionTrace({
 
   if (steps.length === 0) return null;
 
+  /**
+   * 结果档：活跃前沿且整轮仍在流式时，步骤全跑完也不能提前说「成功」——
+   * 模型还在继续，摘要要保持「进行中」（与 summarizeTrace「还在跑 → 进行中」
+   * 同一口径；否则会出现「成功 · 调用 2 次 · 52 秒」下面又挂「等待模型响应」）。
+   */
+  const outcome = liveStreaming && summary.outcome === 'ok' ? 'running' : summary.outcome;
+
   const stateClass =
-    summary.outcome === 'running'
+    outcome === 'running'
       ? 'is-running'
-      : summary.outcome === 'error'
+      : outcome === 'error'
         ? 'is-error'
-        : summary.outcome === 'interrupted'
+        : outcome === 'interrupted'
           ? 'is-interrupted'
           : 'is-ok';
   const StateIcon =
-    summary.outcome === 'running'
+    outcome === 'running'
       ? Loader2
-      : summary.outcome === 'error'
+      : outcome === 'error'
         ? CircleAlert
-        : summary.outcome === 'interrupted'
+        : outcome === 'interrupted'
           ? CircleDashed
           : Check;
 
-  const summaryText = buildSummaryText(summary, groups, elapsedMs, locale, t);
+  const summaryText = buildSummaryText(summary, outcome, groups, elapsedMs, locale, t);
 
   return (
     <div
       className="et"
       data-exec-trace
-      data-exec-state={isStreaming ? 'running' : 'done'}
-      data-trace-outcome={summary.outcome}
+      data-exec-state={liveStreaming ? 'running' : 'done'}
+      data-trace-outcome={outcome}
       /* 整轮耗时的机器可读口径：文案要跟着语言变，闸门不该去解析本地化文本。
          流式中是现算值（每秒一跳），回合结束后优先用服务端盖章的 durationMs。 */
       data-trace-elapsed={elapsedMs != null ? Math.round(elapsedMs) : undefined}
@@ -344,6 +366,7 @@ const OUTCOME_KEY = {
 
 function buildSummaryText(
   summary: ReturnType<typeof summarizeTrace>,
+  outcome: ReturnType<typeof summarizeTrace>['outcome'],
   groups: ReturnType<typeof groupTraceRuns>,
   elapsedMs: number | null,
   locale: 'zh' | 'en' | undefined,
@@ -360,10 +383,10 @@ function buildSummaryText(
   // 结果档紧跟头部：这是摘要里唯一说清「这轮到底成没成」的地方。
   // 图标承载同一信息，但文字才是可朗读、可截屏取证的口径 ——
   // 「未回传」必须写出来，不能只靠一颗灰色的图标（a36 契约）。
-  if (summary.outcome === 'ok' && summary.retries > 0) {
+  if (outcome === 'ok' && summary.retries > 0) {
     parts.push(t('chat.trace.outcome.okRetried', { n: summary.retries }));
   } else {
-    const outcomeKey = OUTCOME_KEY[summary.outcome];
+    const outcomeKey = OUTCOME_KEY[outcome];
     if (outcomeKey) parts.push(t(outcomeKey));
   }
   if (summary.thinkingCount > 0) {
