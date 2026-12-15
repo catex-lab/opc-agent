@@ -6,6 +6,7 @@ import { groupAutoMergeState, groupWorktreeState } from '../sessionFlags';
 import { push as pushPermission, markSessionEnded } from '../permissions/permissionStore';
 import {
   applyRunEvent,
+  sealOpenBlocks,
   textOfBlocks,
   thinkingOfBlocks,
   toolCallsOfBlocks,
@@ -17,6 +18,8 @@ import { api } from '../api';
 // 与单聊同口径：把知识库面板选的范围带给服务端，首轮注入据此决定是否引用历史。
 import { readSavedKbScope } from '../components/kb/KnowledgeBasePanel';
 import { httpErrorText } from '../lib/http-error';
+// C8：SSE 静默看门狗。后端心跳注释帧唤醒 read()；这里检测 60s 无任何帧并重连。
+import { createSilenceWatchdog } from '../lib/sse-watchdog';
 // F0-02②：SSE 分帧/解析与单聊共用一份，不再各写一遍。
 import { readSseStream } from '../lib/sse-parse';
 import { groupAvatar, groupAvatarImage } from '../sessionFlags';
@@ -121,6 +124,14 @@ function createEventStreamSession(opts: {
    * 不区分就会在用户按下停止后立刻自动重连回去（等于停止无效）。
    */
   const controller = new AbortController();
+  /**
+   * 当前这一次读流的 abort 把手。
+   *
+   * 首连用 `controller`（调用方把 `stream.signal` 传给 fetch）；断线重连必须
+   * 换一个新的 AbortController —— 旧的 signal 一旦 abort 就永久处于 aborted，
+   * 复用它会让重连 fetch 立刻失败（静默看门狗触发后尤其如此）。
+   */
+  let attemptAbort: AbortController = controller;
   let stopped = false;
   let rafId: number | null = null;
   /**
@@ -233,6 +244,9 @@ function createEventStreamSession(opts: {
         const r = runId ? runs.get(runId) : undefined;
         if (!r) break;
         r.streaming = false;
+        // 防御性收口：turn_done 理论上排在所有 block_close 之后，但少一帧就会
+        // 让 thinking/tool spinner 永久转下去；seal 只动仍处于流式态的块，幂等。
+        sealOpenBlocks(r.blocks);
         // 用量随 turn_done 下发；没有就是没有，不写 0 冒充「免费」
         pushMessage(r);
         upsertMessage({
@@ -344,8 +358,21 @@ function createEventStreamSession(opts: {
     }
   };
 
-  /** 读一条 SSE 流（分帧/解析见 src/lib/sse-parse.ts，与单聊共用同一份） */
-  const consume = (resp: Response) => readSseStream(resp, handleEvent);
+  /**
+   * 读一条 SSE 流（分帧/解析见 src/lib/sse-parse.ts，与单聊共用同一份）。
+   *
+   * 每次读流各挂一只静默看门狗（C8，与单聊同一份实现）：60s 内没有任何字节
+   * （含后端心跳注释帧）→ abort 本次读流，让 `consumeWithReconnect` 的 catch
+   * 按 seq 接回去。看门狗是 per-attempt 的：重连后重新计时，不会一次静默就
+   * 永久失去保护。
+   */
+  const consume = (resp: Response, abortTarget: AbortController) => {
+    const watchdog = createSilenceWatchdog({ onSilent: () => abortTarget.abort() });
+    watchdog.start();
+    return readSseStream(resp, handleEvent, { onChunk: () => watchdog.touch() }).finally(() =>
+      watchdog.stop()
+    );
+  };
 
   /**
    * 带断线重连地消费：断了就把还在跑的 run 各带 seq 接回去（E5）。
@@ -353,25 +380,37 @@ function createEventStreamSession(opts: {
    */
   const consumeWithReconnect = async (resp: Response) => {
     try {
-      await consume(resp);
+      await consume(resp, attemptAbort);
     } catch (err) {
       // 用户点了停止：不重连。接回去等于「按了停止、字还在往下长」
       if (stopped) throw err;
       const active = [...runs.values()].filter(r => r.streaming);
       if (active.length === 0) throw err;
       for (const r of active) {
+        if (stopped) throw err;
         const after = lastSeq.get(r.runId) ?? 0;
         if (after <= 0) continue;
-        const resumed = await api.stream(`/api/runs/${r.runId}/stream?after=${after}`);
-        if (resumed.ok) await consume(resumed);
+        // 每次重连换一只新的 AbortController：旧 signal 已 abort，不能复用
+        attemptAbort = new AbortController();
+        const resumed = await api.stream(`/api/runs/${r.runId}/stream?after=${after}`, {
+          signal: attemptAbort.signal,
+        });
+        if (resumed.ok) await consume(resumed, attemptAbort);
       }
     }
   };
 
-  /** 兜底：流正常结束但没收到 turn_done 的 run，解除流式状态 */
+  /**
+   * 兜底：流正常结束 / 用户停止 / 中途报错时，解除流式状态并做**块级收口**。
+   *
+   * 块级收口与单聊 finally 里的 `sealOpenBlocks` 同一口径：停止时客户端主动
+   * 掐断 SSE，服务端补发的 block_close 送不到；错误出口同理。不把开着的
+   * text/thinking/tool 块落成 interrupted，前端 spinner 就会一直转下去。
+   */
   const drain = () => {
     for (const r of runs.values()) {
-      if (!r.streaming) continue;
+      const sealed = sealOpenBlocks(r.blocks);
+      if (!r.streaming && !sealed) continue;
       r.streaming = false;
       pushMessage(r);
     }
@@ -397,6 +436,7 @@ function createEventStreamSession(opts: {
       if (!r.streaming) continue;
       api.post(`/api/runs/${r.runId}/stop`).catch(() => {});
     }
+    attemptAbort.abort();
     controller.abort();
     drain();
   };
@@ -538,6 +578,10 @@ export function useGroupChat(options: UseGroupChatOptions) {
           error: `请求失败：${(error as Error).message || '未知错误'}`,
         });
       } finally {
+        // 任何出口（正常结束 / 用户停止 / 报错）都做一次块级收口：
+        // 停止时服务端补发的 block_close 送不到，报错时流已断，开着的块
+        // 不收口就会让气泡里的 spinner 一直转。drain 幂等，重复调用无害。
+        stream.drain();
         stream.dispose();
         setIsLoading(false);
       }
@@ -598,6 +642,10 @@ export function useGroupChat(options: UseGroupChatOptions) {
           error: `工作流失败：${(error as Error).message || '未知错误'}`,
         });
       } finally {
+        // 任何出口（正常结束 / 用户停止 / 报错）都做一次块级收口：
+        // 停止时服务端补发的 block_close 送不到，报错时流已断，开着的块
+        // 不收口就会让气泡里的 spinner 一直转。drain 幂等，重复调用无害。
+        stream.drain();
         stream.dispose();
         setIsLoading(false);
       }
