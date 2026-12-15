@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "_readme": "闸门 runner（scripts/gate.mjs）的分档清单。这里是『跑哪些』的编排，不是闸门定义本身：闸门仍在 package.json 的 verify:* 里，链外原因仍在 gate-registry.json 里。新增闸门先决定挂 verify:ui 还是登记，再决定是否加入本清单。",
+  "defaults": {
+    "tier": "static",
+    "concurrency": 3
+  },
+  "tiers": {
+    "static": {
+      "description": "秒级静态体检：登记契约、发布一致性、源码断言、纯函数单测。不需要构建产物、不需要本机 CLI、不开浏览器。",
+      "scripts": [
+        "verify:gate-registry",
+        "verify:release-consistency",
+        "verify:hardening",
+        "test:unit"
+      ],
+      "fromRegistryCategories": []
+    },
+    "offline": {
+      "description": "离线可判的行为闸门：从 gate-registry.json 的 offline-unit 分类自动取，不另抄一份名单。已知其中 verify:usage 是既有红灯，runner 会如实报红而不是把它藏掉。",
+      "scripts": [],
+      "fromRegistryCategories": ["offline-unit"]
+    },
+    "env": {
+      "description": "结果随本机环境变化的闸门（真 CLI / 真实凭据 / 打包产物）。刻意只放少量代表项；本机全量端到端入口仍然是 verify:ui，本 runner 不替代它。",
+      "scripts": [
+        "verify:a105",
+        "verify:a106",
+        "verify:a163"
+      ],
+      "fromRegistryCategories": []
+    }
+  },
+  "changed": {
+    "defaultBase": "HEAD~1",
+    "always": ["verify:gate-registry"],
+    "rules": [
+      {
+        "paths": [
+          "package.json",
+          "CHANGELOG.md",
+          "release-notes/**",
+          "vite.config.ts",
+          "scripts/verify-release-consistency.mjs",
+          ".github/workflows/**"
+        ],
+        "scripts": ["verify:release-consistency"]
+      },
+      {
+        "paths": [
+          "scripts/gate.mjs",
+          "scripts/gates.json",
+          "scripts/gate-registry.json",
+          "scripts/lib/gate-result.mjs"
+        ],
+        "scripts": ["verify:gate-registry", "test:unit"]
+      },
+      {
+        "paths": ["src/**", "shared/**"],
+        "scripts": ["verify:hardening", "test:unit", "verify:answer-codelist"]
+      },
+      {
+        "paths": ["server/**", "harness/**"],
+        "scripts": ["verify:hardening", "test:unit", "verify:a122-stop", "verify:session"]
+      },
+      {
+        "paths": ["electron/**", "scripts/build-electron.mjs", "scripts/build-installer.mjs", "scripts/build-update.ts"],
+        "scripts": ["verify:hardening"]
+      },
+      {
+        "paths": ["tests/unit/**", "vitest.config.ts"],
+        "scripts": ["test:unit"]
+      }
+    ]
+  }
+}

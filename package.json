@@ -24,6 +24,7 @@
     "dev:client": "vite",
     "build": "tsc -b && vite build",
     "test:unit": "vitest run",
+    "gate": "node scripts/gate.mjs",
     "build:electron": "node scripts/build-electron.mjs",
     "clean": "node scripts/clean-builds.mjs",
     "clean:all": "node scripts/clean-builds.mjs --all",
