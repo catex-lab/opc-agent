@@ -12,10 +12,12 @@
  * 或者给 deveco 单独复制一份，两边就开始各自漂移 —— 界面上不报错，只是某天
  * 正文不显示了。这类「不报错的错」只能靠**引用相等**（不是行为相似）来钉。
  *
- * 第二个要钉的是**清单诚实**：实测加 `--thinking` 后事件序列仍是
- * step_start / text / step_finish、`reasoning:0`，一条 reasoning 行都不发。
- * 所以 `eventCapabilities` 必须**不含** `thinking` —— 声明了它，前端就会画出
- * 一张永远空着的思考面板（definitions.ts 里 opencode 条目的注释记着同一个坑）。
+ * 第二个要钉的是**清单诚实**：事件能力按「能力上限」标。
+ *   · 2026-12-13 实测某模型加 `--thinking` 后仍是 `reasoning:0`、无 reasoning 行；
+ *   · 2026-12-15 真跑 `deveco/GLM-5.3` 实测**会发 reasoning 事件**（3 个 thinking 块），
+ *     且有 tool_use 事件（仅 completed）。
+ * 所以 `eventCapabilities` 必须含 `thinking` / `tool` / `usage` / `cost` ——
+ * 既不能声明从没出现过的事件，也不能在实测已经有的时候继续写成「永远没有」。
  *
  * ## 五段
  *
@@ -118,10 +120,18 @@ if (deveco) {
   eq(d.authScope, 'account', '1-11 authScope 按契约写 account');
   eq(d.authScopeName, '华为账号', '1-12 账号体系官方叫法');
   eq([...(d.capabilities ?? [])].sort(), ['chat', 'code', 'tools'], '1-13 业务能力三条');
-  eq([...(d.eventCapabilities ?? [])].sort(), ['cost', 'usage'], '1-14 事件能力只有 usage/cost');
+  eq(
+    [...(d.eventCapabilities ?? [])].sort(),
+    ['cost', 'thinking', 'tool', 'usage'],
+    '1-14 事件能力含 thinking/tool/usage/cost（与 opencode 同协议同 mapper）'
+  );
   ok(
-    !(d.eventCapabilities as string[] | undefined ?? []).includes('thinking'),
-    '1-15 **不含 thinking**（实测 --thinking 也不发 reasoning，声明了就是空面板）'
+    (d.eventCapabilities as string[] | undefined ?? []).includes('thinking'),
+    '1-15 **含 thinking**（2026-12-15 真跑 deveco/GLM-5.3 实测发 reasoning，3 个 thinking 块）'
+  );
+  ok(
+    (d.eventCapabilities as string[] | undefined ?? []).includes('tool'),
+    '1-15b 含 tool（实测有 tool_use 事件，仅 completed，同毫秒 patch+close）'
   );
   eq(d.icon, 'deveco', '1-16 icon 键与 id 同名（AGENT_LOGOS 靠它取图）');
   eq(d.command, 'deveco', '1-17 探测命令名');
@@ -217,11 +227,12 @@ if (deveco?.cli?.createMapper) {
     { type: 'usage', tokens: 4, cost: 0 },
     '2-9 实测 step_finish 行 → usage{tokens:4,cost:0}'
   );
-  // mapper 仍保留 reasoning 能力（未来模型发了也能显示），但清单没声明 —— 两件事分开。
+  // mapper 的 reasoning 能力已在 2026-12-15 真跑中实际走到（deveco/GLM-5.3），
+  // 清单也已声明 thinking —— 能力与声明两边对齐。
   eq(
     mapper({ type: 'reasoning', part: { text: '想一下' } }),
     { type: 'thinking', content: '想一下' },
-    '2-10 reasoning 行仍能映射（能力保留，清单不声明）'
+    '2-10 reasoning 行映射成 thinking（GLM-5.3 实测会发，清单已声明）'
   );
 }
 
@@ -239,7 +250,7 @@ ok(
 );
 ok(
   FIXTURE_RAW.every(x => !('reasoning' in (x.part ?? {}) && x.type === 'reasoning')),
-  '3-4 夹具里没有 reasoning 行（thinking 不声明的事实依据）'
+  '3-4 2026-12-13 夹具里没有 reasoning 行（那份夹具用的模型没发；GLM-5.3 会发）'
 );
 {
   const mapper = deveco?.cli?.createMapper?.();

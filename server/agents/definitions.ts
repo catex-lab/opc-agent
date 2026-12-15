@@ -1290,9 +1290,11 @@ export function createCodexLineageMapper(errorLabel: string): (obj: unknown) => 
  * **不变量**：抽出来时逻辑一个字没改（`verify-agent-line-mappers` 与
  * `verify:deveco-integration` 的 [2] 段同时钉它）。
  *
- * ⚠️ `case 'reasoning'` 留着但**不代表** deveco 会发思考事件：实测给它加
- * `--thinking` 后仍只有 `reasoning:0`、无 reasoning 行，所以 deveco 的
- * `eventCapabilities` 刻意不含 `thinking`（清单不许撒谎）。
+ * ⚠️ 是否发 reasoning 事件**按模型而定**，不能一刀切写死：
+ *   · 2026-12-13 实测加 `--thinking` 后某模型仍是 `reasoning:0`、无 reasoning 行；
+ *   · 2026-12-15 真跑 `deveco/GLM-5.3` 实测会发 reasoning 事件（3 个 thinking 块）。
+ * 所以 deveco 的 `eventCapabilities` 已包含 `thinking`（能力上限口径：至少默认
+ * 模型能给），本 mapper 的 `case 'reasoning'` 是实际会走到的路径。
  */
 export function createOpenCodeMapper() {
   return (obj: unknown): AgentEvent | AgentEvent[] | null => {
@@ -1666,8 +1668,9 @@ cli: {
       // 不接 `deveco acp`（虽然可用）：CLI 已实测同构，改动更小；ACP 留作备选。
       kind: 'cli',
       // family 独立（2026-12-13 用户拍板）：它虽然基于 OpenCode 扩展，但**能力不同**
-      // ——实测不发 reasoning 事件、模型清单与账号体系（华为账号）都是自己的。
+      // ——模型清单与账号体系（华为账号）都是自己的。
       // 并进 opencode 族会让「同族 = 同账号」这条分组语义说谎。
+      // （reasoning 事件不是区分点：2026-12-15 实测 deveco/GLM-5.3 会发 thinking 块。）
       family: 'deveco',
       familyName: 'DevEco Code',
       surface: 'cli',
@@ -1681,10 +1684,14 @@ cli: {
       // 工具事件与 opencode 同形（tool_use + part.state）。
       capabilities: ['chat', 'code', 'tools'],
       description: '华为鸿蒙 AI 编程智能体，基于 OpenCode，内置 GLM/DeepSeek 免费模型',
-      // ⚠️ **不含 thinking**：2026-12-13 实测加 `--thinking` 后事件序列仍是
-      // step_start / text / step_finish，`reasoning:0`，一条 reasoning 行都不发。
-      // 声明了它，前端就会画出一张永远空着的思考面板 —— 清单在撒谎。
-      eventCapabilities: ['usage', 'cost'],
+      // 事件能力按**能力上限**标（与 opencode 同协议、同 mapper）：
+      //   · thinking：2026-12-15 真跑 `deveco/GLM-5.3` 实测发 reasoning 事件
+      //     （3 个 thinking 块）；2026-12-13 另一模型不发，按模型而定，但至少
+      //     默认模型能给，不能声明成「永远没有」。
+      //   · tool：实测有 tool_use 事件（只有 completed，patch+close 同毫秒、
+      //     无 running 态），mapper 能映射成 tool + tool_result。
+      //   · usage/cost：step_finish 的 tokens 与 cost（免费通道也有 cost=0）。
+      eventCapabilities: ['thinking', 'tool', 'usage', 'cost'],
       icon: 'deveco',
       // 官方 PNG 图标（华为官网资源 + 官方文档内嵌同一枚标志）的像素主色：
       // 最饱和簇为 #C150FF / #9460FF / #70BEFF，取中间紫作强调色。
@@ -1715,9 +1722,9 @@ cli: {
         // --format default|json / --thinking / -m|--model / -s|--session /
         // -c|--continue / --dir / --variant 全在，所以这里与 opencode 同构。
         //
-        // `--thinking` 保留：它只是「显示思考块」的布尔开关。实测当前模型不发
-        // reasoning 事件（reasoning:0），不加也不会多出什么，但将来换到会思考的
-        // 模型时不用再改 argv —— 前端仍按 eventCapabilities 决定画不画面板。
+        // `--thinking` 保留：它只是「显示思考块」的布尔开关。2026-12-13 实测某模型
+        // 不发 reasoning（reasoning:0），但 2026-12-15 真跑 `deveco/GLM-5.3` 实测
+        // 会发 thinking 块 —— 是否出思考块按模型而定，开关始终传着。
         const args = ['run', '--format', 'json', '--thinking'];
         if (ctx.resumeToken) args.push('--session', ctx.resumeToken);
         if (ctx.model) args.push('-m', ctx.model);
