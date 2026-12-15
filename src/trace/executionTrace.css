@@ -193,6 +193,16 @@
 .et-target.mono {
   font-family: var(--font-mono);
 }
+/* 思考行单行预览：与 target 同一弹性槽位，放不下时省略，不挤压动词/耗时 */
+.et-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-secondary);
+  color: var(--td-text-color-placeholder);
+}
 .et-meta {
   flex: 0 0 auto;
   margin-left: auto;

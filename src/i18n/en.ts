@@ -866,6 +866,7 @@ export const en: Record<MessageKey, string> = {
   'chat.trace.phase.verify': 'Verify',
   'chat.trace.pill.answering': 'Writing the answer',
   'chat.trace.pill.doingPrefix': '',
+  'chat.trace.pill.waiting': 'Waiting for model',
   'chat.trace.pill.done': 'Done',
   'chat.trace.pill.elapsed': 'took {n}',
   'chat.trace.redacted': 'Hidden',

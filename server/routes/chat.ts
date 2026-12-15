@@ -1103,6 +1103,10 @@ app.post("/api/chat", async (req, res) => {
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("Connection", "keep-alive");
+  // 反代 / Vite 代理场景明确禁止缓冲，并把响应头立刻刷出：
+  // 否则首包与分片可能被攒到缓冲区满或进程结束才一起到达（观感＝整段蹦出）。
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders?.();
   // C8：静默期心跳，唤醒前端 reader 的重连看门狗（注释帧，前端不解析）
   startSseHeartbeat(res);
 
@@ -2323,6 +2327,8 @@ app.get("/api/runs/:runId/stream", (req, res) => {
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders?.();
   startSseHeartbeat(res);
 
   let closed = false;
@@ -2605,6 +2611,8 @@ app.post("/api/group-chat", async (req, res) => {
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
     res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
     startSseHeartbeat(res);
 
     const sse = (payload: Record<string, unknown>) => {
@@ -3090,6 +3098,8 @@ app.post("/api/workflow/run", async (req, res) => {
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders?.();
   startSseHeartbeat(res);
 
   const sse = (payload: Record<string, unknown>) => {

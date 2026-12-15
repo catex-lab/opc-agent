@@ -362,10 +362,20 @@ ok(
 const idx = live.findIndex(s => s.streaming === '1' && s.revealed > 0);
 ok(idx > 0, '取到「正文已有字」的采样点', String(idx));
 const afterText = idx > 0 ? live.slice(idx) : [];
+// 2026-12-15：折叠防抖（ExecutionTrace FOLD_MIN_VISIBLE_MS = 1000）。
+// 轨迹刚出现不到 1s 时正文就到达（本夹具事件间隔 120ms），过程不能被
+// 「正文一出字」瞬间抹掉；先保留片刻让用户看见步骤，再自动收起。
 ok(
-  afterText.length > 0 && afterText.every(s => s.flowAria === null || s.flowAria === 'false'),
-  '正文一出字，上方摘要线立即折叠',
+  afterText.some(s => s.flowAria === 'true'),
+  '正文刚出字时轨迹仍短暂可见（≥1s 折叠防抖，不瞬收）',
   afterText.map(s => s.flowAria).join(',')
+);
+const foldAt = afterText.findIndex(s => s.flowAria === 'false');
+ok(foldAt >= 0, '正文开始后过程轨迹最终自动折叠', String(foldAt));
+ok(
+  foldAt >= 0 && afterText.slice(foldAt).every(s => s.flowAria === null || s.flowAria === 'false'),
+  '折叠后不再反复展开',
+  afterText.slice(Math.max(0, foldAt)).map(s => s.flowAria).join(',')
 );
 
 // ── [7] 控制台 ─────────────────────────────────────────────────────

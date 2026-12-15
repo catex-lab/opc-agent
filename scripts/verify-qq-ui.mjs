@@ -125,7 +125,10 @@ await page.waitForTimeout(900);
 
 // 通讯录列表不再分段（在线/待处理/未接入），所以定位头像不能依赖 <section>。
 // 用行本身（.tc-list-item）+ 悬停触发区（span.inline-flex）。
-const firstAvatar = page.locator('.tc-list-item span.inline-flex').first();
+// 按显示名定位 WorkBuddy 那一行：A236 起列表按「在线优先 + 显示名字母序」排序，
+// 首行是 Claude Code 而不是 WorkBuddy，不能再取 `.first()`（否则断言随排序漂移）。
+const wbRow = page.locator('.tc-list-item', { hasText: 'WorkBuddy' }).first();
+const firstAvatar = wbRow.locator('span.inline-flex').first();
 ok((await firstAvatar.count()) === 1, '通讯录行里有可悬停的头像区');
 await firstAvatar.hover();
 // 名片有 240ms 延迟：先确认「不是立刻弹」，再等它出现

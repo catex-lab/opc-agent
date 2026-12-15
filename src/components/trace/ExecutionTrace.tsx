@@ -67,6 +67,17 @@ const THINK_LIMIT = 2000;
 const INPUT_LIMIT = 300;
 /** 命令原文的展示上限 */
 const CMD_LIMIT = 500;
+/**
+ * 过程轨迹最少可见时长（ms）。
+ *
+ * 有些通道把过程与正文在同一批事件里一次性送到（非流式 CLI / 整段 jsonl），
+ * 若正文一落下来就立刻收起轨迹，用户根本来不及看到这一轮做过什么。
+ * 流式中触发自动折叠前至少让轨迹完整露出这么久；历史消息（非流式）不受影响，
+ * 仍然立即折叠。手动点击始终优先，不被这个计时器改写。
+ */
+const FOLD_MIN_VISIBLE_MS = 1000;
+/** 思考行的单行预览上限（完整正文点开看） */
+const THINK_PREVIEW_LIMIT = 80;
 
 export interface ExecutionTraceProps {
   /** 一段连续的过程块（thinking / tool），顺序即数组顺序 */
@@ -142,9 +153,31 @@ export function ExecutionTrace({
 
   /** 折叠：手动优先；否则「正文已出现」或「回合已结束」即收（口径在 fold.ts） */
   const [manualFold, setManualFold] = useState<boolean | null>(null);
-  const folded = manualFold !== null
-    ? manualFold
-    : shouldFoldProcess({ hasAnswer: contentStarted, streaming: isStreaming });
+  const shouldFold = shouldFoldProcess({ hasAnswer: contentStarted, streaming: isStreaming });
+  /**
+   * 流式回合里的折叠闸门：轨迹至少露出 FOLD_MIN_VISIBLE_MS 才允许自动收起。
+   * 非流式（历史消息 / 已结束）直接放行，保持「历史默认折叠」不变。
+   */
+  const mountedAtRef = useRef<number>(Date.now());
+  const [foldArmed, setFoldArmed] = useState(!isStreaming);
+  useEffect(() => {
+    if (!isStreaming) {
+      setFoldArmed(true);
+      return;
+    }
+    if (!shouldFold) {
+      setFoldArmed(false);
+      return;
+    }
+    const elapsed = Date.now() - mountedAtRef.current;
+    if (elapsed >= FOLD_MIN_VISIBLE_MS) {
+      setFoldArmed(true);
+      return;
+    }
+    const timer = setTimeout(() => setFoldArmed(true), FOLD_MIN_VISIBLE_MS - elapsed);
+    return () => clearTimeout(timer);
+  }, [isStreaming, shouldFold]);
+  const folded = manualFold !== null ? manualFold : shouldFold && foldArmed;
 
   const runningTool = isStreaming
     ? [...steps].reverse().find(i => i.kind === 'tool' && i.status === 'running')
@@ -164,7 +197,31 @@ export function ExecutionTrace({
     }
     if (isStreaming && contentStarted) return { state: 'answering', text: t('chat.trace.pill.answering') };
     if (runningThink) return { state: 'thinking', text: t('chat.trace.thinkingLive') };
-    if (isStreaming) return { state: 'waiting', text: t('chat.flow.waitingNext') };
+    if (isStreaming) {
+      // 步骤之间的静默期（模型在生成下一步 / 非流式通道在攒整段）也要有
+      // 可动的反馈：挂上「等待模型响应 · 12.3s」，每秒随 tick 刷新，不再只
+      // 摆一句静态的「等待下一步」。
+      let lastAt = 0;
+      for (const s of steps) {
+        const b = s.block;
+        if (b) {
+          const st = typeof b.startedAt === 'number' ? b.startedAt : 0;
+          const en = typeof b.endedAt === 'number' ? b.endedAt : 0;
+          lastAt = Math.max(lastAt, en || st);
+        }
+        const th = s.thinking;
+        if (th) {
+          const st = typeof th.startedAt === 'number' ? th.startedAt : 0;
+          const en = typeof th.endedAt === 'number' ? th.endedAt : 0;
+          lastAt = Math.max(lastAt, en || st);
+        }
+      }
+      const waitSecs = lastAt > 0 ? formatStepDuration(Date.now() - lastAt) : null;
+      return {
+        state: 'waiting',
+        text: `${t('chat.trace.pill.waiting')}${waitSecs ? ` · ${waitSecs}` : ''}`,
+      };
+    }
     return null;
   })();
 
@@ -476,6 +533,12 @@ function StepLine({ item, t }: { item: ResolvedTraceItem; t: Translate }) {
     : hunks != null || !!commandOf(item) || !!item.block?.output || !!item.block?.input;
   const meta = metaText(item, t);
   const target = redacted ? '' : targetText(item, t);
+  // 思考行的单行预览：有些通道一次只给整段思考，收起时只剩「深度思考」
+  // 看不出想了什么；把首行压成一行预览挂在行上，完整正文仍然点开看。
+  const thinkPreview =
+    isThink && !redacted && item.thinking?.text
+      ? item.thinking.text.replace(/\s+/g, ' ').trim().slice(0, THINK_PREVIEW_LIMIT)
+      : '';
 
   return (
     <div
@@ -515,6 +578,11 @@ function StepLine({ item, t }: { item: ResolvedTraceItem; t: Translate }) {
           )}
           {target && (
             <span className={`et-target${commandOf(item) ? ' mono' : ''}`}>{target}</span>
+          )}
+          {thinkPreview && (
+            <span className="et-preview" data-trace-think-preview>
+              {thinkPreview}
+            </span>
           )}
           {item.diff && !isThink && <DiffTag diff={item.diff} />}
           {meta && <span className="et-meta">{meta}</span>}
