@@ -20,6 +20,7 @@
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import process from 'node:process';
+import { exitGate } from './lib/gate-result.mjs';
 
 const ROOT = process.cwd();
 
@@ -134,10 +135,21 @@ function findCurrentExes() {
 const srcIco = readSourceIco(join(ROOT, 'build/icon.ico'));
 const srcBySize = new Map(srcIco.map(e => [e.size, e.data]));
 
-const exes = process.argv.slice(2).length > 0 ? process.argv.slice(2) : findCurrentExes();
+// 3.6：找不到产物不再默认「跳过即通过」。没打包/产物被清理时这里必须红，
+// 否则这条闸门在从没打过包的机器上永远绿，等于不存在；确实要跳过必须显式
+// 传 `--allow-skip`（runner 会把它记成 skip 而不是 pass）。
+const rawArgs = process.argv.slice(2);
+const allowSkip = rawArgs.includes('--allow-skip');
+const explicitExes = rawArgs.filter(a => !a.startsWith('--'));
+const exes = explicitExes.length > 0 ? explicitExes : findCurrentExes();
 if (exes.length === 0) {
-  console.log('⚠ 没找到当前构建的 exe（release-builds/最新目录 或 release/win-unpacked），跳过 —— 这个脚本不阻塞没打包的环境');
-  process.exit(0);
+  if (allowSkip) {
+    console.log('⚠ 没找到当前构建的 exe（release-builds/最新目录 或 release/win-unpacked），--allow-skip 显式跳过');
+    exitGate({ skip: 1 });
+  }
+  console.error('✗ 没找到当前构建的 exe（release-builds/最新目录 或 release/win-unpacked）—— 没有产物就无从核对内嵌图标');
+  console.error('  若确实要在未打包环境跳过，请显式传 --allow-skip（会被记为 skip，不算 pass）');
+  exitGate({ fail: 1 });
 }
 
 let fail = 0;
@@ -176,6 +188,7 @@ for (const exe of exes) {
 
 if (fail > 0) {
   console.error(`\n✗ ${fail}/${total} 个尺寸不符 —— exe 里的图标不是当前设计，需要重新打包`);
-  process.exit(1);
+  exitGate({ pass: total - fail, fail });
 }
 console.log(`\n✓ ${total}/${total} 全部一致：打包产物内嵌的就是当前图标（2026-10-29 起为设计稿位图，2026-12-01 换为银灰金属猫咪徽章）`);
+exitGate({ pass: total });

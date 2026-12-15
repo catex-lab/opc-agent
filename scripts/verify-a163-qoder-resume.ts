@@ -31,6 +31,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { AGENT_DEFS } from '../server/agents/definitions.js';
 import type { SendContext } from '../server/agents/types.js';
+import { exitGate } from './lib/gate-result.mjs';
 
 let pass = 0;
 let fail = 0;
@@ -218,12 +219,15 @@ console.log('');
 if (skipped.length) {
   console.log(`⊘ 跳过 ${skipped.length} 项：`);
   for (const s of skipped) console.log(`   - ${s}`);
-  if (process.env.A163_REQUIRE_LIVE === '1') {
-    console.log('  ✗ A163_REQUIRE_LIVE=1：跳过也算失败');
+  // 3.6：跳过默认计失败（真机未登录/未装不能冒充「续接验证通过」）。
+  // 兼容旧开关 A163_REQUIRE_LIVE=1；确需放行请显式设 A163_ALLOW_SKIP=1。
+  const allowSkip = process.env.A163_ALLOW_SKIP === '1' && process.env.A163_REQUIRE_LIVE !== '1';
+  if (!allowSkip) {
+    console.log('  ✗ 跳过默认计失败（确需跳过请显式设 A163_ALLOW_SKIP=1）');
     fail += skipped.length;
   } else {
-    console.log('  （设 A163_REQUIRE_LIVE=1 可把跳过判成失败）');
+    console.log('  （A163_ALLOW_SKIP=1：跳过记为 skip，不算 pass）');
   }
 }
-console.log(`\nA163：${pass} 通过，${fail} 失败`);
-process.exit(fail > 0 ? 1 : 0);
+console.log(`\nA163：${pass} 通过，${fail} 失败${skipped.length ? `，跳过 ${skipped.length}` : ''}`);
+exitGate({ pass, fail, skip: skipped.length });

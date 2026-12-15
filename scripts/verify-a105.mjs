@@ -39,6 +39,7 @@ import {
   shortcutInstallRoot,
 } from '../server/agents/probe.ts';
 import { AGENT_DEFS } from '../server/agents/definitions.ts';
+import { exitGate } from './lib/gate-result.mjs';
 
 let pass = 0;
 let fail = 0;
@@ -370,9 +371,15 @@ console.log('\n[6] 真探测（起子进程，几秒内完成）');
 }
 
 // ---------- 汇总 ----------
+// 3.6：显式跳过不再默认算通过。环境缺 ZCode 时安装态断言确实无法验证，
+// 但「没验证」不等于「通过了」—— 默认把跳过计入失败；确认接受该环境限制
+// 时显式设 A105_ALLOW_SKIP=1，此时状态为 skip（仍不算 pass）。
+const allowSkip = process.env.A105_ALLOW_SKIP === '1';
+const effectiveFail = fail + (!allowSkip && skipped > 0 ? skipped : 0);
 console.log(
   `\nA105 结果：${pass}/${pass + fail}` +
     (skipped ? `，显式跳过 ${skipped} 条（非断言）：${skipList.join('；')}` : '') +
-    (fail ? `，失败项：${failures.join('；')}` : '')
+    (fail ? `，失败项：${failures.join('；')}` : '') +
+    (!allowSkip && skipped > 0 ? '；跳过默认计失败（确需跳过请设 A105_ALLOW_SKIP=1）' : '')
 );
-process.exit(fail ? 1 : 0);
+exitGate({ pass, fail: effectiveFail, skip: skipped });

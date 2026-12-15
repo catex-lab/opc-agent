@@ -21,6 +21,7 @@
 
 // 必须先于所有 server/** import：把 OPC_DATA_DIR 指向临时目录，绝不触碰真实 data/
 import './lib/temp-data-dir.js';
+import { exitGate } from './lib/gate-result.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -66,7 +67,9 @@ function eq(actual: unknown, expected: unknown, label: string): void {
  * TerminateProcess），相关断言在这台机器上无法验。算「跳过」而不是
  * 「通过」—— 把跳过往通过里算是自欺欺人。
  */
+let skippedCount = 0;
 function skip(label: string, reason: string): void {
+  skippedCount++;
   console.log(`  ⊘ ${label} — 跳过：${reason}`);
 }
 
@@ -681,9 +684,10 @@ setInterval(() => {}, 1000);
   fs.rmSync(root, { recursive: true, force: true });
 }
 
-console.log(`\nA106 结果：${total - failures.length}/${total} 通过`);
+console.log(`\nA106 结果：${total - failures.length}/${total} 通过${skippedCount ? `，平台跳过 ${skippedCount} 条` : ''}`);
 if (failures.length > 0) {
   console.log('失败项：');
   for (const f of failures) console.log(`  - ${f}`);
-  process.exit(1);
 }
+// 平台性跳过（Windows 无 POSIX 信号语义）记为 skip，不算 pass
+exitGate({ pass: total - failures.length, fail: failures.length, skip: skippedCount });
