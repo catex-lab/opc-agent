@@ -180,7 +180,6 @@ export class AcpPort implements AgentPort {
   private readonly spawnChild: (() => ChildProcessWithoutNullStreams) | undefined;
 
   private child: ChildProcessWithoutNullStreams | null = null;
-  private wire: AcpWire | null = null;
   private agentCaps: AgentCaps | null = null;
   /**
    * B3：ACP `mode` 配置项（kimi 实测 `{id:'mode', category:'mode'}`）。
@@ -223,7 +222,6 @@ export class AcpPort implements AgentPort {
       child.once('exit', () => resolve());
     });
     const wire = new AcpWire(child);
-    this.wire = wire;
 
     // 握手中止：Supervisor 判空闲到点会 abort。没有这条，abort 只让引擎不再等，
     // 卡住的进程会留在这儿（下次 open 又拉起一个，进程越堆越多）。

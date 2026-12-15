@@ -34,8 +34,7 @@ import { harnessManager } from './harness-manager.js';
 import {
   OPC_HARNESS_ENV,
   OPC_TOKEN_HEADER,
-  type HarnessUiEvent,
-} from '../shared/harness-protocol.js';
+  } from '../shared/harness-protocol.js';
 
 // ── M01：进程模型选择（绞杀者第 1 期 / 设计 §10.1 方案 A）──────────────────
 //

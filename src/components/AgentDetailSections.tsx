@@ -17,13 +17,11 @@ import { subscribeCredentialChanges } from '../lib/credentialEvents';
 import { useAgentLogin } from '../agentLogin';
 import { agentStatusCopy } from '../agentStatusCopy';
 import {
-  AVAILABILITY_META,
   CAPABILITY_META,
   EVENT_CAPABILITY_META,
   EVENT_CAPABILITY_ORDER,
   REGION_META,
   SURFACE_META,
-  availabilityLabelOf,
   type AgentAccount,
   type RegisteredAgent,
 } from '../types';

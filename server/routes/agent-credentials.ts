@@ -25,7 +25,7 @@ export function registerAgentCredentialRoutes(app: Express): void {
    * 只返回「声明了 credential 的」——没声明的（走 OAuth / 登录态文件的）
    * 在这里列出来只会让用户填一个不生效的 Key。
    */
-  app.get("/api/agent-credentials", (req, res) => {
+  app.get("/api/agent-credentials", (_req, res) => {
     try {
       res.json({ credentials: listCredentials() });
     } catch (error: any) {

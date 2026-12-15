@@ -277,22 +277,6 @@ const PRESET_TEMPLATES: Array<{
 ];
 
 /**
- * T5-3：「打开登录终端」的目标条目。
- *
- * 登录代管终端按 agentId 找定义表里的 `login` 命令（server/agents/loginRunner.ts）。
- * `workbuddy` 目前没有已核实的 CLI 登录命令（定义表只有 opencode 收录了 login），
- * 点开后终端会如实显示服务端返回的错误，而不是装作登录可用。
- * 这里只提供名册同构的最小条目——对话框本身只消费 `agent.id`。
- */
-const WORKBUDDY_TERMINAL_AGENT: RegisteredAgent = {
-  id: 'workbuddy',
-  name: 'WorkBuddy',
-  kind: 'sdk',
-  capabilities: [],
-  status: { availability: 'unknown', installed: false, probedAt: '' },
-};
-
-/**
  * T3-1 / T4-1 / T5-1：组间通栏分割线。
  *
  * 拆组后「组与组的边界」不能再靠留白猜——效果图里是一条通栏细线 +
@@ -1537,7 +1521,6 @@ function CloseBehaviorSetting() {
     label: t(o.labelKey),
     hint: t(o.hintKey),
   }));
-  const current = options.find(option => option.value === behavior) ?? options[0];
 
   return (
     <div
@@ -1740,7 +1723,6 @@ function LinkOpenModeSetting() {
     label: t(o.labelKey),
     hint: t(o.hintKey),
   }));
-  const current = options.find(option => option.value === mode) ?? options[0];
 
   return (
     <div className="opc-enum-setting" data-link-open-setting>
@@ -1810,7 +1792,6 @@ function InterfaceLanguageSetting() {
     label: t(o.labelKey),
     hint: t(o.hintKey),
   }));
-  const current = options.find(option => option.value === language) ?? options[0];
 
   return (
     <div
@@ -1882,7 +1863,6 @@ function AnswerLanguageSetting() {
     label: t(o.labelKey),
     hint: t(o.hintKey),
   }));
-  const current = options.find(option => option.value === language) ?? options[0];
 
   return (
     <div className="opc-enum-setting" data-answer-language-setting>

@@ -74,7 +74,7 @@ export function AcpSessionPanel({
   open,
   agentId,
   agentName,
-  sessionId,
+  sessionId: _sessionId,
   cwd,
   additionalDirectories,
   hasRemoteContext,

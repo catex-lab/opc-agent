@@ -265,7 +265,7 @@ export function registerAgentRosterRoutes(app: Express): void {
   });
 
   // 主动触发全量探测（首次打开名册页时调用）
-  app.post("/api/agents/probe", async (req, res) => {
+  app.post("/api/agents/probe", async (_req, res) => {
     try {
       const payload = rosterPayload(await registry.probeAll(true));
       res.json({ ...payload, comingSoon: comingSoonList() });

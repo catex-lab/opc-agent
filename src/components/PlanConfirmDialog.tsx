@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Dialog, MessagePlugin } from 'tdesign-react';
 import { TcButton } from './TcButton';
 import { EnumSelect } from './EnumSelect';
@@ -59,12 +59,6 @@ export function PlanConfirmDialog({
     if (!open) return;
     setItems(seedPlanFromMembers(memberIds, task));
   }, [open, memberIds, task]);
-
-  const nameOf = useMemo(() => {
-    const map = new Map<string, string>();
-    memberIds.forEach((id, i) => map.set(id, memberNames[i] ?? id));
-    return (id: string) => map.get(id) ?? id;
-  }, [memberIds, memberNames]);
 
   const patch = (index: number, next: Partial<PlanItem>) => {
     setItems(prev => prev.map((it, i) => (i === index ? { ...it, ...next } : it)));

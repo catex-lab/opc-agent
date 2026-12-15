@@ -218,7 +218,7 @@ function expandHome(p: string): string {
 }
 
 /** 装了但还没写过产品配置的目录也列出来，让 UI 能如实显示「检测到目录、读不到声明」 */
-function fallbackRoots(home: string, found: string[]): string[] {
+function fallbackRoots(_home: string, found: string[]): string[] {
   const roots: string[] = [];
   const defRoot = expandHome(hardcodedSpec().configDir);
   if (!found.includes(defRoot) && isDir(defRoot)) roots.push(defRoot);

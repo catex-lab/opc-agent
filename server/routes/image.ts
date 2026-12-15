@@ -26,7 +26,7 @@ import {
 
 export function registerImageRoutes(app: Express): void {
   /** 生图 provider 的可用性（前端据此在生图场景显示修复指引） */
-  app.get("/api/image/providers", (req, res) => {
+  app.get("/api/image/providers", (_req, res) => {
     try {
       res.json({
         providers: imageProvidersStatus(),

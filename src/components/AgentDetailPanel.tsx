@@ -10,7 +10,6 @@ import { LoginTerminalDialog } from './LoginTerminalDialog';
 import { AgentUpgradeDialog } from './AgentUpgradeDialog';
 import { agentStatusViewOf, availabilityLabelOf, type RegisteredAgent } from '../types';
 import type { AgentProbeFeedback } from '../agentProbe';
-import { describeProbeFeedback } from '../agentProbe';
 import { useTranslation } from '../i18n';
 import { api } from '../api';
 import { TcButton } from './TcButton';

@@ -32,7 +32,7 @@ import { dataDirPath } from '../paths.js';
 import { listItems, listSources } from './store.js';
 import { scanAllMcp } from './import.js';
 import { targetOf } from './targets.js';
-import { mirrorSkill, safeDirName, MIRROR_ROOT } from './inject.js';
+import { mirrorSkill, safeDirName } from './inject.js';
 
 export interface McpComputeResult {
   /** 真正写进文件的条目名（空数组 = 没有可分发内容） */

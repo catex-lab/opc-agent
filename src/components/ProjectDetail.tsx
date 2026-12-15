@@ -67,7 +67,7 @@ export function ProjectDetail({
   onRename,
   onDelete,
   onBack,
-  compact = false,
+  compact: _compact = false,
 }: ProjectDetailProps) {
   const [renaming, setRenaming] = useState(false);
   const [draftName, setDraftName] = useState(project.name);

@@ -414,7 +414,6 @@ app.post("/api/sessions/:sessionId/handoff", (req, res) => {
     const target = registry.get(targetAgentId);
     if (!target) return res.status(404).json({ error: `未知的 Agent: ${targetAgentId}` });
 
-    const fromName = registry.get(session.agent_id || '')?.name || session.agent_id || '上一任';
     // 摘要在切换**之前**取：消息还是那个对话的完整样子
     let rows: db.DbMessage[] = [];
     try {
@@ -3072,8 +3071,8 @@ app.post("/api/workflow/run", async (req, res) => {
     reasoningEffort,
     permissionMode,
     scenarioId,
-    systemPrompt,
-    title,
+    systemPrompt: _systemPrompt,
+    title: _title,
     kbScope,
     // P5：定时任务预算透传给每一棒的 supervisor
     budgetMs: rawBudgetMs,

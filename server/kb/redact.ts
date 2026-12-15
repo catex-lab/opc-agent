@@ -92,7 +92,7 @@ export function redactForStorage(input: string): RedactionResult {
     return scheme;
   });
 
-  text = text.replace(ENV_LINE, (match, prefix: string, key: string, sep: string, value: string) => {
+  text = text.replace(ENV_LINE, (match, prefix: string, key: string, _sep: string, value: string) => {
     if (!value.trim()) return match;
     // 两个条件都成立才删值：
     //   1. 敏感键名（KEY / TOKEN / SECRET / PASSWORD / CREDENTIAL / AUTH …）；

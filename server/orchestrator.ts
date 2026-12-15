@@ -558,7 +558,7 @@ async function runBroadcast(
 /** 并行模式共用的失败记账：有失败的成员就出一条如实 note（名字 + 截断的原因） */
 function noteFailures(
   label: string,
-  ids: string[],
+  _ids: string[],
   results: Array<{ id: string; r: AgentTurnResult }>,
   deps: OrchestratorDeps
 ): void {

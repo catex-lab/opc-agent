@@ -36,7 +36,6 @@
 import fs from 'node:fs';
 import { normalizeSessionCapabilities, type CapabilityDecl, type CapabilityInput } from '../../../shared/agent-capabilities.js';
 import { injectionDeclFor } from '../../extensions/targets.js';
-import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import type { ThreadEvent, ThreadOptions } from '@openai/codex-sdk';

@@ -601,7 +601,6 @@ export function useChat(options: UseChatOptions) {
 
     let realSessionId: string = sessionId!;
     let realAssistantMessageId = tempAssistantMessageId;
-    let usedModel = selectedModel;
     /** P1：一局只回显一次。断线重连会重放 run_start，不能每条都弹提示 */
     let modelResolvedDone = false;
     let errorText = '';
@@ -811,10 +810,9 @@ export function useChat(options: UseChatOptions) {
       let runAttribution: { agentId: string; model: string | null } | null = null;
 
       /** init / run_start 共用：把临时会话与气泡 id 换成后端的真值 */
-      const applyInit = (sid: string, mid: string, modelId?: string, modelEffective?: string) => {
+      const applyInit = (sid: string, mid: string, _modelId?: string, modelEffective?: string) => {
         if (sid) realSessionId = sid;
         if (mid) realAssistantMessageId = mid;
-        if (modelId) usedModel = modelId;
 
         /* P1：把服务端盖章的生效模型回显到输入框。
          *
@@ -836,7 +834,6 @@ export function useChat(options: UseChatOptions) {
             requested: selectedModel,
           });
           if (decision.echo) {
-            usedModel = decision.effective;
             onModelResolved?.({
               sessionId: realSessionId,
               effective: decision.effective,
@@ -1319,7 +1316,6 @@ export function useChat(options: UseChatOptions) {
         if (sealOpenBlocks(blocks)) flush();
       };
 
-      let ended = false;
       const resp = await api.stream(
         `/api/runs/${encodeURIComponent(run.runId)}/stream?after=0`,
         { signal: controller.signal }
@@ -1327,7 +1323,6 @@ export function useChat(options: UseChatOptions) {
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       await readSseStream(resp, (data: any) => {
         if (data?.type === 'run_end' || data?.type === 'done') {
-          ended = true;
           flush();
           patch({ isStreaming: false });
           return;
@@ -1335,7 +1330,6 @@ export function useChat(options: UseChatOptions) {
         if (applyRunEvent(blocks, data as RunEvent)) schedule();
       }, { onChunk: () => {} });
       // 流自然结束（服务端在 run_end 后 end()）= 这一轮结束
-      ended = true;
       flush();
       patch({ isStreaming: false });
     } catch (error) {

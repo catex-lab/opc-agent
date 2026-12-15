@@ -5,7 +5,6 @@ import { AgentAvatar } from './AgentAvatar';
 import { StatusDot } from './StatusDot';
 import { useAgentRemarks } from '../agentRemarks';
 import {
-  AVAILABILITY_META,
   CAPABILITY_META,
   agentStatusViewOf,
   availabilityLabelOf,

@@ -6,8 +6,7 @@ import {
   useRef,
   lazy,
   Suspense,
-  type PointerEvent as ReactPointerEvent,
-} from 'react';
+  } from 'react';
 import { Routes, Route, useNavigate, useParams, useLocation } from 'react-router-dom';
 import { v4 as uuidv4 } from 'uuid';
 import { MessagePlugin } from 'tdesign-react';

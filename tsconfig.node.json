@@ -21,7 +21,9 @@
     "moduleResolution": "bundler",
     "allowSyntheticDefaultImports": true,
     "skipLibCheck": true,
-    "strict": true
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
   },
   "include": ["vite.config.ts", "server/**/*.ts", "electron/**/*.ts", "shared/**/*.ts", "harness/**/*.ts"]
 }

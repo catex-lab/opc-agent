@@ -54,7 +54,6 @@ import { appendFailureAdvice } from '../recovery.js';
 // 本机 token —— SDK 正是用 `undefined` 表示该变量不传给子进程（类型也允许）。
 import { OPC_LOCAL_TOKEN_ENV } from '../../../shared/harness-protocol.js';
 // P5 修2：首内容等待说明的看门狗（与 claude/codex 同一份）
-import { armWaitNote } from '../waitNote.js';
 // A222：登录流全局单飞。探测必须先让路，且只在流活着时下发它的 URL。
 import { activeLoginFlowAuthUrl, isLoginFlowActive } from '../loginFlow.js';
 // A214：首字护栏。send() → 首条流事件是 SDK 通道唯一的「无限等」窗口，

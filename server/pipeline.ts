@@ -56,7 +56,6 @@ import {
   markReplanned,
   nextReplanState,
   replanPrompt,
-  shouldReplan,
   MAX_REPLANS_PER_RUN,
   REPLAN_FAILURE_THRESHOLD,
 } from './orchestration-replan.js';

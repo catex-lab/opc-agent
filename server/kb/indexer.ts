@@ -15,7 +15,6 @@
 
 import * as chatDb from '../db.js';
 import { normalizeProjectPath } from '../project-key.js';
-import { textOfBlocks } from '../../shared/blocks.js';
 import {
   chunkMessages,
   estimateTokens,

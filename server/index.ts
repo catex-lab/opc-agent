@@ -4,7 +4,6 @@ import './env.js';
 
 import express from "express";
 import { unstable_v2_createSession, unstable_v2_authenticate } from "@tencent-ai/agent-sdk";
-import { v4 as uuidv4 } from "uuid";
 import path from "path";
 import fs from "fs";
 import crypto from "node:crypto";
@@ -17,20 +16,8 @@ import { isHeaderlessAssetRequest } from "./public-assets.js";
 // 这些一次性调用上只是噪音）；`import * as db` 仍然保留给既有调用点。
 import {
   backfillSessionProjects,
-  createProjectTask,
-  deleteProject,
-  deleteProjectTask,
-  getOrCreateProject,
-  getProject,
-  getProjectByPath,
-  isProjectTaskStatus,
-  listProjectTasks,
-  listProjects,
-  renameProject,
-  updateProjectTask,
-} from "./db.js";
+  } from "./db.js";
 // A220：会话项目归属的唯一推导入口（/api/sessions / PATCH / /api/chat 共用）。
-import { projectIdForCwd } from "./project-ownership.js";
 import { registry } from "./agents/registry.js";
 // A222：登录流全局单飞（探测 / check-login / 显式登录共用一个 CLI）。
 // loginFlowStatus / startLoginFlow 的 HTTP 路由已迁 routes/custom-agents.ts（F0-02②）。
@@ -39,7 +26,6 @@ import {
   isLoginFlowActive,
 } from "./agents/loginFlow.js";
 import { SDK_LOGIN_WAIT_MS } from "./agents/adapters/sdk.js";
-import { scoreAgentSkills, type PermissionMode } from "./agents/types.js";
 import { agentAcceptsModel, findDef, registerCustomDefs } from "./agents/definitions.js";
 // A155：SDK 产品参数（environment / endpoint / configDir）的唯一展开点。
 // 适配器与这里的两个路由共用它，避免「一处修好、另一处仍是 external」。
@@ -53,25 +39,15 @@ import {
 // A212：数据根水位线与续接令牌对账（换根后旧 CLI 会话令牌批量作废）。
 import { reconcileWorkbuddyResumeTokens } from "./agents/wbRootEpoch.js";
 import {
-  createCustomSpec,
   customSpecToDefinition,
-  deleteCustomSpec,
   loadCustomSpecs,
-  normalizeCustomInput,
-  updateCustomSpec,
-} from "./agents/customAgents.js";
+  } from "./agents/customAgents.js";
 // A223：手动接入的本地 CLI Agent（分发声明 + 启动验证）。与上面的 HTTP 自建
 // 同属「用户自建」，但存储与合成定义完全分开（见模块头注释）。
 import {
-  createCustomCliSpec,
   customCliSpecToDefinition,
-  deleteCustomCliSpec,
   loadCustomCliSpecs,
-  normalizeCustomCliInput,
-  resolveCustomCliCommand,
-  trialCustomCli,
-  updateCustomCliSpec,
-} from "./agents/customCliAgents.js";
+  } from "./agents/customCliAgents.js";
 // A224：定时派活。cron 是纯函数解析器；调度器到点后对**本机**聊天路由
 // 自取回（self-fetch），与手发消息走同一条链（理由见模块头注释）。
 // HTTP 面已迁 server/routes/schedules.ts（F0-02②）；这里只留启动接线。
@@ -79,45 +55,23 @@ import { startScheduler, stopScheduler } from "./scheduler.js";
 // A228：远程审批的 IM 通知渠道。config 存 data/notify-channels.json，
 // 审批走一次性 token 的 GET 链接（IM 卡片里能点的只有链接）。
 import {
-  approvalBaseOf,
-  consumeRemoteToken,
   loadNotifyConfig,
   notifyPermissionRequest,
-  notifyTest,
-  saveNotifyConfig,
-  validateNotifyUrl,
-  type NotifyChannelKind,
-} from "./notify.js";
+  } from "./notify.js";
 import { setPendingPermissionObserver } from "./agents/permissionMeta.js";
 // P1 canary 与 P2 登录代管的路由已迁 server/routes/agent-roster.ts（F0-02②）；
 // loginRunner 本体仍被「用户自建 Agent」分区的 /login/start·status 使用。
 // A224 续：cron 解析与预览（调度器本体在 scheduler.js）
 // A225：群聊并行隔离。创建 / 汇合 / 清理都在本模块，路由只管时机与 note。
-import {
-  cleanupWorktrees,
-  createWorktrees,
-  isGitWorkTree,
-  mergeWorktree,
-} from "./worktree.js";
 // 生图路由已迁 server/routes/image.ts（F0-02②），image 适配器与缓存符号随迁。
 // P2：日志侧的令牌 / 认证 URL 统一脱敏，出参侧的掩码在 agent-credentials.ts。
-import { redactSecret, redactUrl } from "./log-redact.js";
+import { redactUrl } from "./log-redact.js";
 // F0-02②：头像路由已迁 server/routes/avatars.ts；这两个符号仍被
 // 「用户自建 Agent」分区的 Logo 路由使用，随该分区迁移时一并挪走。
-import { clearAgentLogo, deleteAvatarFileIfUnused } from "./avatar-store.js";
-import { validateDirectory } from "./workspaceDir.js";
 // 验证闭环路由已迁 server/routes/verify.ts（F0-02②），四个模块随迁。
 import { loadAgentCredentials } from "./agent-credentials.js";
-import { runOrchestration, isInternalPhase, type TurnPhase } from "./orchestrator.js";
-import { createTurnRunner } from "./turn-runner.js";
-import { runWorkflow, WORKFLOW_TEMPLATE } from "./workflow.js";
-import { RunProjector } from "./agents/projector.js";
-import { runProfileOf } from "./agents/capability.js";
-import { probeCapabilities } from "./agents/capability-probe.js";
-import { publishRunEvent, runHub } from "./run-hub.js";
 // auth 类错误（401/凭据失效）的自动善后：对该 Agent 立刻 re-probe 一次。
 // 与群聊 turn-runner 走同一个模块 —— 单聊、群聊的口径必须一致。
-import { maybeReprobeOnAuthError } from "./agents/auth-recovery.js";
 // B2：进程级异常兜底 + Express 统一错误中间件。策略「记日志继续跑」由
 // 用户拍板（桌面单窗口：进程一退就是白屏，用户没有自救手段）。
 import { errorMiddleware, installCrashGuard } from "./crash-guard.js";
@@ -126,56 +80,18 @@ import { errorMiddleware, installCrashGuard } from "./crash-guard.js";
 // （见 server/memory.ts 的 withMemoryContext），这里只暴露读写与检索。
 import {
   bootMemory,
-  deleteSkill,
-  listSkills,
-  memoryStats,
-  projectMemoryStats,
-  projectScope,
-  readCoreMemory,
-  readSkill,
-  readUserProfile,
-  reindexMemory,
-  searchMemory,
-  writeCoreMemory,
-  writeSkill,
-  writeUserProfile,
-} from "./memory.js";
+  } from "./memory.js";
 // A40 权限门禁的自定义规则（JSON 配置，人可读可改）
 import {
-  BUILTIN_NOTE,
-  PERMISSION_RULES_PATH,
   loadPermissionRules,
-  savePermissionRules,
-} from "./permission-rules.js";
+  } from "./permission-rules.js";
 // 持久授权（2026-11-12 变体 A「该 Agent 永久」）：落库 / 撤销 / 命中查询
-import { listGrants, addGrant, removeGrant } from "./permission-grants.js";
 // 待授权元数据（requestId → agentId + toolName）。落库键必须来自事件流
 // 而不是前端回传 —— 见 POST /api/permission-response 里的取用。
-import { takePendingPermissionMeta } from "./agents/permissionMeta.js";
-import { distillSkill } from "./skill-distill.js";
 // A164 扩展（技能 + MCP 的统一管理）。**只读用户的 Agent 目录**，
 // 不写任何 `~/.<agent>/` 下的东西 —— 见 PLAN-EXTENSIONS.md §2.1。
-import {
-  acceptSource as extAcceptSource,
-  applyNormalized as extApplyNormalized,
-  deleteItem as extDeleteItem,
-  findItem as extFindItem,
-  listItems as extListItems,
-  listSources as extListSources,
-  listTargets as extListTargets,
-  revertNormalized as extRevertNormalized,
-  stats as extStats,
-  toggleEnabled as extToggleEnabled,
-  toggleKindEnabled as extToggleKindEnabled,
-  updateLocal as extUpdateLocal,
-  type ExtensionKind,
-} from "./extensions/store.js";
-import { runImport as extRunImport, refreshItem as extRefreshItem, redactConfig, scanAllMcp } from "./extensions/import.js";
-import { scanSensitive } from "./extensions/safety.js";
-import { applyHits as extApplyHits, normalizeSkillBody } from "./extensions/normalize.js";
 // P1 跨 Agent 知识库：独立 data/kb.sqlite，后台回填最近 90 天。
 import { bootKnowledgeBase } from "./kb/indexer.js";
-import { buildKbInjection } from "./kb/inject.js";
 import { registerKbRoutes } from "./kb/routes.js";
 // F0-02②：路由分区（绞杀者）。每区一个 register*Routes(app, deps)，
 // 依赖显式传入，避免把 index.ts 的模块级闭包偷偷带过去。
@@ -185,7 +101,7 @@ import { registerUserProfileRoutes } from "./routes/user-profile.js";
 import { registerAvatarRoutes } from "./routes/avatars.js";
 import { registerPreferencesRoutes } from "./routes/preferences.js";
 import { registerMcpExitRoutes } from "./routes/mcp-exit.js";
-import { registerAgentRosterRoutes, withObservedCapabilities } from "./routes/agent-roster.js";
+import { registerAgentRosterRoutes } from "./routes/agent-roster.js";
 import { registerImageRoutes } from "./routes/image.js";
 import { registerVerifyRoutes } from "./routes/verify.js";
 import { registerScheduleRoutes } from "./routes/schedules.js";
@@ -198,24 +114,10 @@ import { registerChatRoutes, type ChatRoutesDeps } from "./routes/chat.js";
 import { registerVendorComponentRoutes } from "./routes/vendor-components.js";
 // 重做 P1：新执行层（OPC_ENGINE=v2 时才注册 /api/v2/runs/*，默认关闭）
 import { registerEngine } from "./engine/index.js";
-import { buildMcpConfig, safeAgentId } from "./extensions/distribute.js";
-import { applyDrift as extApplyDrift, scanDrift as extScanDrift } from "./extensions/drift.js";
-import {
-  distributableTargetCount as extDistributableTargetCount,
-  MATRIX_STATES as EXT_MATRIX_STATES,
-  MODE_LABEL as EXT_MODE_LABEL,
-  TARGETS as EXT_TARGETS,
-} from "./extensions/targets.js";
-import { errorTextOfBlocks, textOfBlocks, toolCallsOfBlocks } from "../shared/blocks.js";
 // A207：CLI 会话里的悬空回合识别（切模型/续接前先问用户）。
-import { findDanglingTurn, opencodeSessionDirectory, sameDirectory } from "./dangling.js";
 // A208：HTTP 直连型 Agent 的历史装配（复用 kb 的 token 估算与预算思路）。
-import { assembleHistory, HISTORY_TOKEN_BUDGET, historySummary } from "./history.js";
 // CapabilityProfile 类型随名册 helper 迁 server/routes/agent-roster.ts（F0-02②）。
-import type { RunEvent } from "../shared/blocks.js";
 import {
-  resolveModelForAgent,
-  resolveStoredModelForAgent,
   setCatalogModelLookup,
   setConfiguredModelLookup,
   setPlatformModelLookup,
@@ -225,12 +127,6 @@ import {
 import { ensureCatalogLoaded, isCatalogModel } from "./agents/modelCatalog.js";
 import { listCliConfiguredModels } from "./agents/cliConfiguredModels.js";
 // COMING_SOON_AGENTS 的下发已随名册路由迁 server/routes/agent-roster.ts（F0-02②）。
-import {
-  beginRunTiming,
-  isFirstContentEvent,
-  noteFirstContent,
-  takeRunTiming,
-} from "./agents/runTimingMeta.js";
 import { makeProvenance, type Provenance } from "../shared/provenance.js";
 // A115/A135：用户资料与界面偏好的 HTTP 读写已迁 server/routes/*；
 // 这里只保留 index.html 内联用的 prefsAsInlineScript（A135 首帧同步读取）。
@@ -241,8 +137,6 @@ import { systemLocaleTag } from "./system-locale.js";
 import { mapSdkModels } from "./agents/sdk-models.js";
 import { readDeclaredModels } from "./agents/wbProductConfig.js";
 import type { ModelOption } from "./agents/modelCatalog.js";
-import { getScenario } from "../shared/scenarios.js";
-import { parsePermissionBody } from "../shared/permissions.js";
 
 /**
  * A223：自建定义表的统一重灌入口。
@@ -467,7 +361,6 @@ import {
   invalidateAllModelCaches,
 } from "./model-cache.js";
 // C8：SSE 静默心跳。独立文件，闸门可直接 import 函数本体验证。
-import { startSseHeartbeat } from "./sse-heartbeat.js";
 
 // cachedModels / sdkDefaultModel / sdkModelsProbedAt 现在是 model-cache.ts 导出的
 // `let` 变量。index.ts 里仍需要「读写同一份可变引用」—— 用 getter 转发，
@@ -533,7 +426,7 @@ setConfiguredModelLookup((agentId, modelId) => {
 });
 
 // 健康检查
-app.get("/api/health", (req, res) => {
+app.get("/api/health", (_req, res) => {
   res.json({
     status: "ok",
     timestamp: new Date().toISOString(),
@@ -591,7 +484,7 @@ function sdkRuntimeFor(agentId: string) {
 }
 
 // 检查 WorkBuddy（SDK 通道）的登录状态
-app.get("/api/check-login", async (req, res) => {
+app.get("/api/check-login", async (_req, res) => {
   // A222 契约是「60 秒内必须有应答」。实测（2026-11-24）WorkBuddy CLI 偶发
   // initialize 慢到撞满厂商 SDK 传输层的 60s 硬超时（@tencent-ai/agent-sdk
   // process-transport），我们传的 `timeout: SDK_LOGIN_WAIT_MS` 管不到
@@ -855,7 +748,7 @@ function sdkModelsProvenance(): Provenance | null {
 // `{ modelId, name }`，把 credits（→ 免费/付费）、中文简介、上下文长度全丢了，
 // 模型菜单因此只剩名字（与 opencode 的 A57 是同一类问题）。
 // raw 拿不到时退回 thin，行为与改造前一致。
-app.get("/api/models", async (req, res) => {
+app.get("/api/models", async (_req, res) => {
   try {
     const { models } = await loadSdkModels();
     res.json({

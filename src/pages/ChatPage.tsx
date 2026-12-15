@@ -36,7 +36,6 @@ import { GroupReviewPanel } from '../components/GroupReviewPanel';
 import { useOrchestrationCheckpoints } from '../hooks/useOrchestrationCheckpoints';
 import { OrchestrationCheckpointPanel } from '../components/OrchestrationCheckpointPanel';
 import { AgentDetailModal } from '../components/AgentDetailModal';
-import { PermissionGapNotice } from '../components/PermissionGapNotice';
 import { WorkflowDialog } from '../components/WorkflowDialog';
 import { PlanConfirmDialog } from '../components/PlanConfirmDialog';
 import { DanglingNotice } from '../components/DanglingNotice';

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { Button } from 'tdesign-react';
 import { TcButton } from './TcButton';
-import { useTranslation, type MessageKey } from '../i18n';
+import { useTranslation } from '../i18n';
 import type { RegisteredAgent } from '../types';
 import { api } from '../api';
 

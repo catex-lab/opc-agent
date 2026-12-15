@@ -341,7 +341,6 @@ export function setSessionIndexEnabled(
   enabled: boolean,
   meta?: { sourceKind: string; visibility: string }
 ): KbSessionState {
-  const now = new Date().toISOString();
   getKbDb()
     .prepare(`
       INSERT INTO kb_sessions(

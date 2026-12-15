@@ -86,7 +86,6 @@ export interface CdpDescriptor {
 }
 
 let port: number | null = null;
-let browserWsPath: string | null = null;
 let appUrls: string[] = [];
 let last: CdpDescriptor = disabledDescriptor();
 
@@ -155,7 +154,6 @@ export async function initCdpEndpoint(): Promise<boolean> {
     const parsed = readActivePort(file);
     if (parsed) {
       port = parsed.port;
-      browserWsPath = parsed.wsPath;
       console.log(`[CDP] 远程调试端点 127.0.0.1:${port}${parsed.wsPath}`);
       return true;
     }

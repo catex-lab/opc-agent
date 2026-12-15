@@ -33,9 +33,7 @@ import type { AgentDefinition } from './definitions.js';
 import {
   createCodexLineageMapper,
   geminiApproval,
-  mapKimiLine,
-  mapPiLine,
-} from './definitions.js';
+  } from './definitions.js';
 
 /** 下架的 4 条定义 */
 export const RETIRED_RAW_DEFS: AgentDefinition[] = [

@@ -339,7 +339,7 @@ function additionalDirectoriesOf(raw: unknown): { error?: string; value?: string
 
 export function registerSessionRoutes(app: Express): void {
   // 获取所有会话（包含消息数量）
-  app.get("/api/sessions", (req, res) => {
+  app.get("/api/sessions", (_req, res) => {
     try {
       const sessions = db.getAllSessions();
       // 一次 GROUP BY 取全部计数：以前对每个会话全量拉一遍消息（N+1 全表扫），

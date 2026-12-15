@@ -44,7 +44,6 @@ import { withMemoryContext } from '../../memory.js';
 import { withAnswerLanguage } from '../../answer-language.js';
 import { withExtensionsContext } from '../../extensions/inject.js';
 import { normalizeSessionCapabilities, type CapabilityDecl, type CapabilityInput } from '../../../shared/agent-capabilities.js';
-import { injectionDeclFor } from '../../extensions/targets.js';
 import { checkHostReachable } from '../probe.js';
 import { appendFailureAdvice, recoveryHintFor } from '../recovery.js';
 import type {
@@ -367,11 +366,9 @@ export class HttpAdapter implements AgentProvider {
     // 用 holder 而不是裸 let：TS 的控制流分析收窄不到「只在 try 里赋值」
     // 的变量，在 finally 里会把它当作 never，于是 `unlinkAbort?.()` 编译不过。
     const abortLink: { off: (() => void) | null } = { off: null };
-    let errDetail = '';
 
     const finish = (errMessage?: string) => {
       if (errMessage) {
-        errDetail = errMessage;
         emit({ type: 'error', message: errMessage });
       }
       emit({ type: 'done', durationMs: Date.now() - started });

@@ -8,11 +8,9 @@
  */
 
 import type { Express } from 'express';
-import { v4 as uuidv4 } from 'uuid';
-import * as db from '../db.js';
 import { makeProvenance, type Provenance } from '../../shared/provenance.js';
 import type { AcpModelDiscoveryInfo } from '../agents/adapters/acp.js';
-import { agentAcceptsModel, findDef, registerCustomDefs } from '../agents/definitions.js';
+import { agentAcceptsModel, findDef } from '../agents/definitions.js';
 import { clearAgentLogo, deleteAvatarFileIfUnused } from '../avatar-store.js';
 import { clearCredential, getRawCredentialKey, saveCredential } from '../agent-credentials.js';
 import {
@@ -747,7 +745,7 @@ app.post("/api/workbuddy-profiles/switch", async (req, res) => {
 });
 
 /** 桌面端刚重登 / 刚换了活跃目录时手动重扫，强制重建常驻 CLI 进程 */
-app.post("/api/workbuddy-profiles/refresh", async (req, res) => {
+app.post("/api/workbuddy-profiles/refresh", async (_req, res) => {
   try {
     const beforeId = workbuddyState().activeId;
     const out = await rebindWorkbuddyRuntime(

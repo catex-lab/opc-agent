@@ -83,7 +83,6 @@ export class BrowserPanel {
   private visible = false;
   /** 渲染进程可见性意图：视图还没建出来时也要记住，建好那一刻就要对上 */
   private wantVisible = false;
-  private lastState: BrowserNavState = { ...EMPTY_STATE };
 
   /** 绑定宿主窗口。窗口重建（macOS Dock 重新打开）时也要重新绑一次。 */
   attach(win: BrowserWindow): void {
@@ -253,7 +252,6 @@ export class BrowserPanel {
       canGoForward: wc.navigationHistory.canGoForward(),
       loading: wc.isLoading(),
     };
-    this.lastState = next;
     return next;
   }
 

@@ -24,7 +24,6 @@
  * `PERMISSION_TIMEOUT`（5 分钟）/ `PendingReplies` 的审批定时器。
  * 这些在 v1 路径上仍保留给 P5 之前的落回，但新端口一行都不用。
  */
-import { randomUUID } from 'node:crypto';
 // P6：首内容等待提示（只提示、不判死）。v2 不再按首字判死，模型迟迟不返回时
 // 界面会长时间空白，这条灰条负责解释「还在等」。
 import { armWaitNote } from '../../agents/waitNote.js';

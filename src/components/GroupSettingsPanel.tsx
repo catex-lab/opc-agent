@@ -23,7 +23,7 @@ import {
   useGroupAvatarImage,
   type NotifyMode,
 } from '../sessionFlags';
-import { GroupAvatar, AvatarPickerGrid, groupAvatarMembersOf } from './UserAvatar';
+import { GroupAvatar, AvatarPickerGrid } from './UserAvatar';
 import { useTranslation, type MessageKey } from '../i18n';
 import { agentStatusViewOf, availabilityLabelOf, type RegisteredAgent } from '../types';
 import { TcButton } from './TcButton';

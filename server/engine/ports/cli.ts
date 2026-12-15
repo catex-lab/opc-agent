@@ -54,7 +54,6 @@ export interface CliPortOptions {
 
 export class CliPort implements AgentPort {
   readonly agentId: string;
-  private readonly def: AgentDefinition;
   private readonly spec: CliSpec;
   private readonly opts: CliPortOptions;
 
@@ -67,7 +66,6 @@ export class CliPort implements AgentPort {
       throw new PortError(`Agent ${def.descriptor.id} 的双向协议尚未迁入 CliPort`, false);
     }
     this.agentId = def.descriptor.id;
-    this.def = def;
     this.spec = def.cli;
     this.opts = opts;
   }

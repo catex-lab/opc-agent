@@ -2,7 +2,7 @@ import { Fragment, memo, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { Loading, MessagePlugin } from 'tdesign-react';
 import { Brain, Copy, GitBranch, PencilLine, Quote, RefreshCw, Share2, TextSelect, Image as ImageIcon } from 'lucide-react';
-import { Message, Model, RegisteredAgent, Block, ThinkingBlock, ToolBlock } from '../types';
+import { Message, Model, RegisteredAgent, Block, ThinkingBlock } from '../types';
 import { runActivity, textOfBlocks, type CapabilityBlock, type KbCitationRef } from '../../shared/blocks';
 import { partitionMessageBlocks } from '../../shared/partition';
 import { ExecutionTrace } from './trace/ExecutionTrace';
@@ -1398,7 +1398,7 @@ const MessageRow = memo(function MessageRow({
   onRegenerate,
   onBranch,
 }: MessageRowProps) {
-  const { t, locale } = useTranslation();
+  const { t } = useTranslation();
   /**
    * 粒子状态行的「散开定格」是否在播（2026-11-18）。定格的 ~800ms 里，
    * 操作行 / 核对行 / 用量行先不挂载 —— 否则回合结束那一帧它们先出现、
@@ -1984,7 +1984,7 @@ export function ChatMessages({
 
   const renderBlock = (
     block: Block,
-    index: number,
+    _index: number,
     isStreaming?: boolean,
     isLast?: boolean,
     defaultOpen?: boolean,

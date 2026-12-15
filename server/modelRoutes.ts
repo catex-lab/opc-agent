@@ -30,7 +30,6 @@ const MAX_PROVIDER_LEN = 40;
 const MAX_MODEL_LEN = 200;
 const MAX_DISPLAY_LEN = 60;
 const MAX_DESCRIPTION_LEN = 300;
-const MAX_CREDENTIAL_REF = 128;
 
 const AGENT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const PROVIDER_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;

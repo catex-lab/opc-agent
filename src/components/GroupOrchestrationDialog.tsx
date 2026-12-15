@@ -18,7 +18,6 @@ import {
   buildTemplate,
   makeSlot,
   makeStage,
-  newStageId,
   validateOrchestration,
   type TemplateId,
 } from '../groupOrchestration';

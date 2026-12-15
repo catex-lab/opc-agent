@@ -71,7 +71,7 @@ export class MockAdapter implements AgentProvider {
     return this.status;
   }
 
-  async *send(ctx: SendContext): AsyncIterable<AgentEvent> {
+  async *send(_ctx: SendContext): AsyncIterable<AgentEvent> {
     if (!this.status) await this.probe();
     const hint = this.descriptor.installHint
       ? `\n接入方式：${this.descriptor.installHint}`

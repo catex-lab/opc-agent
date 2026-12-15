@@ -819,7 +819,6 @@ export class AcpAdapter implements AgentProvider {
   readonly descriptor: AgentDescriptor;
 
   private readonly def: AgentDefinition;
-  private target: LaunchTarget | null = null;
   private status: AgentStatus | null = null;
 
   /** 常驻 ACP 进程 */
@@ -989,7 +988,6 @@ export class AcpAdapter implements AgentProvider {
     // 定位与启动参数全部走模块级 acpSpawnSpec（新执行层的 AcpPort 用同一套）：
     // IDE 启动器守卫、垫片解析、{exeDir} 展开、env 叠加次序都只此一处。
     const spec = acpSpawnSpec(this.def);
-    this.target = spec.target;
     const child = spawn(spec.command, spec.args, {
       cwd: process.cwd(),
       env: spec.env,

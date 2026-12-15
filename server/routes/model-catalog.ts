@@ -31,7 +31,7 @@ export function registerModelCatalogRoutes(app: Express, deps: ModelCatalogRoute
    * **不触发任何 CLI 子进程**：只读内存里的目录状态。设置页一打开就跑一遍
    * `qodercli`（7.5s）是不可接受的 —— 想真刷新是用户点按钮的动作。
    */
-  app.get("/api/model-catalog", async (req, res) => {
+  app.get("/api/model-catalog", async (_req, res) => {
     try {
       // 首次访问时把目录带起来（启动预热通常已经完成，这里几乎瞬时返回）
       await loadCatalog();
@@ -57,7 +57,7 @@ export function registerModelCatalogRoutes(app: Express, deps: ModelCatalogRoute
    * 会真的跑三个 CLI + 建一次 SDK 会话，实测 10~15s。前端必须给 loading，
    * 别让用户以为点了没反应。
    */
-  app.post("/api/model-catalog/refresh", async (req, res) => {
+  app.post("/api/model-catalog/refresh", async (_req, res) => {
     const startedAt = Date.now();
     try {
       invalidateAllModelCaches('POST /api/model-catalog/refresh 用户手动刷新');
