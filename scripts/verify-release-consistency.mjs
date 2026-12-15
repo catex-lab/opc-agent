@@ -1,0 +1,163 @@
+/**
+ * 发布一致性闸门（纯静态、秒级、可进 CI）。
+ *
+ * ## 守的是什么
+ *
+ * 已经打包出 1.0.31，但 `src/config.ts` 还写着 1.0.29、`CHANGELOG.md` 首节停在
+ * 1.0.29、本地也没有 1.0.30/1.0.31 的 tag —— 版本号多处手写、没有任何机制
+ * 拦截漂移。这个脚本把「同一版本号的所有口径」一次对齐校验：
+ *
+ *   1. `package.json` / `package-lock.json`（顶层与 packages[""]）三处同版；
+ *   2. `src/config.ts` 不再硬编码版本号，改由 `vite.config.ts` 从 package.json
+ *      构建期注入 `__APP_VERSION__`（单一事实源）；
+ *   3. `CHANGELOG.md` 首节版本号与 package.json 一致；
+ *   4. `release-notes/v<version>.md` 存在且不是占位；
+ *   5. `release/` 下若有安装包，文件名版本号必须与 package.json 一致；
+ *   6. 本地 tag 不得出现比 package.json 更新的版本（缺当前版本 tag 只告警，
+ *      因为发版前本来就没打；加 `--strict-tag` 可升级为失败）。
+ *
+ * 运行：node scripts/verify-release-consistency.mjs [--strict-tag]
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const STRICT_TAG = process.argv.includes('--strict-tag');
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+const failures = [];
+const warnings = [];
+let total = 0;
+
+function read(rel) {
+  return fs.readFileSync(path.join(ROOT, rel), 'utf8');
+}
+
+function ok(cond, label, detail) {
+  total++;
+  if (cond) {
+    console.log(`  ✓ ${label}`);
+  } else {
+    failures.push(detail ? `${label} —— ${detail}` : label);
+    console.log(`  ✗ ${label}${detail ? ` —— ${detail}` : ''}`);
+  }
+}
+
+function parseSemver(v) {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(v ?? '').trim());
+  return m ? m.slice(1).map(Number) : null;
+}
+
+/** 返回 -1 / 0 / 1；任一方非法时返回 null。 */
+function compareSemver(a, b) {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) return null;
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1;
+  }
+  return 0;
+}
+
+/** 返回 CHANGELOG 中第一个 `## [x.y.z]` 的版本号。 */
+function firstChangelogVersion(text) {
+  const m = /^## \[([^\]]+)\]/m.exec(text);
+  return m ? m[1].trim() : null;
+}
+
+console.log('— 发布一致性体检');
+
+const pkg = JSON.parse(read('package.json'));
+const version = String(pkg.version ?? '').trim();
+ok(SEMVER_RE.test(version), `package.json 版本号合法（${version || '空'}）`);
+
+const lock = JSON.parse(read('package-lock.json'));
+ok(lock.version === version, 'package-lock.json 顶层版本一致', `实际 ${lock.version}，期望 ${version}`);
+const lockRoot = lock.packages?.['']?.version;
+ok(lockRoot === version, 'package-lock.json packages[""].version 一致', `实际 ${lockRoot}，期望 ${version}`);
+
+const configSrc = read('src/config.ts');
+ok(
+  /__APP_VERSION__/.test(configSrc) && !/version:\s*['"]\d+\.\d+\.\d+/.test(configSrc),
+  'src/config.ts 不再硬编码版本号（读取 __APP_VERSION__）',
+  '仍存在 version: \'x.y.z\' 字面量'
+);
+const viteSrc = read('vite.config.ts');
+ok(
+  viteSrc.includes('__APP_VERSION__') &&
+    viteSrc.includes('package.json') &&
+    /\.version\b/.test(viteSrc),
+  'vite.config.ts 从 package.json.version 注入 __APP_VERSION__',
+  '缺 define 注入或未读 package.json.version'
+);
+
+const changelogVersion = firstChangelogVersion(read('CHANGELOG.md'));
+ok(
+  changelogVersion === version,
+  `CHANGELOG.md 首节版本与 package.json 一致（${changelogVersion ?? '缺失'}）`,
+  `实际首节 ${changelogVersion ?? '缺失'}，期望 ${version}`
+);
+
+const notePath = `release-notes/v${version}.md`;
+const noteExists = fs.existsSync(path.join(ROOT, notePath));
+ok(noteExists, `release-notes/v${version}.md 存在`, `缺少 ${notePath}`);
+if (noteExists) {
+  const noteBody = read(notePath).trim();
+  ok(noteBody.length > 200, `release-notes/v${version}.md 不是占位（${noteBody.length} 字符）`);
+}
+
+// release/ 产物：CI 没打包时目录不存在，跳过不判红；有包时必须与版本号一致
+const releaseDir = path.join(ROOT, 'release');
+const artifacts = fs.existsSync(releaseDir)
+  ? fs
+      .readdirSync(releaseDir)
+      .filter(f => /^OPC Agent-.*-x64-(setup|portable)\.exe$/.test(f))
+  : [];
+if (artifacts.length > 0) {
+  const wrong = artifacts.filter(f => !f.includes(`-${version}-`));
+  ok(
+    wrong.length === 0,
+    `release/ 安装包文件名版本一致（${artifacts.length} 个产物）`,
+    `不匹配：${wrong.join(', ')}`
+  );
+} else {
+  console.log('  · 跳过 release/ 产物版本检查（当前没有打包产物）');
+}
+
+// 本地 tag：不允许存在比 package.json 更新的版本；当前版本缺 tag 默认告警
+try {
+  const tags = execFileSync('git', ['tag', '--list', 'v*'], { cwd: ROOT, encoding: 'utf8' })
+    .split(/\r?\n/)
+    .map(t => t.trim())
+    .filter(Boolean);
+  const newer = tags.filter(t => {
+    const v = t.replace(/^v/, '');
+    const cmp = compareSemver(v, version);
+    return cmp !== null && cmp > 0;
+  });
+  ok(newer.length === 0, '本地不存在比 package.json 更新的 tag', `发现更新的 tag：${newer.join(', ')}`);
+
+  const currentTag = `v${version}`;
+  if (tags.includes(currentTag)) {
+    console.log(`  ✓ 本地已有当前版本 tag（${currentTag}）`);
+  } else if (STRICT_TAG) {
+    ok(false, `本地已有当前版本 tag（${currentTag}）`, '发版模式要求先打 tag');
+  } else {
+    warnings.push(`本地还没有 ${currentTag}（发版前补打；加 --strict-tag 可升级为失败）`);
+    console.log(`  ! 本地还没有 ${currentTag}（发版前补打）`);
+  }
+} catch (err) {
+  console.log(`  · 跳过 git tag 检查（${(err && err.message) || err}）`);
+}
+
+console.log(`\n结果：${total - failures.length}/${total} 通过${warnings.length ? `，${warnings.length} 条告警` : ''}`);
+for (const w of warnings) console.log(`  ! ${w}`);
+if (failures.length > 0) {
+  console.error(`\n发布一致性失败（${failures.length} 项）：`);
+  for (const f of failures) console.error(`  - ${f}`);
+  process.exit(1);
+}
+console.log('发布一致性通过');

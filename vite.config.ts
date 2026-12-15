@@ -1,8 +1,22 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
+/**
+ * 应用版本号唯一事实源 = package.json。
+ *
+ * 之前 src/config.ts 里另写了一份字面量，package.json 升到 1.0.31 后它还停在
+ * 1.0.29 —— 版本漂移没有任何机制拦截。改为构建期注入，源码不再保存第二份。
+ */
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
+  version: string;
+};
+
 export default defineConfig({
   plugins: [react()],
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
   server: {
     // 只监听回环：开发态下 Vite 会把 /api 原样代理进后端，绑 0.0.0.0 等于
     // 把整张未鉴权的 API（/api/chat、/api/fs、/api/verify/run）开放给局域网。

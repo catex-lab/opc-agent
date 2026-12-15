@@ -53,6 +53,9 @@ jobs:
       - name: 类型检查
         run: npx tsc -b
 
+      - name: 发布一致性（版本号 / CHANGELOG / 发布说明）
+        run: npm run verify:release-consistency
+
       - name: run-hub 离线回归
         # 覆盖断线重连的快照去重与成员 run_end 收尾（纯内存，不依赖本机 Agent）。
         run: npm run verify:runhub

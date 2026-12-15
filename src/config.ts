@@ -15,8 +15,8 @@ export const APP_CONFIG = {
   /** 应用描述 */
   description: '选择一个 Agent，开始对话',
 
-  /** 版本号 */
-  version: '1.0.29',
+  /** 版本号（构建期从 package.json.version 注入，单一事实源） */
+  version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0-dev',
 };
 
 export default APP_CONFIG;

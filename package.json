@@ -294,6 +294,7 @@
     "verify:injection-status": "tsx scripts/verify-injection-status.ts",
     "verify:capability-honesty": "node scripts/verify-capability-honesty.mjs",
     "verify:version-check": "tsx scripts/verify-version-check.ts",
+    "verify:release-consistency": "node scripts/verify-release-consistency.mjs",
     "verify:version-check-ui": "node scripts/verify-version-check-ui.mjs",
     "verify:upgrade-runner": "tsx scripts/verify-upgrade-runner.ts",
     "verify:upgrade-ui": "node scripts/verify-upgrade-ui.mjs",
