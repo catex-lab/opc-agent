@@ -36,6 +36,10 @@
  * ```
  */
 
+// ⚠️ typescript 是**运行时**依赖（workflow 脚本转译用），必须留在 package.json
+// 的 dependencies —— electron-builder 只把 dependencies 打进 asar。2026-12-15
+// 曾按审计建议移进 devDependencies，打包版启动工作流立刻
+// `Cannot find module 'typescript'`。别再"清理"它，一致性闸门有断言看守。
 import ts from 'typescript';
 import vm from 'node:vm';
 import { runOrchestration, type AgentTurnResult, type TurnPhase } from './orchestrator.js';

@@ -88,11 +88,15 @@ ok(
   '.npmrc 已开 engine-strict（engines 真正生效）',
   '缺 engine-strict=true，engines 仅告警不拦截'
 );
-// 运行时依赖不得混入编译工具：typescript 属 devDependencies。
+// 运行时依赖归属：typescript 必须留在 dependencies。
+// 2026-12-15 批次 4 曾按审计建议把它移进 devDependencies，打包版立刻报
+// `Cannot find module 'typescript'`——server/workflow.ts 在运行时 import ts
+// 做工作流脚本转译，electron-builder 只把 dependencies 打进 asar。
+// 「编译工具必是 devDependency」的通则在这里不成立，这条断言防止再次被清理。
 ok(
-  !(pkg.dependencies && pkg.dependencies.typescript) && !!(pkg.devDependencies && pkg.devDependencies.typescript),
-  'typescript 归 devDependencies（非运行时依赖）',
-  '仍在 dependencies 或两处都缺'
+  !!(pkg.dependencies && pkg.dependencies.typescript) && !(pkg.devDependencies && pkg.devDependencies.typescript),
+  'typescript 归 dependencies（workflow.ts 运行时需要，asar 内必须存在）',
+  '被移进 devDependencies 会让打包版工作流启动即炸'
 );
 
 const lock = JSON.parse(read('package-lock.json'));
@@ -106,9 +110,9 @@ ok(
   `实际 "${lockPkg.engines?.node ?? '空'}"，期望 "${engineRange}"`
 );
 ok(
-  !(lockPkg.dependencies?.typescript) && !!(lockPkg.devDependencies?.typescript) &&
-    lock.packages?.['node_modules/typescript']?.dev === true,
-  'lockfile 中 typescript 分类为 dev（与 package.json 同口径）',
+  !!(lockPkg.dependencies?.typescript) && !(lockPkg.devDependencies?.typescript) &&
+    lock.packages?.['node_modules/typescript']?.dev === undefined,
+  'lockfile 中 typescript 分类为 production（与 package.json 同口径）',
   'dependencies/devDependencies/dev 标记未同步'
 );
 
