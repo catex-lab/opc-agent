@@ -381,11 +381,89 @@ function splitDenseCodeParagraphs(text: string): AnswerSegment[] {
   return out;
 }
 
+/**
+ * 流式增量缓存：`planAnswer` 每帧都被调用，输入文本是**在上一次基础上追加**。
+ * 每帧都 `split('\n')` 全量重扫会让整条流退化成 O(N²)（长答案掉帧的根因之一）。
+ *
+ * 缓存的是「确定不会再变的前缀产出 + 从哪一行开始重解析」：
+ *   · `out` / `md` 是断点之前已经确定的部分（最后一个 md 段做了克隆，防后续
+ *     flushMd 原地改写快照）；
+ *   · `resumeLine` 指向最后一个可能受「追加」影响的构造起点（通常是最后一行；
+ *     若最后一行落在一个围栏/表格/链接组里，就是该构造的起始行）；
+ *   · `lines` 缓存按行切分结果，追加时只切新增后缀并回填最后一行。
+ *
+ * 语义必须与「从头解析」逐字节一致：所有断点都只在解析到最后一个构造时记录，
+ * 下一帧从断点重放，结果与全量解析相同。
+ */
+interface PlanCheckpoint {
+  text: string;
+  streaming: boolean;
+  lines: string[];
+  out: AnswerSegment[];
+  md: string[];
+  resumeLine: number;
+}
+
+let lastPlanCheckpoint: PlanCheckpoint | null = null;
+
+/** 克隆分段数组，并克隆末尾 md 段（flushMd 会原地改写它） */
+function cloneSegmentsForResume(out: AnswerSegment[]): AnswerSegment[] {
+  const copy = out.slice();
+  const last = copy[copy.length - 1];
+  if (last && last.kind === 'md') copy[copy.length - 1] = { ...last };
+  return copy;
+}
+
 export function planAnswer(text: string, opts: { streaming?: boolean } = {}): AnswerSegment[] {
   const streaming = !!opts.streaming;
-  const lines = text.split('\n');
-  const out: AnswerSegment[] = [];
-  let md: string[] = [];
+  const prev = lastPlanCheckpoint;
+  let lines: string[];
+  let out: AnswerSegment[];
+  let md: string[];
+  let start: number;
+
+  if (
+    prev &&
+    prev.streaming === streaming &&
+    text.length >= prev.text.length &&
+    text.startsWith(prev.text)
+  ) {
+    // 增量：只切追加的后缀，并回填到最后一行（追加可能落在同一行中间）
+    lines = prev.lines;
+    const suffix = text.slice(prev.text.length);
+    if (suffix) {
+      const added = suffix.split('\n');
+      if (lines.length === 0) {
+        lines = added;
+      } else {
+        lines[lines.length - 1] += added[0];
+        for (let k = 1; k < added.length; k++) lines.push(added[k]);
+      }
+    }
+    out = cloneSegmentsForResume(prev.out);
+    md = prev.md.slice();
+    start = Math.min(prev.resumeLine, Math.max(0, lines.length - 1));
+  } else {
+    lines = text.split('\n');
+    out = [];
+    md = [];
+    start = 0;
+  }
+
+  const lastIndex = lines.length - 1;
+  /** 本次解析得到的断点（先到先得：最早触碰最后一行的构造起点才是安全回退点） */
+  let checkpoint: PlanCheckpoint | null = null;
+  const saveCheckpoint = (atLine: number) => {
+    if (checkpoint) return;
+    checkpoint = {
+      text,
+      streaming,
+      lines,
+      out: cloneSegmentsForResume(out),
+      md: md.slice(),
+      resumeLine: atLine,
+    };
+  };
 
   const flushMd = () => {
     if (!md.length) return;
@@ -398,7 +476,7 @@ export function planAnswer(text: string, opts: { streaming?: boolean } = {}): An
     else out.push({ kind: 'md', text: joined });
   };
 
-  let i = 0;
+  let i = start;
   while (i < lines.length) {
     const line = lines[i];
 
@@ -420,6 +498,8 @@ export function planAnswer(text: string, opts: { streaming?: boolean } = {}): An
         body.length > 1 &&
         /^\s*\$ /.test(body[0] ?? '');
       if (isEvidence) {
+        // 收尾围栏正好是最后一行时，追加可能改写它 → 断点回退到围栏起点
+        if (j === lastIndex) saveCheckpoint(i);
         flushMd();
         const output = body
           .slice(1)
@@ -436,10 +516,12 @@ export function planAnswer(text: string, opts: { streaming?: boolean } = {}): An
       }
       if (!closed && streaming) {
         // 还没收尾：整段留在 markdown，等闭合再说
+        saveCheckpoint(i);
         md.push(...lines.slice(i));
         i = lines.length;
         continue;
       }
+      if (!closed || j === lastIndex) saveCheckpoint(i);
       md.push(...lines.slice(i, closed ? j + 1 : lines.length));
       i = closed ? j + 1 : lines.length;
       continue;
@@ -451,10 +533,13 @@ export function planAnswer(text: string, opts: { streaming?: boolean } = {}): An
       // 流式期间表格还在往下长：先留 markdown，等它确定结束再换卡，
       // 否则每来一行都会「表格卡 → markdown → 表格卡」闪一次。
       if (!table.terminated && streaming) {
+        saveCheckpoint(i);
         md.push(...lines.slice(i));
         i = lines.length;
         continue;
       }
+      // 表格读到最后一行（或紧邻最后一行）时，追加可能延长表格 → 回退到表格起点
+      if (table.next >= lastIndex) saveCheckpoint(i);
       flushMd();
       out.push({ kind: 'table', header: table.header, rows: table.rows, align: table.align, numeric: table.numeric });
       i = table.next;
@@ -474,12 +559,16 @@ export function planAnswer(text: string, opts: { streaming?: boolean } = {}): An
       }
       const terminated = j < lines.length;
       if (items.length >= 3 && (terminated || !streaming)) {
+        if (j >= lastIndex) saveCheckpoint(i);
         flushMd();
         out.push({ kind: 'links', items });
         i = j;
         continue;
       }
-      // 少于 3 条：保持行内链接（markdown 原样）
+      // 少于 3 条：保持行内链接（markdown 原样）。
+      // 扫描停在最后一行（或到最后）时，追加可能把它变成链接、凑成 ≥3 条 →
+      // 断点回退到链接组起点，否则已推进 md 的前几条会丢掉重判机会。
+      if (j >= lastIndex) saveCheckpoint(i);
       md.push(...lines.slice(i, j));
       i = j;
       continue;
@@ -488,17 +577,30 @@ export function planAnswer(text: string, opts: { streaming?: boolean } = {}): An
     // ④ 代码改动卡
     const ref = parseCodeRefLine(line);
     if (ref) {
+      if (i === lastIndex) saveCheckpoint(i);
       flushMd();
       out.push(ref);
       i++;
       continue;
     }
 
+    // 普通 md 行：表格判定要看下一行（分隔行/数据行可能还没流到），所以
+    //   · 下一行就是最后一行时，本行不能提交；
+    //   · 本行像表格行（含 `|`）且连续 `|` 行一直延伸到最后一行时，本行也不能
+    //     提交 —— 后续追加可能把末尾那半行补成合法单元格，让整块变成表格。
+    if (i >= lastIndex - 1) {
+      saveCheckpoint(i);
+    } else if (line.includes('|')) {
+      let k = i;
+      while (k <= lastIndex && lines[k].includes('|')) k++;
+      if (k > lastIndex) saveCheckpoint(i);
+    }
     md.push(line);
     i++;
   }
 
   flushMd();
+  lastPlanCheckpoint = checkpoint;
   // 密集行内代码 → 命令清单卡在 327f62a 上线后暴露了用户可见回归：交接报告、变更
   // 摘要这类叙述段落里反引号密度很高，会被 `denseCodeOfParagraph` 误判成清单，
   // 正文被替换成「展开全部 / 收起 / 原文（Markdown）」。先熔断自动升级，保留
