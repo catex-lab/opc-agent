@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useModalA11y } from '../hooks/useModalA11y';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Loader2, X } from 'lucide-react';
 import { useTranslation } from '../i18n';
@@ -27,6 +28,7 @@ interface AgentUpgradeDialogProps {
 
 export function AgentUpgradeDialog({ agent, onClose, onStarted }: AgentUpgradeDialogProps) {
   const { t } = useTranslation();
+  const dialogRef = useModalA11y({ open: true, onClose });
   const [command, setCommand] = useState('');
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
@@ -83,6 +85,7 @@ export function AgentUpgradeDialog({ agent, onClose, onStarted }: AgentUpgradeDi
         aria-modal="true"
         aria-label={t('upgrade.terminal.title', { name: agent.name })}
         data-upgrade-confirm
+        ref={dialogRef}
         className="tc-dialog tc-dialog-large flex w-[min(640px,100%)] flex-col overflow-hidden rounded-2xl"
       >
         <div

@@ -9,6 +9,7 @@
  * 权限审批那样逐条答复。关闭面板不撤销已读。
  */
 import { useEffect, useRef } from 'react';
+import { useModalA11y } from '../hooks/useModalA11y';
 import { createPortal } from 'react-dom';
 import { Bell, CheckCheck, Trash2, X } from 'lucide-react';
 import { useTranslation } from '../i18n';
@@ -42,6 +43,7 @@ export function UpgradeNoticePanel({
 }: UpgradeNoticePanelProps) {
   const { t } = useTranslation();
   const closeRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useModalA11y({ open, onClose, initialFocus: '[data-dialog-close]' });
   const now = Date.now();
 
   useEffect(() => {
@@ -67,6 +69,7 @@ export function UpgradeNoticePanel({
         aria-modal="true"
         aria-label={t('upgrade.notice.title')}
         data-upgrade-notice-panel
+        ref={dialogRef}
         className="tc-dialog tc-dialog-large flex w-[min(520px,100%)] flex-col overflow-hidden rounded-2xl"
       >
         <div

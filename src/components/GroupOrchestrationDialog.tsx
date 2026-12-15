@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useModalA11y } from '../hooks/useModalA11y';
 import { createPortal } from 'react-dom';
 import { MessagePlugin } from 'tdesign-react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
@@ -85,6 +86,7 @@ interface Preview {
 
 export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orch }: Props) {
   const { t } = useTranslation();
+  const dialogRef = useModalA11y({ open, onClose });
   const { config, setConfig, load, save, clear } = orch;
   const [tab, setTab] = useState<'config' | 'preview' | 'ledger'>('config');
   // 默认选中第一个「在线」的 Agent，而不是数组第一个：不可用的项在下拉里
@@ -430,6 +432,7 @@ export function GroupOrchestrationDialog({ open, sessionId, agents, onClose, orc
         aria-modal="true"
         aria-label={t('orch.title')}
         data-orch-dialog
+        ref={dialogRef}
         className="tc-dialog tc-dialog-large flex w-[min(900px,100%)] flex-col overflow-hidden rounded-2xl"
       >
         {/* 头部：标题 + 两个视图切换；关闭键绝对定位在弹窗右上角（见下方）。

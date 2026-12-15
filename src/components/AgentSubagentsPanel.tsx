@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useModalA11y } from '../hooks/useModalA11y';
 import { createPortal } from 'react-dom';
 import { Loader2, X, Bot, Plus, Trash2, Save, RotateCcw, Send } from 'lucide-react';
 import { useTranslation } from '../i18n';
@@ -66,6 +67,7 @@ export function AgentSubagentsPanel({
   onClose,
 }: AgentSubagentsPanelProps) {
   const { t } = useTranslation();
+  const dialogRef = useModalA11y({ open, onClose });
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
   // B7：自定义定义的草稿。savedDefs 是上次成功落盘的值，用于失败回滚。
   const [draft, setDraft] = useState<CustomSubagentDef[]>([]);
@@ -77,6 +79,10 @@ export function AgentSubagentsPanel({
   const [savedNote, setSavedNote] = useState(false);
   /** B8：派发弹窗的目标与任务草稿。null = 弹窗关着 */
   const [dispatchTarget, setDispatchTarget] = useState<{ name: string; description?: string } | null>(null);
+  const dispatchRef = useModalA11y<HTMLDivElement>({
+    open: !!dispatchTarget,
+    onClose: () => setDispatchTarget(null),
+  });
   const [dispatchTask, setDispatchTask] = useState('');
 
   /** 每次打开都重新读：Agent 可能刚升级，缓存会让面板说上一个版本的清单。 */
@@ -238,6 +244,7 @@ export function AgentSubagentsPanel({
         aria-modal="true"
         aria-label={t('subagents.title')}
         data-subagents-panel
+        ref={dialogRef}
         className="tc-dialog tc-dialog-large flex w-full max-w-xl flex-col overflow-hidden rounded-2xl"
       >
         {/* 头部：与 B4 面板同一档关闭键几何（顶 12 / 右 16），不另写像素 */}
@@ -533,6 +540,7 @@ export function AgentSubagentsPanel({
           aria-modal="true"
           aria-label={t('subagents.dispatchTitle')}
           data-subagents-dispatch-dialog={dispatchTarget.name}
+          ref={dispatchRef}
           className="tc-dialog flex w-full max-w-md flex-col overflow-hidden rounded-2xl"
         >
           <div className="tc-dialog-head flex items-center justify-between">

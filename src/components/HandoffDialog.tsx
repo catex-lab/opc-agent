@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useModalA11y } from '../hooks/useModalA11y';
 import { createPortal } from 'react-dom';
 import { Search, Loader2, X } from 'lucide-react';
 import { AgentAvatar } from './AgentAvatar';
@@ -55,6 +56,7 @@ interface AgentRow {
 
 export function HandoffDialog({ open, currentAgentId, onClose, onHandoff }: HandoffDialogProps) {
   const { t } = useTranslation();
+  const dialogRef = useModalA11y({ open, onClose });
   const [agents, setAgents] = useState<AgentOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [keyword, setKeyword] = useState('');
@@ -139,6 +141,7 @@ export function HandoffDialog({ open, currentAgentId, onClose, onHandoff }: Hand
         aria-modal="true"
         aria-label={t('handoff.title')}
         data-handoff-dialog
+        ref={dialogRef}
         className="tc-dialog flex max-h-[min(560px,100%)] w-[min(420px,100%)] flex-col overflow-hidden rounded-2xl"
       >
         <div

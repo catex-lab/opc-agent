@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useModalA11y } from '../hooks/useModalA11y';
 import { createPortal } from 'react-dom';
 import { Check, Loader2, Play, Terminal, X } from 'lucide-react';
 import { Button } from 'tdesign-react';
@@ -55,6 +56,7 @@ const FIELD_LABEL: React.CSSProperties = { color: 'var(--td-text-color-secondary
 
 export function AddCustomCliDialog({ open, editingId, onClose, onSaved }: AddCustomCliDialogProps) {
   const { t } = useTranslation();
+  const dialogRef = useModalA11y({ open, onClose });
   const [name, setName] = useState('');
   const [command, setCommand] = useState('');
   const [argsText, setArgsText] = useState('');
@@ -194,6 +196,7 @@ export function AddCustomCliDialog({ open, editingId, onClose, onSaved }: AddCus
         aria-modal="true"
         aria-label={t('addcli.title')}
         data-add-cli-dialog
+        ref={dialogRef}
         className="tc-dialog tc-dialog-large flex w-[min(560px,100%)] flex-col overflow-hidden rounded-2xl"
       >
         {/* 头部：标题 + 关闭。与 NewGroupDialog 同一条 72px 头部规矩 */}
