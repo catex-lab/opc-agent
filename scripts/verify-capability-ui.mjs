@@ -45,6 +45,8 @@ function ok(cond, label, detail = '') {
 
 const CAP_BLOCKS = [
   { id: 'cap-plan', type: 'capability', kind: 'plan', data: { phase: 'plan', entries: [{ content: '读文件' }, { content: '改文件' }] } },
+  // Codex app-server turn/plan/updated 的原生形状：steps + 驼峰 inProgress
+  { id: 'cap-plan-steps', type: 'capability', kind: 'plan', data: { steps: [{ step: '读文件', status: 'inProgress' }, { step: '改文件', status: 'completed' }], explanation: '先读后改' } },
   { id: 'cap-cmd', type: 'capability', kind: 'commands', data: { commands: [{ name: '/review' }] } },
   { id: 'cap-mode', type: 'capability', kind: 'mode', data: { mode: 'plan' } },
   { id: 'cap-usage', type: 'capability', kind: 'contextUsage', data: { used: 12000, size: 200000 } },
@@ -175,6 +177,12 @@ console.log('\n[2b] 六类原生语义视图：按原生语义呈现，不是灰
     '2b-3 plan 逐项列出（不是一行字）', `count=${await h.page.locator('[data-plan-status]').count()}`);
   ok((await h.page.locator('[data-slash-command="/review"]').count()) === 1,
     '2b-4 commands 列出真实命令名（不是 JSON）');
+  const planTexts = await h.page.locator('[data-capability-view="plan"]').allTextContents();
+  ok(
+    planTexts.some(x => /读文件/.test(x) && /进行中/.test(x)),
+    '2b-4b Codex steps 形状的计划也列出条目与状态（不再恒为「原生未给出条目」）',
+    planTexts.join(' | ').slice(0, 90)
+  );
   const modeText = (await h.page.locator('[data-capability-view="mode"]').first().textContent()) ?? '';
   ok(/模式\s*·\s*plan/.test(modeText), '2b-5 mode 常驻显示原生模式值', modeText.slice(0, 40));
   const compText = (await h.page.locator('[data-capability-view="compaction"]').first().textContent()) ?? '';

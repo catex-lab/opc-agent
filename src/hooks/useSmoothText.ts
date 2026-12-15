@@ -205,21 +205,68 @@ export function syntaxSafeLength(text: string, candidate: number): number {
 }
 
 /**
+ * 首帧整段揭示（intro）的三个参数。
+ *
+ * 有些通道不是 token 流：DevEco / OpenCode 的 jsonl 只在 part 完成时吐一次
+ * 整段正文（`block_open` 就带着全文）。旧实现 `useState(text)` 初始即全文 ⇒
+ * 等半天后「突然闪现」。现在新开块首帧够长时从空开始，按字数配时长线性揭示，
+ * 封顶 {@link INTRO_MAX_MS}（不做慢放，也不拖慢首字 —— 首字 1 帧内出现）。
+ */
+export const INTRO_MIN_CHARS = 24;
+/** 每字配的揭示时长（ms） */
+const INTRO_MS_PER_CHAR = 4;
+const INTRO_MIN_MS = 200;
+const INTRO_MAX_MS = 1400;
+
+export interface SmoothTextOptions {
+  /**
+   * 这个文本块是不是「本轮实时新开的」（不是历史 / 快照里本来就有的）。
+   * 只在挂载那一帧生效：为 true 且首帧文本 ≥ {@link INTRO_MIN_CHARS} 时走
+   * 限时揭示；否则保持旧行为（初始即全文，中途切进正在流的会话不重放）。
+   */
+  fresh?: boolean;
+}
+
+interface IntroState {
+  startAt: number;
+  duration: number;
+  /** 挂载时收到的首帧长度（intro 只对它做揭示；期间新到的增量交给常规循环） */
+  total: number;
+  done: boolean;
+}
+
+/**
  * 平滑揭示：`streaming` 或收尾追赶中返回已揭示的前缀，否则返回全文。
  *
  * 初始值取传入文本 —— 中途切进一个正在流的会话时，不该把已有内容重打一遍。
+ * 例外：`options.fresh` 且首帧就是整段长文本时（一次性通道），从空开始做
+ * 限时揭示，避免「突然闪现全文」。
  *
  * 一轮结束时不再瞬补：把剩下的字在 {@link SMOOTH_SETTLE_MS} 内线性追完，
  * 期间 `settling` 为真（调用方据此保留光标占位，追完再撤）。
  */
 export function useSmoothText(
   text: string,
-  streaming: boolean
+  streaming: boolean,
+  options: SmoothTextOptions = {}
 ): { shown: string; settling: boolean } {
-  const [shown, setShown] = useState(text);
+  /**
+   * fresh 只在块第一次出现那一帧为真；挂载时定死，后续 prop 变回 false 不影响
+   * 已经在跑的动画。intro 也只在挂载时决定一次（首帧文本够长才做）。
+   */
+  const freshRef = useRef(options.fresh === true);
+  const introRef = useRef<IntroState | null>(null);
+  if (freshRef.current && introRef.current === null && text.length >= INTRO_MIN_CHARS) {
+    const duration = Math.min(INTRO_MAX_MS, Math.max(INTRO_MIN_MS, text.length * INTRO_MS_PER_CHAR));
+    introRef.current = { startAt: performance.now(), duration, total: text.length, done: false };
+  }
+  const [shown, setShown] = useState(() => (introRef.current ? '' : text));
   const [settling, setSettling] = useState(false);
-  const shownRef = useRef(text);
+  const [introRunning, setIntroRunning] = useState(() => !!introRef.current);
+  const shownRef = useRef(introRef.current ? '' : text);
   const targetRef = useRef(text);
+  const streamingRef = useRef(streaming);
+  streamingRef.current = streaming;
   const prevStreamingRef = useRef(streaming);
   /** 语法保护：结构未闭合时从何时开始等待 */
   const holdSinceRef = useRef<number | null>(null);
@@ -245,6 +292,74 @@ export function useSmoothText(
     if (firstTargetAtRef.current === null) firstTargetAtRef.current = Date.now();
   }, [text, streaming]);
 
+  /**
+   * 首帧整段揭示：从空到首帧全文的限时线性动画（一次性通道专用）。
+   * 独立于 `streaming` —— 整段正文到达后 run_end 往往几十毫秒内就到，
+   * 不能让 160ms 的收尾追平把动画一把抹平（那又会变回「闪现」）。
+   */
+  useEffect(() => {
+    const intro = introRef.current;
+    if (!intro || intro.done) return;
+    let raf = 0;
+    const tick = (now: number) => {
+      const target = targetRef.current;
+      const cur = shownRef.current;
+      // 目标被整体替换：放弃旧前缀，直接对齐并收尾
+      if (cur.length > 0 && !target.startsWith(cur)) {
+        shownRef.current = target;
+        setShown(target);
+        intro.done = true;
+        setIntroRunning(false);
+        return;
+      }
+      const p = Math.min(1, Math.max(0, (now - intro.startAt) / intro.duration));
+      let next = Math.min(target.length, Math.floor(intro.total * p));
+      if (next < cur.length) next = cur.length;
+      // 语法保护与流式路径同一口径（未闭合结构先停在结构起点，最多等 SYNTAX_HOLD_MS）
+      const safe = syntaxSafeLength(target, next);
+      if (safe >= next) {
+        holdSinceRef.current = null;
+        bypassSyntaxRef.current = false;
+      } else if (bypassSyntaxRef.current) {
+        // 已超时放行
+      } else {
+        if (holdSinceRef.current == null) holdSinceRef.current = now;
+        if (now - holdSinceRef.current >= SYNTAX_HOLD_MS) {
+          bypassSyntaxRef.current = true;
+        } else {
+          next = Math.max(cur.length, safe);
+        }
+      }
+      if (next > cur.length) {
+        const sliced = target.slice(0, next);
+        shownRef.current = sliced;
+        setShown(sliced);
+        if (
+          !revealReportedRef.current &&
+          firstTargetAtRef.current !== null &&
+          shownRef.current.length > 0
+        ) {
+          revealReportedRef.current = true;
+          noteReveal(Date.now() - firstTargetAtRef.current);
+        }
+      }
+      if (p < 1) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      intro.done = true;
+      // 动画结束时整轮已结束：把 intro 期间新到的尾巴对齐（仍在流式则交给常规循环）
+      if (!streamingRef.current) {
+        const t = targetRef.current;
+        shownRef.current = t;
+        setShown(t);
+      }
+      setIntroRunning(false);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
   useEffect(() => {
     const wasStreaming = prevStreamingRef.current;
     prevStreamingRef.current = streaming;
@@ -252,6 +367,8 @@ export function useSmoothText(
       if (settling) setSettling(false);
       return;
     }
+    // 首帧整段揭示动画进行中：交给 intro 自己收尾，别用 160ms 追平抹掉动画
+    if (introRef.current && !introRef.current.done) return;
 
     const target = targetRef.current;
     const cur = shownRef.current;
@@ -314,6 +431,8 @@ export function useSmoothText(
        */
       const steps = Math.max(1, Math.floor(elapsed / SMOOTH_FRAME_MS));
       last += steps * SMOOTH_FRAME_MS;
+      // 首帧整段揭示动画进行中：由 intro 动画独占揭示，常规循环让位
+      if (introRef.current && !introRef.current.done) return;
       const target = targetRef.current;
       const cur = shownRef.current;
       if (cur.length >= target.length) return;
@@ -373,7 +492,7 @@ export function useSmoothText(
 
   // 只在前缀关系成立时才用 shown —— 目标变短的那一帧立刻回到全文
   return {
-    shown: (streaming || settling) && text.startsWith(shown) ? shown : text,
+    shown: (streaming || settling || introRunning) && text.startsWith(shown) ? shown : text,
     settling,
   };
 }

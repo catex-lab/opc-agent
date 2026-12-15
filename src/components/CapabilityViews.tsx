@@ -27,22 +27,37 @@ function planeOf(value: unknown): Record<string, unknown> {
 function statusOf(raw: unknown): { label: string; mark: string } {
   const v = String(raw ?? '').toLowerCase();
   if (v === 'completed' || v === 'complete' || v === 'done') return { label: '已完成', mark: '✓' };
-  if (v === 'in_progress' || v === 'in-progress' || v === 'running') return { label: '进行中', mark: '›' };
+  // Codex app-server 的 StepStatus 是驼峰 `inProgress`，lowercase 后是 inprogress
+  if (v === 'in_progress' || v === 'in-progress' || v === 'inprogress' || v === 'running') {
+    return { label: '进行中', mark: '›' };
+  }
   if (v === 'cancelled' || v === 'canceled') return { label: '已取消', mark: '×' };
   return { label: '待办', mark: '·' };
 }
 
 function PlanCard({ data }: { data: Record<string, unknown> }) {
-  const entries = Array.isArray(data.entries) ? data.entries.map(planeOf) : [];
-  // Codex app-server 给的是单条 text，不是 entries —— 同一个原生语义的两种形状都接。
+  // 同一个「计划」语义的三种原生形状都要接：
+  //   · ACP：`entries: [{ content, status }]`
+  //   · Codex `turn/plan/updated`：`steps: [{ step, status }]`（2026-12-15 前只读
+  //     entries ⇒ Codex 的计划卡恒为空，只显示「（原生未给出条目）」）
+  //   · Codex `item/completed`(plan)：单条 `text`
+  const rawEntries = Array.isArray(data.entries)
+    ? data.entries
+    : Array.isArray(data.steps)
+      ? data.steps
+      : [];
+  const entries = rawEntries.map(e => (typeof e === 'string' ? { content: e } : planeOf(e)));
   const plainText = typeof data.text === 'string' ? data.text : '';
+  const explanation = typeof data.explanation === 'string' && data.explanation.trim()
+    ? data.explanation.trim()
+    : '';
   return (
     <div className={CARD} data-capability-view="plan">
       <div className="text-caption text-secondary mb-1">计划{entries.length ? ` · ${entries.length} 项` : ''}</div>
       {entries.length > 0 ? (
         <ul className="space-y-1">
           {entries.map((entry, i) => {
-            const label = String(entry.content ?? entry.text ?? entry.title ?? '');
+            const label = String(entry.content ?? entry.text ?? entry.title ?? entry.step ?? '');
             const s = statusOf(entry.status);
             return (
               <li key={i} className="text-body flex items-start gap-2" data-plan-status={s.label}>
@@ -56,6 +71,7 @@ function PlanCard({ data }: { data: Record<string, unknown> }) {
       ) : (
         <div className="text-body">{plainText || '（原生未给出条目）'}</div>
       )}
+      {explanation && <div className="text-caption text-secondary mt-1">{explanation}</div>}
     </div>
   );
 }

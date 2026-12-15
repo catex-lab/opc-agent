@@ -1923,6 +1923,65 @@ export function ChatMessages({
   }, [toBlocks]);
 
   // 渲染单个内容块
+  /**
+   * 「本轮实时新开的正文块」判定（服务一次性整段到达的通道）。
+   *
+   * 背景：DevEco / OpenCode 的 jsonl 只在 part 完成时吐一次整段正文，
+   * `block_open` 就带着全文；若正文块挂载时 `useSmoothText` 初始即全文，
+   * 观感就是「等半天突然闪现」。这里按「消息已见过 + 块首次出现」标记新块：
+   *   · 首次见到的消息（历史加载 / 切会话 / 刷新快照）：其现有块全部按
+   *     快照登记，不触发揭示动画（切进正在流的会话不重放）；
+   *   · 已见过的流式消息里新冒出来的 text 块：标记 fresh，由 AnswerMarkdown
+   *     做首帧限时揭示。
+   * 只在流式消息上扫描块，历史消息不重复遍历。
+   */
+  const seenBlocksRef = useRef<{
+    sessionId?: string | null;
+    messages: Set<string>;
+    blocks: Set<string>;
+    /** 上次提交时每条消息的块数组引用：引用没变 = 该消息没更新，跳过遍历 */
+    lastBlocks: Map<string, readonly Block[]>;
+  }>({ messages: new Set(), blocks: new Set(), lastBlocks: new Map() });
+  const freshTextIds = new Set<string>();
+  {
+    const seen = seenBlocksRef.current;
+    if (seen.sessionId === currentSessionId) {
+      for (const m of messages) {
+        // 首次见到的消息（历史加载 / 切会话 / 刷新快照）整体按快照处理，不触发揭示动画
+        if (!seen.messages.has(m.id)) continue;
+        const blocks = toBlocks(m);
+        if (seen.lastBlocks.get(m.id) === blocks) continue;
+        for (const b of blocks) {
+          if (b.type === 'text' && !seen.blocks.has(b.id)) freshTextIds.add(b.id);
+        }
+      }
+    }
+  }
+  // 提交后再登记已见块：渲染期不写 ref，StrictMode 双渲染下判定稳定
+  useEffect(() => {
+    if (seenBlocksRef.current.sessionId !== currentSessionId) {
+      seenBlocksRef.current = {
+        sessionId: currentSessionId,
+        messages: new Set(),
+        blocks: new Set(),
+        lastBlocks: new Map(),
+      };
+    }
+    const seen = seenBlocksRef.current;
+    for (const m of messages) {
+      const blocks = toBlocks(m);
+      if (!seen.messages.has(m.id)) {
+        seen.messages.add(m.id);
+        seen.lastBlocks.set(m.id, blocks);
+        for (const b of blocks) seen.blocks.add(b.id);
+        continue;
+      }
+      if (seen.lastBlocks.get(m.id) === blocks) continue;
+      seen.lastBlocks.set(m.id, blocks);
+      for (const b of blocks) seen.blocks.add(b.id);
+    }
+  });
+
   const renderBlock = (
     block: Block,
     index: number,
@@ -1962,6 +2021,7 @@ export function ChatMessages({
           <AnswerMarkdown
             text={block.text}
             streaming={!!isStreaming && !!isLast}
+            fresh={freshTextIds.has(block.id)}
             cwd={sessionCwd}
             at={at}
           />

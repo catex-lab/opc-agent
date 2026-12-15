@@ -323,18 +323,25 @@ function trimTrailingEmptyFence(text: string): string {
 function AnswerMarkdownImpl({
   text,
   streaming,
+  fresh = false,
   cwd,
   at,
 }: {
   text: string;
   streaming: boolean;
+  /**
+   * 这个正文块是不是本轮实时新开的（不是历史 / 快照）。
+   * 一次性通道（DevEco / OpenCode 的 jsonl）整段正文随 block_open 一起到，
+   * 交给 `useSmoothText` 做首帧限时揭示，避免「突然闪现全文」。
+   */
+  fresh?: boolean;
   /** 会话工作目录：代码改动卡要靠它把相对路径补成绝对路径 */
   cwd?: string | null;
   /** 消息时间（证据块摘要里的「时间」），没有就不显示 */
   at?: string;
 }) {
   const plain = stripEmoji(text);
-  const { shown, settling } = useSmoothText(plain, streaming);
+  const { shown, settling } = useSmoothText(plain, streaming, { fresh });
   // 收尾追赶期间仍按「流式」规划分段：正文还没揭示完，不能提前把
   // 未闭合的表格/列表当成已收尾的结构（否则会闪一下卡片再变回去）
   const planStreaming = streaming || settling;
