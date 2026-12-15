@@ -23,15 +23,34 @@ import { UPDATE_MANIFEST_URL, UPDATE_REPO_SLUG } from '../../shared/update.js';
  * 公钥替换掉；旧版本客户端只认旧公钥，所以换密钥等于切断自动更新，
  * 需要发一份新包（详见 DEVELOPMENT.md 的更新发布一节）。
  */
+/**
+ * 环境变量覆盖是否生效。
+ *
+ * 打包态必须**硬编码**信任锚（仓库地址 + 验签公钥）：否则任何能写用户级
+ * 环境变量的本机程序都能把 OPC_UPDATE_REPO / OPC_UPDATE_PUBLIC_KEY 指向
+ * 自己的仓库与公钥，再让客户端「验签通过」地换掉 app.asar。
+ * 开发态（electron . / 普通 node 测试）允许覆盖，便于本地联调；显式
+ * `OPC_UPDATE_ALLOW_OVERRIDE=1` 仅作调试逃生口，并打一条告警。
+ */
+export function updateEnvOverridesAllowed(): boolean {
+  if (process.env.OPC_UPDATE_ALLOW_OVERRIDE === '1') {
+    console.warn('[Updater] OPC_UPDATE_ALLOW_OVERRIDE=1：允许环境变量覆盖更新信任锚（仅限调试）');
+    return true;
+  }
+  const p = process as NodeJS.Process & { resourcesPath?: string; defaultApp?: boolean };
+  // 打包态 Electron：resourcesPath 存在且不是 defaultApp（electron . 会设 defaultApp）
+  return !(p.resourcesPath && !p.defaultApp);
+}
+
 export const UPDATE_PUBLIC_KEY_BASE64 =
-  process.env.OPC_UPDATE_PUBLIC_KEY?.trim() ||
+  (updateEnvOverridesAllowed() && process.env.OPC_UPDATE_PUBLIC_KEY?.trim()) ||
   'MCowBQYDK2VwAyEA7coZnabk2Rn/j11TWcR0DYFzm1iJPPvWKdKDkC7/MWw=';
 
 /** 固定清单地址；环境变量用于本地/测试仓库，但仍走 HTTPS */
 export function manifestUrl(): string {
-  const override = process.env.OPC_UPDATE_MANIFEST_URL?.trim();
+  const override = updateEnvOverridesAllowed() ? process.env.OPC_UPDATE_MANIFEST_URL?.trim() : '';
   if (override) return override;
-  const repo = process.env.OPC_UPDATE_REPO?.trim();
+  const repo = updateEnvOverridesAllowed() ? process.env.OPC_UPDATE_REPO?.trim() : '';
   if (repo && /^[\w.-]+\/[\w.-]+$/.test(repo)) {
     return `https://github.com/${repo}/releases/latest/download/latest.json`;
   }
@@ -40,7 +59,7 @@ export function manifestUrl(): string {
 
 /** 当前发布仓库（手动下载链接用） */
 export function releasesPageUrl(): string {
-  const repo = process.env.OPC_UPDATE_REPO?.trim();
+  const repo = updateEnvOverridesAllowed() ? process.env.OPC_UPDATE_REPO?.trim() : '';
   if (repo && /^[\w.-]+\/[\w.-]+$/.test(repo)) {
     return `https://github.com/${repo}/releases/latest`;
   }

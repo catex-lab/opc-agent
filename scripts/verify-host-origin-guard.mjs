@@ -149,6 +149,26 @@ try {
     const r = await request(dp, writeOpts('file://'));
     ok(isOpaqueWriteBlocked(r), '[1-9] file: 写操作同样拦下（与 null 对称）', `${r.status} ${r.body}`);
   }
+  {
+    const r = await request(dp, {
+      method: 'POST',
+      url: '/api/save-env-config',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ apiKey: 'x' }),
+    });
+    ok(r.status === 401, '[1-10] 无 token 时写路由 save-env-config → 401（fail-closed）', `${r.status} ${r.body}`);
+  }
+  {
+    const r = await request(dp, {
+      method: 'POST',
+      url: '/api/chat',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    ok(r.status === 401, '[1-11] 无 token 时 POST /api/chat → 401（只读降级）', `${r.status} ${r.body}`);
+  }
+  ok((await request(dp, { url: '/api/sessions' })).status === 200,
+    '[1-12] 无 token 时只读 GET 仍放行（开发态可用性）');
 
   // ── [2] 打包版形态：启用 token + 自定义白名单 ─────────────────────────────
   tokenInst = await startServer(

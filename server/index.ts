@@ -411,23 +411,35 @@ app.use((req, res, next) => {
 // 比较用 sha256 后 timingSafeEqual：timingSafeEqual 要求等长输入，直接比
 // 会在长度不同时提前抛错泄漏长度信息；先哈希再比既等长又恒时。
 const localToken = process.env[OPC_LOCAL_TOKEN_ENV];
-if (localToken) {
-  const expectedTokenHash = crypto.createHash('sha256').update(localToken).digest();
-  app.use('/api', (req, res, next) => {
-    if (req.path === OPC_HEALTH_PATH.slice('/api'.length)) return next();
-    // 挂在 /api 下，req.path 是去掉挂载前缀后的剩余路径；判据吃完整路径。
-    // 用原始的 req.path（不解码、不归一）：百分号编码的穿越不匹配文件名白名单，
-    // 自然落回「要 token」。
-    if (isHeaderlessAssetRequest(req.method, '/api' + req.path)) return next();
-    if (isRemoteApproveRequest(req.method, '/api' + req.path)) return next();
+/**
+ * 本机 API 鉴权：**写操作 fail-closed**。
+ *
+ * 以前没有 token 时整个中间件不挂载 —— 开发态/老路下任何本机进程都能 POST
+ * 改环境变量或驱动 Agent。现在中间件常挂：
+ *   · 有 token：校验通过放行，否则 401；
+ *   · 无 token（开发态/闸门）：只读 GET/HEAD/OPTIONS 放行，写操作一律 401；
+ *   · 三个豁免面保持原样（健康检查、只读图片、远程审批 GET）。
+ */
+const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+app.use('/api', (req, res, next) => {
+  if (req.path === OPC_HEALTH_PATH.slice('/api'.length)) return next();
+  // 挂在 /api 下，req.path 是去掉挂载前缀后的剩余路径；判据吃完整路径。
+  // 用原始的 req.path（不解码、不归一）：百分号编码的穿越不匹配文件名白名单，
+  // 自然落回「要 token」。
+  if (isHeaderlessAssetRequest(req.method, '/api' + req.path)) return next();
+  if (isRemoteApproveRequest(req.method, '/api' + req.path)) return next();
+  if (localToken) {
     const got = req.header(OPC_TOKEN_HEADER);
     if (got) {
       const gotHash = crypto.createHash('sha256').update(got).digest();
+      const expectedTokenHash = crypto.createHash('sha256').update(localToken).digest();
       if (crypto.timingSafeEqual(gotHash, expectedTokenHash)) return next();
     }
-    res.status(401).json({ error: 'unauthorized' });
-  });
-}
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  if (READ_ONLY_METHODS.has(req.method)) return next();
+  return res.status(401).json({ error: 'unauthorized', code: 'local_api_auth_required' });
+});
 
 // SDK 模型缓存状态 + 统一失效入口抽在 server/model-cache.ts，
 // 让闸门能 import 到函数本体（内联在这里时单测拿不到）。
@@ -507,7 +519,12 @@ setConfiguredModelLookup((agentId, modelId) => {
 
 // 健康检查
 app.get("/api/health", (req, res) => {
-  res.json({ status: "ok", timestamp: new Date().toISOString() });
+  res.json({
+    status: "ok",
+    timestamp: new Date().toISOString(),
+    // 前端/设置页据此显式提示「本机 API 鉴权未启用」，而不是静默降级
+    localApiAuth: process.env[OPC_LOCAL_TOKEN_ENV] ? 'token' : 'disabled',
+  });
 });
 
 // 登录方式类型

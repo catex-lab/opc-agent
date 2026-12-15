@@ -326,6 +326,12 @@ ok(
 );
 ok(configSource.includes('OPC_UPDATE_MANIFEST_URL'), '清单地址允许环境变量覆盖');
 ok(configSource.includes('OPC_UPDATE_PUBLIC_KEY'), '公钥允许环境变量覆盖（便于本地联调）');
+ok(
+  configSource.includes('OPC_UPDATE_ALLOW_OVERRIDE') &&
+    configSource.includes('resourcesPath') &&
+    configSource.includes('defaultApp'),
+  '打包态禁止环境变量覆盖更新信任锚（仅 !packaged 或显式调试开关）'
+);
 ok(/export const UPDATE_PUBLIC_KEY_BASE64[\s\S]*?'[A-Za-z0-9+/=]{40,}'/.test(configSource), '内置了 ed25519 公钥');
 
 const mainSource = read('electron/main.ts');

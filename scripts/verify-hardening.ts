@@ -267,6 +267,39 @@ console.log('\n[5] 本机 API token 不随 Agent 子进程外泄');
   ok(!contract(source.replace(/delete env\[OPC_LOCAL_TOKEN_ENV\];/g, '')),
     '★ 反向探针：删掉这一步 → 契约判红');
 
+  const extraKeys = ['ELECTRON_RUN_AS_NODE', 'OPC_UPDATE_PUBLIC_KEY', 'OPC_UPDATE_REPO', 'OPC_UPDATE_MANIFEST_URL', 'OPC_UPDATE_ALLOW_OVERRIDE'];
+  const savedExtra: Record<string, string | undefined> = {};
+  try {
+    for (const k of extraKeys) {
+      savedExtra[k] = process.env[k];
+      process.env[k] = 'probe';
+    }
+    const cleaned = agentChildEnv();
+    for (const k of extraKeys) {
+      ok(!(k in cleaned), `★ 子进程环境剔除 ${k}`);
+      ok(source.includes(`delete env.${k}`), `收口函数显式删除 ${k}`);
+    }
+  } finally {
+    for (const k of extraKeys) {
+      if (savedExtra[k] === undefined) delete process.env[k];
+      else process.env[k] = savedExtra[k];
+    }
+  }
+
+  const updaterConfig = stripComments(read('electron/updater/config.ts'));
+  ok(
+    updaterConfig.includes('OPC_UPDATE_ALLOW_OVERRIDE') &&
+      updaterConfig.includes('resourcesPath') &&
+      updaterConfig.includes('defaultApp'),
+    '★ 打包态禁止环境变量覆盖更新信任锚（仅 !packaged 或显式调试开关）'
+  );
+  const mainSrc = stripComments(read('electron/main.ts'));
+  ok(
+    mainSrc.includes("mainWindow.webContents.on('will-navigate'") &&
+      mainSrc.includes("mainWindow.webContents.on('will-redirect'"),
+    '★ 主窗口限制导航到应用自身 origin'
+  );
+
   const agentFiles = [
     'server/agents/adapters/acp.ts',
     'server/agents/adapters/cli.ts',

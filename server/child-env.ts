@@ -18,5 +18,13 @@ import { OPC_LOCAL_TOKEN_ENV } from '../shared/harness-protocol.js';
 export function agentChildEnv(extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
   delete env[OPC_LOCAL_TOKEN_ENV];
+  // 主进程/更新链路的敏感变量同样不该漏给 Agent 子进程：
+  // ELECTRON_RUN_AS_NODE 会改变子进程语义；更新信任锚可被环境变量覆盖
+  // （见 electron/updater/config.ts 的门禁，这里是第二道防线）。
+  delete env.ELECTRON_RUN_AS_NODE;
+  delete env.OPC_UPDATE_PUBLIC_KEY;
+  delete env.OPC_UPDATE_REPO;
+  delete env.OPC_UPDATE_MANIFEST_URL;
+  delete env.OPC_UPDATE_ALLOW_OVERRIDE;
   return env;
 }

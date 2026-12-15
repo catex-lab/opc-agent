@@ -20,6 +20,10 @@
  * - **不处理非图片**：PDF / 视频等各家参数差异大且没有 A 级证据，仍走原文本路径。
  */
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 /** 前端传来的附件描述（只列用得上的字段） */
 export interface AttachmentRef {
   name?: string;
@@ -168,6 +172,86 @@ export function skippedNote(
   if (skipped.length === 0) return '';
   const lines = skipped.map(s => `- ${s.path}（${s.reason}）`);
   return `\n\n[${label}]\n${lines.join('\n')}`;
+}
+
+// ============================================================================
+// 附件路径边界（P0：防止请求体里的任意路径被读盘并带进模型报文）
+// ============================================================================
+
+/** 明显是凭据的文件名：即使落在允许根内也拒绝（`.env` / 私钥 / 证书）。 */
+const SENSITIVE_NAME_RE = /^(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?)$|\.(key|pem|p12|pfx)$/i;
+
+/** 允许读取附件的默认根：会话 cwd + 用户常用可见目录 + 剪贴板粘贴目录。 */
+export function defaultAttachmentRoots(cwd?: string | null): string[] {
+  const roots: string[] = [];
+  if (typeof cwd === 'string' && cwd.trim()) roots.push(cwd.trim());
+  const home = os.homedir();
+  for (const name of ['Desktop', 'Downloads', 'Documents', 'Pictures', 'Videos']) {
+    roots.push(path.join(home, name));
+  }
+  // 剪贴板图片由主进程写到 temp/opc-paste（见 electron/main.ts）
+  roots.push(path.join(os.tmpdir(), 'opc-paste'));
+  // 显式配置的额外根（多个用系统 path 分隔符分隔）
+  const extra = process.env.OPC_ATTACHMENT_ROOTS;
+  if (extra) {
+    for (const p of extra.split(path.delimiter)) {
+      if (p.trim()) roots.push(p.trim());
+    }
+  }
+  return [...new Set(roots.map(r => path.resolve(r)))];
+}
+
+/** 大小写口径跟随平台（Windows 不区分大小写）。 */
+function normalizeForCompare(p: string): string {
+  const resolved = path.resolve(p);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function isInsideRoot(target: string, root: string): boolean {
+  const t = normalizeForCompare(target);
+  const r = normalizeForCompare(root);
+  return t === r || t.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
+}
+
+/** 若文件存在，用 realpath 消掉符号链接；不存在时退回词法路径。 */
+function realOrResolved(p: string): string {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+/**
+ * 把附件清单分成「允许读取」与「被边界拦下」两组。
+ *
+ * 规则：路径必须落在 defaultAttachmentRoots 的某个根内（词法或 realpath 任一
+ * 命中都算，防符号链接逃逸误杀）；敏感文件名一律拒绝。被拒绝的带原因返回，
+ * 由调用方写进 skippedNote，不静默丢。
+ */
+export function partitionAttachmentsByRoots(
+  refs: readonly AttachmentRef[] | null | undefined,
+  roots: readonly string[]
+): { allowed: AttachmentRef[]; skipped: Array<{ path: string; reason: string }> } {
+  const allowed: AttachmentRef[] = [];
+  const skipped: Array<{ path: string; reason: string }> = [];
+  if (!Array.isArray(refs)) return { allowed, skipped };
+  const resolvedRoots = roots.map(r => path.resolve(r));
+  for (const ref of refs) {
+    if (!ref || typeof ref.path !== 'string' || !ref.path.trim()) continue;
+    if (SENSITIVE_NAME_RE.test(path.basename(ref.path))) {
+      skipped.push({ path: ref.path, reason: '凭据类文件不允许作为附件内联' });
+      continue;
+    }
+    const real = realOrResolved(ref.path);
+    const within = resolvedRoots.some(root => isInsideRoot(ref.path, root) || isInsideRoot(real, root));
+    if (!within) {
+      skipped.push({ path: ref.path, reason: '路径不在允许的附件目录内' });
+      continue;
+    }
+    allowed.push(ref);
+  }
+  return { allowed, skipped };
 }
 
 // ============================================================================

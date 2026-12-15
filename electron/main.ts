@@ -21,7 +21,7 @@ import { app, BrowserWindow, screen, shell, nativeTheme, ipcMain, dialog, Tray, 
 import { once } from 'node:events';
 import { join, isAbsolute } from 'node:path';
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, homedir } from 'node:os';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import { loadPrefs } from '../server/preferences.js';
 // B2：进程级异常兜底，与 server 共用同一份实现（签名去重 + 脱敏 + 不退出）。
@@ -490,8 +490,28 @@ function registerIpc() {
     return updater.dismissError();
   });
 
+  // 路径类 IPC 的硬边界：拒绝可执行/快捷方式与敏感目录，终端禁止落在系统根。
+  // 完整「仅限会话 cwd」需要把 session cwd 注册到主进程，这里先封住最危险的
+  // 任意程序启动面与凭据目录。
+  const BLOCKED_OPEN_EXT_RE = /\.(exe|bat|cmd|com|scr|msi|ps1|vbs|vbe|js|jse|wsf|wsh|reg|lnk|url|jar)$/i;
+  const SENSITIVE_DIR_RE = /(^|[\\/])\.(ssh|gnupg|aws|kube)([\\/]|$)/i;
+  const isBlockedOpenPath = (p: string): boolean =>
+    BLOCKED_OPEN_EXT_RE.test(p) || SENSITIVE_DIR_RE.test(p);
+  const isDangerousTerminalDir = (p: string): boolean => {
+    const norm = p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+    if (/^[a-z]:$/.test(norm) || norm === '') return true; // 盘符根
+    if (SENSITIVE_DIR_RE.test(p)) return true;
+    const blocked = [
+      'c:\\windows',
+      'c:\\program files',
+      'c:\\program files (x86)',
+      'c:\\programdata',
+      homedir().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase(),
+    ];
+    return blocked.some(b => norm === b.replace(/\\+$/, ''));
+  };
+
   // A63：工作区 —— 选目录对话框。
-  //
   // `properties: ['openDirectory']` 让对话框只能选文件夹（不能选文件），
   // 这与「工作目录」的语义一致；不传的话用户选到一个 .txt 也能确定，
   // 之后 Agent 在该路径上 spawn 才失败。
@@ -514,6 +534,7 @@ function registerIpc() {
   ipcMain.handle('opc:reveal-in-folder', (_e, p: unknown) => {
     if (rejectUntrustedIpc(_e, 'opc:reveal-in-folder')) return false;
     if (typeof p !== 'string' || !p) return false;
+    if (!isAbsolute(p) || !existsSync(p)) return false;
     return shell.showItemInFolder(p);
   });
 
@@ -620,6 +641,8 @@ function registerIpc() {
     if (rejectUntrustedIpc(_e, 'opc:open-path')) return '来源校验失败';
     if (typeof p !== 'string' || !p) return '路径为空';
     if (!isAbsolute(p)) return '只接受绝对路径';
+    if (isBlockedOpenPath(p)) return '出于安全考虑，不直接打开可执行文件或快捷方式';
+    if (!existsSync(p)) return '文件不存在';
     try {
       return await shell.openPath(p);
     } catch (e) {
@@ -725,6 +748,8 @@ function registerIpc() {
       return { ok: false, error: '来源校验失败' };
     }
     if (typeof cwd !== 'string') return { ok: false, error: '工作目录参数不合法' };
+    if (!isAbsolute(cwd)) return { ok: false, error: '工作目录必须是绝对路径' };
+    if (isDangerousTerminalDir(cwd)) return { ok: false, error: '不允许在系统目录或用户根目录启动终端' };
     return terminal.start(cwd);
   });
 
@@ -1074,6 +1099,23 @@ async function createWindow() {
     else console.warn('[Main] 拒绝打开非 http(s) 外链:', String(target).slice(0, 200));
     return { action: 'deny' };
   });
+
+  // 主窗口只允许停留在自己的 origin：远程页面（即使被注入）不能把整个窗口
+  // 导航走、接管会话与界面。与 browser-view.ts 的 will-navigate 同口径。
+  const blockForeignNavigation = (event: { preventDefault: () => void }, target: string) => {
+    let origin = '';
+    try {
+      origin = new URL(target).origin;
+    } catch {
+      origin = '';
+    }
+    if (!appOrigin || origin !== appOrigin) {
+      event.preventDefault();
+      console.warn('[Main] 拒绝主窗口导航到非应用来源:', String(target).slice(0, 200));
+    }
+  };
+  mainWindow.webContents.on('will-navigate', blockForeignNavigation);
+  mainWindow.webContents.on('will-redirect', blockForeignNavigation);
 
   console.log(
     `[Main] 窗口加载: ${withGlassFlag(url)}（窗口玻璃 ${WINDOW_GLASS ? 'acrylic 开启' : '关闭'}）`

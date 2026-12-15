@@ -1693,6 +1693,11 @@ function CdpSetting() {
       <p className="tc-hint mt-2" data-cdp-restart-note>
         {t('settings.cdp.restartNote')}
       </p>
+      {enabled && (
+        <p className="tc-hint mt-1" data-cdp-active-warning style={{ color: 'var(--tc-status-danger)' }}>
+          {t('settings.cdp.activeWarning')}
+        </p>
+      )}
     </div>
   );
 }

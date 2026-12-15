@@ -113,6 +113,7 @@ export const zh = {
   'settings.cdp.hint': '开启后，Agent 可附着到你在工作区里打开的同一个页面；默认关闭。',
   'settings.cdp.switch': '远程调试端口开关',
   'settings.cdp.restartNote': '需重启应用后生效。端口仅监听本机，但本机其它程序也能访问。',
+  'settings.cdp.activeWarning': '当前已开启远程调试端口：本机任意程序都能驱动本应用的所有页面。不使用时请关闭并重启。',
   'settings.mcpExit.label': '外部委派出口（MCP）',
   'settings.mcpExit.hint': '默认关闭。开启后本机程序凭令牌可把任务交给 OPC；只监听本机，不开放公网。',
   'settings.mcpExit.switch': '外部委派出口开关',
@@ -1034,6 +1035,9 @@ export const zh = {
   'settings.common.cancel': '取消',
   'settings.about.buildInfo': '构建信息',
   'settings.about.buildLoading': '正在读取构建信息…',
+  'settings.about.localApiAuth': '本机 API 鉴权',
+  'settings.about.localApiAuthEnabled': '已启用',
+  'settings.about.localApiAuthDisabled': '未启用（开发/回归模式，仅只读放行）',
   'settings.about.componentCount': '{n} 个组件',
   // T8-3（UI 优化 2026-11-18）：开发态如实显示「开发版」，不再露出「v—」
   'settings.about.devBadge': '开发版',

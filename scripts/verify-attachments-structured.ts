@@ -33,8 +33,10 @@ import {
   MAX_RESOURCE_TEXT_BYTES,
   buildImageBlocks,
   buildResourceBlocks,
+  defaultAttachmentRoots,
   isTextLikeAttachment,
   parseAttachmentRefs,
+  partitionAttachmentsByRoots,
   pickImageAttachments,
   toFileUri,
 } from '../server/attachments.js';
@@ -190,7 +192,7 @@ console.log('\n[4] 静态契约：三个入口都认这个字段');
     /const firstTurn = round === undefined \|\| round <= 1/.test(turn),
     '4-7 附件只作用于首轮（不跟着每一棒复述）'
   );
-  ok(/skippedNote\(attachPlan\.skipped\)/.test(turn), '4-8 跳过的图片写进正文说明');
+  ok(turn.includes('skippedNote([...blockedRefs, ...attachPlan.skipped])'), '4-8 跳过的图片写进正文说明');
 
   const wf = stripComments('server/workflow.ts');
   ok(/attachments: \[\.\.\.\(deps\.attachments \?\? \[\]\)\]/.test(wf), '4-9 ctx.attachments 只读拷贝');
@@ -250,6 +252,32 @@ console.log('\n[5] 资源块：文本类附件按原生 resource 下发');
   ok(turn.includes('...resourcePlan.blocks'), '5-16 资源块真进每一棒的 input');
   const acp = stripComments('server/engine/ports/acp.ts');
   ok(/caps\.resources/.test(acp), '5-17 ACP 端口按 embeddedContext 声明降级（不假装支持）');
+}
+
+console.log('\n[6] 附件路径边界：任意路径 / 凭据文件不得被读盘内联');
+{
+  const roots = ['C:/proj', 'C:/Users/me/Downloads'];
+  const refs = parseAttachmentRefs([
+    { name: 'ok.png', path: 'C:/proj/a.png' },
+    { name: 'escape.png', path: 'C:/proj/../secret.png' },
+    { name: 'ok.md', path: 'C:/Users/me/Downloads/b.md' },
+    { name: 'env', path: 'C:/Users/me/Downloads/.env' },
+    { name: 'key', path: 'C:/Users/me/Downloads/id_rsa' },
+    { name: 'ssh', path: 'C:/Users/me/.ssh/id_rsa' },
+  ]);
+  const policy = partitionAttachmentsByRoots(refs, roots);
+  eq(policy.allowed.length, 2, '6-1 允许根内的普通附件放行');
+  eq(policy.allowed.map(r => r.name).join(','), 'ok.png,ok.md', '6-2 放行的正是根内两份');
+  eq(policy.skipped.length, 4, '6-3 越根 / 凭据文件全部被拦下');
+  ok(policy.skipped.some(s => s.path.includes('secret.png')), '6-4 相对穿越路径被拒');
+  ok(policy.skipped.some(s => s.reason.includes('凭据')), '6-5 凭据文件给出明确原因');
+  const defaults = defaultAttachmentRoots('C:/proj');
+  ok(defaults.some(r => r.toLowerCase().includes('c:\\proj') || r.toLowerCase().includes('c:/proj')), '6-6 默认根包含会话 cwd');
+  ok(defaults.some(r => r.toLowerCase().includes('downloads')), '6-7 默认根包含用户可见目录');
+  const chat = stripComments('server/routes/chat.ts');
+  ok(chat.includes('partitionAttachmentsByRoots') && chat.includes('defaultAttachmentRoots'), '6-8 单聊入口走路径边界');
+  const turn = stripComments('server/turn-runner.ts');
+  ok(turn.includes('partitionAttachmentsByRoots') && turn.includes('defaultAttachmentRoots'), '6-9 群聊/工作流入口走路径边界');
 }
 
 console.log(`\n[RESULT] ${pass} passed, ${failures.length} failed`);

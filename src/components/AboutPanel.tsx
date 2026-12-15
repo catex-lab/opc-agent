@@ -206,6 +206,7 @@ export default function AboutPanel() {
   const { t } = useTranslation();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [licenseError, setLicenseError] = useState('');
+  const [apiAuth, setApiAuth] = useState<'token' | 'disabled' | null>(null);
 
   const openLicense = useCallback(() => {
     void bridge()?.openLicenseText?.().then(err => {
@@ -219,6 +220,13 @@ export default function AboutPanel() {
     // 浏览器里跑（无 preload）时接口不存在，页面降级成纯说明文字。
     // 即便存在也要过滤掉空返回：桥返回 undefined 时不能让 state 变成 undefined。
     void bridge()?.appInfo?.().then(v => { if (v) setInfo(v); }).catch(() => undefined);
+    // 本机 API 鉴权状态：无 token 时只读放行、写操作 401，这里显式告知而不是静默
+    fetch('/api/health')
+      .then(r => (r.ok ? r.json() : null))
+      .then(v => {
+        if (v?.localApiAuth === 'token' || v?.localApiAuth === 'disabled') setApiAuth(v.localApiAuth);
+      })
+      .catch(() => undefined);
   }, []);
 
   const buildLine = info
@@ -261,6 +269,14 @@ export default function AboutPanel() {
             </summary>
             <div className="tc-about-build-grid">
               <span className="tc-about-build" data-about-runtime>{buildLine}</span>
+              {apiAuth && (
+                <span className="tc-about-build" data-about-api-auth={apiAuth}>
+                  {t('settings.about.localApiAuth')}：
+                  {apiAuth === 'token'
+                    ? t('settings.about.localApiAuthEnabled')
+                    : t('settings.about.localApiAuthDisabled')}
+                </span>
+              )}
             </div>
           </details>
         </header>

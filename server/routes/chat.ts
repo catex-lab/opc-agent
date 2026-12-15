@@ -95,7 +95,9 @@ import { addGrant, listGrants, removeGrant } from '../permission-grants.js';
 import {
   buildImageBlocks,
   buildResourceBlocks,
+  defaultAttachmentRoots,
   parseAttachmentRefs,
+  partitionAttachmentsByRoots,
   skippedNote,
   type AttachmentRef,
 } from '../attachments.js';
@@ -1289,20 +1291,30 @@ app.post("/api/chat", async (req, res) => {
   // 走下面 `!stream` 的硬错分支，不再回退 v1。
   const engineSvc = getEngineService();
   const port = engineSvc && portDef ? createPort(portDef, allowedTools) : null;
+  /* P0：附件路径边界 —— 只允许会话 cwd / 常用可见目录 / 粘贴目录内的文件，
+     凭据类文件一律拒绝；被拦下的写进 skippedNote，不读盘也不静默丢。 */
+  const attachmentPolicy = partitionAttachmentsByRoots(
+    attachments,
+    defaultAttachmentRoots(cwd || session.cwd || process.cwd())
+  );
+  const allowedAttachments = attachmentPolicy.allowed;
+  const blockedAttachments = attachmentPolicy.skipped;
   /* B3：附件 → 原生图片块。只有端口**自己声明**了 images 能力才内联；
      其余通道保持原文本路径（它们本来就把图片降级成一行说明，不能假装发了）。 */
   const imagePlan =
     port && port.capabilities().images
-      ? await buildImageBlocks(attachments)
+      ? await buildImageBlocks(allowedAttachments)
       : { blocks: [], skipped: [] };
   /* B8：非图片里的「文本类」附件按原生资源块下发（只有声明了 resources 的端口
      才收；PDF/docx 这类二进制容器不按文本读，仍只给路径 —— 读出来是乱码）。 */
   const resourcePlan =
     port && port.capabilities().resources
-      ? await buildResourceBlocks(attachments)
+      ? await buildResourceBlocks(allowedAttachments)
       : { blocks: [], skipped: [] };
   const promptWithImages =
-    promptForAgent + skippedNote(imagePlan.skipped) + skippedNote(resourcePlan.skipped, '附件未内联');
+    promptForAgent +
+    skippedNote([...blockedAttachments, ...imagePlan.skipped]) +
+    skippedNote([...blockedAttachments, ...resourcePlan.skipped], '附件未内联');
   if (engineSvc && portDef && port) {
     portRun = startPortRun(engineSvc, {
       // P5：与 runHub / 前端共用同一个 runId，断线重连才查得到这一轮

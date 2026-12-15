@@ -32,7 +32,14 @@ import { findDef } from './agents/definitions.js';
 import { isInternalPhase, type AgentTurnResult, type TurnPhase } from './orchestrator.js';
 import { distillSkill } from './skill-distill.js';
 import { buildKbInjection, type KbInjection } from './kb/inject.js';
-import { buildImageBlocks, buildResourceBlocks, skippedNote, type AttachmentRef } from './attachments.js';
+import {
+  buildImageBlocks,
+  buildResourceBlocks,
+  defaultAttachmentRoots,
+  partitionAttachmentsByRoots,
+  skippedNote,
+  type AttachmentRef,
+} from './attachments.js';
 import { getScenario } from '../shared/scenarios.js';
 import { errorTextOfBlocks, textOfBlocks, toolCallsOfBlocks, type RunEvent } from '../shared/blocks.js';
 // auth 类错误（401/凭据失效）的自动善后：对该 Agent 立刻 re-probe 一次，
@@ -387,19 +394,25 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     const firstTurn = round === undefined || round <= 1;
     const refs = turnAttachments ?? deps.attachments;
     const wantsAttachments = !internal && firstTurn && !!refs && refs.length > 0;
+    // P0：与单聊同一道附件路径边界（按本棒实际 cwd 判，不按全局猜）
+    const attachmentPolicy = wantsAttachments
+      ? partitionAttachmentsByRoots(refs, defaultAttachmentRoots(memberCwd))
+      : { allowed: [] as AttachmentRef[], skipped: [] as Array<{ path: string; reason: string }> };
+    const allowedRefs = attachmentPolicy.allowed;
+    const blockedRefs = attachmentPolicy.skipped;
     const attachPlan =
       wantsAttachments && port && port.capabilities().images
-        ? await buildImageBlocks(refs)
+        ? await buildImageBlocks(allowedRefs)
         : { blocks: [], skipped: [] };
     /* B8：文本类附件按原生资源块下发；只有声明了 resources 的端口收得到。 */
     const resourcePlan =
       wantsAttachments && port && port.capabilities().resources
-        ? await buildResourceBlocks(refs)
+        ? await buildResourceBlocks(allowedRefs)
         : { blocks: [], skipped: [] };
     const promptWithAttachments =
       promptForAgent +
-      skippedNote(attachPlan.skipped) +
-      skippedNote(resourcePlan.skipped, '附件未内联');
+      skippedNote([...blockedRefs, ...attachPlan.skipped]) +
+      skippedNote([...blockedRefs, ...resourcePlan.skipped], '附件未内联');
     if (engineSvc && port) {
       portRunRef = startPortRun(engineSvc, {
         runId,

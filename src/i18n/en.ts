@@ -116,6 +116,7 @@ export const en: Record<MessageKey, string> = {
   'settings.cdp.hint': 'Lets an agent attach to your workspace page. Off by default.',
   'settings.cdp.switch': 'Remote debugging toggle',
   'settings.cdp.restartNote': 'Restart to apply. Loopback only; local programs can access.',
+  'settings.cdp.activeWarning': 'Remote debugging is ON: any local program can drive every page of this app. Turn it off and restart when not needed.',
   'settings.mcpExit.label': 'External delegation (MCP)',
   'settings.mcpExit.hint': 'Off by default. Token required. Local loopback only.',
   'settings.mcpExit.switch': 'External delegation toggle',
@@ -1037,6 +1038,9 @@ export const en: Record<MessageKey, string> = {
   'settings.common.cancel': 'Cancel',
   'settings.about.buildInfo': 'Build details',
   'settings.about.buildLoading': 'Reading build info…',
+  'settings.about.localApiAuth': 'Local API auth',
+  'settings.about.localApiAuthEnabled': 'Enabled',
+  'settings.about.localApiAuthDisabled': 'Disabled (dev/regression mode, read-only allowed)',
   'settings.about.componentCount': '{n} components',
   // T8-3 (UI polish 2026-11-18): dev builds say “Dev build” instead of a bare “v—”
   'settings.about.devBadge': 'Dev build',
