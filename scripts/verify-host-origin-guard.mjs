@@ -161,14 +161,30 @@ try {
   {
     const r = await request(dp, {
       method: 'POST',
+      url: '/api/agent-credentials',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    ok(r.status === 401, '[1-11] 无 token 时写路由 agent-credentials → 401（fail-closed）', `${r.status} ${r.body}`);
+  }
+  ok((await request(dp, { url: '/api/sessions' })).status === 200,
+    '[1-12] 无 token 时只读 GET 仍放行（开发态可用性）');
+  {
+    // 回归护栏：其余写路由在无 token 的开发态/闸门里必须保持放行。
+    // 全量写 fail-closed 会让 `npm run dev` 与 30+ 个既有 e2e 闸门整体 401。
+    const r = await request(dp, {
+      method: 'POST',
       url: '/api/chat',
       headers: { 'content-type': 'application/json' },
       body: '{}',
     });
-    ok(r.status === 401, '[1-11] 无 token 时 POST /api/chat → 401（只读降级）', `${r.status} ${r.body}`);
+    ok(r.status !== 401, '[1-13] 无 token 时非危险写路由仍放行（不破坏开发态与既有闸门）', `${r.status} ${r.body.slice(0, 80)}`);
   }
-  ok((await request(dp, { url: '/api/sessions' })).status === 200,
-    '[1-12] 无 token 时只读 GET 仍放行（开发态可用性）');
+  {
+    const r = await request(dp, { url: '/api/health' });
+    ok(r.status === 200 && r.body.includes('"localApiAuth":"disabled"'),
+      '[1-14] 无 token 降级状态在 /api/health 显式可见', `${r.status} ${r.body.slice(0, 120)}`);
+  }
 
   // ── [2] 打包版形态：启用 token + 自定义白名单 ─────────────────────────────
   tokenInst = await startServer(

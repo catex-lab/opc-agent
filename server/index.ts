@@ -412,15 +412,27 @@ app.use((req, res, next) => {
 // 会在长度不同时提前抛错泄漏长度信息；先哈希再比既等长又恒时。
 const localToken = process.env[OPC_LOCAL_TOKEN_ENV];
 /**
- * 本机 API 鉴权：**写操作 fail-closed**。
+ * 本机 API 鉴权：**危险写路由 fail-closed**。
  *
  * 以前没有 token 时整个中间件不挂载 —— 开发态/老路下任何本机进程都能 POST
  * 改环境变量或驱动 Agent。现在中间件常挂：
- *   · 有 token：校验通过放行，否则 401；
- *   · 无 token（开发态/闸门）：只读 GET/HEAD/OPTIONS 放行，写操作一律 401；
+ *   · 有 token：所有请求校验通过放行，否则 401；
+ *   · 无 token（开发态/闸门）：危险写路由（改写上游地址/凭据：`save-env-config`、
+ *     `agent-credentials`）一律 401 —— 这是审计 P0「无鉴权改写凭据/上游」的
+ *     实质缺口；其余路由保持原行为，否则 `npm run dev` 与 30+ 个既有 e2e 闸门
+ *     （无 token 直接打写接口）会整体 401 假红。降级状态在 `/api/health`
+ *     的 `localApiAuth` 与「关于」页显式可见；
  *   · 三个豁免面保持原样（健康检查、只读图片、远程审批 GET）。
  */
 const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+/** 无 token 时也必须 401 的危险写路径（相对 /api 的 pathname） */
+function isDangerousWritePath(pathname: string): boolean {
+  return (
+    pathname === '/save-env-config' ||
+    pathname === '/agent-credentials' ||
+    pathname.startsWith('/agent-credentials/')
+  );
+}
 app.use('/api', (req, res, next) => {
   if (req.path === OPC_HEALTH_PATH.slice('/api'.length)) return next();
   // 挂在 /api 下，req.path 是去掉挂载前缀后的剩余路径；判据吃完整路径。
@@ -438,7 +450,10 @@ app.use('/api', (req, res, next) => {
     return res.status(401).json({ error: 'unauthorized' });
   }
   if (READ_ONLY_METHODS.has(req.method)) return next();
-  return res.status(401).json({ error: 'unauthorized', code: 'local_api_auth_required' });
+  if (isDangerousWritePath(req.path)) {
+    return res.status(401).json({ error: 'unauthorized', code: 'local_api_auth_required' });
+  }
+  return next();
 });
 
 // SDK 模型缓存状态 + 统一失效入口抽在 server/model-cache.ts，
