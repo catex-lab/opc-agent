@@ -40,6 +40,7 @@ import {
 import { useComposerShortcuts } from './useComposerShortcuts';
 
 export interface ChatComposerProps {
+  agentId?: string;
   inputValue: string;
   selectedModel: string;
   models: Model[];
@@ -97,6 +98,7 @@ const mentionRe = (member: { id: string; name: string }, flags = 'i') => {
 };
 
 export function ChatComposer({
+  agentId,
   inputValue,
   selectedModel,
   models,
@@ -664,6 +666,7 @@ export function ChatComposer({
           />
           <ComposerFooter
             ref={footerRef}
+            agentId={isGroup ? undefined : agentId}
             selectedModel={selectedModel}
             models={models}
             modelSource={modelSource}

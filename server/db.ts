@@ -613,6 +613,7 @@ ensureColumn('sessions', 'permission_mode', 'permission_mode TEXT');
  * 上下文，也不让权限档位说谎）。
  */
 ensureColumn('sessions', 'sdk_thread_permission', 'sdk_thread_permission TEXT');
+ensureColumn('sessions', 'sdk_account_id', 'sdk_account_id TEXT');
 /**
  * B4：额外工作目录（JSON 数组字符串，绝对路径）。
  *
@@ -877,6 +878,8 @@ export interface DbSession {
    * 上方的注释。
    */
   sdk_thread_permission?: string | null;
+  /** SDK 多账号切换：创建该会话线程时使用的账号 profile id */
+  sdk_account_id?: string | null;
   /**
    * B4：额外工作目录（JSON 数组字符串）。NULL = 没有额外根。
    *
@@ -2067,6 +2070,7 @@ export function updateSession(
       | 'system_prompt'
       | 'permission_mode'
       | 'sdk_thread_permission'
+      | 'sdk_account_id'
       | 'pinned'
       | 'project_id'
       | 'handoff_context'
@@ -2137,6 +2141,10 @@ export function updateSession(
   if (updates.sdk_thread_permission !== undefined) {
     fields.push('sdk_thread_permission = ?');
     values.push(updates.sdk_thread_permission);
+  }
+  if (updates.sdk_account_id !== undefined) {
+    fields.push('sdk_account_id = ?');
+    values.push(updates.sdk_account_id);
   }
   // A226：交接摘要。与上面两列同构 —— null = 消费完毕（清空），undefined = 不动。
   if (updates.handoff_context !== undefined) {

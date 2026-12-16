@@ -93,7 +93,10 @@ export function stopLogin(): void {
  * 拉起某 Agent 的登录命令。def.login 不存在 = 没有已核实的命令，拒绝。
  * 返回 false = 已有会话在跑且就是同一个 Agent（幂等）。
  */
-export function startLogin(agentId: string): { started: boolean; pty: boolean } | { error: string } {
+export function startLogin(
+  agentId: string,
+  extraEnv?: Record<string, string>
+): { started: boolean; pty: boolean } | { error: string } {
   const def = findDef(agentId);
   if (!def?.login) {
     return { error: '该 Agent 没有已核实的登录命令（login 表未收录）' };
@@ -137,12 +140,15 @@ export function startLogin(agentId: string): { started: boolean; pty: boolean } 
         kill(): void;
       };
     };
+    const mergedEnv = extraEnv && Object.keys(extraEnv).length > 0
+      ? ({ ...process.env, ...extraEnv } as Record<string, string>)
+      : (process.env as Record<string, string>);
     const proc = pty.spawn(command, args, {
       name: 'xterm',
       cols: 100,
       rows: 30,
       cwd: os.tmpdir(),
-      env: process.env as Record<string, string>,
+      env: mergedEnv,
     });
     proc.onData(chunk => pushOutput(typeof chunk === 'string' ? chunk : String(chunk)));
     proc.onExit(e => onExit(e.exitCode));
@@ -162,6 +168,7 @@ export function startLogin(agentId: string): { started: boolean; pty: boolean } 
   try {
     const child: ChildProcess = spawn(command, args, {
       cwd: os.tmpdir(),
+      env: extraEnv && Object.keys(extraEnv).length > 0 ? { ...process.env, ...extraEnv } : process.env,
       shell: false,
       windowsHide: false, // 登录要看输出，允许弹独立控制台（PTY 失败时的可见性兜底）
       stdio: ['pipe', 'pipe', 'pipe'],

@@ -1459,6 +1459,7 @@ export function ChatPage({
               <DanglingNotice at={currentSession.dangling.at} />
             )}
           <ChatComposer
+            agentId={isGroup ? undefined : currentAgent?.id}
             inputValue={inputValue}
             selectedModel={selectedModel}
             models={models}

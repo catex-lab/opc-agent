@@ -28,6 +28,7 @@ import { runProfileOf } from "../../agents/capability.js";
 import { maybeReprobeOnAuthError } from "../../agents/auth-recovery.js";
 import { validateDirectory } from "../../workspaceDir.js";
 import { projectIdForCwd } from "../../project-ownership.js";
+import { getActiveSdkAccountId, supportsSdkAccounts } from "../../sdk-accounts.js";
 import { redactSecret } from "../../log-redact.js";
 import { assembleHistory, HISTORY_TOKEN_BUDGET, historySummary } from "../../history.js";
 import { buildKbInjection } from "../../kb/inject.js";
@@ -248,6 +249,26 @@ app.post("/api/chat", async (req, res) => {
     db.updateSession(session.id, {
       sdk_session_id: null,
       sdk_thread_permission: null,
+    });
+    resumeToken = null;
+  }
+
+  /**
+   * SDK 多账号切换：每个账号的配置/会话目录独立，旧账号的 resumeToken
+   * 在新账号下必然找不到会话（No conversation found），切换后必须新建线程并由下面的历史摘要兜底。
+   */
+  const activeSdkAccountId = supportsSdkAccounts(agentId) ? getActiveSdkAccountId(agentId) : null;
+  if (
+    activeSdkAccountId &&
+    resumeToken &&
+    (session.sdk_account_id ?? 'default') !== activeSdkAccountId
+  ) {
+    console.log(
+      `[Chat] ${agentId} 账号切换（${session.sdk_account_id ?? 'default'} → ${activeSdkAccountId}），丢弃旧续接令牌并新建会话`
+    );
+    db.updateSession(session.id, {
+      sdk_session_id: null,
+      sdk_account_id: activeSdkAccountId,
     });
     resumeToken = null;
   }
@@ -793,6 +814,7 @@ app.post("/api/chat", async (req, res) => {
           ...(agentId === 'codex'
             ? { sdk_thread_permission: effectivePermissionMode }
             : {}),
+          ...(activeSdkAccountId ? { sdk_account_id: activeSdkAccountId } : {}),
         });
         console.log(`[Chat] 已保存续接令牌: ${redactSecret(ev.resumeToken)}`);
       }

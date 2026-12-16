@@ -46,6 +46,7 @@ import type { AgentDefinition } from '../../agents/definitions.js';
 import { bundledBinary } from '../../agents/adapters/codex-sdk.js';
 import { codexSandboxFor } from '../../agents/permissions.js';
 import { killProcessTree } from '../../agents/probe.js';
+import { sdkAccountEnvFor } from '../../sdk-accounts.js';
 import { normalizePermissionOptions, type PermissionOption } from '../../../shared/permissions.js';
 import type { ScenarioTool } from '../../../shared/scenarios.js';
 import {
@@ -664,9 +665,11 @@ export class CodexAppServerPort implements AgentPort {
     if (!bin) {
       throw new PortError('Codex 运行组件未就绪（找不到 codex 可执行文件）', false, 'not_installed');
     }
+    const accountEnv = sdkAccountEnvFor(this.agentId);
+    const childEnv = Object.keys(accountEnv).length > 0 ? { ...process.env, ...accountEnv } : process.env;
     return spawn(bin, ['app-server'], {
       cwd: process.cwd(),
-      env: process.env,
+      env: childEnv,
       shell: false,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],

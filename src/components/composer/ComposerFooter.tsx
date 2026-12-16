@@ -24,11 +24,13 @@ import {
 } from 'lucide-react';
 import { IMAGE_MODELS, IMAGE_SIZES } from '../../imageOptions';
 import { ModelSelectPopup } from '../ModelSelectPopup';
+import { SdkAccountSwitcher } from './SdkAccountSwitcher';
 import { MENU_ITEM_SM_CLASS } from '../menuItem';
 import { useTranslation, type MessageKey } from '../../i18n';
 import type { AgentModelSource, CliConfiguredModel, Model, PermissionMode } from '../../types';
 
 export interface ComposerFooterProps {
+  agentId?: string;
   selectedModel: string;
   models: Model[];
   modelSource?: AgentModelSource;
@@ -114,6 +116,7 @@ const IMAGE_MODEL_NOTE_KEY: Record<string, MessageKey> = {
 };
 
 export const ComposerFooter = forwardRef<ComposerFooterHandle, ComposerFooterProps>(function ComposerFooter({
+  agentId,
   selectedModel,
   models,
   modelSource,
@@ -552,6 +555,7 @@ export const ComposerFooter = forwardRef<ComposerFooterHandle, ComposerFooterPro
               </Tooltip>
             </div>
 
+            <SdkAccountSwitcher agentId={agentId} disabled={isLoading} />
           </>
         )}
       </div>

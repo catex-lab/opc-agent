@@ -27,6 +27,7 @@
 // P6：首内容等待提示（只提示、不判死）。v2 不再按首字判死，模型迟迟不返回时
 // 界面会长时间空白，这条灰条负责解释「还在等」。
 import { armWaitNote } from '../../agents/waitNote.js';
+import { sdkAccountEnvFor } from '../../sdk-accounts.js';
 import { FIRST_CONTENT_NOTE_MS } from '../../../shared/timing.js';
 import type {
   CanUseTool,
@@ -190,9 +191,10 @@ export class WorkbuddySdkPort implements AgentPort {
     // 放在 send() 里会让前端的答复永远找不到对象。
     const replies = new PendingReplies<PermissionDecision>();
     const runtime = resolveSdkRuntime(applyWorkbuddyProfile(this.def.sdk, this.agentId));
+    const accountEnv = sdkAccountEnvFor(this.agentId);
     const options: Record<string, unknown> = {
       ...runtime,
-      env: withoutLocalToken(runtime.env),
+      env: withoutLocalToken({ ...runtime.env, ...accountEnv }),
       cwd: ctx.cwd || process.cwd(),
       model: ctx.model,
       includePartialMessages: true,
@@ -413,9 +415,11 @@ export class ClaudeSdkPort implements AgentPort {
           withExtensionsContext(withMemoryContext(ctx.systemAppend || '', ctx.memoryCwd), port.agentId),
           ctx.answerLanguage
         );
+        const accountEnv = sdkAccountEnvFor(port.agentId);
         const options: Record<string, unknown> = {
           cwd: ctx.cwd || process.cwd(),
           prompt: local.prompt,
+          ...(Object.keys(accountEnv).length > 0 ? { env: { ...process.env, ...accountEnv } } : {}),
           ...(ctx.model ? { model: ctx.model } : {}),
           ...(token ? { resume: token } : {}),
           abortController: ac,

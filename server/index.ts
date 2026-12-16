@@ -97,6 +97,7 @@ import { registerKbRoutes } from "./kb/routes.js";
 // 依赖显式传入，避免把 index.ts 的模块级闭包偷偷带过去。
 import { registerModelCatalogRoutes } from "./routes/model-catalog.js";
 import { registerAgentCredentialRoutes } from "./routes/agent-credentials.js";
+import { registerSdkAccountRoutes } from "./routes/sdk-accounts.js";
 import { registerUserProfileRoutes } from "./routes/user-profile.js";
 import { registerAvatarRoutes } from "./routes/avatars.js";
 import { registerPreferencesRoutes } from "./routes/preferences.js";
@@ -817,6 +818,7 @@ registerModelCatalogRoutes(app, {
 // ============= Agent 凭据（应用内登录）=============
 // F0-02②：已迁至 server/routes/agent-credentials.ts。
 registerAgentCredentialRoutes(app);
+registerSdkAccountRoutes(app);
 
 // 用户自定义模型路由：与凭据分离，只存 provider/model 与引用名。
 registerModelRouteRoutes(app);
