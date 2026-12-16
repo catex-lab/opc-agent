@@ -303,3 +303,50 @@ export function pickAcpModeValue(
   }
   return null;
 }
+
+/**
+ * 在 ACP 会话的 `model` 配置项里，找出这条路由**对方自己认的取值**。
+ *
+ * 各家 ACP 的 configOption value 方言并不统一：DSH 实测是 JSON 数组
+ * `["provider","model"]`，Kimi 实测是斜杠串 `provider/model`（传 JSON 数组
+ * 会被 Kimi 判成「不在 config.toml 里」直接回 -32603 Internal error）。
+ * `session/new` / `config_option_update` 已经把对方列出的取值原样带回来了，
+ * 按值反查比猜方言可靠；匹配不到返回 null，由调用方回退到 `routeToValue`。
+ */
+export function pickAcpModelOptionValue(
+  option: AcpConfigOptionLike | null | undefined,
+  route: ModelRoute
+): string | null {
+  if (!option) return null;
+  const values: string[] = [];
+  const collect = (items: readonly RouteConfigOption[] | undefined): void => {
+    for (const item of items ?? []) {
+      if (!item || typeof item !== 'object') continue;
+      // 裸字符串选项也认（个别实现 options 里直接放字符串）
+      const raw: unknown = item;
+      if (typeof raw === 'string' && raw.trim()) {
+        values.push(raw);
+        continue;
+      }
+      if (item.value !== undefined && item.value !== null) {
+        const v = String(item.value).trim();
+        if (v) values.push(v);
+      }
+      // DSH 实测：model 选项下先按 provider 分组，叶子在 group.options 里
+      if (Array.isArray(item.options) && item.options.length > 0) collect(item.options);
+    }
+  };
+  collect(option.options);
+  if (values.length === 0) return null;
+  // ① 原样命中（JSON 数组 / 斜杠串两种编码都能覆盖）
+  const encoded = routeToValue(route);
+  const key = routeKey(route);
+  const direct = values.find(v => v === encoded || v === key);
+  if (direct) return direct;
+  // ② 归一化后比较（容忍空白差异、或对方列的是另一种编码）
+  for (const v of values) {
+    const parsed = parseModelRouteValue(v);
+    if (parsed && sameRoute(parsed, route)) return v;
+  }
+  return null;
+}

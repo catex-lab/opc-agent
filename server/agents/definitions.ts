@@ -2716,7 +2716,10 @@ cli: {
            后者是**追加**，所以用 `--rules` 带人设；`--system-prompt-override`
            会抹掉 grok 自己的原生提示，不用。 */
         if (ctx.reasoningEffort) args.push('--reasoning-effort', ctx.reasoningEffort);
-        if (ctx.systemPrompt?.trim()) args.push('--rules', ctx.systemPrompt.trim());
+        /* 必须用 `--rules=<值>` 等号形式：人设以 `---` 开头（withUserIdentity
+           追加的分隔线），空格形式下 clap 会把 `---\n用户信息…` 当成 flag，
+           grok 1.0.70 实测直接 `unexpected argument` 退出码 2；等号形式可用。 */
+        if (ctx.systemPrompt?.trim()) args.push(`--rules=${ctx.systemPrompt.trim()}`);
         /* 不传 `--include-partial-messages`：`grok help` 明确写了
            "Only affects --output-format streaming-messages-json"。我们用的是
            `streaming-json`（NDJSON，一条 ACP session update 一行），那个 flag

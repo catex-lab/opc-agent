@@ -2218,6 +2218,7 @@ function sectionReverseProbe(): void {
   const routeAnchor = `        await wire.request(application.method, {
           sessionId,
           ...application.params,
+          ...(optionValue ? { value: optionValue } : {}),
         });`;
   if (!acpOriginal.includes(routeAnchor)) {
     say('ACP 路由探针锚点存在（acp.ts 改动后本段必须同步更新）', false, routeAnchor);

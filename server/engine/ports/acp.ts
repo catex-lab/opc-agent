@@ -22,8 +22,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { AgentEvent, PermissionDecision } from '../../agents/types.js';
 import type { AgentDefinition } from '../../agents/definitions.js';
-import { acpSpawnSpec, extractAcpModels, mapUpdate, selectAcpOption, verifyAcpConfigOptionResult } from '../../agents/adapters/acp.js';
-import { findAcpModeConfigOption, pickAcpModeValue, type AcpConfigOptionLike } from '../../../shared/model-route.js';
+import { acpSpawnSpec, extractAcpModels, formatAcpError, mapUpdate, selectAcpOption, verifyAcpConfigOptionResult } from '../../agents/adapters/acp.js';
+import { findAcpModeConfigOption, findAcpModelConfigOption, pickAcpModeValue, pickAcpModelOptionValue, type AcpConfigOptionLike } from '../../../shared/model-route.js';
 import { flavorFor, type AcpFlavor, type Json } from '../../agents/adapters/acp-flavors.js';
 import { decideAcpToolAccess } from '../../agents/toolPolicy.js';
 import { hasAgentGrant } from '../../permission-grants.js';
@@ -132,8 +132,7 @@ class AcpWire {
       if (!p) return;
       this.pending.delete(msg.id);
       if (msg.error) {
-        const e = msg.error as { message?: string; code?: number };
-        p.reject(new PortError(`ACP 错误 ${e.code ?? ''}: ${e.message ?? '未知'}`, false));
+        p.reject(new PortError(formatAcpError(msg.error), false));
       } else {
         p.resolve(msg.result);
       }
@@ -197,6 +196,12 @@ export class AcpPort implements AgentPort {
    * `adapters/acp.ts` 同一口径，两个端口不能对同一份协议有两种说法。
    */
   private modeConfig: AcpConfigOptionLike | null = null;
+  /**
+   * 会话 `model` 配置项（session/new / session/load 回来时记下）。
+   * 各家 ACP 的 configOption 取值方言不同（DSH=JSON 数组、Kimi=斜杠串），
+   * 下发模型路由前拿它反查「对方自己认的值」，见 pickAcpModelOptionValue。
+   */
+  private modelConfig: AcpConfigOptionLike | null = null;
 
   /** 子进程退出（测试断言「进程树清理干净」用；产品不 await 它） */
   exitPromise: Promise<void> = Promise.resolve();
@@ -265,35 +270,50 @@ export class AcpPort implements AgentPort {
       const cwd = ctx.cwd || process.cwd();
       const mcpServers = this.mcpServersFor(ctx.sessionId);
       const extraDirs = this.additionalDirectoriesFor(ctx);
+      /* ACP 现场发现的路由（configOptions）——v1 在 session/new 响应里抽这份
+         事实供归属闸用；端口同样要收，否则用户选了现场发现的 provider 路由会
+         被「不在台账」误拒。续接（session/load）与新建（session/new）都会带。 */
+      const discoveredRoutes: import('../../../shared/model-route.js').ModelRoute[] = [];
 
       // 续接：只有 Agent 自己声明支持 loadSession 才试；失败退回新建会话
       // （宁可从零开始，也不假装接上了 —— 假装接上的后果是模型"失忆"却没人知道）。
       if (ctx.resumeToken && this.agentCaps.loadSession) {
         try {
-          await wire.request('session/load', { sessionId: ctx.resumeToken, cwd, mcpServers, ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}) });
+          const loaded = (await wire.request('session/load', { sessionId: ctx.resumeToken, cwd, mcpServers, ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}) })) as Json;
+          /* session/load 的回包同样可能带 configOptions（Kimi 实测与 session/new
+             同形）。接回会话时不走 session/new，不从这儿取就拿不到对方的模型取值
+             方言，模型路由会退回通用编码而在 Kimi 上 -32603。 */
+          const loadedOptions = (loaded?.configOptions ?? loaded?.configurationOptions) as
+            | readonly AcpConfigOptionLike[]
+            | null
+            | undefined;
+          this.modeConfig = findAcpModeConfigOption(loadedOptions) ?? this.modeConfig;
+          this.modelConfig = findAcpModelConfigOption(loadedOptions) ?? this.modelConfig;
+          /* 续接路径没有 session/new，路由的「归属」事实只能从 load 回包里取；
+             不补这一句，接回会话后任何带 provider 的路由都会被归属闸判成
+             「没有这条模型路由」而整轮失败。 */
+          discoveredRoutes.push(...extractAcpModels(loaded, this.flavor).routes);
           sessionId = ctx.resumeToken;
           resumed = true;
         } catch {
           sessionId = null;
         }
       }
-      // ACP 现场发现的路由（DSH 的 configOptions）——v1 在 session/new 响应里
-      // 抽这份事实供归属闸用；端口同样要收，否则用户选了现场发现的 provider
-      // 路由会被「不在台账」误拒。与 v1 一致：只有新建会话时才有这份事实。
-      const discoveredRoutes: import('../../../shared/model-route.js').ModelRoute[] = [];
       if (!sessionId) {
         const created = (await wire.request('session/new', { cwd, mcpServers, ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}) })) as Json;
         sessionId = String(created?.sessionId ?? '');
         if (!sessionId) throw new PortError('ACP session/new 没有返回 sessionId', false);
         discoveredRoutes.push(...extractAcpModels(created, this.flavor).routes);
+        const createdOptions = (created?.configOptions ?? created?.configurationOptions) as
+          | readonly AcpConfigOptionLike[]
+          | null
+          | undefined;
         /* B3：会话级 `mode` 配置项（kimi 实测）。记住它，本轮就能按
            permissionMode 下发；没有这一项的 Agent 保持 null。 */
-        this.modeConfig = findAcpModeConfigOption(
-          (created?.configOptions ?? created?.configurationOptions) as
-            | readonly AcpConfigOptionLike[]
-            | null
-            | undefined
-        ) ?? this.modeConfig;
+        this.modeConfig = findAcpModeConfigOption(createdOptions) ?? this.modeConfig;
+        /* 模型配置项也留着：下发模型路由前要按它列出的取值反查方言
+           （DSH=JSON 数组、Kimi=斜杠串 provider/model）。 */
+        this.modelConfig = findAcpModelConfigOption(createdOptions) ?? this.modelConfig;
       }
 
       /* B3：权限模式下发。只在值真的变了时发；失败直接抛 —— 权限档是安全
@@ -334,9 +354,15 @@ export class AcpPort implements AgentPort {
         if (application.dialect !== 'acp-config') {
           throw new PortError(`模型路由方言错误：${application.dialect}`, false);
         }
+        /* 各家 configOption 的取值方言不同（DSH=JSON 数组、Kimi=斜杠串
+           provider/model）：优先用 session/new 里对方自己列出的那个值，没列
+           才回退通用编码。传错值 Kimi 会回 -32603「Model ... is not
+           configured in config.toml」。 */
+        const optionValue = pickAcpModelOptionValue(this.modelConfig, resolved.route);
         await wire.request(application.method, {
           sessionId,
           ...application.params,
+          ...(optionValue ? { value: optionValue } : {}),
         });
       }
     } catch (err) {

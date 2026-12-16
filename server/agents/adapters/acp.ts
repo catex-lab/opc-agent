@@ -63,6 +63,7 @@ import {
   parseModelRouteValue,
   parseRouteConfigOptions,
   pickAcpModeValue,
+  pickAcpModelOptionValue,
   routeKey,
   routeLabel,
   routeToValue,
@@ -311,6 +312,32 @@ export function summarizeAcpModelDiscovery(input: {
     probedAt: input.now ?? Date.now(),
     ...(input.note ? { note: input.note } : {}),
   };
+}
+
+/**
+ * ACP 错误对象 → 可读文案。
+ *
+ * 实现常把真因放进 `error.data.details`：Kimi 实测 -32603 的 message 只有
+ * "Internal error"，details 才写明 `Model "..." is not configured in
+ * config.toml.`。只留 message 等于把唯一可诊断的信息扔掉。
+ */
+export function formatAcpError(error: unknown): string {
+  const e = (error ?? {}) as { message?: unknown; code?: unknown; data?: unknown };
+  const code = typeof e.code === 'number' || typeof e.code === 'string' ? String(e.code) : '';
+  const message = typeof e.message === 'string' && e.message ? e.message : '未知';
+  let detail = '';
+  const data = e.data;
+  if (data && typeof data === 'object') {
+    const d = data as Record<string, unknown>;
+    for (const key of ['details', 'detail', 'message']) {
+      const v = d[key];
+      if (typeof v === 'string' && v.trim()) {
+        detail = `（${v.trim().slice(0, 300)}）`;
+        break;
+      }
+    }
+  }
+  return `ACP 错误 ${code}: ${message}${detail}`;
 }
 
 /**
@@ -606,8 +633,7 @@ class JsonRpcStdio {
       this.pending.delete(msg.id);
       clearTimeout(p.timer);
       if (msg.error) {
-        const e = msg.error as { message?: string; code?: number };
-        p.reject(new Error(`ACP 错误 ${e.code ?? ''}: ${e.message ?? '未知'}`));
+        p.reject(new Error(formatAcpError(msg.error)));
       } else {
         p.resolve(msg.result);
       }
@@ -884,6 +910,14 @@ export class AcpAdapter implements AgentProvider {
    * 「模式已设置」。`currentValue` 用来避免每轮重复下发同一个值。
    */
   private modeConfig: AcpConfigOptionLike | null = null;
+  /**
+   * 会话 `model` 配置项原文（session/new 或 config_option_update 回来时记下）。
+   *
+   * 各家 ACP 的 configOption 取值方言不同：DSH 实测是 JSON 数组
+   * `["provider","model"]`，Kimi 是斜杠串 `provider/model`（传 JSON 数组会被
+   * Kimi 判成「不在 config.toml 里」回 -32603）。下发前按它列出的取值反查。
+   */
+  private modelConfigOption: AcpConfigOptionLike | null = null;
   /** 单个 RPC 请求的超时（可注入；默认 90 秒 = 产品默认值） */
   private readonly requestTimeoutMs: number;
   /** initialize 握手超时（可注入；默认 60s） */
@@ -923,6 +957,17 @@ export class AcpAdapter implements AgentProvider {
   get modelSwitchConfig(): { configId: string; currentValue?: unknown } | null {
     if (!this.modelConfigId) return null;
     return { configId: this.modelConfigId, currentValue: this.modelCurrentValue };
+  }
+
+  /**
+   * 这条路由在这台 ACP Agent 上该下发成什么值。
+   *
+   * 优先用对方 `configOptions[model].options` 里列出的真实取值（Kimi=斜杠串
+   * `provider/model`、DSH=JSON 数组），列不出来才回退通用编码 `routeToValue`。
+   * 路由层与适配器内部下发共用这一份判据，不能各写一套。
+   */
+  modelOptionValueFor(route: ModelRoute): string {
+    return pickAcpModelOptionValue(this.modelConfigOption, route) ?? routeToValue(route);
   }
 
   /** 只读快照：调用方拿到的永远是副本，不能反向改适配器内部状态 */
@@ -1137,13 +1182,15 @@ export class AcpAdapter implements AgentProvider {
     if (update.sessionUpdate !== 'config_option_update') return;
     /* B3：同一条 update 里也可能带 `mode` 项（kimi 实测三件套 model/thinking/mode）。
        先刷新权限模式的事实，再走模型分支 —— 模型没变时 mode 仍要跟上。 */
-    const modeOption = findAcpModeConfigOption(
-      (update.configOptions ?? update.configurationOptions) as
-        | readonly AcpConfigOptionLike[]
-        | null
-        | undefined
-    );
+    const updateOptions = (update.configOptions ?? update.configurationOptions) as
+      | readonly AcpConfigOptionLike[]
+      | null
+      | undefined;
+    const modeOption = findAcpModeConfigOption(updateOptions);
     if (modeOption) this.modeConfig = modeOption;
+    /* 模型配置项同样要跟着刷新：切模型后对方回的新 options 才是当前事实。 */
+    const modelOption = findAcpModelConfigOption(updateOptions);
+    if (modelOption) this.modelConfigOption = modelOption;
     const catalog = extractAcpModels(update, this.flavor);
     if (catalog.routes.length === 0) return;
     const routes = dedupeModelRoutes([
@@ -1370,14 +1417,15 @@ export class AcpAdapter implements AgentProvider {
           // 保证 session/new 与 config_option_update 两条路径读出同一种形状
           // （含 configId / currentValue，切换模型要用）。
           const catalog = extractAcpModels(res, this.flavor);
+          const createdOptions = (res.configOptions ?? res.configurationOptions) as
+            | readonly AcpConfigOptionLike[]
+            | null
+            | undefined;
           /* B3：会话级 `mode` 配置项（kimi 实测）。记住它，本轮就能按
              permissionMode 下发；没有这一项的 Agent 保持 null，什么都不发。 */
-          this.modeConfig = findAcpModeConfigOption(
-            (res.configOptions ?? res.configurationOptions) as
-              | readonly AcpConfigOptionLike[]
-              | null
-              | undefined
-          ) ?? this.modeConfig;
+          this.modeConfig = findAcpModeConfigOption(createdOptions) ?? this.modeConfig;
+          /* 模型配置项原文也记下：下发模型路由时要按对方列出的取值反查方言。 */
+          this.modelConfigOption = findAcpModelConfigOption(createdOptions) ?? this.modelConfigOption;
           // 用户登记过的路由也属于这个 Agent；否则「设置里存好了」在菜单里
           // 等于不存在。现场发现的排在前面，同名时保留 ACP 原文的展示名。
           const routes = dedupeModelRoutes([
@@ -1482,9 +1530,17 @@ export class AcpAdapter implements AgentProvider {
         return;
       }
       try {
+        /* 各家 configOption 的取值方言不同（DSH=JSON 数组、Kimi=斜杠串
+           provider/model）：优先用对方 session/new 里列出的那个值，没列才
+           回退通用编码。传错值 Kimi 会回 -32603。 */
+        const optionValue = pickAcpModelOptionValue(this.modelConfigOption, resolved.route);
         await rpc.request(
           application.method,
-          { sessionId: acpSessionId, ...application.params },
+          {
+            sessionId: acpSessionId,
+            ...application.params,
+            ...(optionValue ? { value: optionValue } : {}),
+          },
           this.requestTimeoutMs
         );
       } catch (err) {
@@ -1716,7 +1772,12 @@ export class AcpAdapter implements AgentProvider {
     }
 
     try {
-      await this.applyModelConfigValue(acpSessionId, pending.configId, pending.value);
+      /* 记 pending 时还没有正式会话，那时算出来的值只能是通用编码（JSON 数组）；
+         现在 session/new 已经回来了，按对方列出的取值重新映射一次再发
+         （Kimi 认斜杠串、DSH 认 JSON 数组）。 */
+      const pendingRoute = parseModelRouteValue(pending.value);
+      const value = pendingRoute ? this.modelOptionValueFor(pendingRoute) : pending.value;
+      await this.applyModelConfigValue(acpSessionId, pending.configId, value);
     } catch (err) {
       return `待生效模型下发失败：${(err as Error).message}`;
     }

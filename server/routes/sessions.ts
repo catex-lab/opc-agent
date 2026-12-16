@@ -985,12 +985,12 @@ export function registerSessionRoutes(app: Express): void {
         return res.json({ ok: true, localOnly: true });
       }
 
-      // ACP 的 configOption 值实测是 ["providerId","modelId"] 的 JSON 数组字符串；
-      // 裸模型名才直接传字符串。这里不信任前端传来的 configId，只认适配器自己
-      // 从 configOptions 发现的那个 —— 配置 id 是会话级事实，不是全局常量。
-      const value = route.providerId
-        ? JSON.stringify([route.providerId, route.modelId])
-        : route.modelId;
+      // 下发值交给适配器按「对方 configOptions 列出的取值」决定：DSH 是
+      // ["provider","model"] 的 JSON 数组，Kimi 是斜杠串 provider/model（传
+      // JSON 数组会被 Kimi 判为不在 config.toml 里直接 -32603）。这里不信任
+      // 前端传来的 configId，只认适配器自己从 configOptions 发现的那个 ——
+      // 配置 id 是会话级事实，不是全局常量。
+      const value = acp.modelOptionValueFor(route);
       const result = await acp.setModelOption(sessionId, switchConfig.configId, value);
 
       // pending 时选择本身已经落在会话里，但还没有原生会话可供下发；前端会

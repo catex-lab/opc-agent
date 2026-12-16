@@ -38,8 +38,13 @@ function ok(cond: boolean, label: string, detail?: unknown): void {
 }
 const valueAfter = (args: string[], flag: string): string | null => {
   const i = args.indexOf(flag);
-  return i < 0 ? null : args[i + 1] ?? null;
+  if (i >= 0) return args[i + 1] ?? null;
+  /* `--flag=value` 等号形式：值以 `-` 开头时唯一可用的写法（grok --rules 实测）。 */
+  const eq = args.find(a => a.startsWith(`${flag}=`));
+  return eq ? eq.slice(flag.length + 1) : null;
 };
+const flagPresent = (args: string[], flag: string): boolean =>
+  args.includes(flag) || args.some(a => a.startsWith(`${flag}=`));
 
 interface Evidence {
   id: string;
@@ -86,14 +91,26 @@ for (const e of EVIDENCE) {
   const without = def.cli!.buildArgs(PROMPT, {} as never);
   if (e.appendFlag) {
     ok(valueAfter(withPersona, e.appendFlag) === PERSONA, `${e.id} ${e.appendFlag} 带人设原文`, JSON.stringify(withPersona));
-    ok(!without.includes(e.appendFlag), `${e.id} 没有人设时不加空 flag`);
+    ok(!flagPresent(without, e.appendFlag), `${e.id} 没有人设时不加空 flag`);
     ok(withPersona.includes(PROMPT), `${e.id} 位置参数 prompt 仍在`);
   } else {
-    ok(!withPersona.some(a => a === '--append-system-prompt' || a === '--rules'), `${e.id} 不谎称有系统提示参数`);
+    ok(!flagPresent(withPersona, '--append-system-prompt') && !flagPresent(withPersona, '--rules'), `${e.id} 不谎称有系统提示参数`);
   }
   if (e.appendFlag) {
-    ok(withPersona.filter(x => x === PERSONA).length === 1, `${e.id} 人设只出现在原生参数位，不重复塞进 prompt`);
+    const carriers = withPersona.filter(x => x === PERSONA || x.endsWith(`=${PERSONA}`));
+    ok(carriers.length === 1, `${e.id} 人设只出现在原生参数位，不重复塞进 prompt`);
   }
+}
+
+console.log('\n[2b] 以 `-` 开头的人设值：必须走等号形式（clap 会把它当 flag）');
+{
+  /* 人设由 withUserIdentity 追加，以 `---` 分隔线开头。grok 1.0.70 实测：
+     `--rules '---\n用户信息…'`（空格形式）被 clap 判成 unexpected argument、
+     退出码 2；`--rules=---\n…`（等号形式）正常。 */
+  const grokPersona = '---\n用户信息：测试';
+  const args = findDef('grok')!.cli!.buildArgs(PROMPT, { systemPrompt: grokPersona } as never);
+  ok(valueAfter(args, '--rules') === grokPersona, 'grok 以 --- 开头的人设仍能带出原文');
+  ok(!args.includes(grokPersona), 'grok 不把 --- 开头的值作为独立 argv token');
 }
 
 console.log('\n[3] 档位落点正确，不传不存在的参数');
