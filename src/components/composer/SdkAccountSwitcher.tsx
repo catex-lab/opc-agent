@@ -36,6 +36,9 @@ export interface SdkAccountSwitcherProps {
   disabled?: boolean;
 }
 
+/** 浮层宽度，与 ModelSelectPopup 的 PANEL_WIDTH 同值（300px）。 */
+const PANEL_WIDTH = 300;
+
 export function SdkAccountSwitcher({ agentId, disabled = false }: SdkAccountSwitcherProps) {
   const [data, setData] = useState<SdkAccountsResponse | null>(null);
   const [open, setOpen] = useState(false);
@@ -264,8 +267,11 @@ export function SdkAccountSwitcher({ agentId, disabled = false }: SdkAccountSwit
         createPortal(
           <div
             ref={popRef}
-            className="tc-glass fixed z-[65] w-[300px] rounded-xl p-2.5 shadow-popup"
+            className="tc-glass fixed z-[65] rounded-xl p-2.5 shadow-popup"
             style={{
+              // 宽度与 ModelSelectPopup 同一口径（PANEL_WIDTH），走内联值而不是
+              // Tailwind 任意值 —— 设计闸门 [J] 对几何任意值是棘轮，只许减不许增。
+              width: PANEL_WIDTH,
               left: pos.left,
               bottom: pos.bottom,
               border: '1px solid var(--tc-glass-border)',
@@ -280,7 +286,7 @@ export function SdkAccountSwitcher({ agentId, disabled = false }: SdkAccountSwit
               <button
                 type="button"
                 onClick={() => void refresh()}
-                className="text-[11px] hover:underline"
+                className="text-caption hover:underline"
                 style={{ color: 'var(--td-brand-color)' }}
               >
                 刷新状态
@@ -315,7 +321,7 @@ export function SdkAccountSwitcher({ agentId, disabled = false }: SdkAccountSwit
                           <span className="truncate">{acc.label}</span>
                           {acc.mode === 'apikey' && <KeyRound size={11} className="shrink-0 opacity-70" />}
                         </div>
-                        <div className="truncate text-[11px]" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              <div className="truncate text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
                           {acc.mode === 'apikey'
                             ? `${acc.maskedKey || 'API Key'}${acc.baseUrl ? ` · ${acc.baseUrl}` : ''}`
                             : acc.authenticated
@@ -358,12 +364,12 @@ export function SdkAccountSwitcher({ agentId, disabled = false }: SdkAccountSwit
             </div>
 
             {error && (
-              <div className="mt-2 rounded-md px-2 py-1 text-[11px]" style={{ color: 'var(--td-error-color)' }}>
+            <div className="mt-2 rounded-md px-2 py-1 text-caption" style={{ color: 'var(--td-error-color)' }}>
                 {error}
               </div>
             )}
             {loginNote && (
-              <div className="mt-2 rounded-md px-2 py-1 text-[11px]" style={{ color: 'var(--td-brand-color)' }}>
+            <div className="mt-2 rounded-md px-2 py-1 text-caption" style={{ color: 'var(--td-brand-color)' }}>
                 {loginNote}
               </div>
             )}
@@ -385,7 +391,7 @@ export function SdkAccountSwitcher({ agentId, disabled = false }: SdkAccountSwit
                   }}
                 />
                 {data.supportsApiKey && data.supportsOAuthLogin && (
-                  <div className="flex gap-1.5 text-[11px]">
+              <div className="flex gap-1.5 text-caption">
                     <button
                       type="button"
                       onClick={() => setNewMode('oauth')}
