@@ -87,9 +87,10 @@ async function main() {
   // F0-02②③：路由已全部迁出 server/routes/*——目录聚合计数，后续再迁区不再漏。
   const src =
     readFileSync(new URL('../server/index.ts', import.meta.url), 'utf8') +
-    readdirSync(new URL('../server/routes', import.meta.url))
+    readdirSync(new URL('../server/routes', import.meta.url), { recursive: true })
+      .map(String)
       .filter(f => f.endsWith('.ts'))
-      .map(f => readFileSync(new URL(`../server/routes/${f}`, import.meta.url), 'utf8'))
+      .map(f => readFileSync(new URL(`../server/routes/${f.replace(/\\/g, '/')}`, import.meta.url), 'utf8'))
       .join('\n');
   const calls = (src.match(/startSseHeartbeat\(res\)/g) ?? []).length;
   ok(calls >= 6, '所有 SSE 端点都接了心跳（>=6 处调用）', `实际 ${calls} 处`);
