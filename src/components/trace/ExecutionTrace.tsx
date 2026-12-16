@@ -264,7 +264,7 @@ export function ExecutionTrace({
           ? CircleDashed
           : Check;
 
-  const summaryText = buildSummaryText(summary, outcome, groups, elapsedMs, locale, t);
+  const summaryText = buildSummaryText(summary, outcome, groups, elapsedMs, locale, t, folded);
 
   return (
     <div
@@ -307,7 +307,6 @@ export function ExecutionTrace({
       >
         <StateIcon className={`et-state ${stateClass}`} size={14} strokeWidth={1.75} aria-hidden="true" />
         <span className="et-summary-text">{summaryText}</span>
-        {folded && <span className="et-foldtag">{t('chat.trace.folded')}</span>}
         <ChevronRight
           className={`et-chev${folded ? '' : ' is-open'}`}
           size={13}
@@ -360,49 +359,62 @@ function buildSummaryText(
   groups: ReturnType<typeof groupTraceRuns>,
   elapsedMs: number | null,
   locale: 'zh' | 'en' | undefined,
-  t: ReturnType<typeof useTranslation>['t']
+  t: ReturnType<typeof useTranslation>['t'],
+  compact: boolean
 ): string {
   const parts: string[] = [];
-  const editedReported = summary.editedFiles.length > 0;
-  const readReported = !editedReported && summary.files.length > 0;
-  if (editedReported) {
-    parts.push(t('chat.trace.summary.edited', { n: summary.editedFiles.length }));
-  } else if (readReported) {
-    parts.push(t('chat.trace.summary.read', { n: summary.files.length }));
-  }
-  // 结果档紧跟头部：这是摘要里唯一说清「这轮到底成没成」的地方。
-  // 图标承载同一信息，但文字才是可朗读、可截屏取证的口径 ——
-  // 「未回传」必须写出来，不能只靠一颗灰色的图标（a36 契约）。
-  if (outcome === 'ok' && summary.retries > 0) {
-    parts.push(t('chat.trace.outcome.okRetried', { n: summary.retries }));
+  // 终态 + 折叠态（正文上方的默认形态）：只留「已完成 · 44 秒」这一句结论，
+  // 不再报步数/文件数 —— 明细点开就在下面（WorkBuddy 同款「已完成 Ns >」）。
+  // 展开后恢复完整口径（改了 N 个文件 / 深度思考 N 次 / …），运行中始终完整。
+  if (compact && outcome !== 'running') {
+    if (outcome === 'ok' && summary.retries > 0) {
+      parts.push(t('chat.trace.outcome.okRetried', { n: summary.retries }));
+    } else {
+      const outcomeKey = OUTCOME_KEY[outcome];
+      if (outcomeKey) parts.push(t(outcomeKey));
+    }
   } else {
-    const outcomeKey = OUTCOME_KEY[outcome];
-    if (outcomeKey) parts.push(t(outcomeKey));
-  }
-  if (summary.thinkingCount > 0) {
-    // 只标「有没有想过」这一档：思考耗时已经在各行的 meta 上，摘要再算一遍
-    // 就会和整段耗时并列成两个数字，用户得自己判断该信哪个。
-    // 多于一段时才报次数 —— 「深度思考 1 次」是句废话。
-    const label = t('chat.trace.thinking');
-    parts.push(
-      summary.thinkingCount > 1
-        ? `${label} ${t('chat.trace.groupRuns', { n: summary.thinkingCount })}`
-        : label
-    );
-  }
-  for (const g of groups) {
-    if (g.count <= 1) continue;
-    // 文件数已经报过同一件事，再挂「已读取 3 次」就是同一句说两遍
-    if (editedReported && g.category === 'edit') continue;
-    if (readReported && g.category === 'read') continue;
-    parts.push(`${verbText(g.verb, t, false)} ${t('chat.trace.groupRuns', { n: g.count })}`);
-  }
-  if (parts.length === 0) {
-    const verbs = summary.verbs
-      .slice(0, 3)
-      .map(v => verbText(v, t, false))
-      .join(t('chat.trace.listSeparator'));
-    if (verbs) parts.push(verbs + (summary.verbs.length > 3 ? t('chat.trace.more') : ''));
+    const editedReported = summary.editedFiles.length > 0;
+    const readReported = !editedReported && summary.files.length > 0;
+    if (editedReported) {
+      parts.push(t('chat.trace.summary.edited', { n: summary.editedFiles.length }));
+    } else if (readReported) {
+      parts.push(t('chat.trace.summary.read', { n: summary.files.length }));
+    }
+    // 结果档紧跟头部：这是摘要里唯一说清「这轮到底成没成」的地方。
+    // 图标承载同一信息，但文字才是可朗读、可截屏取证的口径 ——
+    // 「未回传」必须写出来，不能只靠一颗灰色的图标（a36 契约）。
+    if (outcome === 'ok' && summary.retries > 0) {
+      parts.push(t('chat.trace.outcome.okRetried', { n: summary.retries }));
+    } else {
+      const outcomeKey = OUTCOME_KEY[outcome];
+      if (outcomeKey) parts.push(t(outcomeKey));
+    }
+    if (summary.thinkingCount > 0) {
+      // 只标「有没有想过」这一档：思考耗时已经在各行的 meta 上，摘要再算一遍
+      // 就会和整段耗时并列成两个数字，用户得自己判断该信哪个。
+      // 多于一段时才报次数 —— 「深度思考 1 次」是句废话。
+      const label = t('chat.trace.thinking');
+      parts.push(
+        summary.thinkingCount > 1
+          ? `${label} ${t('chat.trace.groupRuns', { n: summary.thinkingCount })}`
+          : label
+      );
+    }
+    for (const g of groups) {
+      if (g.count <= 1) continue;
+      // 文件数已经报过同一件事，再挂「已读取 3 次」就是同一句说两遍
+      if (editedReported && g.category === 'edit') continue;
+      if (readReported && g.category === 'read') continue;
+      parts.push(`${verbText(g.verb, t, false)} ${t('chat.trace.groupRuns', { n: g.count })}`);
+    }
+    if (parts.length === 0) {
+      const verbs = summary.verbs
+        .slice(0, 3)
+        .map(v => verbText(v, t, false))
+        .join(t('chat.trace.listSeparator'));
+      if (verbs) parts.push(verbs + (summary.verbs.length > 3 ? t('chat.trace.more') : ''));
+    }
   }
   if (elapsedMs != null && elapsedMs > 0) {
     const dur = formatHandledDurationText(elapsedMs, locale ?? 'zh');

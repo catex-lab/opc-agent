@@ -58,6 +58,18 @@
   cursor: pointer;
   user-select: none;
 }
+/* 摘要文字随结果档变色（对齐 WorkBuddy「已完成 Ns」的用法）：结果一眼可见，
+   不必等看清图标。进行中保持次要灰（转圈图标已是品牌色）；未回传用警告色，
+   与 `.et-state.is-interrupted` 同一档。放 hover 之前：悬停时仍回 primary 作反馈。 */
+.et[data-trace-outcome='ok'] .et-summary-text {
+  color: var(--td-success-color);
+}
+.et[data-trace-outcome='error'] .et-summary-text {
+  color: var(--td-error-color);
+}
+.et[data-trace-outcome='interrupted'] .et-summary-text {
+  color: var(--td-warning-color);
+}
 .et-summary:hover .et-summary-text {
   color: var(--td-text-color-primary);
 }
@@ -72,11 +84,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.et-foldtag {
-  flex: 0 0 auto;
-  font-size: var(--text-caption);
-  color: var(--td-text-color-placeholder);
 }
 .et-chev {
   flex: 0 0 auto;

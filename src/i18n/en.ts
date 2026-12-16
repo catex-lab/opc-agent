@@ -846,7 +846,6 @@ export const en: Record<MessageKey, string> = {
   'chat.trace.foldContent': 'Answer has started; process folded · click to expand the full trace',
   'chat.trace.foldDone': 'Process complete · click to expand the full trace',
   'chat.trace.foldManual': 'Manually collapsed · click to expand the full trace',
-  'chat.trace.folded': 'Folded',
   'chat.trace.input': 'Input',
   'chat.trace.listSeparator': ', ',
   'chat.trace.more': ' and more',
