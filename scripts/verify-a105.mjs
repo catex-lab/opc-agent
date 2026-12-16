@@ -169,12 +169,22 @@ console.log('\n[3] trae-cn.cmd 的 Electron-node 垫片解析');
     const any = resolveAnyLaunchTarget(TRAE_CMD);
     check('resolveAnyLaunchTarget 同样解析为 node 模式', any.env?.ELECTRON_RUN_AS_NODE === '1');
 
-    // 实跑：--version 应返回语义化版本号。这一条同时证明 env 注入真的生效 ——
-    // 没有 ELECTRON_RUN_AS_NODE=1，Electron 会以 GUI 模式启动并在超时后无输出。
-    const res = await runCapture(any, ['--version'], { timeoutMs: 20000 });
-    const out = `${res.stdout}\n${res.stderr}`;
-    check('实跑 --version 退出码为 0', res.code === 0, out.slice(0, 200));
-    check('实跑输出含版本号', /\d+\.\d+\.\d+/.test(out), out.trim().slice(0, 120));
+    // 实跑：判据只认「真的吐出了语义化版本号」—— 这一条才证明 env 注入生效
+    // （没有 ELECTRON_RUN_AS_NODE=1 时 Electron 会起 GUI，stdout 一个字节都不出）。
+    //
+    // 退出码**不作为判据**：Trae CN 是 IDE 二进制，node 模式下打完版本后常走
+    // `ProcessMonitor` / `Lifecycle#kill()` 收尾并以非 0 退出（2026-12-16 实测：
+    // 有时 code=0 但只打生命周期日志、有时打了 1.107.1 却 code≠0）。那是 IDE
+    // 自身的收尾行为，与我们的 env 注入无关；把它当断言只会得到一条看天吃饭的红。
+    // 因此重试到 3 次，只要有一次拿到版本号就判过。
+    let res = await runCapture(any, ['--version'], { timeoutMs: 20000 });
+    let out = `${res.stdout}\n${res.stderr}`;
+    for (let i = 0; i < 2 && !/\d+\.\d+\.\d+/.test(out); i++) {
+      res = await runCapture(any, ['--version'], { timeoutMs: 20000 });
+      out = `${res.stdout}\n${res.stderr}`;
+    }
+    console.log(`    退出码=${res.code}（仅记录，不作判据）`);
+    check('实跑吐出真实版本号（证明 ELECTRON_RUN_AS_NODE 生效）', /\d+\.\d+\.\d+/.test(out), out.trim().slice(0, 120));
   }
 
   // 反证：一个不含 ELECTRON_RUN_AS_NODE 的普通 .cmd 不该被误判
