@@ -325,7 +325,10 @@ function isDangerousWritePath(pathname: string): boolean {
   return (
     pathname === '/save-env-config' ||
     pathname === '/agent-credentials' ||
-    pathname.startsWith('/agent-credentials/')
+    pathname.startsWith('/agent-credentials/') ||
+    // SDK 多账号：新建账号会带 apiKey 落盘、login 会带隔离目录起 PTY，
+    // 与 agent-credentials 同属「改写凭据 / 拉起进程」这一档。
+    pathname.startsWith('/sdk-accounts/')
   );
 }
 app.use('/api', (req, res, next) => {

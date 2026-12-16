@@ -167,6 +167,16 @@ try {
     });
     ok(r.status === 401, '[1-11] 无 token 时写路由 agent-credentials → 401（fail-closed）', `${r.status} ${r.body}`);
   }
+  {
+    // SDK 多账号会带 apiKey 落盘、login 还会起 PTY：与 agent-credentials 同一档。
+    const r = await request(dp, {
+      method: 'POST',
+      url: '/api/sdk-accounts/claude',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    ok(r.status === 401, '[1-11b] 无 token 时写路由 sdk-accounts → 401（fail-closed）', `${r.status} ${r.body}`);
+  }
   ok((await request(dp, { url: '/api/sessions' })).status === 200,
     '[1-12] 无 token 时只读 GET 仍放行（开发态可用性）');
   {
