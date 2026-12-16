@@ -1387,12 +1387,20 @@ async function sectionSdkPorts(): Promise<void> {
     say('不传 maxTurns（P0-B2：不人为截断复杂任务）', opts.maxTurns === undefined);
     say('打开 includePartialMessages（正文逐块到达）', opts.includePartialMessages === true);
     say('带 resumeToken 时走 resumeSession', calls[0]?.resumeFrom === 'prev-cli', String(calls[0]?.resumeFrom));
-    say('init 只推一条（端口与映射器不重复推）',
-      events.filter(e => e.type === 'init').length === 1,
-      `n=${events.filter(e => e.type === 'init').length}`);
+    // 端口先推一条 init（带 SDK 自己的会话 id），映射器报出 CLI 侧 session_id 时
+    // 续接令牌会变化 —— 此时必须补推一条（否则下一轮无法续接）。
+    // 因此允许两条 init，但**同一续接令牌不许重复推**。
+    const initEvents = events.filter(e => e.type === 'init') as Array<{ resumeToken?: string }>;
+    const initTokens = initEvents.map(e => e.resumeToken);
+    say('init 不重复推（同一续接令牌只出现一次）',
+      new Set(initTokens).size === initTokens.length,
+      `tokens=${initTokens.join(',')}`);
+    say('CLI 回报新会话 id 时补推 init（续接令牌跟进）',
+      initTokens.includes('cli-session-1') && initTokens.includes('cli-session-2'),
+      `tokens=${initTokens.join(',')}`);
     say('init 带 SDK 会话 id 作为续接令牌',
-      events.some(e => e.type === 'init' && (e as { resumeToken?: string }).resumeToken === 'cli-session-1'),
-      JSON.stringify(events.find(e => e.type === 'init')));
+      initTokens.includes('cli-session-1'),
+      `tokens=${initTokens.join(',')}`);
     say('收到正文', events.some(e => e.type === 'text'), events.map(e => e.type).join(','));
     say('result 收尾为 done、无 error',
       events.some(e => e.type === 'done') && !events.some(e => e.type === 'error'),
@@ -2139,12 +2147,12 @@ function sectionReverseProbe(): void {
   // ── 探针 4：CLI 端口的续接令牌提取 ─────────────────────────────────────────
   const cliPortPath = path.resolve(process.cwd(), 'server/engine/ports/cli.ts');
   const cliOriginal = fs.readFileSync(cliPortPath, 'utf8');
-  const tokenLine = '            if (t) token = t;';
+  const tokenLine = '            if (t && t !== token) {';
   if (!cliOriginal.includes(tokenLine)) {
     say('CLI 探针锚点存在（端口改动后本段必须同步更新）', false, tokenLine);
     return;
   }
-  const cliMutated = cliOriginal.replace(tokenLine, '            if (false) token = t;');
+  const cliMutated = cliOriginal.replace(tokenLine, '            if (false && t !== token) {');
   let cliRestored = false;
   const restoreCliPort = (): void => {
     if (cliRestored) return;
