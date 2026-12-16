@@ -413,9 +413,22 @@ try {
   const health = await get(first.port, '/api/health');
   ok(health.status === 200 && health.json?.status === 'ok', '/api/health 正常');
   const prov = await get(first.port, '/api/image/providers');
+  /**
+   * 这条断言守的是「P4-4 代码已进包」——即 provider 被枚举出来、模型与尺寸表都在。
+   * 但 `availability` 依赖本机环境变量（ZHIPU_API_KEY / GLM_API_KEY）：
+   * 密钥在 → 必须 ready；密钥不在 → 必须如实报 needs-auth 并给出修复指引。
+   * 两种都证明代码在包里，只有「provider 根本没出现」才算回归。
+   * 注意：DSH / 宿主 shell 不继承「用户级环境变量」时就会走到 needs-auth 分支。
+   */
+  const imageKeyPresent = !!(process.env.ZHIPU_API_KEY || process.env.GLM_API_KEY);
   ok(
-    prov.json?.providers?.[0]?.availability === 'ready',
-    '生图 provider 就绪（P4-4 代码已进包）',
+    imageKeyPresent
+      ? prov.json?.providers?.[0]?.availability === 'ready'
+      : prov.json?.providers?.[0]?.availability === 'needs-auth' &&
+        !!prov.json?.providers?.[0]?.message,
+    imageKeyPresent
+      ? '生图 provider 就绪（P4-4 代码已进包）'
+      : '生图 provider 已进包（本机无 ZHIPU_API_KEY，如实报 needs-auth 并给指引）',
     prov.json?.providers?.[0]?.id ?? 'n/a'
   );
 
