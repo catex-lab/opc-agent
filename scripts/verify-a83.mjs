@@ -499,7 +499,13 @@ for (let i = 0; i < 40; i++) {
 
 ok(typing.flowState === 'running', '流式期间过程流进入 running 态', typing.flowState || '未找到');
 ok(Number(typing.flowClock) >= 0 && typing.flowClock !== '', '整轮耗时按毫秒现算（不是旧的分片摘要）', typing.flowClock || '无耗时');
-ok(typing.flowPill.length > 0, '整轮状态数据给出实时动作/结果（无可见胶囊）', typing.flowPill.slice(0, 40) || '无状态');
+// 2026-12-16：删除「等待模型响应 · Ns」胶囊（A 方案）——步骤间隙不再挂胶囊，
+// 实时胶囊只剩「正在执行 X」/「深度思考中」两种真实动作。
+ok(
+  typing.flowPill === '' || typing.flowPill === 'thinking' || typing.flowPill === 'tool',
+  '实时胶囊只可能是 thinking/tool，静默期无胶囊（waiting 态已删除）',
+  typing.flowPill || '(静默期无胶囊)'
+);
 
 // 流式**进行中**截一张（等 1.2s 之后流已结束，时钟会定格成总耗时）
 await page.screenshot({ path: join(OUT, 'a83-typing.png') });

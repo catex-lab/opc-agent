@@ -105,7 +105,7 @@ export interface ExecutionTraceProps {
   turnFailed?: boolean;
 }
 
-type PillState = 'tool' | 'thinking' | 'waiting' | 'done';
+type PillState = 'tool' | 'thinking';
 
 export function ExecutionTrace({
   blocks,
@@ -218,29 +218,11 @@ export function ExecutionTrace({
     if (runningThink) return { state: 'thinking', text: t('chat.trace.thinkingLive') };
     // 正文流式期间不挂「正在输出答案」：正文本身就在屏幕上逐字出现，再挂一条
     // 状态只是重复噪音（且正文段才是前沿时本段 live=false，不会走到这里）。
-    // 只有真的在等（没有在跑的工具/思考）才显示等待计时。
-    // 步骤之间的静默期（模型在生成下一步 / 非流式通道在攒整段）也要有可动的
-    // 反馈：挂上「等待模型响应 · 12.3s」，每秒随 tick 刷新。
-    let lastAt = 0;
-    for (const s of steps) {
-      const b = s.block;
-      if (b) {
-        const st = typeof b.startedAt === 'number' ? b.startedAt : 0;
-        const en = typeof b.endedAt === 'number' ? b.endedAt : 0;
-        lastAt = Math.max(lastAt, en || st);
-      }
-      const th = s.thinking;
-      if (th) {
-        const st = typeof th.startedAt === 'number' ? th.startedAt : 0;
-        const en = typeof th.endedAt === 'number' ? th.endedAt : 0;
-        lastAt = Math.max(lastAt, en || st);
-      }
-    }
-    const waitSecs = lastAt > 0 ? formatStepDuration(Date.now() - lastAt) : null;
-    return {
-      state: 'waiting',
-      text: `${t('chat.trace.pill.waiting')}${waitSecs ? ` · ${waitSecs}` : ''}`,
-    };
+    // 步骤之间的静默期**不挂胶囊**：摘要行的转圈图标 + 每秒跳动的整轮耗时
+    // 已经是存活信号，再挂一个「等待模型响应 · Ns」只是第二个计时器（且
+    // 它算的是「距上一步结束的间隔」，不是等待总时长，还常几百毫秒就闪一下）。
+    // 真正「一步都没有」的首字等待由服务端 waitNote 灰条负责。
+    return null;
   })();
 
   /**

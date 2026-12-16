@@ -863,7 +863,6 @@ export const zh = {
   'chat.trace.phase.understand': '理解',
   'chat.trace.phase.verify': '验证',
   'chat.trace.pill.doingPrefix': '正在',
-  'chat.trace.pill.waiting': '等待模型响应',
   'chat.trace.pill.done': '已完成',
   'chat.trace.pill.elapsed': '用时 {n}',
   'chat.trace.redacted': '已隐去',
