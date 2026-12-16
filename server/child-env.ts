@@ -21,7 +21,10 @@ export function agentChildEnv(extra: Record<string, string | undefined> = {}): N
   // 主进程/更新链路的敏感变量同样不该漏给 Agent 子进程：
   // ELECTRON_RUN_AS_NODE 会改变子进程语义；更新信任锚可被环境变量覆盖
   // （见 electron/updater/config.ts 的门禁，这里是第二道防线）。
-  delete env.ELECTRON_RUN_AS_NODE;
+  // ⚠️ 只剔除「从宿主继承来的」值：调用方**显式**传入时必须保留——DSH / Trae 等
+  // Electron 系 Agent 正是靠它把桌面 exe 当 node 跑（少了就起 GUI：DSH 会撞上
+  // 正在运行的桌面版 user-data-dir 锁 → Unable to move the cache 0x5 → code=0 退出）。
+  if (extra.ELECTRON_RUN_AS_NODE === undefined) delete env.ELECTRON_RUN_AS_NODE;
   delete env.OPC_UPDATE_PUBLIC_KEY;
   delete env.OPC_UPDATE_REPO;
   delete env.OPC_UPDATE_MANIFEST_URL;

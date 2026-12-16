@@ -291,6 +291,34 @@ console.log('\n[5] 本机 API token 不随 Agent 子进程外泄');
     }
   }
 
+  // 回归（2026-12-16）：显式声明的 ELECTRON_RUN_AS_NODE 必须活到子进程。
+  // DSH 的 ACP 启动靠它把桌面 exe 当 node 跑；若被无差别删掉，exe 以 GUI 模式启动，
+  // 撞上正在运行的 DSH 桌面版 user-data-dir 锁（Unable to move the cache 0x5）后 code=0 退出。
+  {
+    const savedNodeMode = process.env.ELECTRON_RUN_AS_NODE;
+    try {
+      process.env.ELECTRON_RUN_AS_NODE = 'host-inherited';
+      ok(!('ELECTRON_RUN_AS_NODE' in agentChildEnv()), '宿主继承的 ELECTRON_RUN_AS_NODE 仍被剔除');
+      const explicit = agentChildEnv({ ELECTRON_RUN_AS_NODE: '1' });
+      ok(explicit.ELECTRON_RUN_AS_NODE === '1',
+        '★ 调用方显式传入的 ELECTRON_RUN_AS_NODE 保留（Electron 系 Agent 靠它当 node 跑）');
+    } finally {
+      if (savedNodeMode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
+      else process.env.ELECTRON_RUN_AS_NODE = savedNodeMode;
+    }
+    const { AGENT_DEFS } = await import('../server/agents/definitions.js');
+    const dsh = AGENT_DEFS.find(d => d.descriptor.id === 'deepseek-harness');
+    ok(dsh?.acp?.env?.ELECTRON_RUN_AS_NODE === '1', 'DSH 定义表声明 ELECTRON_RUN_AS_NODE=1');
+    const acpSrc = stripComments(read('server/agents/adapters/acp.ts'));
+    ok(/agentChildEnv\(\{[\s\S]{0,200}?def\.acp\?\.env/.test(acpSrc),
+      'acp.ts 把定义表 acp.env 交给收口函数（位于 agentChildEnv 的 extra 里）');
+    const explicitContract = (s: string) =>
+      /if\s*\(\s*extra\.ELECTRON_RUN_AS_NODE === undefined\s*\)\s*delete env\.ELECTRON_RUN_AS_NODE;/.test(s);
+    ok(explicitContract(source), '★ 收口函数只删宿主继承值，显式传入值保留');
+    ok(!explicitContract(source.replace('if (extra.ELECTRON_RUN_AS_NODE === undefined) ', '')),
+      '★ 反向探针：退回无条件删除 → 契约判红');
+  }
+
   const updaterConfig = stripComments(read('electron/updater/config.ts'));
   ok(
     updaterConfig.includes('OPC_UPDATE_ALLOW_OVERRIDE') &&
