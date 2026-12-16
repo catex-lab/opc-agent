@@ -42,6 +42,16 @@ const SHOTS = path.join(ROOT, '.tmp', 'credential-refresh');
 import { resolveChromePath } from './lib/chrome.mjs';
 const CHROME = resolveChromePath();
 
+/**
+ * 与打包版同构：harness 拉起服务端时会给它一个本机 token（electron/harness-manager.ts），
+ * 页面通过 preload 的 `window.opc.getApiToken()` 取到它并塞进 `x-opc-token`。
+ *
+ * 2026-12-16 起这里必须**带 token 起服务端**：审计 P0-1 把危险写路由（含
+ * `POST /api/agent-credentials`）改成 fail-closed —— 无 token 直接 401。此前本闸门
+ * 起的是不带 token 的服务端，保存必然 401，于是「保存真的成功了」永远红。
+ */
+const TOKEN = 'cred-refresh-' + Math.random().toString(36).slice(2);
+
 let pass = 0;
 let fail = 0;
 const failures = [];
@@ -97,7 +107,8 @@ async function waitReady(base, child, timeoutMs = 90000) {
   while (Date.now() < deadline) {
     if (child.exitCode != null) return { ready: false, log };
     try {
-      const res = await fetch(`${base}/api/sessions`);
+      // /api/health 是免 token 的探活面（M01）；带上 token 也无害，保持与页面一致。
+      const res = await fetch(`${base}/api/health`, { headers: { 'x-opc-token': TOKEN } });
       if (res.ok) return { ready: true, log };
     } catch {
       /* 还没起来 */
@@ -170,7 +181,13 @@ const child = spawn('npx tsx server/index.ts', {
   cwd: ROOT,
   shell: true,
   windowsHide: true,
-  env: { ...process.env, PORT: String(port), OPC_DATA_DIR: DATA, NODE_OPTIONS: '' },
+  env: {
+    ...process.env,
+    PORT: String(port),
+    OPC_DATA_DIR: DATA,
+    OPC_LOCAL_TOKEN: TOKEN,
+    NODE_OPTIONS: '',
+  },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 const { ready, log } = await waitReady(base, child);
@@ -186,7 +203,7 @@ if (!ready) {
  *  与 a162 同一套形状，不编假路径。 */
 const sessionRes = await fetch(`${base}/api/sessions`, {
   method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
+  headers: { 'Content-Type': 'application/json', 'x-opc-token': TOKEN },
   body: JSON.stringify({ title: '#16 刷新链路夹具', agentId: 'workbuddy' }),
 });
 const sessionBody = await sessionRes.json().catch(() => ({}));
@@ -206,6 +223,15 @@ try {
   /** 打开聊天页 → 展开更多操作 → 开 Agent 详情弹窗。 */
   const openModal = async tag => {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    // 模拟 preload 桥：没有它，页面里的写请求不会带 `x-opc-token`（生产态有）。
+    // `setTheme` 必须给桩：主题同步会无条件调用它，缺了会 TypeError 打崩整页
+    // （ErrorBoundary 接住，表现为「[data-model-trigger] 一直不出现」）。
+    await ctx.addInitScript(token => {
+      window.opc = Object.assign(window.opc || {}, {
+        getApiToken: async () => token,
+        setTheme: () => {},
+      });
+    }, TOKEN);
     const page = await ctx.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -222,6 +248,16 @@ try {
 
   const A = await openModal('A');
   const B = await openModal('B');
+  // A 的保存请求结果：失败时把服务端原文带进断言消息 —— 否则只剩「成功标签没出现」，
+  // 分不清是没发请求、被 401 拦了、还是服务端 400 拒了。
+  let aSaveStatus = 0;
+  let aSaveBody = '';
+  A.page.on('response', r => {
+    if (!r.url().includes('/api/agent-credentials')) return;
+    if (r.request().method() !== 'POST') return;
+    aSaveStatus = r.status();
+    void r.text().then(t => { aSaveBody = t; }).catch(() => {});
+  });
   // C：保存**失败**的反例。若刷新只是因为「发了一次 POST / 编辑器重渲染」，
   // C 也会跟着刷新 —— 那说明 A 的绿是假的。只有成功分支里的事件才该触发刷新。
   const C = await openModal('C');
@@ -319,7 +355,8 @@ try {
   const saved = await waitUntil(async () =>
     (await A.page.locator('[data-credential-editor="workbuddy"] .t-tag--success').count()) > 0,
     30000);
-  ok(saved, '[4] 保存真的成功了（不是「保存没发生却碰巧刷了」）');
+  ok(saved, '[4] 保存真的成功了（不是「保存没发生却碰巧刷了」）',
+    `status=${aSaveStatus} body=${aSaveBody.slice(0, 200)}`);
 
   const refreshed = await waitUntil(async () =>
     (await triggerText(A.page)).includes('SNAP-2') &&
