@@ -155,7 +155,8 @@ console.log('\n[4] 源码契约：失败语义与老服务端兼容');
 {
   const acp = stripCommentsOf('server/agents/adapters/acp.ts');
   const sessions = stripCommentsOf('server/routes/sessions.ts');
-  const app = stripCommentsOf('src/App.tsx');
+  // 批次 3.2 起 App 逻辑在 src/hooks/useAppState.ts —— 读应用根层全域视图。
+  const app = stripCommentsOf('src/App.tsx') + '\n' + stripCommentsOf('src/hooks/useAppState.ts');
 
   ok(
     /const verdict = verifyAcpConfigOptionResult\(response, configId, value\);[\s\S]{0,120}if \(verdict\.error\) throw/.test(acp),

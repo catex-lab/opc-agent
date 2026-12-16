@@ -12,6 +12,8 @@ import './lib/temp-data-dir.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { decideModelEcho, turnBelongsToWatching } from '../shared/model-effective.js';
+import { readChatRouteSources } from './lib/chat-source.mjs';
+import { readAppSources } from './lib/app-source.mjs';
 import { RunProjector } from '../server/agents/projector.js';
 
 let total = 0;
@@ -129,7 +131,8 @@ console.log('\n[5] 源码契约：三处接线不许被拆回去');
   ok(/modelEffective: this\.meta\.modelEffective/.test(proj), 'run_start 真的把盖章值写进事件');
 
   // F0-02③：/api/chat 已迁 routes/chat.ts，判据跟着搬。
-  const idx = read('server/routes/chat.ts');
+  // 批次 3.1 起聊天路由按域拆到 server/routes/chat/*.ts —— 断言读全域视图。
+  const idx = readChatRouteSources();
   ok(/modelEffective: selectedModel \?\? ''/.test(idx), '★ /api/chat 用 resolvedModel 盖章（不是原始请求值）');
   ok(/resolveStoredModelForAgent\(/.test(idx), '/api/chat 仍走同一把模型解析尺子');
 
@@ -140,7 +143,8 @@ console.log('\n[5] 源码契约：三处接线不许被拆回去');
   ok(/currentSessionIdRef\.current = currentSessionId/.test(chat), '归属判定读的是最新当前会话（ref 同步）');
   ok(/onModelResolved\?\.\(/.test(chat), '回显经回调交给上层（同时更新会话里存的那份）');
 
-  const app = read('src/App.tsx');
+  // 批次 3.2 起 App 逻辑在 src/hooks/useAppState.ts —— 断言读应用根层全域视图。
+  const app = readAppSources();
   ok(/onModelResolved: handleModelResolved/.test(app), 'App 提供了回显回调');
   ok(/updateSessionModel\(sessionId, effective\)/.test(app), '★ 回显同时写会话，防止切会话被旧值拉回');
 

@@ -26,6 +26,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { readChatRouteSources } from './lib/chat-source.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
@@ -321,7 +322,8 @@ console.log('\n[3] 源码契约');
   ok(/export function sealOpenBlocks/.test(shared), '[3] 收口逻辑是 shared 纯函数（前后端同源）');
 
   // F0-02③：/api/chat 已随聊天区迁 routes/chat.ts，判据跟着搬。
-  const idx = fs.readFileSync(join(ROOT, 'server/routes/chat.ts'), 'utf8');
+  // 批次 3.1 起 /api/chat 早退分支在 server/routes/chat/direct.ts —— 读全域视图。
+  const idx = readChatRouteSources(ROOT);
   // 窗口 1200：early 分支里 writeEvents(early.closes) 与 if (!stream) 之间
   // 隔着完整的错误消息构造（实测 934 字符），900 窗口会把真契约截在门外。
   const earlyIdx = idx.slice(idx.indexOf('if (!stream)'), idx.indexOf('if (!stream)') + 1200);

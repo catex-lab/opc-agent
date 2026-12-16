@@ -28,6 +28,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { readChatRouteSources } from './lib/chat-source.mjs';
+import { readAppSources } from './lib/app-source.mjs';
 
 const ROOT = process.cwd();
 const SELF = fileURLToPath(import.meta.url);
@@ -261,7 +263,7 @@ ok(list.every(a => !retiredSrcIds.includes(a.id)), '占位清单不复用 RETIRE
 group('5. 源码契约（剥注释、锚行首）');
 // F0-02②③：/api/chat 与模型/自定义路由已迁 routes/*，聊天区判据跟着搬。
 const idx = code('server/index.ts');
-const chatRoutes = code('server/routes/chat.ts');
+  const chatRoutes = stripComments(readChatRouteSources());
 const customRoutes = code('server/routes/custom-agents.ts');
 const blocks = code('shared/blocks.ts');
 const proj = code('server/agents/projector.ts');
@@ -270,7 +272,7 @@ const chat = code('src/hooks/useChat.ts');
 const smooth = code('src/hooks/useSmoothText.ts');
 const messages = code('src/components/ChatMessages.tsx');
 const registryHook = code('src/hooks/useAgentRegistry.ts');
-const app = code('src/App.tsx');
+  const app = stripComments(readAppSources());
 const contacts = code('src/components/ContactsPanel.tsx');
 const dialog = code('src/components/GetAgentsDialog.tsx');
 

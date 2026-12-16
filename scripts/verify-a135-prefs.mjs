@@ -36,6 +36,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readAppSources } from './lib/app-source.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-a135-'));
@@ -389,7 +390,8 @@ try {
   {
     const read = p => fs.readFileSync(path.join(ROOT, p), 'utf-8');
     const uiPrefs = read('src/uiPrefs.ts');
-    const app = read('src/App.tsx');
+  // 批次 3.2 起 App 逻辑在 src/hooks/useAppState.ts —— 读应用根层全域视图。
+  const app = readAppSources();
     const theme = read('src/hooks/useTheme.ts');
     const models = read('src/hooks/useModels.ts');
     const prefs = read('src/prefs.ts');

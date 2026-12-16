@@ -28,6 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { readAppSources } from './lib/app-source.mjs';
 
 const ROOT = process.cwd();
 const SELF = fileURLToPath(import.meta.url);
@@ -231,7 +232,8 @@ ok(isConfiguredModelForAgent('claude', 'has space', opts) === false, '[5] 不像
 // ── [6] 前端源码契约 ─────────────────────────────────────────────────────
 console.log('\n[6] 前端源码契约');
 const rd = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
-const app = rd('src/App.tsx');
+  // 批次 3.2 起 App 逻辑在 src/hooks/useAppState.ts —— 断言读应用根层全域视图。
+  const app = readAppSources();
 const popup = rd('src/components/ModelSelectPopup.tsx');
 // 2026-12-08 composer 改造（2b39dff）：ChatInput.tsx 只剩一行 re-export，
 // 真正的浮层宿主搬到了 composer/ComposerFooter.tsx（转发放 ChatComposer.tsx）。

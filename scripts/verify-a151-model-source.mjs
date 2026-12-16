@@ -42,6 +42,7 @@ const ROOT = process.cwd();
 const TMP = path.join(ROOT, '.tmp', `a151-model-${Date.now()}`);
 const DATA = path.join(TMP, 'data');
 import { resolveChromePath } from './lib/chrome.mjs';
+import { readAppSources } from './lib/app-source.mjs';
 const CHROME = resolveChromePath();
 
 // [2] 的固定夹具：目录快照 + ZCode HOME 文件树，都不读本机外部数据。
@@ -81,7 +82,8 @@ function ok(cond, name, extra = '') {
 // 钉顺序而不是钉某行字面量：只要空列表分支先跑，用户在只读/枚举在途时
 // 选的 configured 模型就会被抹掉（A151 的同源坑）。
 {
-  const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
+  // 批次 3.2 起 App 逻辑在 src/hooks/useAppState.ts —— 读应用根层全域视图。
+  const appSrc = readAppSources(ROOT);
   const start = appSrc.indexOf('if (manualModel) return;');
   const end = appSrc.indexOf('\n  }, [', start);
   const effect = start >= 0 && end > start ? appSrc.slice(start, end) : '';

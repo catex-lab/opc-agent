@@ -36,6 +36,7 @@ const ROOT = process.cwd();
 const TMP = path.join(ROOT, '.tmp', `a162-carry-${Date.now()}`);
 const DATA = path.join(TMP, 'data');
 import { resolveChromePath } from './lib/chrome.mjs';
+import { readAppSources } from './lib/app-source.mjs';
 const CHROME = resolveChromePath();
 
 let pass = 0;
@@ -106,7 +107,8 @@ fs.mkdirSync(DATA, { recursive: true });
 
 // ── [1] 源码层：三处「新建会话」都不许直接抄全局 selectedModel ──────
 {
-  const app = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
+  // 批次 3.2 起 App 逻辑在 src/hooks/useAppState.ts —— 读应用根层全域视图。
+  const app = readAppSources(ROOT);
   const chat = fs.readFileSync(path.join(ROOT, 'src/hooks/useChat.ts'), 'utf8');
   // 肯定式：修复后的写法必须在位，否则下面「没有 model: selectedModel」
   // 在整段代码被删掉时同样是绿的。

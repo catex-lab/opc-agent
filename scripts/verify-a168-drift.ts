@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readChatRouteSources } from './lib/chat-source.mjs';
 
 let pass = 0;
 let fail = 0;
@@ -95,8 +96,9 @@ function stripComments(src: string): string {
 section('1 源码接线');
 const driftSrc = fs.readFileSync(path.join(process.cwd(), 'server', 'extensions', 'drift.ts'), 'utf8');
 const importSrc = fs.readFileSync(path.join(process.cwd(), 'server', 'extensions', 'import.ts'), 'utf8');
-// F0-02③：扩展路由已迁 routes/chat.ts
-const indexSrc = stripComments(fs.readFileSync(path.join(process.cwd(), 'server', 'routes', 'chat.ts'), 'utf8'));
+// F0-02③：扩展路由已从 chat.ts 迁到 server/routes/chat/extensions.ts（批次 3.1）——
+// 用全域视图读，两条路由仍在同一个文件里，相对顺序断言照旧成立。
+const indexSrc = stripComments(readChatRouteSources());
 const panelSrc = stripComments(
   fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'ExtensionPanel.tsx'), 'utf8')
 );

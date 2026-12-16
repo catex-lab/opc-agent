@@ -52,7 +52,12 @@ const stripComments = s => String(s ?? '')
 console.log('\n[A] 静态契约：入口与后端端点都接上');
 {
   const header = stripComments(await readFile(join(ROOT, 'src/components/ChatHeader.tsx'), 'utf8'));
-  const app = stripComments(await readFile(join(ROOT, 'src/App.tsx'), 'utf8'));
+  // 批次 3.2 起 App 逻辑在 src/hooks/useAppState.ts —— 读应用根层全域视图。
+  const app = stripComments(
+    (await readFile(join(ROOT, 'src/App.tsx'), 'utf8')) +
+      '\n' +
+      (await readFile(join(ROOT, 'src/hooks/useAppState.ts'), 'utf8'))
+  );
   ok(/data-create-checkpoint/.test(header), 'A-1 头部有稳定锚点 data-create-checkpoint');
   ok(/onCreateCheckpoint/.test(header) && /onCreateCheckpoint/.test(app),
     'A-2 头部与 App 双向接线');

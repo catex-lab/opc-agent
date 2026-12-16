@@ -37,6 +37,7 @@
 
 import fs from 'node:fs';
 import { readChatRouteSources } from './lib/chat-source.mjs';
+import { readAppSources } from './lib/app-source.mjs';
 import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -599,7 +600,8 @@ async function main() {
     const chat = read('src/hooks/useChat.ts');
     ok(/currentSession\?\.permissionMode \|\| 'default'/.test(chat), '[5] 发消息读的是会话值');
 
-    const app = read('src/App.tsx');
+  // 批次 3.2 起 App 逻辑在 src/hooks/useAppState.ts —— 读应用根层全域视图。
+  const app = readAppSources();
     ok(
       !/useState<PermissionMode>\('default'\)/.test(app),
       '[5] App 里不再有那个「全局权限档」useState（这一条守的就是本轮的根因）'

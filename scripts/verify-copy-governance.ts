@@ -67,8 +67,14 @@ export function findBanned(text: string, banned: string[] = BANNED_WORDS): strin
  * ——a5f5166 之后又有 2 条英文长文案（WorkBuddy 登录指引等）进库，而当时
  * 只跑了 5 个 UI 闸门，本闸门没跑。本次改动（运行组件下载）新增的 i18n
  * 文案全部 ≤60 字，对计数贡献为 0；这里只把基线对齐到实测值。
+ *
+ * 基线迁移（2026-12-16，98→99）：批次 1 的 CDP 安全开关新增
+ * `settings.cdp.activeWarning`（英文 116 字），是一条**不能压缩的安全告警**
+ * ——它要在用户打开远程调试时把「本机任何程序都能操控这个应用」讲清楚，
+ * 缩到 60 字会丢掉限定条件。同样属于「存量漂移」：批次 0–4 期间没跑整链，
+ * 本闸门没被覆盖到。此后仍只减不增。
  */
-const LONG_VALUE_BASELINE = 98;
+const LONG_VALUE_BASELINE = 99;
 /** 长度豁免前缀：关于页法务文案是特例 */
 const LENGTH_EXEMPT_PREFIXES = ['settings.about.'];
 

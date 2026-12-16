@@ -16,6 +16,7 @@ import {
   sortPendingPermissions,
 } from '../shared/permissions.js';
 import type { PermissionOption } from '../shared/permissions.js';
+import { readAppSources } from './lib/app-source.mjs';
 
 const failures: string[] = [];
 const checks = { total: 0 };
@@ -207,7 +208,8 @@ ok(!/^import .*desktopNotify/m.test(storeSrc), '没有把 desktopNotify 写成�
 const notifySrc = src('../src/permissions/desktopNotify.ts');
 ok(/typeof window === 'undefined'/.test(notifySrc),
   'notifyDesktop 用 typeof window 兜底（Node 里直接写 window 是 ReferenceError，不是 undefined）');
-ok(/setSessionTitleResolver/.test(storeSrc) && /setSessionTitleResolver/.test(src('../src/App.tsx')),
+// 批次 3.2 起 App 逻辑在 src/hooks/useAppState.ts —— 读应用根层全域视图。
+ok(/setSessionTitleResolver/.test(storeSrc) && /setSessionTitleResolver/.test(readAppSources()),
   '通知标题由 App 注册解析器给出（不把 UUID 写进通知）');
 
 section('[9] 会话列表角标：订阅必须真的建立');

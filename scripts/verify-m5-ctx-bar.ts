@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAppSources } from './lib/app-source.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const failures: string[] = [];
@@ -35,7 +36,9 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 const panel = read('src/components/PanelHeader.tsx');
 const header = read('src/components/ChatHeader.tsx');
-const app = read('src/App.tsx');
+  // 批次 3.2 起 App 逻辑在 src/hooks/useAppState.ts、头部读数在 utils/contextUsage.ts
+  // —— 统一读应用根层全域视图（helpers 见 scripts/lib/app-source.mjs）。
+  const app = readAppSources(ROOT);
 const messages = read('src/components/ChatMessages.tsx');
 const css = read('src/index.css');
 const blocks = read('src/utils/messageBlocks.ts');

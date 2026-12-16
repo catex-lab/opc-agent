@@ -64,7 +64,12 @@ const stripComments = s =>
 console.log('\n[A] 静态契约：入口接线');
 {
   const header = stripComments(await readFile(join(ROOT, 'src/components/ChatHeader.tsx'), 'utf8'));
-  const app = stripComments(await readFile(join(ROOT, 'src/App.tsx'), 'utf8'));
+  // 批次 3.2 起 App 逻辑在 src/hooks/useAppState.ts —— 读应用根层全域视图。
+  const app = stripComments(
+    (await readFile(join(ROOT, 'src/App.tsx'), 'utf8')) +
+      '\n' +
+      (await readFile(join(ROOT, 'src/hooks/useAppState.ts'), 'utf8'))
+  );
   const panel = stripComments(await readFile(join(ROOT, 'src/components/AcpSessionPanel.tsx'), 'utf8'));
   ok(/data-chat-acp/.test(header), 'A-1 ⋯ 菜单里有稳定锚点 data-chat-acp');
   /* 入口必须按通道挡：非 ACP Agent 上没有这套方法，摆出来就是假入口。 */

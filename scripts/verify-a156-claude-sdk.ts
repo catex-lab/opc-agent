@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { findDef } from '../server/agents/definitions.js';
+import { readAppSources } from './lib/app-source.mjs';
 import { createProvider } from '../server/agents/adapters/index.js';
 import { ClaudeSdkAdapter, bundledBinary } from '../server/agents/adapters/claude-sdk.js';
 import { inspectClaudeCredentials } from '../server/agents/credentialStatus.js';
@@ -167,7 +168,8 @@ console.log('\n[2] 源码契约：共享审批桥 / 事件映射复用 / 权限�
   const factory = codeLines(read('server/agents/adapters/index.ts'));
   const routing = codeLines(read('server/model-routing.ts'));
   const registry = codeLines(read('server/agents/registry.ts'));
-  const app = codeLines(read('src/App.tsx'));
+  // 批次 3.2 起 App 逻辑在 src/hooks/useAppState.ts —— 读应用根层全域视图。
+  const app = codeLines(readAppSources());
 
   ok(approval.some(l => l.includes('export function createCanUseToolBridge')),
     'sdkApproval 导出共享审批桥');
