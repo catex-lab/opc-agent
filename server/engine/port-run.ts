@@ -53,11 +53,22 @@ export function startPortRun(service: RunService, input: PortRunInput): PortRunH
 
   async function* events(): AsyncGenerator<AgentEvent> {
     const queue = new EventQueue();
+    let sawErrorEvent = false;
     // subscribe 是同步的：它先把库里已有的事件回放给 listener，再接实时。
     // 所以「start 之后、订阅之前」产生的事件不会丢。
     const unsubscribe = service.subscribe(started.runId, 0, msg => {
-      if (msg.kind === 'event') queue.push(msg.event);
-      else if (isTerminal(msg.state)) queue.close();
+      if (msg.kind === 'event') {
+        if (msg.event.type === 'error') sawErrorEvent = true;
+        queue.push(msg.event);
+      } else if (isTerminal(msg.state)) {
+        // 终态为 failed 且流内尚未收到 error 事件（例如 port.open() 抛错、
+        // 空闲超时 idle_timeout、预算超限或零产出结束）时，补推一条 error 事件，
+        // 避免上层误判为「正常结束」而静默吞掉报错。
+        if (msg.state === 'failed' && !sawErrorEvent) {
+          queue.push({ type: 'error', message: msg.message || '执行失败' });
+        }
+        queue.close();
+      }
     });
     try {
       for await (const ev of queue) yield ev;

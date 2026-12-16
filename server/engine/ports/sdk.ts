@@ -263,11 +263,14 @@ export class WorkbuddySdkPort implements AgentPort {
         else signal.addEventListener('abort', onAbort, { once: true });
 
         const st: TurnState = { currentToolId: null, openTools: [], started: Date.now() };
-        // 映射器遇到 system/init 也会推一条 init。端口已经先推过一条，
-        // 这里吞掉重复的，但把 CLI 回报的真实会话 id 留在 token 上。
+        // 同 WorkBuddy：吞掉映射器重复的 init，但若拿到了新的续接令牌必须转发，
+        // 否则首轮不会把 sessionId 落库、下一轮无法续接。
         const sink = (ev: AgentEvent): void => {
           if (ev.type === 'init') {
-            if (ev.resumeToken) token = ev.resumeToken;
+            if (ev.resumeToken && ev.resumeToken !== token) {
+              token = ev.resumeToken;
+              q.push({ type: 'init', sessionId: ctx.sessionId, resumeToken: ev.resumeToken });
+            }
             return;
           }
           // P6：首个可渲染内容到达 → 撤掉等待提示（一次性）
@@ -444,10 +447,14 @@ export class ClaudeSdkPort implements AgentPort {
 
         const stream = createStreamTextState();
         const started = Date.now();
-        // 同 WorkBuddy：吞掉映射器重复的 init，只取其中的续接令牌
+        // 同 WorkBuddy：吞掉映射器重复的 init，但若拿到了新的续接令牌必须转发，
+        // 否则首轮不会把 sessionId 落库、下一轮无法续接。
         const sink = (ev: AgentEvent): void => {
           if (ev.type === 'init') {
-            if (ev.resumeToken) token = ev.resumeToken;
+            if (ev.resumeToken && ev.resumeToken !== token) {
+              token = ev.resumeToken;
+              q.push({ type: 'init', sessionId: ctx.sessionId, resumeToken: ev.resumeToken });
+            }
             return;
           }
           // P6：首个可渲染内容到达 → 撤掉等待提示（一次性）

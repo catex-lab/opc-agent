@@ -101,6 +101,8 @@ export interface ExecutionTraceProps {
    * 只影响**默认收折**：正文开始后过程让位，但手动展开过就不再干预。
    */
   contentStarted?: boolean;
+  /** 整轮是否以失败结束（避免下方已有红色失败卡时，轨迹汇总仍显示「成功」） */
+  turnFailed?: boolean;
 }
 
 type PillState = 'tool' | 'thinking' | 'waiting' | 'done';
@@ -111,6 +113,7 @@ export function ExecutionTrace({
   live = true,
   durationMs,
   contentStarted = false,
+  turnFailed = false,
 }: ExecutionTraceProps) {
   const { t, locale } = useTranslation();
 
@@ -255,7 +258,12 @@ export function ExecutionTrace({
    * 模型还在继续，摘要要保持「进行中」（与 summarizeTrace「还在跑 → 进行中」
    * 同一口径；否则会出现「成功 · 调用 2 次 · 52 秒」下面又挂「等待模型响应」）。
    */
-  const outcome = liveStreaming && summary.outcome === 'ok' ? 'running' : summary.outcome;
+  const outcome =
+    liveStreaming && summary.outcome === 'ok'
+      ? 'running'
+      : turnFailed && summary.outcome === 'ok'
+        ? 'error'
+        : summary.outcome;
 
   const stateClass =
     outcome === 'running'

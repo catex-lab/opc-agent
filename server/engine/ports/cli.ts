@@ -54,6 +54,8 @@ export interface CliPortOptions {
 
 export class CliPort implements AgentPort {
   readonly agentId: string;
+  private readonly agentName: string;
+  private readonly extraPaths: string[];
   private readonly spec: CliSpec;
   private readonly opts: CliPortOptions;
 
@@ -66,6 +68,8 @@ export class CliPort implements AgentPort {
       throw new PortError(`Agent ${def.descriptor.id} 的双向协议尚未迁入 CliPort`, false);
     }
     this.agentId = def.descriptor.id;
+    this.agentName = def.descriptor.name || def.descriptor.id;
+    this.extraPaths = def.extraPaths ?? [];
     this.spec = def.cli;
     this.opts = opts;
   }
@@ -134,7 +138,7 @@ export class CliPort implements AgentPort {
           source: port.spec.parse === 'text' ? 'parsed_text' : 'structured_cli',
         });
 
-        const bin = port.opts.binPath ?? findExecutable(port.spec.bin, [], port.spec.binExts ?? []);
+        const bin = port.opts.binPath ?? findExecutable(port.spec.bin, port.extraPaths, port.spec.binExts ?? []);
         if (!bin) {
           q.push({ type: 'error', message: `Agent ${port.agentId} 的可执行文件未找到` });
           q.close();
@@ -165,6 +169,8 @@ export class CliPort implements AgentPort {
         const env: Record<string, string> = {
           ...(childEnv() as Record<string, string>),
           ...(target.env ?? {}),
+          NO_COLOR: '1',
+          FORCE_COLOR: '0',
           OPC_KB_SESSION_ID: ctx.sessionId,
         };
         try {
@@ -202,7 +208,10 @@ export class CliPort implements AgentPort {
               if (typeof u.usage.tokens === 'number') lastUsage.tokens = u.usage.tokens;
             }
             const t = port.spec.extractResumeToken?.(obj);
-            if (t) token = t;
+            if (t && t !== token) {
+              token = t;
+              q.push({ type: 'init', sessionId: ctx.sessionId, resumeToken: t });
+            }
           }
           if (!mapLine) return;
           const mapped = mapLine(obj);
@@ -242,6 +251,9 @@ export class CliPort implements AgentPort {
         c.stderr?.on('data', (chunk: string) => {
           stderrBuf += chunk;
           if (stderrBuf.length > 4000) stderrBuf = stderrBuf.slice(-4000);
+          // 长构建/测试期间进度常走 stderr，转发为 raw 让 Supervisor 重置空闲窗口
+          const trimmed = chunk.trim();
+          if (trimmed) q.push({ type: 'raw', channel: 'cli:stderr', payload: trimmed.slice(0, 500) });
         });
 
         c.once('close', () => {
@@ -251,25 +263,38 @@ export class CliPort implements AgentPort {
             } catch {
               q.push({ type: 'raw', channel: 'cli:json-object', payload: jsonBuf.slice(0, 4000) });
             }
+          } else if (lineBuf.trim()) {
+            const tailLine = lineBuf.trim();
+            lineBuf = '';
+            if (port.spec.parse === 'text') {
+              q.push({ type: 'text', content: tailLine });
+            } else {
+              try {
+                emit(JSON.parse(tailLine));
+              } catch {
+                q.push({ type: 'raw', channel: cliRawChannel(tailLine), payload: tailLine });
+              }
+            }
+          }
+          // 先报错再收尾 done，避免 done 抢在 error 前面
+          if (!sawError && !signal.aborted && c.exitCode) {
+            q.push({
+              type: 'error',
+              message: describeCliFailure({
+                agentId: port.agentId,
+                name: port.agentName,
+                code: c.exitCode,
+                stderrTail: stderrBuf,
+                logDirs: port.spec.logDir ? [port.spec.logDir] : [],
+              }),
+            });
+            sawError = true;
           }
           if (!sawDone && !signal.aborted && !sawError) {
             q.push({
               type: 'done',
               durationMs: Date.now() - startedAt,
               ...lastUsage,
-            });
-          }
-          // 没有输出且是异常退出：如实报错，别让「发了消息没响应」静默发生
-          if (!sawDone && !sawError && !signal.aborted && c.exitCode) {
-            q.push({
-              type: 'error',
-              message: describeCliFailure({
-                agentId: port.agentId,
-                name: port.agentId,
-                code: c.exitCode,
-                stderrTail: stderrBuf,
-                logDirs: port.spec.logDir ? [port.spec.logDir] : [],
-              }),
             });
           }
           q.close();

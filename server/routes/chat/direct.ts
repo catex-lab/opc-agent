@@ -369,6 +369,27 @@ app.post("/api/chat", async (req, res) => {
     );
   } else if (resumeChoice === 'continue' && resumeToken) {
     console.log(`[Chat] 用户选择继续原 CLI 会话: ${redactSecret(resumeToken)}`);
+  } else if (
+    !resumeToken &&
+    !freshSummary &&
+    historyRows.length > 0 &&
+    findDef(agentId)?.descriptor.kind !== 'http'
+  ) {
+    let rowsForHistory = historyRows;
+    if (regenerate) {
+      let lastUser = -1;
+      for (let i = rowsForHistory.length - 1; i >= 0; i -= 1) {
+        if (rowsForHistory[i].role === 'user') {
+          lastUser = i;
+          break;
+        }
+      }
+      if (lastUser >= 0) rowsForHistory = rowsForHistory.filter((_, i) => i !== lastUser);
+    }
+    freshSummary = historySummary(rowsForHistory);
+    if (freshSummary) {
+      console.log(`[Chat] 无续接令牌，兜底注入历史摘要（${freshSummary.length} 字）`);
+    }
   }
 
   /**

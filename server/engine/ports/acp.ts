@@ -52,6 +52,7 @@ class AcpWire {
   private nextId = 1;
   private readonly pending = new Map<number, WirePending>();
   private buf = '';
+  private stderrBuf = '';
   private closed = false;
 
   onNotification: ((msg: Json) => void) | null = null;
@@ -60,13 +61,22 @@ class AcpWire {
 
   constructor(private readonly child: ChildProcessWithoutNullStreams) {
     child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => this.feed(chunk));
+    child.stderr?.on('data', (chunk: string) => {
+      this.stderrBuf += chunk;
+      if (this.stderrBuf.length > 4000) this.stderrBuf = this.stderrBuf.slice(-4000);
+    });
     child.on('close', code => {
       this.closed = true;
       // 进程死了，在飞的请求必须立刻 reject：不 reject 的话 Supervisor 只能
       // 等空闲窗口到点，用户要多等十几分钟才看到「进程已退出」。
-      const err = new PortError(`ACP 进程已退出（code=${code}）`, false, 'binary_broken');
+      const tail = this.stderrBuf.trim().split(/\r?\n/).slice(-6).join('\n');
+      const err = new PortError(
+        tail ? `ACP 进程已退出（code=${code}）：\n${tail}` : `ACP 进程已退出（code=${code}）`,
+        false,
+        'binary_broken'
+      );
       for (const [, p] of this.pending) p.reject(err);
       this.pending.clear();
       this.onClose?.(code);

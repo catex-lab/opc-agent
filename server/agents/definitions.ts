@@ -1344,11 +1344,20 @@ export function createOpenCodeMapper() {
           ? { type: 'usage', tokens: tokens || undefined, cost }
           : null;
       }
-      case 'error':
+      case 'error': {
+        const errObj = o.error;
+        const msg =
+          errObj?.message ??
+          errObj?.data?.message ??
+          o.message ??
+          errObj?.name ??
+          (typeof errObj === 'string' && errObj ? errObj : errObj ? JSON.stringify(errObj) : null) ??
+          'CLI 执行出错';
         return {
           type: 'error',
-          message: String(o.error?.message ?? o.message ?? 'OpenCode 错误'),
+          message: String(msg),
         };
+      }
       default:
         return null;
     }

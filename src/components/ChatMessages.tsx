@@ -2372,6 +2372,7 @@ export function ChatMessages({
                 live={!!message.isStreaming && seg.key === liveTraceKey}
                 durationMs={message.durationMs}
                 contentStarted={hasAnswer}
+                turnFailed={!!errorMessage}
               />
             );
           }
