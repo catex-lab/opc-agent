@@ -247,15 +247,15 @@ console.log('\n[2] 红框2：无总条/导轨/分隔线，整轮收成一条轨�
   ok((await page.locator('.tc-answer-divider').count()) === 0, '答案前没有分隔线');
   ok((await page.locator('.tc-proc-note').count()) === 0, '旁白不再降档（无 .tc-proc-note）');
 
-  // 2026-12-08：正文不再被吸回折叠区 —— `partitionMessageBlocks` 按数组顺序
-  // 切段，旁白隔开的过程各自成一条摘要（本夹具 3 段旁白 → 4 条过程段）。
-  // 「条数」不再是契约；**每一条都默认折叠**才是。
+  // 2026-12-17（A237）：一轮只渲染**一条**过程轨迹 —— 旁白隔开的 thinking/tool
+  // 段在渲染层合并，点开这一条看整轮全部步骤；旁白正文仍留在原位各自成段。
+  // 旧口径（12-08「旁白隔开的 4 段各自成段」）已被设计变更取代。
   const traceCount = await page.locator('[data-exec-trace]').count();
-  ok(traceCount === 4, '旁白隔开的过程各自成段（4 条，不再合并成一条）', String(traceCount));
+  ok(traceCount === 1, '整轮过程合并成一条轨迹（不再 N 条「已完成」）', String(traceCount));
   const foldStates = await page.locator('[data-trace-summary]').evaluateAll(els =>
     els.map(el => el.getAttribute('aria-expanded')));
-  ok(foldStates.length === traceCount && foldStates.every(st => st === 'false'),
-    '每条过程段都默认折叠（有正文就让位）', foldStates.join(','));
+  ok(foldStates.length === 1 && foldStates.every(st => st === 'false'),
+    '唯一的过程轨迹默认折叠（有正文就让位）', foldStates.join(','));
   const flowBar = page.locator('[data-trace-summary]').first();
   ok((await flowBar.count()) > 0, '过程流摘要行在 DOM 里');
   ok((await flowBar.getAttribute('aria-expanded')) === 'false', '有答案 → 过程流默认收起');

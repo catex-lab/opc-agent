@@ -58,18 +58,9 @@
   cursor: pointer;
   user-select: none;
 }
-/* 摘要文字随结果档变色（对齐 WorkBuddy「已完成 Ns」的用法）：结果一眼可见，
-   不必等看清图标。进行中保持次要灰（转圈图标已是品牌色）；未回传用警告色，
-   与 `.et-state.is-interrupted` 同一档。放 hover 之前：悬停时仍回 primary 作反馈。 */
-.et[data-trace-outcome='ok'] .et-summary-text {
-  color: var(--td-success-color);
-}
-.et[data-trace-outcome='error'] .et-summary-text {
-  color: var(--td-error-color);
-}
-.et[data-trace-outcome='interrupted'] .et-summary-text {
-  color: var(--td-warning-color);
-}
+/* 摘要文字保持中性色 —— 结果档只由左侧状态图标承载（绿勾/红叹/橙圈）。
+   曾给整行刷成功绿，一轮多段时满屏绿字刺眼（A237），已撤回。
+   悬停仍回 primary 作可点击反馈。 */
 .et-summary:hover .et-summary-text {
   color: var(--td-text-color-primary);
 }

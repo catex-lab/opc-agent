@@ -2288,7 +2288,23 @@ export function ChatMessages({
      * 逐段渲染 `<ExecutionTrace />`。旧的 `procFlowTurn` 整轮判定与
      * 「答案锚点 + 尾部工具另起轨迹段」拆段路径一并退役。
      */
-    const segments = partitionMessageBlocks(blocks);
+    const rawSegments = partitionMessageBlocks(blocks);
+
+    /**
+     * 整轮过程合并成一条（A237）：旁白正文会把 thinking/tool 切成多段，
+     * 旧实现逐段渲染 ExecutionTrace → 一轮出现 N 条「已完成」，且各自都
+     * 拿整轮 durationMs，N 个时钟并存。现在把所有过程段的 blocks 收拢成
+     * **一条**，只渲染在第一个过程段的位置；正文段仍在原位，不动顺序。
+     * 点开这一条即可看到整轮全部步骤（含被旁白隔开的那部分）。
+     */
+    const firstTraceIdx = rawSegments.findIndex(s => s.kind === 'trace');
+    const mergedTraceBlocks = rawSegments.flatMap(s => (s.kind === 'trace' ? s.blocks : []));
+    const segments = rawSegments.flatMap((seg, idx) => {
+      if (seg.kind !== 'trace') return [seg];
+      // 后续过程段不再单独渲染：它们的 blocks 已并入第一条
+      if (idx !== firstTraceIdx) return [];
+      return [{ kind: 'trace' as const, key: seg.key, blocks: mergedTraceBlocks }] as typeof rawSegments;
+    });
 
     /**
      * 活跃过程前沿：实时状态胶囊（正在读取 / 深度思考中 / 等待模型响应）
