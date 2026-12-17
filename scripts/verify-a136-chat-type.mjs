@@ -149,7 +149,25 @@ async function measure(dark) {
   });
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto(`${base}/chat/s1`, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(3500);
+  // 固定 3500ms 在整链后段（机器负载高）不够：气泡/正文尚未渲染就量，
+  // 首轮绿、后段假红。改成显式等真实元素出现（真缺元素仍会超时判红）。
+  await page.locator('.tc-bubble-user').waitFor({ state: 'visible', timeout: 20_000 });
+  await page.waitForFunction(
+    () => {
+      for (const host of document.querySelectorAll('.chat-markdown t-chat-md-content, t-chat-md-content')) {
+        let root = host.shadowRoot;
+        for (let d = 0; root && d < 3; d++) {
+          if (root.querySelector('p')) return true;
+          const next = root.querySelector('*');
+          root = next && next.shadowRoot;
+        }
+      }
+      return false;
+    },
+    null,
+    { timeout: 20_000 }
+  );
+  await page.waitForTimeout(300);
 
   const out = await page.evaluate(() => {
     const styleOf = el => {
