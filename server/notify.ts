@@ -129,11 +129,45 @@ function mintToken(requestId: string, decision: 'allow' | 'deny'): string {
   return token;
 }
 
-/** 审批链接的对外基址：外部配置优先，否则本机局域网 IP */
-export function approvalBaseOf(config: NotifyConfig, port: number): string | null {
+// 「发送测试」用的 ping token：点开只证明「手机能打开审批链接」，不触发任何审批。
+// 与审批 token 分开存：ping 可重复打开（不删），审批 token 必须用后即焚。
+const testTokens = new Map<string, number>();
+const MAX_TEST_TOKENS = 32;
+
+export function mintTestToken(): string {
+  while (testTokens.size >= MAX_TEST_TOKENS) {
+    const oldest = testTokens.keys().next().value;
+    if (oldest === undefined) break;
+    testTokens.delete(oldest);
+  }
+  const token = randomBytes(16).toString('hex');
+  testTokens.set(token, Date.now());
+  return token;
+}
+
+/** 是否是仍有效的测试 ping token（不消费） */
+export function isRemoteTestToken(token: string): boolean {
+  const createdAt = testTokens.get(token);
+  if (createdAt === undefined) return false;
+  if (Date.now() - createdAt > TOKEN_TTL_MS) {
+    testTokens.delete(token);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 审批链接的对外基址：
+ *   1) 配了 externalBaseUrl（反向代理 / 隧道）→ 用它，请求经代理转到主服务；
+ *   2) 否则用「局域网审批小监听」的实际端口 + 本机局域网 IP。
+ * 主 API 只绑 127.0.0.1，手机连不上；小监听只认 /api/remote-approve/<32hex>。
+ * remotePort 为 null（小监听未开启 / 启动失败 / 找不到局域网 IP）→ 返回 null。
+ */
+export function approvalBaseOf(config: NotifyConfig, remotePort: number | null): string | null {
   if (config.externalBaseUrl) return config.externalBaseUrl.replace(/\/+$/, '');
+  if (!remotePort) return null;
   const lan = lanAddress();
-  return lan ? `http://${lan}:${port}` : null;
+  return lan ? `http://${lan}:${remotePort}` : null;
 }
 
 // ════════ 外发 ════════
@@ -211,12 +245,12 @@ function wrapForKind(kind: NotifyChannelKind, text: string): unknown {
 export async function notifyPermissionRequest(
   payload: RemoteApprovalPayload,
   config: NotifyConfig,
-  port: number
+  remotePort: number | null
 ): Promise<void> {
   if (!config.enabled || !config.url) return;
-  const base = approvalBaseOf(config, port);
+  const base = approvalBaseOf(config, remotePort);
   if (!base) {
-    console.warn('[Notify] 找不到本机局域网地址，且未配置外部可达地址——审批链接发不出去，跳过本次通知');
+    console.warn('[Notify] 没有可用的审批链接基址（局域网审批端口未开启，且未配置外部可达地址）——审批链接发不出去，跳过本次通知');
     return;
   }
   const allowUrl = `${base}/api/remote-approve/${mintToken(payload.requestId, 'allow')}`;
@@ -225,13 +259,21 @@ export async function notifyPermissionRequest(
   await postJson(config.url, wrapForKind(config.kind, text));
 }
 
-/** 设置页「发送测试」：验证地址可达、消息能进群 */
-export async function notifyTest(config: NotifyConfig): Promise<{ ok: boolean; message: string }> {
+/**
+ * 设置页「发送测试」：验证地址可达、消息能进群，并带一条**真能点开**的测试链接
+ * （ping token，点开显示「通道正常」，不触发任何审批）。
+ * 这样手机点不开时能立刻区分「消息没收到」与「链接打不开」。
+ */
+export async function notifyTest(config: NotifyConfig, remotePort: number | null): Promise<{ ok: boolean; message: string }> {
   const err = validateNotifyUrl(config.url);
   if (err) return { ok: false, message: err };
   const probe: NotifyConfig = { ...config, enabled: true };
-  const base = approvalBaseOf(probe, 0) ?? '（无法推导）';
-  const text = `【OPC Agent】这是一条测试通知。远程审批通道已打通；审批链接形如 ${base}/api/remote-approve/…`;
+  const base = approvalBaseOf(probe, remotePort);
+  if (!base) {
+    return { ok: false, message: '还没有可用的审批链接地址：请先开启远程审批（会自动开放局域网审批端口），或填写外部可达地址' };
+  }
+  const link = `${base}/api/remote-approve/${mintTestToken()}`;
+  const text = `【OPC Agent】这是一条测试通知。点开下面链接应显示「通道正常」：\n${link}\n（真实审批通知会带「放行」「拒绝」两条一次性链接）`;
   await postJson(config.url, wrapForKind(probe.kind, text));
   // HTTP 侧失败被吞成 resolve()——测试语义上如实说「已发出，是否进群看聊天窗口」
   return { ok: true, message: '已发送：请到对应的聊天窗口确认是否收到' };

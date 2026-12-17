@@ -316,6 +316,64 @@ async function unitTests(): Promise<void> {
     const long = summarizePermissionInput({ x: 'a'.repeat(500) });
     assert.ok(long.length <= 210 && long.endsWith('…'));
   });
+
+  // ── A228 续：审批链接基址 + 局域网审批小监听 ────────────────────────────
+  const notifyMod = await import('../server/notify.js');
+  const listenerMod = await import('../server/remoteApproveListener.js');
+  const approveMod = await import('../server/remoteApprove.js');
+
+  check('A228 approvalBaseOf：配了外部地址就用它；没小监听端口 → null（不再假装可达）', () => {
+    assert.equal(
+      notifyMod.approvalBaseOf({ url: '', kind: 'lark', enabled: true, externalBaseUrl: 'https://opc.example.com/' }, null),
+      'https://opc.example.com'
+    );
+    assert.equal(notifyMod.approvalBaseOf({ url: '', kind: 'lark', enabled: true }, null), null);
+    const lan = notifyMod.lanAddress();
+    if (lan) {
+      assert.equal(
+        notifyMod.approvalBaseOf({ url: '', kind: 'lark', enabled: true }, 43210),
+        `http://${lan}:43210`
+      );
+    }
+  });
+
+  check('A228 ping token：测试链接可重复打开（不消费）、未知 token 404', () => {
+    const ping = notifyMod.mintTestToken();
+    assert.equal(notifyMod.isRemoteTestToken(ping), true);
+    const first = approveMod.handleRemoteApprove(ping, null);
+    assert.equal(first.status, 200);
+    assert.ok(first.html.includes('通道正常'), '测试链接应显示「通道正常」');
+    const second = approveMod.handleRemoteApprove(ping, null);
+    assert.equal(second.status, 200, 'ping token 不应被消费');
+    const bad = approveMod.handleRemoteApprove('f'.repeat(32), null);
+    assert.equal(bad.status, 404);
+    assert.ok(bad.html.includes('链接已失效'));
+  });
+
+  await checkAsync('A228 局域网审批小监听：只认审批路径，其余一律 404', async () => {
+    const port = await listenerMod.ensureRemoteApproveListener();
+    assert.ok(port && port > 0, '小监听应能启动并返回端口');
+    const base = `http://127.0.0.1:${port}`;
+    const ping = notifyMod.mintTestToken();
+
+    const okRes = await fetch(`${base}/api/remote-approve/${ping}`);
+    assert.equal(okRes.status, 200);
+    assert.ok((await okRes.text()).includes('通道正常'));
+
+    const badPath = await fetch(`${base}/api/health`);
+    assert.equal(badPath.status, 404, '非审批路径必须 404');
+    assert.equal((await badPath.text()).trim(), 'Not Found');
+
+    const postRes = await fetch(`${base}/api/remote-approve/${ping}`, { method: 'POST' });
+    assert.equal(postRes.status, 404, '审批路径的 POST 不服务');
+
+    const badToken = await fetch(`${base}/api/remote-approve/${'a'.repeat(32)}`);
+    assert.equal(badToken.status, 404);
+    assert.ok((await badToken.text()).includes('链接已失效'));
+
+    await listenerMod.stopRemoteApproveListener();
+    assert.equal(listenerMod.getRemoteApprovePort(), null, '停止后端口应清空');
+  });
 }
 
 // ═══════════════ 服务端实跑 ═══════════════

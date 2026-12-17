@@ -369,8 +369,8 @@ export const en: Record<MessageKey, string> = {
   'settings.remote.externalBasePlaceholder': 'https://opc.example.com',
   // T3-6: approval-link hint split into a status line + a guidance line
   'settings.remote.baseStatus': 'Current base: {base}',
-  'settings.remote.baseGuide': 'Your phone must share the LAN with this computer, or go through a reverse proxy',
-  'settings.remote.externalBaseNone': 'not found',
+  'settings.remote.baseGuide': 'Your phone must share the LAN with this computer and Windows Firewall must allow Private network access; or use a reverse proxy and fill the external URL above',
+  'settings.remote.externalBaseNone': 'not ready (generated when remote approval is enabled)',
   'settings.remote.enable': 'Enable remote approval',
   'settings.remote.disable': 'Disable remote approval',
   'settings.remote.on': 'On',

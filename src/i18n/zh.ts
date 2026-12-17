@@ -366,8 +366,8 @@ export const zh = {
   'settings.remote.externalBasePlaceholder': 'https://opc.example.com',
   // T3-6：审批链接 hint 拆两行——状态行 + 行动指引行
   'settings.remote.baseStatus': '当前基址：{base}',
-  'settings.remote.baseGuide': '手机须与电脑同一局域网，或配反向代理',
-  'settings.remote.externalBaseNone': '未找到',
+  'settings.remote.baseGuide': '手机须与电脑同一局域网，并在 Windows 防火墙允许「专用网络」访问；或用反向代理并填写上面的外部地址',
+  'settings.remote.externalBaseNone': '未就绪（开启远程审批后自动生成）',
   'settings.remote.enable': '开启远程审批',
   'settings.remote.disable': '关闭远程审批',
   'settings.remote.on': '已开启',

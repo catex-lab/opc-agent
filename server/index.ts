@@ -58,6 +58,9 @@ import {
   loadNotifyConfig,
   notifyPermissionRequest,
   } from "./notify.js";
+// A228 续：局域网审批小监听。主 API 只绑 127.0.0.1，手机连不上审批链接；
+// 开启远程审批（且未配 externalBaseUrl）时另开一个只认审批路径的极简端口。
+import { ensureRemoteApproveListener, getRemoteApprovePort } from "./remoteApproveListener.js";
 import { setPendingPermissionObserver } from "./agents/permissionMeta.js";
 // P1 canary 与 P2 登录代管的路由已迁 server/routes/agent-roster.ts（F0-02②）；
 // loginRunner 本体仍被「用户自建 Agent」分区的 /login/start·status 使用。
@@ -187,18 +190,22 @@ let serverPort: number | null = null;
   setPendingPermissionObserver(meta => {
     const cfg = loadNotifyConfig();
     if (!cfg.enabled || !cfg.url || serverPort === null) return;
-    void notifyPermissionRequest(
-      {
-        requestId: meta.requestId,
-        agentId: meta.agentId,
-        agentName: registry.get(meta.agentId)?.name || meta.agentId,
-        toolName: meta.toolName,
-        sessionId: meta.sessionId,
-        inputSummary: meta.inputSummary ?? '',
-      },
-      cfg,
-      serverPort
-    );
+    void (async () => {
+      // 配了反代基址就不需要局域网小监听；否则确保它在跑（幂等），拿它的端口拼链接
+      const remotePort = cfg.externalBaseUrl ? getRemoteApprovePort() : await ensureRemoteApproveListener();
+      await notifyPermissionRequest(
+        {
+          requestId: meta.requestId,
+          agentId: meta.agentId,
+          agentName: registry.get(meta.agentId)?.name || meta.agentId,
+          toolName: meta.toolName,
+          sessionId: meta.sessionId,
+          inputSummary: meta.inputSummary ?? '',
+        },
+        cfg,
+        remotePort
+      );
+    })();
   });
 }
 
@@ -1058,6 +1065,13 @@ server = app.listen(PORT, HOST, () => {
   // 自取回要按 actualPort 回环请求）。
   serverPort = actualPort;
   startScheduler({ port: actualPort, host: HOST });
+
+  // A228：上次已开启远程审批（且没配反代基址）→ 启动时就恢复局域网审批小监听。
+  // 未开启的用户不会多监听任何端口，也不会多弹一次防火墙授权。
+  {
+    const cfg = loadNotifyConfig();
+    if (cfg.enabled && !cfg.externalBaseUrl) void ensureRemoteApproveListener();
+  }
 
   // 启动后立刻在后台探一轮。
   //

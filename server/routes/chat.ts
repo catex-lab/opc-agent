@@ -25,7 +25,9 @@ import { registerExtensionRoutes } from "./chat/extensions.js";
 import { registerGroupRoutes } from "./chat/group.js";
 import { registerProjectRoutes } from "./chat/projects.js";
 import { addGrant, listGrants, removeGrant } from "../permission-grants.js";
-import { NotifyChannelKind, approvalBaseOf, consumeRemoteToken, loadNotifyConfig, notifyTest, saveNotifyConfig, validateNotifyUrl } from "../notify.js";
+import { NotifyChannelKind, approvalBaseOf, loadNotifyConfig, notifyTest, saveNotifyConfig, validateNotifyUrl } from "../notify.js";
+import { handleRemoteApprove, type RemoteApproveDecision } from "../remoteApprove.js";
+import { ensureRemoteApproveListener, getRemoteApprovePort, stopRemoteApproveListener } from "../remoteApproveListener.js";
 import { memoryStats, reindexMemory } from "../memory.js";
 
 export interface ChatRoutesDeps {
@@ -35,7 +37,7 @@ export interface ChatRoutesDeps {
   port: number;
 }
 
-export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
+export function registerChatRoutes(app: Express, _deps: ChatRoutesDeps): void {
 // ============= 聊天 API =============
 
 
@@ -323,11 +325,11 @@ app.get("/api/notify/config", (_req, res) => {
     externalBaseUrl: cfg.externalBaseUrl ?? null,
     hasUrl: !!cfg.url,
     urlTail: cfg.url ? cfg.url.replace(/[?&]([^=&]+)=([^&]*)/g, (_m, k) => `?${k}=***`) : null,
-    approvalBase: approvalBaseOf(cfg, deps.serverPort ?? deps.port),
+    approvalBase: approvalBaseOf(cfg, getRemoteApprovePort()),
   });
 });
 
-app.put("/api/notify/config", (req, res) => {
+app.put("/api/notify/config", async (req, res) => {
   try {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const prev = loadNotifyConfig();
@@ -354,7 +356,10 @@ app.put("/api/notify/config", (req, res) => {
       ...(externalBaseUrl ? { externalBaseUrl } : {}),
     };
     saveNotifyConfig(next);
-    res.json({ ok: true, enabled: next.enabled });
+    // 局域网审批小监听跟随配置启停：开启且没配反代基址 → 确保在跑；其余 → 停掉
+    if (next.enabled && !next.externalBaseUrl) await ensureRemoteApproveListener();
+    else await stopRemoteApproveListener();
+    res.json({ ok: true, enabled: next.enabled, approvalBase: approvalBaseOf(next, getRemoteApprovePort()) });
   } catch (error: any) {
     console.error("[Notify] Save error:", error);
     res.status(500).json({ error: error?.message || '保存通知配置失败' });
@@ -370,7 +375,11 @@ app.post("/api/notify/test", async (req, res) => {
       ? (body.kind as NotifyChannelKind)
       : prev.kind;
     if (!url) return res.status(400).json({ error: '先填写 webhook 地址' });
-    res.json(await notifyTest({ ...prev, url, kind, enabled: true }));
+    const probe = { ...prev, url, kind, enabled: true };
+    // 测试消息带真链接（点开显示「通道正常」）：没配反代基址时需要小监听在跑
+    let remotePort = getRemoteApprovePort();
+    if (!probe.externalBaseUrl && !remotePort) remotePort = await ensureRemoteApproveListener();
+    res.json(await notifyTest(probe, remotePort));
   } catch (error: any) {
     console.error("[Notify] Test error:", error);
     res.status(500).json({ error: error?.message || '测试发送失败' });
@@ -384,40 +393,13 @@ app.get("/api/remote-approve/:token", (req, res) => {
   // notify.ts 铸造的 allow / deny 链接都**不带** ?decision=，决策由 token 本身决定。
   // 旧代码缺省按 allow 解读，导致「拒绝」链接必然撞下面的成对校验 → 400，
   // 远程拒绝从未生效。现在：显式带了 decision 才参与成对校验，否则以 token 为准。
-  const explicit = req.query.decision === 'deny' ? 'deny' : req.query.decision === 'allow' ? 'allow' : null;
-  const page = (title: string, detail: string) =>
-    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-    `<body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f5f5f5">` +
-    `<div style="text-align:center;padding:32px;border-radius:16px;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.08)">` +
-    `<h2 style="margin:0 0 8px">${title}</h2><p style="margin:0;color:#666">${detail}</p></div></body>`;
-  try {
-    const hit = consumeRemoteToken(token);
-    if (!hit) {
-      res.status(404).send(page('链接已失效', '这条审批链接已被使用或已过期，请回应用内处理'));
-      return;
-    }
-    // token 与 decision 是成对铸造的：allow 链接只允许 allow——防止「点错链接前改参数」
-    const decision = hit.decision;
-    if (explicit && explicit !== decision) {
-      res.status(400).send(page('链接与操作不符', '这条链接只对应一种操作，请使用卡片里的对应按钮'));
-      return;
-    }
-    const remoteDecision = {
-      behavior: decision,
-      ...(decision === 'deny' ? { reasonCode: 'user_rejected' as const } : {}),
-    };
-    // P6：审批只有一个出口 —— v2 的 run（registry 兜底已删除）
-    const hitAgent = getEngineService()?.respondPermissionAnywhere(hit.requestId, remoteDecision);
-    if (!hitAgent) {
-      res.status(404).send(page('请求已处理', '这条审批请求已被答复（本机应用内或另一条链接），无需重复处理'));
-      return;
-    }
-    console.log(`[Permission] Remote approve: requestId=${hit.requestId} → ${decision}（${hitAgent}）`);
-    res.send(page(decision === 'allow' ? '已放行' : '已拒绝', '可以关闭这个页面，回到应用继续查看'));
-  } catch (error: any) {
-    console.error("[Notify] Approve error:", error);
-    res.status(500).send(page('处理失败', error?.message || '服务端错误，请回应用内处理'));
-  }
+  const explicit: RemoteApproveDecision | null =
+    req.query.decision === 'deny' ? 'deny' : req.query.decision === 'allow' ? 'allow' : null;
+  // 兑现逻辑与局域网审批小监听共用一份（server/remoteApprove.ts）
+  const out = handleRemoteApprove(token, explicit);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.status(out.status).send(out.html);
 });
 
 // 权限响应 API
