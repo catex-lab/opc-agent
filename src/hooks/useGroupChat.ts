@@ -89,6 +89,13 @@ interface UseGroupChatOptions {
   agentIds: string[];
   orchestration: OrchestrationMode;
   title?: string;
+  /**
+   * 会话绑定的工作目录。必须与请求一起发：本地空壳群在首条消息之前选的目录
+   * 只在前端内存里（setSessionCwd 对 isLocal 直接 return），请求不带 cwd 时
+   * 服务端会把会话建成 cwd=null，成员随后退到 process.cwd()（安装目录）——
+   * 与单聊 useChat 的 `cwd: currentCwd` 同一口径。
+   */
+  cwd?: string | null;
   /** 追加或合并一条消息到当前会话（按 id 匹配，命中则合并字段） */
   upsertMessage: (message: Message) => void;
   onOrchestrationSync?: (mode: OrchestrationMode) => void;
@@ -329,6 +336,7 @@ export function useGroupChat(options: UseGroupChatOptions) {
     agentIds,
     orchestration,
     title,
+    cwd,
     upsertMessage,
     onOrchestrationSync,
   } = options;
@@ -401,6 +409,9 @@ export function useGroupChat(options: UseGroupChatOptions) {
             agentIds,
             orchestration,
             title,
+            // 工作目录：必须与消息同发。本地空壳群选的目录只在内存里，
+            // 少了这个字段服务端首条消息落库就是 cwd=null，成员跑进安装目录。
+            cwd: cwd || undefined,
             kbScope: currentSessionId ? readSavedKbScope(currentSessionId) : undefined,
             // A225/A244：并行隔离开关（sessionFlags 三态）。没动过开关 → undefined
             //（JSON.stringify 会丢弃该字段）→ 服务端先查会话落库值，再走自动策略。
@@ -454,7 +465,7 @@ export function useGroupChat(options: UseGroupChatOptions) {
         setIsLoading(false);
       }
     },
-    [currentSessionId, agentIds, orchestration, title, isLoading, upsertMessage, onOrchestrationSync]
+    [currentSessionId, agentIds, orchestration, title, cwd, isLoading, upsertMessage, onOrchestrationSync]
   );
 
   /**
@@ -488,6 +499,8 @@ export function useGroupChat(options: UseGroupChatOptions) {
             agentIds,
             orchestration,
             title,
+            // 与群聊发言同一口径：工作流也按会话绑定的目录取检出根
+            cwd: cwd || undefined,
             // B8：脚本通过 ctx.attachments 看到这一轮挂的文件
             ...(attachments?.length ? { attachments } : {}),
           }),
@@ -518,7 +531,7 @@ export function useGroupChat(options: UseGroupChatOptions) {
         setIsLoading(false);
       }
     },
-    [currentSessionId, agentIds, orchestration, title, isLoading, upsertMessage, onOrchestrationSync]
+    [currentSessionId, agentIds, orchestration, title, cwd, isLoading, upsertMessage, onOrchestrationSync]
   );
 
   /**

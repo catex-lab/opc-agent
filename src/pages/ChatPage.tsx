@@ -522,6 +522,8 @@ export function ChatPage({
     orchestration,
     // 本地新建的群还没落库，改名只能随首条消息一起交给后端（见 useGroupChat）
     title: currentSession?.title,
+    // 工作目录同理：头部徽标选的目录在本地空壳期只在内存里，必须随消息带过去
+    cwd: currentSession?.cwd,
     upsertMessage: msg => {
       if (!currentSessionId) return;
       upsertGroupMessage(currentSessionId, msg);

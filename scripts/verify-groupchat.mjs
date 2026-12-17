@@ -61,9 +61,12 @@ const AGENTS = [
   },
 ];
 const GID = 'grp-e2e-1';
+/** 群绑定的工作目录夹具。请求体必须带上它，否则本地空壳群首条消息落库成 cwd=null */
+const GROUP_CWD = join(ROOT, '.render-check', 'group-fixture');
 const SESSION = {
   id: GID, title: 'Hermes、OpenCode', agent_id: null, kind: 'group',
   agent_ids: JSON.stringify(['hermes', 'opencode']), orchestration: 'dispatch',
+  cwd: GROUP_CWD,
   model: '', created_at: new Date().toISOString(),
 };
 const MESSAGES = [
@@ -138,12 +141,15 @@ const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-san
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 
 let chatCalls = 0;
+/** 抓真实的群聊请求体：断言工作目录随消息一起发（不能只看源码字面量） */
+let groupChatBody = null;
 await ctx.route('**/api/**', async route => {
   const url = route.request().url();
   const json = o => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
   // 假 SSE 流：完整事件体一次性交付，客户端按 \n\n 分帧消费
   if (url.includes('/api/group-chat') && route.request().method() === 'POST') {
     chatCalls++;
+    try { groupChatBody = JSON.parse(route.request().postData() || '{}'); } catch { groupChatBody = null; }
     return route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body: SSE_BODY });
   }
   if (/\/api\/agents\/[^/]+\/models/.test(url)) return json({ models: [] });
@@ -328,6 +334,11 @@ await page.waitForFunction(() => {
 
 const full = await page.evaluate(DEEP_TEXT);
 check('真的打了 /api/group-chat', chatCalls === 1, `${chatCalls} 次`);
+/* C4 工作目录回归：群聊请求体必须带会话绑定的 cwd。
+   不带这个字段时服务端会把群建成 cwd=null，成员随后退到 process.cwd()
+   （安装目录）——这正是用户截图里「在单聊目录工作」的根因。 */
+check('群聊请求体带会话工作目录（不是只在内存里）', groupChatBody?.cwd === GROUP_CWD,
+  `body.cwd=${JSON.stringify(groupChatBody?.cwd)} 期望=${JSON.stringify(GROUP_CWD)}`);
 check('用户消息即时回显', full.includes(QUESTION));
 check('hermes turn 气泡出现（作者 Hermes）',
   /Hermes/.test(full) && /主控正在判断该交给谁/.test(full));
