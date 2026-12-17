@@ -730,7 +730,10 @@ function honestEmptySummary(catalogSrc: string): boolean {
   );
 
   const appSrc = read('src/App.tsx');
-  ok(appSrc.includes('data.defaultModel'), 'UI：初始模型必须取后端给的 defaultModel，而不是列表第一条');
+  // 41969bd 把模型状态从 App.tsx（2777 行）拆进 useAppState.ts；断言要跟着实现走，
+  // 但仍钉同一件事：初始模型取后端的 defaultModel，不是列表第一条。
+  const hookSrc = read('src/hooks/useAppState.ts');
+  ok(hookSrc.includes('data.defaultModel'), 'UI：初始模型必须取后端给的 defaultModel，而不是列表第一条');
 
   // WorkBuddy（SDK）走的是另一条链路：/api/models。它必须用 raw 接口，
   // 否则 credits / 中文简介 / 上下文又会被丢掉 —— 这就是 A57 的第二处同类缺陷。
@@ -888,6 +891,8 @@ function honestEmptySummary(catalogSrc: string): boolean {
   );
 
   const appSrc = read('src/App.tsx');
+  // 41969bd 后这个 effect 住在 useAppState.ts，不在 App.tsx；仍只认依赖数组本身。
+  const hookSrcForDeps = read('src/hooks/useAppState.ts');
   /* 认「这个 effect 的依赖数组里同时有 currentAgentId 与 modelsEpoch」，
      **不绑死字面写法**。
      A162 给这个 effect 补了 `setSelectedModel` 依赖（切 Agent 时要一并清掉
@@ -897,7 +902,7 @@ function honestEmptySummary(catalogSrc: string): boolean {
      （同类问题在 A162 修过一次：`verify:a132` 只认 `expiresAt: Date.now() + …`
       这一种写法，改走桥接后就红。） */
   const modelEffectDeps =
-    (appSrc.match(/\},\s*\[[^\]]*modelsEpoch[^\]]*\]\s*\)/g) ?? []).join('\n');
+    (hookSrcForDeps.match(/\},\s*\[[^\]]*modelsEpoch[^\]]*\]\s*\)/g) ?? []).join('\n');
   ok(
     /currentAgentId/.test(modelEffectDeps),
     '刷新：模型列表 effect 必须依赖 modelsEpoch（否则刷完回到会话菜单还是旧的）'
@@ -1323,7 +1328,9 @@ function honestEmptySummary(catalogSrc: string): boolean {
       /onSelectUnverified=\{onSelectUnverified\}/.test(footerSrc2),
     'A151：标定回调要从 App 经 ChatPage / ChatComposer / ComposerFooter 透到浮层（少一跳就永远不触发）'
   );
-  ok(/models\/probe/.test(appSrc) && /setModelsEpoch/.test(appSrc),
+  // 41969bd：标定逻辑搬进 useAppState.ts；仍钉「标定成功必须让清单重取一次」。
+  const hookSrcProbe = read('src/hooks/useAppState.ts');
+  ok(/models\/probe/.test(hookSrcProbe) && /setModelsEpoch/.test(hookSrcProbe),
     'A151：标定成功后要重取清单（只改本地 state，刷新一次角标又回来）');
 }
 
@@ -1373,7 +1380,9 @@ function honestEmptySummary(catalogSrc: string): boolean {
       /manual=\{manualModel\}/.test(footerSrc3),
     'A151：ChatComposer 把 modelSource 接到 ComposerFooter，后者把 manual 透给浮层'
   );
-  ok(/if \(manualModel\) return;/.test(appSrc3),
+  // 41969bd：清空选中的 effect 也搬进了 useAppState.ts，断言跟着实现走。
+  const hookSrcManual = read('src/hooks/useAppState.ts');
+  ok(/if \(manualModel\) return;/.test(hookSrcManual),
     'A151：手动模式不许被「列表为空就清空选中」抹掉');
 }
 
