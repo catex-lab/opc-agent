@@ -8,7 +8,8 @@
 - **CI 六步**（密钥扫描 / `tsc -b` / runhub / uiux-tokens / model-catalog / 更新链路）：
   跑在 CI 与 release workflow 里，保证「clone 下来能编译、核心逻辑对」。
 - **`verify:ui` 整链**：**故意不进 CI** —— 它要本机 Chrome 与各 Agent CLI，
-  CI runner 上红的是环境不是代码。它是**人工发版前动作**，必须在开发机上跑到 `FULL_EXIT=0`。
+  CI runner 上红的是环境不是代码。它是**人工发版前动作**，必须在开发机上跑到 `GATE:pass`；
+  显式允许的跳过会输出 `GATE:skip`，不计 pass，须逐条确认原因并在发版记录里写明。
   段数会随版本增长，别记数字：`node -e "console.log(require('./package.json').scripts['verify:ui'].split('&&').length)"`。
 
 只过 CI 不过整链就发版 = 拿用户当验收环境，不允许。
@@ -16,10 +17,13 @@
 ## 发版前（人工，按顺序）
 
 1. **工作树干净**：`git status --short` 无输出；`git diff --check` 0。
-2. **整链全绿**：`CODEBUDDY_SAFE_DELETE_ENABLED=0 npm run verify:ui`，确认日志末尾 `FULL_EXIT=0`。
+2. **整链全绿**：`CODEBUDDY_SAFE_DELETE_ENABLED=0 npm run verify:ui`，确认整链末态为 `GATE:pass`，
+   日志中不得有 `GATE:fail`；若出现 `GATE:skip`，必须逐条确认是显式允许的环境跳过
+   （如 A163 的 Qoder 服务端排队），并在发版记录里写明，不能当作 pass。
    单段红灯不许靠「单跑就绿」放行——那正是环境抖动的信号，要重跑整链。
-3. **版本号四处同版**：`package.json`、`package-lock.json`（顶层 + `packages[""]`）、
-   `src/config.ts`、`release-notes/*` 的 `<version>` 必须一致。
+3. **版本号口径一致**：`package.json`、`package-lock.json`（顶层 + `packages[""]`）、
+   `CHANGELOG.md` 首节与 `release-notes/v<version>.md` 必须一致；`src/config.ts` 不再写死版本，
+   由 `vite.config.ts` 从 `package.json` 构建期注入。
 4. **CHANGELOG 写好**：本版变化逐条列，别漏（历史教训：DSH 接入 / 模型路由漏记）。
 5. **包名与许可**：`gen:third-party` 重跑过（依赖变动时），`verify:license-bundle` 绿。
 6. **真包验证**：本地 `verify:package` 与 `verify:exe-icon` 显式传产物路径（不传会打印「跳过」= 假绿）。

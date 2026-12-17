@@ -82,6 +82,9 @@ data/
 /UIUX-AUDIT.md
 /PLAN-*.md
 /preview-thinking.html
+# 本地审计草稿与 shell 崩溃转储：内部产物，文件留在本地但不进版本库
+/AUDIT-*.md
+*.stackdump
 
 # ── Agent 工作记忆：含本机路径与内部决策，不进版本库 ──────────────
 /.workbuddy-ai/
