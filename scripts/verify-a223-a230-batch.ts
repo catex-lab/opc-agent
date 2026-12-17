@@ -337,6 +337,27 @@ async function unitTests(): Promise<void> {
     }
   });
 
+  check('A228 pickLanAddress：跳过 VMware/WSL 等虚拟网卡（打包版枚举顺序把 VMnet 排最前）', () => {
+    const v4 = (address: string, internal = false) =>
+      ({ address, netmask: '255.255.255.0', family: 'IPv4', mac: '00:00:00:00:00:00', internal, cidr: `${address}/24` });
+    const fixture = {
+      'VMware Network Adapter VMnet1': [v4('192.168.133.1')],
+      'VMware Network Adapter VMnet8': [v4('192.168.118.1')],
+      WLAN: [v4('192.168.1.233')],
+      'Loopback Pseudo-Interface 1': [v4('127.0.0.1', true)],
+      'vEthernet (WSL (Hyper-V firewall))': [v4('192.168.48.1')],
+    } as unknown as NodeJS.Dict<import('node:os').NetworkInterfaceInfo[]>;
+    assert.equal(notifyMod.pickLanAddress(fixture), '192.168.1.233', '必须选物理 WLAN 而不是虚拟网卡');
+    const onlyVirtual = {
+      'VMware Network Adapter VMnet1': [v4('192.168.133.1')],
+    } as unknown as NodeJS.Dict<import('node:os').NetworkInterfaceInfo[]>;
+    assert.equal(notifyMod.pickLanAddress(onlyVirtual), '192.168.133.1', '全是虚拟网卡时兜底返回一个');
+    const empty = {
+      'Loopback Pseudo-Interface 1': [v4('127.0.0.1', true)],
+    } as unknown as NodeJS.Dict<import('node:os').NetworkInterfaceInfo[]>;
+    assert.equal(notifyMod.pickLanAddress(empty), null, '只有回环 → null');
+  });
+
   check('A228 ping token：测试链接可重复打开（不消费）、未知 token 404', () => {
     const ping = notifyMod.mintTestToken();
     assert.equal(notifyMod.isRemoteTestToken(ping), true);

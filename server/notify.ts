@@ -86,15 +86,32 @@ export function validateNotifyUrl(url: string): string | null {
   }
 }
 
-/** 本机局域网 IPv4（审批链接的默认基址）。取不到 = 只能靠 externalBaseUrl */
-export function lanAddress(): string | null {
-  const nets = os.networkInterfaces();
-  for (const list of Object.values(nets)) {
+/**
+ * 虚拟网卡名（小写匹配）。打包版 Electron 的 `os.networkInterfaces()` 枚举顺序
+ * 与系统 Node 不同（实测本机打包版把 VMware VMnet1/VMnet8 排在最前、WLAN 排第三），
+ * 「取第一个非回环 IPv4」会拿到 192.168.133.1 这类仅主机网段地址——手机根本
+ * 路由不到，审批链接永远「无法连接」。所以按网卡名跳过这些虚拟/隧道接口。
+ */
+const VIRTUAL_IFACE_RE =
+  /(vmware|vmnet|virtualbox|vbox|hyper-?v|vethernet|wsl|docker|loopback|bluetooth|teredo|isatap|6to4|tap-|tun\d|wintun|utun|wireguard|zerotier|tailscale|openvpn|vpn|clash|radmin|hamachi|virbr|veth)/i;
+
+/** 从网卡表里挑出局域网地址（纯函数，便于用夹具断言打包版那种枚举顺序） */
+export function pickLanAddress(nets: NodeJS.Dict<os.NetworkInterfaceInfo[]>): string | null {
+  let virtualFallback: string | null = null;
+  for (const [name, list] of Object.entries(nets)) {
     for (const net of list ?? []) {
-      if (net.family === 'IPv4' && !net.internal) return net.address;
+      if (net.family !== 'IPv4' || net.internal) continue;
+      if (!VIRTUAL_IFACE_RE.test(name)) return net.address;
+      if (!virtualFallback) virtualFallback = net.address;
     }
   }
-  return null;
+  // 全是虚拟网卡（极端环境）→ 至少给一个，聊胜于无
+  return virtualFallback;
+}
+
+/** 本机局域网 IPv4（审批链接的默认基址）。取不到 = 只能靠 externalBaseUrl */
+export function lanAddress(): string | null {
+  return pickLanAddress(os.networkInterfaces());
 }
 
 // ════════ 一次性审批 token ════════
