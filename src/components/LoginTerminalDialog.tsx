@@ -87,8 +87,10 @@ export function LoginTerminalDialog({ agent, onClose }: LoginTerminalDialogProps
     return () => {
       cancelled = true;
       clearTimeout(timer);
-      // 关对话框 = 明确停止登录（不做后台继续登录的隐式行为）
-      if (!closedRef.current) stop();
+      // 关对话框 = 明确停止登录（不做后台继续登录的隐式行为）。
+      // 只有用户主动关闭（closedRef=true）才停：agent.id 变化引起的重跑不能把
+      // 新会话掐掉（StrictMode 开发态也会模拟一次 unmount→mount）。
+      if (closedRef.current) stop();
     };
   }, [agent.id, stop]);
 
@@ -100,7 +102,8 @@ export function LoginTerminalDialog({ agent, onClose }: LoginTerminalDialogProps
 
   const send = () => {
     const line = input.trim();
-    if (!line) return;
+    // 空输入也发送（等价于回车）：交互式菜单（如 agy 的登录方式选择）要按回车
+    // 确认默认项；授权码则正常作为一行输入。服务端空串补 '\r'。
     void api.post('/api/agents/login-terminal/write', {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ data: line }),

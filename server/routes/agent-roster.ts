@@ -126,9 +126,10 @@ export function registerAgentRosterRoutes(app: Express): void {
   });
 
   app.post("/api/agents/login-terminal/write", (req, res) => {
-    const data = String((req.body ?? {}).data ?? '');
-    if (!data) return res.status(400).json({ error: '缺少 data' });
-    writeLogin(data.includes('\n') ? data : data + '\r');
+    const raw = (req.body ?? {}).data;
+    if (typeof raw !== 'string') return res.status(400).json({ error: '缺少 data' });
+    // 空串 = 回车：交互式菜单（如 agy 的登录方式选择）要按回车确认默认项
+    writeLogin(raw.includes('\n') ? raw : raw + '\r');
     res.json({ ok: true });
   });
 

@@ -36,6 +36,7 @@ import {
   type CredentialVerdict,
 } from '../credentialStatus.js';
 import { resolveCliCredentialSources } from '../credentialSources.js';
+import { runCliAuthProbe } from '../authProbe.js';
 import { appendFailureAdvice, recoveryHintFor } from '../recovery.js';
 import { withAnswerLanguagePrefix } from '../../answer-language.js';
 import type { AgentDefinition, CliSpec } from '../definitions.js';
@@ -855,6 +856,26 @@ export class CliAdapter implements AgentProvider {
           `Agent ${this.descriptor.id} 当前不可用（${this.status?.availability ?? 'unknown'}）`,
       };
       return;
+    }
+
+    // 未登录预检（CliSpec.authProbe）：无头模式未登录时有些 CLI 会自己拉起
+    // 交互式浏览器 OAuth 然后等授权码（agy 实测），用户拿到代码却无处可贴。
+    // 先跑厂商自己的轻量查询命令，未登录直接报错并指向「打开登录」，
+    // 不拉起会弹浏览器的进程。只缓存「已登录」60s，登录后下一条消息立刻生效。
+    if (this.spec.authProbe) {
+      const pre = await runCliAuthProbe(this.def);
+      if (pre && pre.state !== 'logged-in') {
+        yield {
+          type: 'error',
+          message: appendFailureAdvice(
+            this.descriptor.id,
+            pre.state === 'not-logged-in'
+              ? `需要先登录 ${this.descriptor.name}：${pre.detail}`
+              : `${this.descriptor.name} 未登录预检未通过：${pre.detail}`
+          ),
+        };
+        return;
+      }
     }
 
     const started = Date.now();

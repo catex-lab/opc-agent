@@ -25,6 +25,8 @@ import { classifyErrorMessage, authDiagnosticFor, isAcpSessionTimeout } from '..
 // H-04：SDK 预算与首字护栏对齐（shared/timing.ts 集中登记）
 import { FIRST_TOKEN_TIMEOUT_DEFAULT_MS } from '../../shared/timing.js';
 import { registry } from './registry.js';
+import { findDef } from './definitions.js';
+import { runCliAuthProbe } from './authProbe.js';
 import { loadPrefs } from '../preferences.js';
 
 /** 自动检测的缓存期。TTL 内不重复烧用户的额度 */
@@ -84,6 +86,23 @@ export async function runCanary(
     }
     if (info.status.availability === 'unsupported') {
       return { class: 'binary_broken', at: new Date().toISOString(), source: 'canary', detail: '本机形态无法无头调用' };
+    }
+
+    // 未登录预检（CliSpec.authProbe）：登录态只在系统钥匙串的 CLI（如 agy）在无头
+    // 模式下未登录会自己弹交互式浏览器 OAuth 然后等授权码 —— 用户拿到一串代码却
+    // 无处可贴。先用厂商自己的轻量查询命令判一次，未登录直接记 auth_missing
+    //（界面动作 = 「打开登录」），不拉起会弹浏览器的进程。真实检测必须吃当下事实。
+    const def = findDef(agentId);
+    const pre = def ? await runCliAuthProbe(def, { bypassCache: true }) : null;
+    if (pre && pre.state !== 'logged-in') {
+      const notLoggedIn = pre.state === 'not-logged-in';
+      return finish(
+        agentId,
+        failure(
+          notLoggedIn ? 'auth_missing' : 'unknown',
+          notLoggedIn ? `未登录（${pre.detail}）` : `未登录预检未通过：${pre.detail}`
+        )
+      );
     }
 
     const kind = info.kind;

@@ -28,9 +28,22 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import { findDef } from './definitions.js';
+import { expandPath, findExecutable } from './probe.js';
 import { runCanary } from './canary.js';
 
 const OUTPUT_TAIL_BYTES = 64 * 1024;
+
+/**
+ * PTY 输出里的终端控制序列（颜色、光标定位、清行、OSC 标题…）。
+ * 登录终端对话框是 `<pre>` 行式呈现而不是 xterm —— 不剥掉的话
+ * `[K` / `[10;1H` 这类字面量会糊在授权 URL 和提示语之间（agy 的交互界面实测，
+ * 它还会发 `ESC[>4;2m` 这类带私有参数 `>` 的 CSI，旧式只认数字的正则会漏）。
+ */
+const ANSI_RE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
+
+function stripTerminalAnsi(text: string): string {
+  return text.replace(ANSI_RE, '');
+}
 
 export interface LoginRunnerState {
   agentId: string | null;
@@ -63,9 +76,13 @@ let state: LoginRunnerState = {
 };
 
 function pushOutput(text: string): void {
-  outputTail = (outputTail + text).slice(-OUTPUT_TAIL_BYTES);
-  state = { ...state, output: outputTail };
-  for (const cb of listeners) cb(text);
+  const clean = stripTerminalAnsi(text);
+  if (!clean) return;
+  outputTail = (outputTail + clean).slice(-OUTPUT_TAIL_BYTES);
+  // ConPTY 清行（ESC[K\r\n）会在提示语后留下成片空行；不折叠的话 <pre> 自动滚底
+  // 时用户看到的主要是空白，提示语反而被顶出可视区（agy 登录页实测）。
+  state = { ...state, output: outputTail.replace(/(?:\r?\n){3,}/g, '\n\n') };
+  for (const cb of listeners) cb(clean);
 }
 
 function setState(patch: Partial<LoginRunnerState>): void {
@@ -107,6 +124,9 @@ export function startLogin(
   if (current) stopLogin();
 
   const { command, args = [] } = def.login;
+  // 登录命令按 Agent 自己的搜索路径解析（extraPaths 等）：agy 装在
+  // %LOCALAPPDATA%\agy\bin，不一定在服务进程的 PATH 里；解析不到就退回原名交给 spawn 报错。
+  const resolvedCommand = findExecutable(command, (def.extraPaths ?? []).map(expandPath)) ?? command;
   outputTail = '';
   setState({
     agentId,
@@ -143,7 +163,7 @@ export function startLogin(
     const mergedEnv = extraEnv && Object.keys(extraEnv).length > 0
       ? ({ ...process.env, ...extraEnv } as Record<string, string>)
       : (process.env as Record<string, string>);
-    const proc = pty.spawn(command, args, {
+    const proc = pty.spawn(resolvedCommand, args, {
       name: 'xterm',
       cols: 100,
       rows: 30,
@@ -166,7 +186,7 @@ export function startLogin(
 
   // 管道兜底：交互式菜单不可用（如实标注），但「打印 URL → 回车」类流程可用
   try {
-    const child: ChildProcess = spawn(command, args, {
+    const child: ChildProcess = spawn(resolvedCommand, args, {
       cwd: os.tmpdir(),
       env: extraEnv && Object.keys(extraEnv).length > 0 ? { ...process.env, ...extraEnv } : process.env,
       shell: false,

@@ -323,6 +323,22 @@ export interface CliSpec {
    * 用于把「会一直重试但永远不会成功」的情况快速失败。
    */
   fatalStderrPattern?: RegExp;
+  /**
+   * 未登录预检（可选，见 server/agents/authProbe.ts）：拉起无头调用**之前**先跑
+   * 一条厂商自己的轻量查询命令，命中 notLoggedInPattern 就当场判未登录、不拉起正式调用。
+   *
+   * 为什么需要：登录态只在系统钥匙串、`authEnvs`/`authFiles` 判不出来的 CLI，
+   * 无头模式未登录时会自己弹交互式浏览器 OAuth 然后等授权码 —— 用户拿到代码
+   * 却无处可贴（antigravity `agy -p` 实测）。没有实测过的命令不要写。
+   */
+  authProbe?: {
+    /** 追加参数（不含 bin 本身） */
+    args: string[];
+    /** stdout+stderr（已去 ANSI）命中即判「未登录」 */
+    notLoggedInPattern: RegExp;
+    /** 预检超时（毫秒），默认 20000（未登录的 `agy models` 实测约 6s） */
+    timeoutMs?: number;
+  };
 }
 
 /**
@@ -2462,6 +2478,20 @@ cli: {
       installHint:
         'irm https://antigravity.google/cli/install.ps1 | iex（落到 %LOCALAPPDATA%\\agy\\bin），然后先交互运行一次 agy 完成 Google 登录',
     },
+    login: {
+      // 2026-12-17 本机实测：`agy --help` 没有 login 子命令（只有 acp/agent/models/plugin…），
+      // 不带参数交互运行 `agy` 就是登录入口 —— `agy models` 未登录时也提示
+      // 「Launch the CLI without arguments to sign in」。
+      // PTY 实测流程：欢迎页「Select login method」→ 回车选 1. Google OAuth →
+      // 打印授权 URL 并自动开浏览器 →「paste the authorization code below:」等授权码。
+      // 登录成功后 agy 会进入交互式对话（不会自己退出）：用户关掉对话框即停止进程，
+      // loginRunner 在退出回调里自动跑 canary 复检。
+      command: 'agy',
+      args: [],
+      note: '回车选 Google OAuth，粘贴浏览器里的授权码',
+      checkedAt: '2026-12-17',
+      checkedFrom: '本机 agy 1.5.17 PTY 实测（登录方式菜单 + paste the authorization code 提示）',
+    },
     cli: {
       bin: 'agy',
       buildArgs: (prompt, ctx) => {
@@ -2512,12 +2542,23 @@ cli: {
       // 未登录时它会打印授权 URL 然后**等 60 秒**再报错（stdin 已关也不会提前退出）。
       // 命中这句就立刻判死，别让用户白等一分钟。
       fatalStderrPattern: /authentication required|authentication failed/i,
+      // 未登录预检（2026-12-17 本机实测）：`agy models` 未登录时**不弹浏览器**，
+      // 约 6 秒后打印「Please sign in to view available models. Launch the CLI
+      // without arguments to sign in.」并以 1 退出；已登录时正常列出模型。
+      // 挡在 `agy -p` 之前 —— 无头 print 模式未登录会立刻 triggering interactive
+      // OAuth 并通过 rundll32 弹浏览器，而 OPC 没有粘贴授权码的地方（悬空授权页）。
+      authProbe: {
+        args: ['models'],
+        notLoggedInPattern: /Please sign in|not logged in|Launch the CLI without arguments to sign in/i,
+        timeoutMs: 20_000,
+      },
     },
     extraPaths: ['%LOCALAPPDATA%\\agy\\bin'],
     // ⚠️ 登录态在**系统钥匙串**里（官方文档：authenticates via the system keyring），
     // 磁盘上没有可判定的凭据文件，所以这里不声明 authEnvs / authFiles ——
-    // 声明了只会得到假的「未登录」或假的「已就绪」。运行期未登录由
-    // fatalStderrPattern 与适配器的 auth 文案兜住。
+    // 声明了只会得到假的「未登录」或假的「已就绪」。登录入口走 login（交互式 agy），
+    // 未登录判定走 cli.authProbe（`agy models`）；运行期未登录由 fatalStderrPattern
+    // 与适配器的 auth 文案兜住。
   },
   {
     descriptor: {

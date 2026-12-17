@@ -418,7 +418,7 @@ export const zh = {
   'login.terminal.open': '打开登录',
   'login.terminal.pipe': '管道版（无 TTY，交互菜单不可用）',
   'login.terminal.exited': '进程已退出（退出码 {code}），正在自动复检…',
-  'login.terminal.input': '按提示输入后回车',
+  'login.terminal.input': '按提示输入后回车（留空回车 = 确认默认项）',
   'login.terminal.send': '发送',
   'login.terminal.close': '停止并关闭',
   'login.terminal.starting': '正在拉起登录命令…',

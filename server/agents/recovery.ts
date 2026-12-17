@@ -38,7 +38,7 @@ const RECOVERY_HINTS: Record<string, string> = {
     '在「设置 → 登录配置 → Agent API Key」填 MOONSHOT_API_KEY（或 KIMI_API_KEY）；注意它和 Kimi Code 的登录态不通用',
   pi: 'pi 的模型由它自己的 provider 配置管理（实测 sensenova 等已可用）：在终端运行 `pi` 后用 `/login`，或编辑其 provider 配置；也可设对应 API Key（如 DEEPSEEK_API_KEY）',
   antigravity:
-    '先在终端交互运行一次 `agy` 完成 Google 登录（登录态在系统钥匙串，磁盘上没有凭据文件）',
+    '点「打开登录」在登录终端里完成 Google 登录（回车选 Google OAuth，粘贴浏览器给的授权码；登录态在系统钥匙串，磁盘上没有凭据文件）',
   kimicli:
     '在终端运行 `kimi login`（凭据写入 ~/.kimi-code/credentials/kimi-code.json）',
   trae: '在终端运行 `trae` 完成登录后重试',

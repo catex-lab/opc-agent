@@ -422,7 +422,7 @@ export const en: Record<MessageKey, string> = {
   'login.terminal.open': 'Open sign-in',
   'login.terminal.pipe': 'Pipe mode (no TTY; interactive menus unavailable)',
   'login.terminal.exited': 'Process exited (code {code}); re-checking…',
-  'login.terminal.input': 'Type your reply and press Enter',
+  'login.terminal.input': 'Type your reply and press Enter (empty = confirm default)',
   'login.terminal.send': 'Send',
   'login.terminal.close': 'Stop & close',
   'login.terminal.starting': 'Launching the sign-in command…',
