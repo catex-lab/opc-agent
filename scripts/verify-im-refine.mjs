@@ -245,6 +245,9 @@ console.log('\n[3] 群聊：点群名就地改名');
 await go('/chat/g1');
 {
   const nameBtn = page.locator('main header button[title="点击修改群名"]');
+  // goto 只保证页面打开，群名按钮要等会话头加载完；不 wait 时偶发 count()=0，
+  // 下一条 click() 却会自动等待并成功 —— 抖动过的断言会假红（首轮整链绿、次轮红）。
+  await nameBtn.waitFor({ state: 'visible' });
   ok((await nameBtn.count()) === 1, '群名可点（提示「点击修改群名」）');
   ok((await page.locator('main header input[aria-label="群聊名称"]').count()) === 0, '未点击时不显示输入框');
 
