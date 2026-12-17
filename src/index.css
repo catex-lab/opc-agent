@@ -2421,14 +2421,66 @@ html[data-opc-glass='1'].dark .t-button--variant-base.t-button--theme-primary:ho
  * 形态：消息流里的一张卡（挂 ChatMessages 的消息列末尾、输入框上方），
  * 与消息列同宽、随内容滚动 —— 输入框完整可见，正是 P-1 要的效果。
  * 原浮层的 fixed / z-index / 玻璃三件套全部不再适用：内嵌卡不是 overlay，
- * 可读性走四档表面 —— 底色 `--tc-surface-raised`（深色比内容面亮一档），
- * 边界 `--tc-edge`（浅色下与内容面同色，DESIGN-SYSTEM 1.4 的「边界保险」
- * 正是这场景）。不再挂 .tc-glass，`verify:overlay` 的 alpha 量测自然不再含它。 */
+ * 可读性走四档表面 —— 底色 `--tc-surface-raised`（深色比内容面亮一档）。
+ * 不再挂 .tc-glass，`verify:overlay` 的 alpha 量测自然不再含它。
+ *
+ * 2026-12-17（方案 B）：白底 + 4.5% 描边压在白色聊天流上几乎分不出来
+ * （用户截图反馈「太浅、不区分不出来」）⇒ 卡片顶部加一条整宽的
+ * 「琥珀实底头条」（.tc-permission-band，待处理橙实底 + 墨色字），
+ * 卡身仍走 --tc-surface-raised，内边距从容器挪到 .tc-permission-body，
+ * 这样头条才能满宽贴边、圆角靠容器的 overflow:hidden 裁切。
+ * 边界从 --tc-edge(4.5%) 提到 --td-component-stroke(7%) —— 仍在
+ * verify:surface 的 ≤0.21 之内。 */
 .tc-permission-dock {
   border-radius: var(--td-radius-large);
-  border: 1px solid var(--tc-edge);
+  border: 1px solid var(--td-component-stroke);
   background-color: var(--tc-surface-raised);
-  padding: 12px 16px;
+  overflow: hidden;
+}
+
+/* 卡头条（2026-12-17 方案 B）：用设计系统里「待处理」的语义色
+   --td-warning-color 铺满整宽，文字只能配墨色 --tc-on-warning
+   （浅/深同值，对 #ed7b2f ≈ 5.9:1）—— 不能用 --td-text-color-primary，
+   它在深色主题反转成浅白字，对比掉到 ~2.4:1。
+   字号/间距全走令牌（--text-body 13px / --text-secondary 12px / 8px 网格），
+   gap 与 padding 都在 4px 网格上（verify:uiux-tokens 的 K2 棘轮）。 */
+.tc-permission-band {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background-color: var(--td-warning-color);
+  color: var(--tc-on-warning);
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.tc-permission-band-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.tc-permission-band-icon svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.tc-permission-band-text {
+  min-width: 0;
+}
+
+.tc-permission-band-state {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: var(--text-secondary);
+  font-weight: 500;
+}
+
+/* 卡身内边距：原先是容器 .tc-permission-dock 的 padding，2026-12-17 挪到这里
+   （头条要满宽贴边，不能吃容器内边距）。 */
+.tc-permission-body {
+  padding: 12px 16px 14px;
 }
 
 /* 命令整段可读：默认最多 4 行，超出交给「展开全部」，不再 truncate 成省略号。

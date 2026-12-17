@@ -2,7 +2,6 @@ import { useEffect, useMemo } from 'react';
 import { useVisiblePermissions, answer } from '../permissions/permissionStore';
 import { pickOptionByKind } from '../../shared/permissions';
 import { PermissionCard } from './PermissionCard';
-import { useTranslation } from '../i18n';
 
 interface PermissionDockProps {
   currentSessionId: string | null;
@@ -57,7 +56,6 @@ export function isTyping(e: KeyboardEvent): boolean {
  * 没有「收起」态，也没有「点外面」这种合法答复（A19 的豁免随之失效）。
  */
 export function PermissionDock({ currentSessionId, sessionLabel }: PermissionDockProps) {
-  const { t } = useTranslation();
   const sorted = useVisiblePermissions(currentSessionId);
   /** 只画当前会话的（含无法归属的 '' 兜底）；别的会话靠列表角标 + 预览提醒 */
   const visible = useMemo(
@@ -99,13 +97,9 @@ export function PermissionDock({ currentSessionId, sessionLabel }: PermissionDoc
 
   return (
     <div className="tc-permission-dock" data-permission-dock>
-      {rest > 0 && (
-        <div className="pb-1 text-secondary" data-permission-queue-count>
-          {t('permission.queue.more', { n: rest })}
-        </div>
-      )}
       <PermissionCard
         item={head}
+        rest={rest}
         sessionLabel={sessionLabel ?? ''}
         onResolve={(opt, opts) => void answer(head.request.requestId, opt, opts)}
       />

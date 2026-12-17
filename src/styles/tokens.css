@@ -927,6 +927,10 @@
   --td-warning-color-1: rgba(237, 123, 47, 0.08);
   --td-warning-color-2: rgba(237, 123, 47, 0.16);
   --td-warning-color-6: #ed7b2f;
+  /* 待处理橙实底上的文字色（浅/深同值）：审批卡顶部「琥珀实底头条」用。
+     橙底亮度固定（#ed7b2f），上面只能放墨色字（#1f1f1f 对 #ed7b2f ≈ 5.9:1）；
+     不能借 --td-text-color-primary —— 它在深色主题反转成浅白字，对比掉到 ~2.4:1。 */
+  --tc-on-warning: #1f1f1f;
 
   --td-error-color: #e34d59;
   --td-error-color-hover: #e8646f;

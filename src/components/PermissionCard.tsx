@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { TriangleAlert } from 'lucide-react';
 import { TcButton } from './TcButton';
 import type { PermissionOption, PermissionRequest } from '../types';
 import type { PendingPermission } from '../permissions/permissionStore';
@@ -13,6 +14,12 @@ interface PermissionCardProps {
   item: PendingPermission;
   /** 会话显示名，用于卡头的「{name} 请求」一行（效果稿 16 号图） */
   sessionLabel: string;
+  /**
+   * 队列里排在当前卡之后的条数（`PermissionDock` 传 `visible.length - 1`）。
+   * 2026-12-17 方案 B：顶部「琥珀实底头条」用它决定文案 —— >0 写「还有 N 条待授权」，
+   * 否则写「需要你的授权」；条带**永远在**（只剩一条时也要够醒目）。
+   */
+  rest?: number;
   /**
    * 答复出口。`opts.persistAgent` 只在点了「永久允许」时携带 ——
    * 服务端在同一个请求里落库（键取自服务端元数据，与前端传什么都无关）。
@@ -40,7 +47,7 @@ export function permissionWaitingDetail(request: PermissionRequest): string {
   return [label, cmd].filter(Boolean).join(' ');
 }
 
-export function PermissionCard({ item, sessionLabel, onResolve }: PermissionCardProps) {
+export function PermissionCard({ item, sessionLabel, rest = 0, onResolve }: PermissionCardProps) {
   const { t } = useTranslation();
   const { request } = item;
   const tool = getToolConfig(request.toolName);
@@ -101,183 +108,201 @@ export function PermissionCard({ item, sessionLabel, onResolve }: PermissionCard
 
   return (
     <div data-permission-card={request.requestId}>
-      {/* 卡头：工具 + 「谁在请求」+ 右侧状态。
-          P-3：右角不再是「无超时」—— 没有超时兜底的适配器（ACP）写「等待你的决定」，
-          不把「没有超时」当成需要用户操心的信息；有真实兜底的仍显示倒计时
-          （不伪造，见 verify-a132 的 remainingMs 契约）。 */}
-      <div className="flex items-center gap-2" data-permission-head>
-        <span className="flex items-center gap-1.5" style={{ color: tool.color }}>
-          <span className="flex items-center">{tool.icon}</span>
-          <span className="text-body-lg font-medium">{tool.label}</span>
+      {/* 2026-12-17（方案 B）：琥珀实底卡头条。
+          内嵌卡原来是白底 + 4.5% 描边，压在白色聊天流上几乎分不出来（用户反馈「太浅」）。
+          整条用设计系统里「待处理」的语义色 --td-warning-color 铺满整宽，配墨色字
+          --tc-on-warning（浅/深同值，≈5.9:1；不能借 --td-text-color-primary，深色会反转成白字）。
+          条带永远在：>1 条写「还有 N 条待授权…」（计数继续挂 data-permission-queue-count，
+          只在 rest>0 时存在 —— verify:a132 [3] 钉「只剩一条时不再画计数行」）；
+          只剩这一条写「需要你的授权」。
+          右角状态（「等待你的决定」/ 倒计时）随头条一起上移，卡头只留工具与归属。 */}
+      <div className="tc-permission-band" data-permission-band>
+        <span className="tc-permission-band-icon" aria-hidden="true">
+          <TriangleAlert />
         </span>
-        {sessionLabel && (
-          <span
-            className="min-w-0 truncate text-secondary"
-            style={{ color: 'var(--td-text-color-secondary)' }}
-          >
-            {t('permission.card.requester', { name: sessionLabel })}
+        {rest > 0 ? (
+          <span className="tc-permission-band-text" data-permission-queue-count>
+            {t('permission.queue.more', { n: rest })}
           </span>
+        ) : (
+          <span className="tc-permission-band-text">{t('permission.band.single')}</span>
         )}
-        {badge && (
-          <span
-            className="text-caption px-1.5 rounded"
-            data-permission-risk-unknown={badge.unknown ? '1' : undefined}
-            title={badge.note}
-            style={{ backgroundColor: badge.bg, color: badge.fg }}
-          >
-            {badge.text}
-          </span>
-        )}
-        <span
-          className="ml-auto shrink-0 text-secondary tabular-nums"
-          data-permission-decision-state
-          style={{ color: 'var(--td-text-color-secondary)' }}
-        >
+        <span className="tc-permission-band-state tabular-nums" data-permission-decision-state>
           {left === null ? t('permission.waitingDecision') : formatCountdown(left)}
         </span>
       </div>
-
-      {/* C5：以子代理名义上浮，但请求仍属于父线程会话；这条只说明归属，
-          答复按钮与授权键都不因它改变。没有派生证据时不画，绝不按工具名猜。 */}
-      {request.subagent?.id && (
-        <div
-          className="pt-1 text-secondary"
-          data-permission-subagent={request.subagent.id}
-          style={{ color: 'var(--td-text-color-secondary)' }}
-        >
-          来自子代理：{request.subagent.title}
-        </div>
-      )}
-
-      {cmd && (
-        <div className="pt-2">
-          <div
-            ref={cmdRef}
-            className="tc-permission-cmd rounded-md"
-            data-expanded={expanded}
-            data-permission-cmd
-            style={{ backgroundColor: 'var(--td-bg-color-component)', color: 'var(--td-text-color-primary)' }}
-          >
-            {cmd}
-          </div>
-          {(expanded || cmdOverflows) && (
-            <button
-              type="button"
-              className="mt-1 text-secondary"
-              data-permission-cmd-toggle
-              style={{ color: 'var(--td-brand-color)' }}
-              onClick={() => setExpanded(v => !v)}
+      <div className="tc-permission-body">
+        {/* 卡头：工具 + 「谁在请求」。
+            P-3：右角不再是「无超时」—— 没有超时兜底的适配器（ACP）写「等待你的决定」，
+            不把「没有超时」当成需要用户操心的信息；有真实兜底的仍显示倒计时
+            （不伪造，见 verify-a132 的 remainingMs 契约）。2026-12-17 起该状态在卡头条右侧。 */}
+        <div className="flex items-center gap-2" data-permission-head>
+          <span className="flex items-center gap-1.5" style={{ color: tool.color }}>
+            <span className="flex items-center">{tool.icon}</span>
+            <span className="text-body-lg font-medium">{tool.label}</span>
+          </span>
+          {sessionLabel && (
+            <span
+              className="min-w-0 truncate text-secondary"
+              style={{ color: 'var(--td-text-color-secondary)' }}
             >
-              {expanded ? '收起' : '展开全部'}
-            </button>
+              {t('permission.card.requester', { name: sessionLabel })}
+            </span>
+          )}
+          {badge && (
+            <span
+              className="text-caption px-1.5 rounded"
+              data-permission-risk-unknown={badge.unknown ? '1' : undefined}
+              title={badge.note}
+              style={{ backgroundColor: badge.bg, color: badge.fg }}
+            >
+              {badge.text}
+            </span>
           )}
         </div>
-      )}
 
-      {request.rule && (
-        <div className="pt-1 text-secondary" style={{ color: 'var(--td-text-color-secondary)' }}>
-          命中规则：{request.rule}
-        </div>
-      )}
+        {/* C5：以子代理名义上浮，但请求仍属于父线程会话；这条只说明归属，
+            答复按钮与授权键都不因它改变。没有派生证据时不画，绝不按工具名猜。 */}
+        {request.subagent?.id && (
+          <div
+            className="pt-1 text-secondary"
+            data-permission-subagent={request.subagent.id}
+            style={{ color: 'var(--td-text-color-secondary)' }}
+          >
+            来自子代理：{request.subagent.title}
+          </div>
+        )}
 
-      {item.state === 'stale' && (
-        <div className="pt-1 text-secondary" style={{ color: 'var(--td-warning-color)' }}>
-          这条已经过期了，服务端按拒绝处理
-        </div>
-      )}
-      {item.state === 'failed' && (
-        <div className="pt-1 text-secondary" style={{ color: 'var(--td-error-color)' }}>
-          答复没被接受：{item.error}
-        </div>
-      )}
+        {cmd && (
+          <div className="pt-2">
+            <div
+              ref={cmdRef}
+              className="tc-permission-cmd rounded-md"
+              data-expanded={expanded}
+              data-permission-cmd
+              style={{ backgroundColor: 'var(--td-bg-color-component)', color: 'var(--td-text-color-primary)' }}
+            >
+              {cmd}
+            </div>
+            {(expanded || cmdOverflows) && (
+              <button
+                type="button"
+                className="mt-1 text-secondary"
+                data-permission-cmd-toggle
+                style={{ color: 'var(--td-brand-color)' }}
+                onClick={() => setExpanded(v => !v)}
+              >
+                {expanded ? '收起' : '展开全部'}
+              </button>
+            )}
+          </div>
+        )}
 
-      {/* 操作行（P-2）：**按服务端下发顺序**渲染拒绝类，一个循环画完。
-          不要按「拒绝 / always / 允许」分三组摆 —— 那样 DOM 顺序会被布局意图
-          改写，与目录不一致（`verify-a128-permission-ui` 的顺序断言钉这个）。
-          颜色 / 字重 / 字号写在 index.css 的 `.tc-permission-option` 里，
-          不写内联 —— 全局按钮规则带 !important，内联压不过（A116 的教训）。
-          2026-11-18：目录同时含 allow_once/allow_always 时，allow 两档由
-          「仅本次允许 / 本会话允许 / 永久允许」三颗一次点击按钮替代（原两步的
-          三段选择器 + 确认按钮退役）；否则整行照旧渲染 —— CLI 两档、ACP 单
-          always 档、无 options 兜底都不变。 */}
-      {/* 效果稿 16 号图的提示行：说明这一行是一次点击即生效的范围决策。
-          只在三个合成动作在场时渲染（CLI 两档 / ACP 单档 / 兜底不加这段话）。 */}
-      {scopeSelectable && (
-        <div
-          className="mt-2.5 text-body"
-          data-permission-scope-title
-          style={{ color: 'var(--td-text-color-secondary)' }}
-        >
-          {t('permission.scope.title')}
-        </div>
-      )}
-      <div className="mt-1.5 flex flex-wrap items-center gap-2" data-permission-actions>
-        {renderedOptions.map(option => {
-          const isAllow = option.kind.startsWith('allow');
-          const isAlways = option.kind.endsWith('_always');
-          return (
+        {request.rule && (
+          <div className="pt-1 text-secondary" style={{ color: 'var(--td-text-color-secondary)' }}>
+            命中规则：{request.rule}
+          </div>
+        )}
+
+        {item.state === 'stale' && (
+          <div className="pt-1 text-secondary" style={{ color: 'var(--td-warning-color)' }}>
+            这条已经过期了，服务端按拒绝处理
+          </div>
+        )}
+        {item.state === 'failed' && (
+          <div className="pt-1 text-secondary" style={{ color: 'var(--td-error-color)' }}>
+            答复没被接受：{item.error}
+          </div>
+        )}
+
+        {/* 操作行（P-2）：**按服务端下发顺序**渲染拒绝类，一个循环画完。
+            不要按「拒绝 / always / 允许」分三组摆 —— 那样 DOM 顺序会被布局意图
+            改写，与目录不一致（`verify-a128-permission-ui` 的顺序断言钉这个）。
+            颜色 / 字重 / 字号写在 index.css 的 `.tc-permission-option` 里，
+            不写内联 —— 全局按钮规则带 !important，内联压不过（A116 的教训）。
+            2026-11-18：目录同时含 allow_once/allow_always 时，allow 两档由
+            「仅本次允许 / 本会话允许 / 永久允许」三颗一次点击按钮替代（原两步的
+            三段选择器 + 确认按钮退役）；否则整行照旧渲染 —— CLI 两档、ACP 单
+            always 档、无 options 兜底都不变。 */}
+        {/* 效果稿 16 号图的提示行：说明这一行是一次点击即生效的范围决策。
+            只在三个合成动作在场时渲染（CLI 两档 / ACP 单档 / 兜底不加这段话）。 */}
+        {scopeSelectable && (
+          <div
+            className="mt-2.5 text-body"
+            data-permission-scope-title
+            style={{ color: 'var(--td-text-color-secondary)' }}
+          >
+            {t('permission.scope.title')}
+          </div>
+        )}
+        <div className="mt-1.5 flex flex-wrap items-center gap-2" data-permission-actions>
+          {renderedOptions.map(option => {
+            const isAllow = option.kind.startsWith('allow');
+            const isAlways = option.kind.endsWith('_always');
+            return (
+              <TcButton
+                intent="default"
+                key={option.id}
+                className="tc-permission-option"
+                /* 2026-11-18：不再用 small 档。四颗决策按钮是这张卡的提交级动作，
+                   走 A124 的 32 档（几何由 .tc-permission-option 引用 --tc-btn-* 令牌）。 */
+                theme={isAllow ? 'success' : 'danger'}
+                variant={isAlways ? 'outline' : 'text'}
+                onClick={() => onResolve(option)}
+                title={option.note}
+                data-permission-option={option.id}
+                data-permission-kind={option.kind}
+              >
+                {option.label}
+              </TcButton>
+            );
+          })}
+          {scopeSelectable && allowOnce && (
             <TcButton
               intent="default"
-              key={option.id}
               className="tc-permission-option"
-              /* 2026-11-18：不再用 small 档。四颗决策按钮是这张卡的提交级动作，
-                 走 A124 的 32 档（几何由 .tc-permission-option 引用 --tc-btn-* 令牌）。 */
-              theme={isAllow ? 'success' : 'danger'}
-              variant={isAlways ? 'outline' : 'text'}
-              onClick={() => onResolve(option)}
-              title={option.note}
-              data-permission-option={option.id}
-              data-permission-kind={option.kind}
+              variant="outline"
+              onClick={() => onResolve(allowOnce)}
+              title={allowOnce.note}
+              data-permission-option={allowOnce.id}
+              data-permission-kind="allow_once"
+              data-permission-action="once"
             >
-              {option.label}
+              {t('permission.action.once')}
             </TcButton>
-          );
-        })}
-        {scopeSelectable && allowOnce && (
-          <TcButton
-            intent="default"
-            className="tc-permission-option"
-            variant="outline"
-            onClick={() => onResolve(allowOnce)}
-            title={allowOnce.note}
-            data-permission-option={allowOnce.id}
-            data-permission-kind="allow_once"
-            data-permission-action="once"
-          >
-            {t('permission.action.once')}
-          </TcButton>
-        )}
-        {scopeSelectable && allowAlways && (
-          <TcButton
-            intent="default"
-            className="tc-permission-option"
-            variant="outline"
-            onClick={() => onResolve(allowAlways)}
-            title={allowAlways.note}
-            data-permission-option={allowAlways.id}
-            data-permission-kind="allow_always"
-            data-permission-action="session"
-          >
-            {t('permission.action.session')}
-          </TcButton>
-        )}
-        {scopeSelectable && allowAlways && (
-          <TcButton
-            intent="default"
-            className="tc-permission-option"
-            /* 「永久允许」是一次点击里最重的一档：title 带持久化边界说明
-               （可撤销 + 门禁仍在）。没有两步流程可展开说明，悬停就是唯一位置。 */
-            variant="outline"
-            onClick={() => onResolve(allowAlways, { persistAgent: true })}
-            title={t('permission.scope.agentHint')}
-            data-permission-option={allowAlways.id}
-            data-permission-kind="allow_always"
-            data-permission-action="agent"
-            data-permission-persist="1"
-          >
-            {t('permission.action.agent')}
-          </TcButton>
-        )}
+          )}
+          {scopeSelectable && allowAlways && (
+            <TcButton
+              intent="default"
+              className="tc-permission-option"
+              variant="outline"
+              onClick={() => onResolve(allowAlways)}
+              title={allowAlways.note}
+              data-permission-option={allowAlways.id}
+              data-permission-kind="allow_always"
+              data-permission-action="session"
+            >
+              {t('permission.action.session')}
+            </TcButton>
+          )}
+          {scopeSelectable && allowAlways && (
+            <TcButton
+              intent="default"
+              className="tc-permission-option"
+              /* 「永久允许」是一次点击里最重的一档：title 带持久化边界说明
+                 （可撤销 + 门禁仍在）。没有两步流程可展开说明，悬停就是唯一位置。 */
+              variant="outline"
+              onClick={() => onResolve(allowAlways, { persistAgent: true })}
+              title={t('permission.scope.agentHint')}
+              data-permission-option={allowAlways.id}
+              data-permission-kind="allow_always"
+              data-permission-action="agent"
+              data-permission-persist="1"
+            >
+              {t('permission.action.agent')}
+            </TcButton>
+          )}
+        </div>
       </div>
     </div>
   );

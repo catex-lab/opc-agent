@@ -49,6 +49,8 @@ export const zh = {
   'permission.action.session': '本会话允许',
   'permission.action.agent': '永久允许',
   'permission.queue.more': '还有 {n} 条待授权，答复后依次处理',
+  // 2026-12-17 方案 B：审批卡顶部实底头条，队列只剩这一条时的文案
+  'permission.band.single': '需要你的授权',
   'permission.list.waiting': '等待授权：{detail}',
   'permission.scope.title': '选择授权范围，点一次即生效：',
   'permission.scope.agentHint': '跨会话持久保存，可在 设置→权限管理 撤销；高危操作仍会被门禁拦截',

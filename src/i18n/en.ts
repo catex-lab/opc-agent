@@ -52,6 +52,8 @@ export const en: Record<MessageKey, string> = {
   'permission.action.session': 'Allow this session',
   'permission.action.agent': 'Always allow',
   'permission.queue.more': '{n} more awaiting approval — they queue up after this one',
+  // 2026-12-17 option B: solid header band on the approval card, shown when only this one is queued
+  'permission.band.single': 'Your approval is needed',
   'permission.list.waiting': 'Waiting for approval: {detail}',
   'permission.scope.title': 'Pick a scope — one click takes effect immediately:',
   'permission.scope.agentHint': 'Saved across sessions; revoke in Settings → Permission grants. High-risk operations are still blocked by the gate.',
