@@ -130,9 +130,16 @@ export function TrashPanel() {
       try {
         const res = await api.post(`/api/trash/${item.id}/restore`);
         if (res.ok) {
+          // 旧快照可能只恢复了会话本体（编排配置丢了）——服务端带 degraded 标记，
+          // 必须如实提示，不能只报「已恢复」让用户以为完整回来了。
+          const data = (await res.json().catch(() => ({}))) as { degraded?: boolean };
           // 先从本地列表移除这一行（用户立刻看到「救回来了」），再以服务端为准重拉。
           setItems(prev => (prev ? prev.filter(i => i.id !== item.id) : prev));
-          setNotice({ id: Date.now(), title: item.label });
+          if (data.degraded) {
+            MessagePlugin.warning(t('settings.trash.degraded'));
+          } else {
+            setNotice({ id: Date.now(), title: item.label });
+          }
           // 恢复后会话列表要重拉才有这条 —— 用一个显式事件通知外层，
           // 不在这里直接 import 会话 hook（设置页不该依赖聊天状态）。
           window.dispatchEvent(new CustomEvent('opc:sessions-changed'));

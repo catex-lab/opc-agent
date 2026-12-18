@@ -86,6 +86,7 @@ export const zh = {
   'settings.trash.restore': '恢复',
   'settings.trash.conflict': '该会话已被重新创建，恢复会覆盖新数据，已取消',
   'settings.trash.expired': '这条记录已超过保留期，无法恢复',
+  'settings.trash.degraded': '会话已恢复，但该快照由旧版本创建，群聊编排配置、台账与隔离槽位无法恢复',
   'settings.trash.daysLeft': '还剩 {n} 天',
   'settings.trash.today': '今天到期',
   'settings.trash.count': '共 {n} 条',

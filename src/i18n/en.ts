@@ -89,6 +89,7 @@ export const en: Record<MessageKey, string> = {
   'settings.trash.restore': 'Restore',
   'settings.trash.conflict': 'Chat was recreated. Restore cancelled.',
   'settings.trash.expired': 'This item is past its retention period.',
+  'settings.trash.degraded': 'Chat restored, but this snapshot came from an older version: orchestration config, ledger and worktree slots could not be restored.',
   'settings.trash.daysLeft': '{n} days left',
   'settings.trash.today': 'Expires today',
   'settings.trash.count': '{n} items',

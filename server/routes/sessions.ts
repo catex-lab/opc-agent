@@ -1301,6 +1301,15 @@ export function registerSessionRoutes(app: Express): void {
     try {
       const result = db.restoreTrashItem(req.params.trashId);
       if (result === "ok") return res.json({ success: true });
+      if (result === "ok-degraded") {
+        // 旧版本快照缺编排图字段：会话/消息回来了，但群聊编排配置无法恢复。
+        // 仍返回 200（数据确实救回来了），但带 degraded + 说明，界面必须提示。
+        return res.json({
+          success: true,
+          degraded: true,
+          warning: "会话已恢复，但该快照由旧版本创建，群聊编排配置、台账与隔离槽位无法恢复",
+        });
+      }
       if (result === "conflict") {
         // 409 而不是 500：这不是服务端故障，是「同名会话已经重新建了」的
         // 业务冲突，界面据此提示「已存在同 id 会话，无法覆盖」。

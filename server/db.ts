@@ -2222,27 +2222,65 @@ export function invalidateAgentResumeTokens(agentId: string): number {
 // B1：删除前把会话行与它的全部消息序列化进回收站 —— 这个动作在界面上和
 // 「收起面板」太像，误点代价却是永久丢数据。快照对读路径零侵入（见 trash.ts）。
 //
+// V30-DATA-3：级联删除的不止 messages/runs —— 外键 ON DELETE CASCADE 还会把
+// 群聊任务 / 隔离槽位 / 编排成员·阶段·设置·台账·检查点 / 验证记录一起删掉。
+// 快照必须把这些表全部收进去，否则「回收站 30 天可恢复」对群聊不成立。
+//
 // 带 `WithTrashId` 的版本给 HTTP 路由用：它要把刚写进去的回收站 id 回给前端，
 // 前端才有东西可「撤销」。`deleteSession` 保持原签名（boolean），
 // 既有调用点（App.tsx / 闸门 / 脚本）一行都不用改。
+function collectSessionGraphSnapshot(session: Record<string, unknown>): Record<string, unknown> {
+  const rowsOf = (table: string): unknown[] =>
+    db.prepare(`SELECT * FROM ${table} WHERE session_id = ?`).all(bind(String(session.id))) as unknown[];
+  return {
+    session,
+    messages: rowsOf('messages'),
+    runs: rowsOf('runs'),
+    verifications: rowsOf('verifications'),
+    groupTasks: rowsOf('group_tasks'),
+    groupWorkspaces: rowsOf('group_workspaces'),
+    groupOrchestration: {
+      members: rowsOf('group_orchestration_members'),
+      stages: rowsOf('group_orchestration_stages'),
+      settings: rowsOf('group_orchestration_settings'),
+      ledger: rowsOf('group_orchestration_ledger'),
+      checkpoints: rowsOf('group_orchestration_checkpoints'),
+    },
+  };
+}
+
 export function deleteSessionWithTrashId(id: string): { deleted: boolean; trashId: string | null } {
   const session = db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as
     | Record<string, unknown>
     | undefined;
   if (!session) return { deleted: false, trashId: null };
-  const messages = db.prepare('SELECT * FROM messages WHERE session_id = ?').all(id) as unknown[];
-  const runs = db.prepare('SELECT * FROM runs WHERE session_id = ?').all(id) as unknown[];
-  const trashId = trashStore.put(db, {
-    kind: 'session',
-    sessionId: id,
-    label: String(session.title ?? id),
-    payload: { session, messages, runs },
-  });
+  const snapshot = collectSessionGraphSnapshot(session);
 
-  const result = db.prepare('DELETE FROM sessions WHERE id = ?').run(bind(id));
-  // runs 的 session_id 没有外键（历史遗留），不显式删就会留下孤儿台账 ——
-  // 表现为「会话没了，但 /api/runs/active 里还挂着它的中断记录」。
-  db.prepare('DELETE FROM runs WHERE session_id = ?').run(bind(id));
+  // V25-P2-7：快照写入与删除必须在同一事务里 —— 先 put 后 DELETE 中间失败会
+  // 留下「会话还在、回收站也有一条」的重复快照；反过来删了却没快照就是丢数据。
+  db.exec('BEGIN');
+  let trashId: string;
+  let result: { changes: number | bigint };
+  try {
+    trashId = trashStore.put(db, {
+      kind: 'session',
+      sessionId: id,
+      label: String(session.title ?? id),
+      payload: snapshot,
+    });
+    result = db.prepare('DELETE FROM sessions WHERE id = ?').run(bind(id));
+    // runs 的 session_id 没有外键（历史遗留），不显式删就会留下孤儿台账 ——
+    // 表现为「会话没了，但 /api/runs/active 里还挂着它的中断记录」。
+    db.prepare('DELETE FROM runs WHERE session_id = ?').run(bind(id));
+    db.exec('COMMIT');
+  } catch (e) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 回滚失败也继续抛原始错误 */
+    }
+    throw e;
+  }
   const changed = toNumber(result.changes) > 0;
   if (changed) notifyKbPersist({ type: 'session-deleted', sessionId: id });
   return { deleted: changed, trashId: changed ? trashId : null };
@@ -2264,18 +2302,31 @@ export function deleteMessagesBySession(sessionId: string): number {
   // B1：同 deleteSession，先快照再删。label 用条数 —— 界面上一眼能看出
   // 「这条恢复项是 37 条消息」而不是一个悬空的时间戳。
   const rows = db.prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY created_at ASC').all(sessionId) as unknown[];
-  if (rows.length > 0) {
-    const title = (db.prepare('SELECT title FROM sessions WHERE id = ?').get(sessionId) as { title?: string } | undefined)?.title;
-    trashStore.put(db, {
-      kind: 'messages',
-      sessionId,
-      label: `${title ?? sessionId} · ${rows.length} 条消息`,
-      payload: { messages: rows },
-    });
+  let changed = 0;
+  // V25-P2-7：快照与删除同事务 —— 不能出现「消息删了、回收站里没快照」或反之。
+  db.exec('BEGIN');
+  try {
+    if (rows.length > 0) {
+      const title = (db.prepare('SELECT title FROM sessions WHERE id = ?').get(sessionId) as { title?: string } | undefined)?.title;
+      trashStore.put(db, {
+        kind: 'messages',
+        sessionId,
+        label: `${title ?? sessionId} · ${rows.length} 条消息`,
+        payload: { messages: rows },
+      });
+    }
+    const stmt = db.prepare('DELETE FROM messages WHERE session_id = ?');
+    const result = stmt.run(bind(sessionId));
+    changed = toNumber(result.changes);
+    db.exec('COMMIT');
+  } catch (e) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 回滚失败也继续抛原始错误 */
+    }
+    throw e;
   }
-  const stmt = db.prepare('DELETE FROM messages WHERE session_id = ?');
-  const result = stmt.run(bind(sessionId));
-  const changed = toNumber(result.changes);
   if (changed > 0) notifyKbPersist({ type: 'messages-deleted', sessionId });
   return changed;
 }
@@ -2590,16 +2641,22 @@ export function corruptArchives() {
   return listCorruptArchives(dataDir);
 }
 
+export type TrashRestoreResult = 'ok' | 'ok-degraded' | 'not-found' | 'expired' | 'conflict';
+
 /**
  * 从回收站恢复一条记录。
  *
- * 返回 `'ok' | 'not-found' | 'expired' | 'conflict'`：
+ * 返回：
+ *   · `ok` = 完整恢复；
+ *   · `ok-degraded` = 数据已恢复，但快照由旧版本创建（缺少群聊编排图字段），
+ *     编排配置/台账/隔离槽位无法恢复 —— 调用方必须如实提示，不能当完整成功；
  *   · `expired` = 已过保留期。**不能恢复成功**——列表里已经看不到它了，若还让
  *     恢复成功，用户会拿到「已恢复」却哪里都找不到，比直接说「已过期」更糟。
- *   · `conflict` = 同 id 的行已经存在（用户删了又重建了同名会话）。
- *     **不覆盖**：宁可让用户看到「恢复失败」，也不能静默冲掉新数据。
+ *   · `conflict` = 同 id 的行已经存在（用户删了又重建了同名会话，或快照里的
+ *     子行 id 被别的会话占用）。**不覆盖**：宁可让用户看到「恢复失败」，也不能
+ *     静默冲掉新数据。
  */
-export function restoreTrashItem(trashId: string): 'ok' | 'not-found' | 'expired' | 'conflict' {
+export function restoreTrashItem(trashId: string): TrashRestoreResult {
   const row = trashStore.get(db, trashId);
   if (!row) return 'not-found';
   if (trashStore.isExpired(row)) return 'expired';
@@ -2608,6 +2665,16 @@ export function restoreTrashItem(trashId: string): 'ok' | 'not-found' | 'expired
     session?: Record<string, unknown>;
     messages?: Array<Record<string, unknown>>;
     runs?: Array<Record<string, unknown>>;
+    verifications?: Array<Record<string, unknown>>;
+    groupTasks?: Array<Record<string, unknown>>;
+    groupWorkspaces?: Array<Record<string, unknown>>;
+    groupOrchestration?: {
+      members?: Array<Record<string, unknown>>;
+      stages?: Array<Record<string, unknown>>;
+      settings?: Array<Record<string, unknown>>;
+      ledger?: Array<Record<string, unknown>>;
+      checkpoints?: Array<Record<string, unknown>>;
+    };
   };
   try {
     payload = JSON.parse(row.payload);
@@ -2622,19 +2689,75 @@ export function restoreTrashItem(trashId: string): 'ok' | 'not-found' | 'expired
     );
     stmt.run(...cols.map(c => bind(values[c])));
   };
+  const idExists = (table: string, id: unknown): boolean =>
+    !!db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(bind(String(id)));
+
+  // 旧快照（1.0.30 之前）只有 session/messages/runs。群聊会话丢了编排图，
+  // 恢复出来是个「空壳群」——必须降级提示，不能让用户以为完整恢复。
+  const orch = payload.groupOrchestration;
+  const hasGraphSnapshot = payload.groupTasks !== undefined && orch !== undefined;
+  const agentIdsRaw = payload.session?.agent_ids;
+  let agentIdsCount = 0;
+  try {
+    const parsed = typeof agentIdsRaw === 'string' ? JSON.parse(agentIdsRaw) : agentIdsRaw;
+    if (Array.isArray(parsed)) agentIdsCount = parsed.length;
+  } catch {
+    /* 坏值按非群聊处理 */
+  }
+  const isGroupSession =
+    payload.session?.kind === 'group' ||
+    Boolean(payload.session?.orchestration) ||
+    agentIdsCount > 1;
+  const degraded = !!payload.session && !hasGraphSnapshot && isGroupSession;
 
   try {
     db.exec('BEGIN');
     if (payload.session) {
-      const exists = db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(String(payload.session.id));
-      if (exists) {
+      if (idExists('sessions', payload.session.id)) {
         db.exec('ROLLBACK');
         return 'conflict';
       }
+      // 子表主键冲突同样拒绝（不静默覆盖别的会话的行）——先全部查完再插
+      const childTables: Array<[string, Array<Record<string, unknown>>]> = [
+        ['messages', payload.messages ?? []],
+        ['runs', payload.runs ?? []],
+        ['verifications', payload.verifications ?? []],
+        ['group_tasks', payload.groupTasks ?? []],
+        ['group_workspaces', payload.groupWorkspaces ?? []],
+        ['group_orchestration_members', orch?.members ?? []],
+        ['group_orchestration_stages', orch?.stages ?? []],
+        ['group_orchestration_ledger', orch?.ledger ?? []],
+        ['group_orchestration_checkpoints', orch?.checkpoints ?? []],
+      ];
+      for (const [table, rows] of childTables) {
+        if (rows.some(r => r.id != null && idExists(table, r.id))) {
+          db.exec('ROLLBACK');
+          return 'conflict';
+        }
+      }
+      // 恢复顺序满足外键：sessions → 直接子表 → group_tasks → group_workspaces
+      // → 编排成员/阶段/设置/台账/检查点。
       insertRow('sessions', payload.session);
+      for (const m of payload.messages ?? []) insertRow('messages', m);
+      for (const r of payload.runs ?? []) insertRow('runs', r);
+      for (const v of payload.verifications ?? []) insertRow('verifications', v);
+      for (const t of payload.groupTasks ?? []) insertRow('group_tasks', t);
+      for (const w of payload.groupWorkspaces ?? []) {
+        const restored = { ...w };
+        // 外键本意是 ON DELETE SET NULL：引用的任务/工作区在恢复时已不存在就置空，
+        // 否则 INSERT 会被外键拒绝，整个恢复失败。
+        if (restored.task_id != null && !idExists('group_tasks', restored.task_id)) restored.task_id = null;
+        if (restored.workspace_id != null && !idExists('workspaces', restored.workspace_id)) restored.workspace_id = null;
+        insertRow('group_workspaces', restored);
+      }
+      for (const m of orch?.members ?? []) insertRow('group_orchestration_members', m);
+      for (const s of orch?.stages ?? []) insertRow('group_orchestration_stages', s);
+      for (const s of orch?.settings ?? []) insertRow('group_orchestration_settings', s);
+      for (const l of orch?.ledger ?? []) insertRow('group_orchestration_ledger', l);
+      for (const c of orch?.checkpoints ?? []) insertRow('group_orchestration_checkpoints', c);
+    } else {
+      for (const m of payload.messages ?? []) insertRow('messages', m);
     }
-    for (const m of payload.messages ?? []) insertRow('messages', m);
-    for (const r of payload.runs ?? []) insertRow('runs', r);
     db.exec('COMMIT');
   } catch (e) {
     try {
@@ -2661,7 +2784,7 @@ export function restoreTrashItem(trashId: string): 'ok' | 'not-found' | 'expired
       messageIds: payload.messages.map(m => String(m.id)),
     });
   }
-  return 'ok';
+  return degraded ? 'ok-degraded' : 'ok';
 }
 
 // ============= Run 台账（M01）=============
