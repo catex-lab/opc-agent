@@ -3,10 +3,12 @@ import { useCallback, useState } from 'react';
 /**
  * 应用内分栏布局（不持久化）。
  *
- * 布局语义：
- *   · 左栏永远只有一个会话（primaryId），跟 URL `/chat/:id` 同源；
- *   · 右栏是一个标签容器，第三个及更多会话都进这里，点标签切换；
- *   · 拖到左栏会把该会话从右栏标签里摘掉，拖到右栏则新增/激活标签；
+ * 布局语义（用户 2026-12-17 定版）：
+ *   · **永远是左右两个会话窗格**：左栏 primaryId 跟 URL `/chat/:id` 同源，
+ *     右栏 secondaryId 是单个会话，没有标签栏、没有第三个窗格；
+ *   · 从会话列表再拖一个进来，只会**替换右栏**，不会新增窗格；
+ *   · 把右栏会话拖到左栏 = 左右互换（各自仍在场），拖左栏会话到右栏 = 原位不动；
+ *   · 右栏有自己的关闭出口，关掉即回到单栏；
  *   · 刷新应用整块状态回到单栏 —— 这是用户明确要求，不写 localStorage。
  *
  * 不做「独立桌面窗口」的互斥：一个会话可以同时出现在弹窗和分栏里，
@@ -16,18 +18,17 @@ export type ChatPane = 'primary' | 'secondary';
 
 export interface ChatLayoutState {
   primaryId: string | null;
-  tabs: string[];
-  activeTab: string | null;
+  /** 右栏只装一个会话；null = 未分栏。没有 tabs 数组，所以不可能出现第三个窗格。 */
+  secondaryId: string | null;
   activePane: ChatPane;
   primaryWidth: number;
   split: boolean;
   setPrimaryWidth: (width: number) => void;
   focusPane: (pane: ChatPane) => void;
   setPrimary: (id: string) => void;
+  setSecondary: (id: string) => void;
   placeInActivePane: (id: string) => void;
-  addTab: (id: string) => void;
-  activateTab: (id: string) => void;
-  closeTab: (id: string) => void;
+  closeSecondary: () => void;
   removeSessions: (ids: string[]) => void;
 }
 
@@ -36,71 +37,43 @@ const MAX_WIDTH = 70;
 
 export function useChatLayout(): ChatLayoutState {
   const [primaryId, setPrimaryId] = useState<string | null>(null);
-  const [tabs, setTabs] = useState<string[]>([]);
-  const [activeTab, setActiveTab] = useState<string | null>(null);
+  const [secondaryId, setSecondaryId] = useState<string | null>(null);
   const [activePane, setActivePane] = useState<ChatPane>('primary');
   const [primaryWidth, setPrimaryWidthRaw] = useState(52);
 
+  /** 拖到左栏。如果拖的正是右栏那个会话，就左右互换而不是复制成两份。 */
   const setPrimary = useCallback((id: string) => {
+    if (id === primaryId) return;
+    if (id === secondaryId) setSecondaryId(primaryId);
     setPrimaryId(id);
-    // 被拖到左栏的会话不能同时留在右栏标签里。若它正是当前标签，
-    // 右栏还有别的标签就切到相邻那个；只有全摘完才收起分栏。
-    setTabs(prev => {
-      const next = prev.filter(item => item !== id);
-      setActiveTab(current => {
-        if (current !== id) return current;
-        const index = prev.indexOf(id);
-        return next[Math.min(index, next.length - 1)] ?? null;
-      });
-      return next;
-    });
-  }, []);
+    setActivePane('primary');
+  }, [primaryId, secondaryId]);
 
-  const addTab = useCallback((id: string) => {
+  /** 拖到右栏。无论之前右栏装的是谁，都只替换它 —— 窗格数恒定为 2。 */
+  const setSecondary = useCallback((id: string) => {
     if (id === primaryId) {
       setActivePane('primary');
       return;
     }
-    setTabs(prev => (prev.includes(id) ? prev : [...prev, id]));
-    setActiveTab(id);
+    if (id !== secondaryId) setSecondaryId(id);
     setActivePane('secondary');
-  }, [primaryId]);
+  }, [primaryId, secondaryId]);
 
   const placeInActivePane = useCallback((id: string) => {
-    if (activePane === 'secondary') addTab(id);
-    else {
-      setPrimary(id);
-      setActivePane('primary');
-    }
-  }, [activePane, addTab, setPrimary]);
+    if (activePane === 'secondary') setSecondary(id);
+    else setPrimary(id);
+  }, [activePane, setPrimary, setSecondary]);
 
-  const activateTab = useCallback((id: string) => {
-    setTabs(prev => (prev.includes(id) ? prev : [...prev, id]));
-    setActiveTab(id);
-    setActivePane('secondary');
-  }, []);
-
-  const closeTab = useCallback((id: string) => {
-    setTabs(prev => {
-      const next = prev.filter(item => item !== id);
-      setActiveTab(current => {
-        if (current !== id) return current;
-        const index = prev.indexOf(id);
-        return next[Math.min(index, next.length - 1)] ?? null;
-      });
-      return next;
-    });
+  const closeSecondary = useCallback(() => {
+    setSecondaryId(null);
+    setActivePane('primary');
   }, []);
 
   const removeSessions = useCallback((ids: string[]) => {
     if (ids.length === 0) return;
     const removed = new Set(ids);
     setPrimaryId(current => (current && removed.has(current) ? null : current));
-    setTabs(prev => {
-      const next = prev.filter(id => !removed.has(id));
-      setActiveTab(current => (current && removed.has(current) ? (next[0] ?? null) : current));
-      return next;
-    });
+    setSecondaryId(current => (current && removed.has(current) ? null : current));
   }, []);
 
   const setPrimaryWidth = useCallback((width: number) => {
@@ -110,18 +83,16 @@ export function useChatLayout(): ChatLayoutState {
 
   return {
     primaryId,
-    tabs,
-    activeTab,
+    secondaryId,
     activePane,
     primaryWidth,
-    split: tabs.length > 0 && activeTab !== null,
+    split: secondaryId !== null,
     setPrimaryWidth,
     focusPane: setActivePane,
     setPrimary,
+    setSecondary,
     placeInActivePane,
-    addTab,
-    activateTab,
-    closeTab,
+    closeSecondary,
     removeSessions,
   };
 }

@@ -4,7 +4,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Routes, Route } from "react-router-dom";
-import { Plus, X, GripVertical } from "lucide-react";
+import { X, GripVertical } from "lucide-react";
 import {  } from "./hooks/useSessions";
 import {  } from "./hooks/useModels";
 import { emitCredentialsChanged } from "./lib/credentialEvents";
@@ -216,8 +216,6 @@ function AppContent({
    */
   const layout = useChatLayout();
   const [dragOverPane, setDragOverPane] = useState<'primary' | 'secondary' | null>(null);
-  const [splitPickerOpen, setSplitPickerOpen] = useState(false);
-  const [splitTabMenuOpen, setSplitTabMenuOpen] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
   /** 最近一次由本组件主动指定的左栏会话，用来区分「URL 变了」与「我们正在改 URL」 */
   const primaryIntent = useRef<string | null>(null);
@@ -287,11 +285,11 @@ function AppContent({
   useEffect(() => {
     if (embedded) return;
     const alive = new Set(sessions.map(session => session.id));
-    const stale = [layout.primaryId, ...layout.tabs].filter(
+    const stale = [layout.primaryId, layout.secondaryId].filter(
       (id): id is string => !!id && !alive.has(id)
     );
     if (stale.length > 0) layout.removeSessions(stale);
-  }, [embedded, sessions, layout.primaryId, layout.tabs, layout.removeSessions]);
+  }, [embedded, sessions, layout.primaryId, layout.secondaryId, layout.removeSessions]);
 
   const detachSession = useCallback((sessionId: string, title?: string) => {
     const bridge = (window as unknown as {
@@ -307,8 +305,9 @@ function AppContent({
    * 两种拖法（原生拖放 / 长按指针）共用的落点执行路径。
    *
    * 用户的心智模型是「把会话拖进聊天区 = 并列」，不是「拖到某个精确的小条」。
-   * 所以只要落在整个聊天舞台内（无论命中左栏还是右侧提示区），都新增右栏标签；
-   * 只有拖的正是当前左栏会话时才什么都不做（避免自己并列自己）。
+   * 所以只要落在整个聊天舞台内（无论命中左栏还是右侧提示区），都放进右栏；
+   * 右栏只有一格，再拖新的进来就是替换 —— 页面上永远只有左右两个会话。
+   * 拖的正是当前左栏会话时什么都不做（避免自己并列自己）。
    */
   const dropSession = useCallback((_pane: 'primary' | 'secondary', id: string) => {
     setDragOverPane(null);
@@ -316,8 +315,8 @@ function AppContent({
       layout.focusPane('primary');
       return;
     }
-    layout.addTab(id);
-  }, [layout.addTab, layout.primaryId, layout.focusPane]);
+    layout.setSecondary(id);
+  }, [layout.setSecondary, layout.primaryId, layout.focusPane]);
 
   const onStageDragOver = useCallback((pane: 'primary' | 'secondary', e: React.DragEvent) => {
     if (!hasSessionDrag(e.dataTransfer)) return;
@@ -896,6 +895,19 @@ function AppContent({
                         onPointerDown={startResize}
                       >
                         <GripVertical size={12} aria-hidden="true" />
+                        {/* 右栏唯一出口：收起分栏。放在分隔条顶端，不额外占一行，
+                            两栏会话头部仍然同一条 52px 基线。 */}
+                        <button
+                          type="button"
+                          className="tc-split-close"
+                          data-split-close
+                          aria-label="关闭右侧会话"
+                          title="关闭右侧会话，回到单栏"
+                          onPointerDown={e => e.stopPropagation()}
+                          onClick={layout.closeSecondary}
+                        >
+                          <X size={11} aria-hidden="true" />
+                        </button>
                       </div>
                     )}
 
@@ -911,11 +923,14 @@ function AppContent({
                         onDrop={e => onStageDrop('secondary', e)}
                       >
                         <span className="tc-split-empty-hint">松手放这里，并列两个会话</span>
-                        <span className="text-caption">也可以继续拖入更多会话，作为上方标签切换</span>
+                        <span className="text-caption">再拖会话进来只替换右侧，始终只显示两个</span>
                       </section>
                     )}
 
-                    {layout.split && layout.activeTab && (
+                    {/* 右栏是单格：没有标签栏，也就没有第三个会话的可能。
+                        头部由 AppContent 内部的 ChatHeader / GroupChatHeader 自己画，
+                        和左栏同高、同一基线。 */}
+                    {layout.split && layout.secondaryId && (
                       <section
                         className="tc-chat-secondary tc-split-drop flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
                         data-split-drop="secondary"
@@ -925,105 +940,8 @@ function AppContent({
                         onDrop={e => onStageDrop('secondary', e)}
                         onPointerDown={() => layout.focusPane('secondary')}
                       >
-                        <div className="tc-split-tabs flex shrink-0 items-center gap-1" data-split-tabs>
-                          {layout.tabs.map(id => {
-                            const session = sessions.find(item => item.id === id);
-                            const label = session?.title || '新对话';
-                            return (
-                              <div
-                                key={id}
-                                className={`tc-split-tab ${id === layout.activeTab ? 'is-active' : ''}`}
-                                data-split-tab={id}
-                              >
-                                <button
-                                  type="button"
-                                  className="tc-split-tab-label"
-                                  title={label}
-                                  onClick={() => {
-                                    layout.activateTab(id);
-                                    layout.focusPane('secondary');
-                                  }}
-                                >
-                                  {label}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="tc-split-tab-close"
-                                  aria-label={`关闭 ${label}`}
-                                  data-split-tab-close={id}
-                                  onClick={() => layout.closeTab(id)}
-                                >
-                                  <X size={12} />
-                                </button>
-                              </div>
-                            );
-                          })}
-                          {/* 标签过多时：只留当前标签 + 溢出菜单，避免横向滚动 */}
-                          <div className="relative shrink-0">
-                            <button
-                              type="button"
-                              className="tc-split-tabs-more"
-                              data-split-tabs-more
-                              aria-label="更多标签"
-                              aria-expanded={splitTabMenuOpen}
-                              onClick={() => setSplitTabMenuOpen(open => !open)}
-                            >
-                              ···
-                            </button>
-                            {splitTabMenuOpen && (
-                              <div className="tc-glass tc-pop-in tc-split-picker" data-split-tabs-menu>
-                                {layout.tabs.map(id => {
-                                  const session = sessions.find(item => item.id === id);
-                                  return (
-                                    <button
-                                      key={id}
-                                      type="button"
-                                      className="tc-split-picker-item"
-                                      onClick={() => {
-                                        layout.activateTab(id);
-                                        setSplitTabMenuOpen(false);
-                                      }}
-                                    >
-                                      {session?.title || '新对话'}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                          <div className="relative ml-auto shrink-0">
-                            <button
-                              type="button"
-                              className="tc-split-add"
-                              aria-label="在右侧添加会话"
-                              data-split-add
-                              onClick={() => setSplitPickerOpen(open => !open)}
-                            >
-                              <Plus size={14} />
-                            </button>
-                            {splitPickerOpen && (
-                              <div className="tc-glass tc-pop-in tc-split-picker" data-split-picker>
-                                {sessions
-                                  .filter(item => item.id !== layout.primaryId && !layout.tabs.includes(item.id))
-                                  .map(item => (
-                                    <button
-                                      key={item.id}
-                                      type="button"
-                                      className="tc-split-picker-item"
-                                      onClick={() => {
-                                        layout.addTab(item.id);
-                                        setSplitPickerOpen(false);
-                                      }}
-                                    >
-                                      {item.title || '新对话'}
-                                    </button>
-                                  ))}
-                              </div>
-                            )}
-                          </div>
-                        </div>
                         <div className="tc-split-pane-body min-h-0 flex-1 overflow-hidden">
-                          <AppContent embedded sessionIdOverride={layout.activeTab} />
+                          <AppContent embedded sessionIdOverride={layout.secondaryId} />
                         </div>
                       </section>
                     )}

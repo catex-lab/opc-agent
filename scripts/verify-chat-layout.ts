@@ -9,6 +9,7 @@
  *   · CI 与 Release 覆盖三系统。
  *
  * 反向探针：--probe=no-dnd / --probe=no-ipc / --probe=persist-layout
+ *          / --probe=third-pane（把右栏改回标签数组，必须变红）
  * 注入违规后闸门必须变红，否则说明断言没打到真实契约。
  *
  * 运行：npx tsx scripts/verify-chat-layout.ts
@@ -21,6 +22,7 @@ const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
 const probeDnd = process.argv.includes('--probe=no-dnd');
 const probeIpc = process.argv.includes('--probe=no-ipc');
 const probePersist = process.argv.includes('--probe=persist-layout');
+const probeThird = process.argv.includes('--probe=third-pane');
 
 const failures: string[] = [];
 let total = 0;
@@ -50,6 +52,10 @@ if (probeDnd) {
 }
 if (probeIpc) main = main.replace(/opc:chat-window-open/g, 'opc:unused-window-open');
 if (probePersist) layoutHook += '\nlocalStorage.setItem("chatLayout", JSON.stringify(layout));\n';
+if (probeThird) layoutHook = layoutHook.replace(
+  'secondaryId: string | null;',
+  'secondaryId: string | null;\n  tabs: string[];'
+);
 
 // 1. 触发入口：单击仍选会话，双击才弹窗；列表项可拖拽
 ok(/onDoubleClick/.test(list), '会话列表项有双击处理器');
@@ -62,7 +68,6 @@ ok(/tc-split-empty-drop/.test(app), '首次拖拽时会出现右侧落点（否�
 ok(/elementFromPoint/.test(app), '落点用真实命中判定，不靠坐标估算');
 ok(/ghostRef\.current\.style\.transform/.test(app), '拖拽浮层直接改 DOM，不触发整树重渲染');
 ok(/setProperty\('--tc-primary-width'/.test(app), '分隔条拖动中只改 CSS 变量，松手才写 state');
-ok(/data-split-tabs-more/.test(app) && /tc-split-tabs-more/.test(read('src/index.css')), '标签过多时收敛到溢出菜单');
 ok(/data-chat-overflow/.test(read('src/components/GroupChatHeader.tsx')), '群聊头部次要动作可收进溢出菜单');
 
 // 2. MIME 契约：两侧都从同一个常量来，避免一边改字符串后静默失效
@@ -73,12 +78,15 @@ ok(/data-split-drop="primary"/.test(app) && /data-split-drop="secondary"/.test(a
 ok(/ResizeObserver/.test(app) && /data-stage-narrow/.test(app), '按聊天容器实际宽度切换上下分栏（多屏口径）');
 ok(!/max-width: 1100px/.test(read('src/index.css')), '响应式不再只看窗口视口宽度');
 
-// 3. 分栏：右栏是标签容器，第三个及更多会话进标签；状态不落盘
-ok(/layout\.tabs\.map/.test(app), '右栏按标签列表渲染');
-ok(/data-split-tab-close/.test(app), '每个标签有关闭出口');
-ok(!/overflow-x-auto/.test(app), '标签栏不横向滚动（改为溢出菜单）');
-ok(/height: 52px/.test(read('src/index.css')), '右栏标签与会话头部同为 52px 基线');
-ok(/data-split-add/.test(app), '保留「+」添加会话入口');
+// 3. 分栏：永远是左右两格，右栏单会话、无标签栏；重复拖入只替换右栏；状态不落盘
+const css = read('src/index.css');
+ok(/secondaryId: string \| null/.test(layoutHook), '右栏是单一会话字段');
+ok(!/tabs:\s*string\[\]|activeTab|activateTab|closeTab/.test(layoutHook), '布局状态里没有标签数组与标签操作');
+ok(!/data-split-tabs|data-split-tab=|tc-split-tabs|tc-split-tab|tc-split-picker/.test(app), '右栏没有标签栏/溢出菜单');
+ok(!/tc-split-tabs|tc-split-tab|tc-split-picker/.test(css), '样式表不再保留标签栏规则');
+ok(/layout\.setSecondary\(id\)/.test(app), '拖入新会话只替换右栏（不会新增第三个窗格）');
+ok(/layout\.closeSecondary/.test(app) && /data-split-close/.test(app), '右栏有一键收起出口');
+ok(/sessionIdOverride=\{layout\.secondaryId\}/.test(app), '右栏只渲染当前右栏会话');
 ok(/sessionIdOverride/.test(app) && /AppContent embedded/.test(app), '右栏复用完整聊天页面（不是精简版）');
 ok(!/MemoryRouter/.test(app), '右栏不嵌套 Router（嵌套会直接渲染崩溃）');
 ok(!/localStorage|sessionStorage/.test(layoutHook), '分栏状态不写浏览器存储（不跨重启）');
