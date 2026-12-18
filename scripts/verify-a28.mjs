@@ -125,6 +125,21 @@ async function newContext(transparency = 100, dark = false) {
     const url = route.request().url();
     const json = o => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
     if (url.includes('/api/check-login')) return json({ isLoggedIn: true, method: 'cli', envConfigured: true, cliConfigured: true });
+    // 1.7：设置页新增「数据与备份」分区，打开时读 /api/db-safety（形状对齐服务端）
+    if (url.includes('/api/db-safety')) {
+      return json({
+        corruptArchives: [],
+        bootQuarantine: null,
+        backup: {
+          retention: 5,
+          dir: 'data/backups',
+          backups: [],
+          lastBackupAt: null,
+          lastError: null,
+          lastErrorAt: null,
+        },
+      });
+    }
     if (url.includes('/api/permission-response')) return json({ ok: true });
     if (url.includes('/api/agents/probe')) return json({ agents: AGENTS });
     if (/\/api\/agents\/[^/]+\/models/.test(url)) return json({ models: [] });

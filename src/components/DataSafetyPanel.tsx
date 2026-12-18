@@ -78,6 +78,17 @@ export function DataSafetyPanel() {
         return;
       }
       const json = (await res.json()) as SafetyData;
+      // 形状校验：缺 backup/corruptArchives 时走错误态，不让一个空对象把整个设置页炸进 ErrorBoundary
+      if (
+        !json ||
+        typeof json !== 'object' ||
+        !json.backup ||
+        !Array.isArray(json.corruptArchives) ||
+        !Array.isArray(json.backup.backups)
+      ) {
+        setError('invalid-response');
+        return;
+      }
       setData(json);
       setError(null);
     } catch (e) {
