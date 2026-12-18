@@ -6637,3 +6637,151 @@ html[data-opc-glass='1'] [data-composer-send] {
   border-radius: 12px;
   box-shadow: 0 1px 8px rgb(0 0 0 / 0.07);
 }
+
+/* ------------------------------------------------------------------ */
+/* 会话分栏（应用内双栏 + 右栏标签）                                    */
+/* ------------------------------------------------------------------ */
+
+/* 左栏宽度由内联 flex-basis 控制；过渡只作用在 flex-basis 上，拖动分隔条时
+   跟手，切到分栏/退出分栏时又不会突然跳一下。 */
+.tc-chat-primary {
+  transition: flex-basis 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  min-width: 0;
+}
+
+/* 拖动会话经过时给一个明确的落点反馈；不用改布局，只描边 + 极淡底色。 */
+.tc-split-drop[data-drop-active='1'] {
+  outline: 1px dashed var(--td-brand-color);
+  outline-offset: -3px;
+  border-radius: var(--tc-column-radius);
+  background-color: color-mix(in srgb, var(--td-brand-color) 6%, transparent);
+}
+
+.tc-split-divider {
+  flex: 0 0 8px;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--td-text-color-placeholder);
+  cursor: col-resize;
+  border-radius: 999px;
+  transition: background-color 150ms ease, color 150ms ease;
+  touch-action: none;
+}
+
+.tc-split-divider:hover,
+.tc-split-divider:active {
+  color: var(--td-brand-color);
+  background-color: color-mix(in srgb, var(--td-brand-color) 10%, transparent);
+}
+
+.tc-chat-secondary {
+  background-color: var(--tc-surface-content);
+  border: 1px solid var(--tc-divider);
+  border-radius: var(--tc-column-radius);
+  animation: tc-split-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes tc-split-in {
+  from { opacity: 0; transform: translateX(8px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* 右栏本身就是一个窄视口：让内部布局按自己的宽度而不是整个窗口响应。 */
+.tc-chat-secondary,
+.tc-split-pane-body {
+  container-type: inline-size;
+}
+
+.tc-split-tabs {
+  min-height: 36px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--tc-divider);
+  scrollbar-width: none;
+}
+.tc-split-tabs::-webkit-scrollbar { display: none; }
+
+.tc-split-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 160px;
+  height: 26px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  color: var(--td-text-color-secondary);
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.tc-split-tab:hover { background-color: var(--tc-fill-hover); }
+.tc-split-tab.is-active {
+  color: var(--td-text-color-primary);
+  background-color: var(--tc-fill-selected);
+}
+
+.tc-split-tab-label,
+.tc-split-tab-close,
+.tc-split-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: var(--text-body-sm, 12px);
+}
+.tc-split-tab-label { min-width: 0; max-width: 124px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px 0 8px; }
+.tc-split-tab-close { width: 20px; height: 20px; opacity: 0.55; }
+.tc-split-tab-close:hover { opacity: 1; }
+.tc-split-add { width: 26px; height: 26px; border-radius: 6px; color: var(--td-text-color-secondary); }
+.tc-split-add:hover { background-color: var(--tc-fill-hover); color: var(--td-brand-color); }
+
+.tc-split-picker {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 160px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 10px;
+  box-shadow: var(--shadow-popup, 0 8px 24px color-mix(in srgb, var(--td-text-color-primary) 12%, transparent));
+}
+.tc-split-picker-item {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--td-text-color-primary);
+  text-align: left;
+  cursor: pointer;
+  font-size: var(--text-body, 14px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tc-split-picker-item:hover { background-color: var(--tc-fill-hover); }
+
+/* 窄窗口改成上下分栏：两条会话都能看见，宽度不再互相挤。 */
+@media (max-width: 1100px) {
+  .tc-chat-stage { flex-direction: column; }
+  .tc-chat-primary { flex-basis: 50% !important; }
+  .tc-chat-secondary { flex: 1 1 0% !important; animation-name: tc-split-in-vertical; }
+  .tc-split-divider { flex-basis: 8px; cursor: row-resize; }
+  .tc-split-divider svg { transform: rotate(90deg); }
+}
+
+@keyframes tc-split-in-vertical {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* 右栏再窄时隐藏工作区抽屉一类的辅助列，把空间留给消息与输入框。 */
+@container (max-width: 420px) {
+  .tc-split-pane-body [data-workspace-scrim],
+  .tc-split-pane-body [data-tc-column='workspace'] { display: none; }
+}

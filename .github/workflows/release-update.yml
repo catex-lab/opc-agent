@@ -262,3 +262,68 @@ jobs:
             gh release create $tag --title "OPC Agent v$env:VERSION" --notes-file release-notes.md @assets
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # 多系统发版（2026-12-18 长期约定）：Windows 的更新三件套仍由 release job
+  # 产出；macOS / Linux 各产一份可直接运行的 unpacked 应用，挂到同一个 Release。
+  # needs: release 不是形式主义 —— Release 必须先存在，否则 asset 上传会 404。
+  platforms:
+    name: 平台构建（${{ matrix.os }}）
+    needs: release
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 版本门禁
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          tag="v$version"
+          if [ "${GITHUB_REF_NAME}" != "$tag" ]; then
+            echo "tag ${GITHUB_REF_NAME} 与 package.json 的 $tag 不一致" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: 构建渲染层与主进程
+        run: |
+          npm run build
+          npm run build:electron
+
+      - name: 打包平台应用目录
+        shell: bash
+        run: npx electron-builder --dir -c electron-builder.unix.yml
+
+      - name: 压缩并上传到 Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="$VERSION"
+          os_name="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          asset="OPC-Agent-${version}-${os_name}-unpacked.tar.gz"
+          dir=""
+          for candidate in release/mac release/mac-arm64 release/linux-unpacked release/linux; do
+            if [ -d "$candidate" ]; then dir="$candidate"; break; fi
+          done
+          if [ -z "$dir" ]; then
+            echo "未找到 electron-builder 的平台输出目录" >&2
+            exit 1
+          fi
+          tar -czf "$asset" -C "$dir" .
+          tag="v$version"
+          gh release upload "$tag" "$asset" --clobber
+

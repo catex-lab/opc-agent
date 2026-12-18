@@ -380,6 +380,32 @@ contextBridge.exposeInMainWorld('opc', {
   },
 
   /**
+   * 独立聊天窗（会话列表项双击打开）。
+   *
+   * 浏览器开发态没有这层桥：三个方法分别退化成 no-op / false / null，
+   * 前端据此隐藏图钉按钮，行为与现有开发链路一致。
+   */
+  chatWindow: {
+    /** @returns {Promise<{ok: boolean, reason?: string}>} */
+    open(sessionId, title) {
+      if (typeof sessionId !== 'string' || !sessionId) return Promise.resolve({ ok: false });
+      return ipcRenderer.invoke('opc:chat-window-open', sessionId, title).catch(() => ({ ok: false }));
+    },
+    /** @returns {Promise<boolean|null>} 切换后的置顶状态；非弹窗为 null */
+    togglePin() {
+      return ipcRenderer.invoke('opc:chat-window-toggle-pin').catch(() => null);
+    },
+    /** @returns {Promise<boolean>} 当前窗口是否独立聊天窗 */
+    isPopout() {
+      return ipcRenderer.invoke('opc:chat-window-own').catch(() => false);
+    },
+    /** @returns {Promise<boolean>} 当前弹窗是否置顶 */
+    isPinned() {
+      return ipcRenderer.invoke('opc:chat-window-pinned').catch(() => false);
+    },
+  },
+
+  /**
    * A132：把「有命令在等授权」告诉主进程。只发不返 ——
    * **批准永远发生在应用里**，桌面壳这条路上不存在任何「一键允许」。
    *

@@ -2,8 +2,9 @@
  * 应用外壳与路由（批次 3.2）：状态在 hooks/useAppState.ts，空态在 components/MainEmptyState.tsx。
  */
 
-import { lazy, Suspense } from "react";
-import { Routes, Route } from "react-router-dom";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { MemoryRouter, Routes, Route } from "react-router-dom";
+import { Plus, X, GripVertical } from "lucide-react";
 import {  } from "./hooks/useSessions";
 import {  } from "./hooks/useModels";
 import { emitCredentialsChanged } from "./lib/credentialEvents";
@@ -29,6 +30,8 @@ import {  } from "./utils/formatUsage";
 import {  } from "./utils/messageBlocks";
 import { api } from "./api";
 import { useAppState } from './hooks/useAppState';
+import { useChatLayout } from './hooks/useChatLayout';
+import { hasSessionDrag, readDraggedSession } from './lib/chatLayoutDnd';
 import { headerContextUsageOf } from './utils/contextUsage';
 import { MainEmptyState } from './components/MainEmptyState';
 
@@ -69,7 +72,7 @@ function App() {
   );
 }
 
-function AppContent() {
+function AppContent({ embedded = false }: { embedded?: boolean }) {
   const {
     navigate,
     isSettingsPage,
@@ -200,6 +203,104 @@ function AppContent() {
     setSessions,
   } = useAppState();
 
+  /**
+   * 应用内分栏状态（不跨重启）。独立聊天窗里的那一整份 AppContent 不会用到
+   * 分栏，但 hook 规则要求无条件调用 —— 它只是几个 useState，没有副作用。
+   */
+  const layout = useChatLayout();
+  const [dragOverPane, setDragOverPane] = useState<'primary' | 'secondary' | null>(null);
+  const [splitPickerOpen, setSplitPickerOpen] = useState(false);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  /** 最近一次由本组件主动指定的左栏会话，用来区分「URL 变了」与「我们正在改 URL」 */
+  const primaryIntent = useRef<string | null>(null);
+  const popout = !embedded && typeof window !== 'undefined'
+    && new URLSearchParams(window.location.search).has('popout');
+
+  const selectAsPrimary = useCallback((id: string) => {
+    primaryIntent.current = id;
+    layout.setPrimary(id);
+    layout.focusPane('primary');
+  }, [layout.setPrimary, layout.focusPane]);
+
+  // URL 是左栏的真相来源：浏览器前进/后退、列表单击都会改它，左栏必须跟上。
+  // 但「拖到左栏」是我们先改 state 再改 URL，若不留意图标记，这个 effect
+  // 会在导航落地前把左栏拉回旧会话 —— 现象是拖过去又弹回来。
+  useEffect(() => {
+    if (embedded || !currentSessionId) return;
+    if (primaryIntent.current === currentSessionId) return;
+    primaryIntent.current = currentSessionId;
+    layout.setPrimary(currentSessionId);
+    layout.focusPane('primary');
+  }, [embedded, currentSessionId, layout.setPrimary, layout.focusPane]);
+
+  // 会话被删掉时把分栏里的引用一起摘掉，否则右栏会停在一条已消失的会话上。
+  useEffect(() => {
+    if (embedded) return;
+    const alive = new Set(sessions.map(session => session.id));
+    const stale = [layout.primaryId, ...layout.tabs].filter(
+      (id): id is string => !!id && !alive.has(id)
+    );
+    if (stale.length > 0) layout.removeSessions(stale);
+  }, [embedded, sessions, layout.primaryId, layout.tabs, layout.removeSessions]);
+
+  const detachSession = useCallback((sessionId: string, title?: string) => {
+    const bridge = (window as unknown as {
+      opc?: { chatWindow?: { open(id: string, name?: string): Promise<{ ok: boolean }> } };
+    }).opc?.chatWindow;
+    if (!bridge?.open) return;
+    void bridge.open(sessionId, title).then(result => {
+      if (!result?.ok) console.warn('[ChatWindow] 打开独立窗口失败', sessionId);
+    });
+  }, []);
+
+  const onStageDragOver = useCallback((pane: 'primary' | 'secondary', e: React.DragEvent) => {
+    if (!hasSessionDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (dragOverPane !== pane) setDragOverPane(pane);
+  }, [dragOverPane]);
+
+  const onStageDrop = useCallback((pane: 'primary' | 'secondary', e: React.DragEvent) => {
+    if (!hasSessionDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverPane(null);
+    const id = readDraggedSession(e.dataTransfer);
+    if (!id) return;
+    if (pane === 'primary') {
+      selectAsPrimary(id);
+      handleSelectSession(id);
+    } else {
+      layout.addTab(id);
+    }
+  }, [layout, handleSelectSession, selectAsPrimary]);
+
+  const startResize = useCallback((e: React.PointerEvent) => {
+    if (!stageRef.current) return;
+    e.preventDefault();
+    const rect = stageRef.current.getBoundingClientRect();
+    const move = (event: PointerEvent) => {
+      const percent = ((event.clientX - rect.left) / rect.width) * 100;
+      layout.setPrimaryWidth(percent);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }, [layout.setPrimaryWidth]);
+
+  const renderEmbeddedChat = useCallback((sessionId: string) => (
+    <MemoryRouter key={sessionId} initialEntries={[`/chat/${sessionId}`]}>
+      <AppContent embedded />
+    </MemoryRouter>
+  ), []);
+
   return (
     /*
      * 纵向两段：自绘标题栏（40px 固定）+ 三栏主体。
@@ -211,18 +312,21 @@ function AppContent() {
      * 主体必须 `min-h-0 flex-1`：flex 子项默认 `min-height: auto`，
      * 消息列表一旦变长就会把整行撑出视口，`h-screen` 也拦不住。
      */
-    <div className="flex h-screen w-screen flex-col overflow-hidden">
-      <TitleBar
-        compact={compact}
-        sidebarCollapsed={collapsedSidebar}
-        canCollapseSidebar={canCollapseSidebar}
-        onToggleSidebar={toggleSidebarCollapsed}
-      />
+    <div className={embedded ? 'flex h-full w-full flex-col overflow-hidden' : 'flex h-screen w-screen flex-col overflow-hidden'}>
+      {!embedded && (
+        <TitleBar
+          compact={compact}
+          sidebarCollapsed={collapsedSidebar}
+          canCollapseSidebar={canCollapseSidebar}
+          onToggleSidebar={toggleSidebarCollapsed}
+          popout={popout}
+        />
+      )}
       {/* 启动发现 chat.db 损坏被隔离时的横幅（P0-10）：只在本次启动隔离过时出现 */}
-      <DataSafetyBanner onOpenSettings={handleOpenSettings} />
+      {!embedded && <DataSafetyBanner onOpenSettings={handleOpenSettings} />}
       {/* 跟随鼠标的玻璃反光。固定定位 + `pointer-events: none`，不参与布局；
           只在窗口真有 acrylic 材质时（`data-opc-glass=1`）才亮，见组件注释。 */}
-      <CursorGlow />
+      {!embedded && <CursorGlow />}
 
       <div
         className="relative flex min-h-0 flex-1 overflow-hidden"
@@ -234,12 +338,12 @@ function AppContent() {
           //   ② `gap` 让栏与栏之间留缝：紧贴的两块圆角只会拼出一个梭形缺口。
           // 画布沿用内容面白，不引入第五种表面色 —— 消息区本来就是这块白，
           // 栏目是浮在它上面的几张圆角卡片。
-          padding: 'var(--tc-column-gap)',
-          gap: 'var(--tc-column-gap)',
+          padding: embedded ? 0 : 'var(--tc-column-gap)',
+          gap: embedded ? 0 : 'var(--tc-column-gap)',
         }}
       >
-        {/* 最左：功能导航条 */}
-        <NavRail
+        {/* 最左：功能导航条。嵌入分栏的那一整份应用只需要聊天列 */}
+        {!embedded && <NavRail
           active={isSettingsPage ? 'settings' : nav}
           onNavigate={handleNavigate}
           onOpenSettings={handleOpenSettings}
@@ -250,11 +354,11 @@ function AppContent() {
           onOpenUpdateReminder={() => setUpdateReminderOpen(true)}
           noticeUnread={upgradeStatus.unreadCount}
           onOpenNotices={() => upgradeStatus.setNoticePanelOpen(true)}
-        />
+        />}
 
         {/* C1：全局知识库面板。与会话头里的入口共用一套组件与状态语义，
             区别只在于锚点会话由 App 决定。 */}
-        {kbAnchorSession && (
+        {!embedded && kbAnchorSession && (
           <KnowledgeBasePanel
             open={kbOpen}
             sessionId={kbAnchorSession.id}
@@ -270,14 +374,18 @@ function AppContent() {
         <>
           {/* 中间：会话列表 / 项目 / 通讯录。单栏模式下与内容区互斥；
               收起二级栏后整块不渲染，主区 flex-1 自动补位（图标栏 56px 不动）。 */}
-            {showColumn && !collapsedSidebar && (nav === 'chats' ? (
+            {!embedded && showColumn && !collapsedSidebar && (nav === 'chats' ? (
               <ConversationList
                 sessions={sessions}
                 currentSessionId={currentSessionId}
                 runningIds={runningIds}
                 getAgent={registry.getAgent}
                 onAddContacts={handleAddContacts}
-                onSelect={handleSelectSession}
+                onSelect={id => {
+                  selectAsPrimary(id);
+                  handleSelectSession(id);
+                }}
+                onDetach={detachSession}
                 onDelete={handleDeleteSession}
                 onTogglePin={setSessionPinned}
                 onExport={handleExportSession}
@@ -348,7 +456,7 @@ function AppContent() {
                 中间没有缝可拖。手柄自己用负边距把 5px 的占位抵掉，所以
                 渲染它不会让主内容右移、也不会在接缝处露一条异色竖带
                 （见 SidebarResizer.tsx 的「手柄不占布局宽度」）。 */}
-            {showColumn && !compact && !collapsedSidebar && <SidebarResizer />}
+            {!embedded && showColumn && !compact && !collapsedSidebar && <SidebarResizer />}
 
             {/* 右侧：会话内容。
                 A103：这一层**不再自己铺底色** —— 底色交给里面的聊天列，
@@ -357,6 +465,7 @@ function AppContent() {
             {showContent || !compact ? (
               <main
                 className="flex min-w-0 flex-1 flex-col"
+                data-embedded={embedded ? '1' : undefined}
               >
                 {nav === 'projects' ? (
                   selectedProject ? (
@@ -447,7 +556,22 @@ function AppContent() {
                      缝里露出的是外层画布（内容面白）。
                      min-w-0 不可省 —— 长标题/长行文本会把 flex 子项顶宽，
                      聊天列不会收缩，面板会被挤出视口。 */
-                  <div className="relative flex min-h-0 min-w-0 flex-1 flex-row" style={{ gap: 'var(--tc-column-gap)' }}>
+                  <div
+                    ref={stageRef}
+                    className="tc-chat-stage relative flex min-h-0 min-w-0 flex-1 flex-row"
+                    style={{ gap: layout.split ? 8 : 'var(--tc-column-gap)' }}
+                  >
+                    {/* 左栏。它跟 URL 同源；拖会话到这里会替换左栏并清掉右栏同名标签。 */}
+                    <div
+                      className="tc-chat-primary tc-split-drop flex min-h-0 min-w-0 flex-col"
+                      data-split-drop="primary"
+                      data-drop-active={dragOverPane === 'primary' ? '1' : undefined}
+                      style={{ flex: layout.split ? `0 0 ${layout.primaryWidth}%` : '1 1 0%' }}
+                      onDragOver={e => onStageDragOver('primary', e)}
+                      onDragLeave={() => setDragOverPane(null)}
+                      onDrop={e => onStageDrop('primary', e)}
+                      onPointerDown={() => layout.focusPane('primary')}
+                    >
                     {/* 聊天列。单独套一层而不是让 header/ChatPage 直接当 main 的子节点：
                         右侧工作区面板要作为**兄弟列**并排，横向容器必须在这一层。 */}
                     <div
@@ -647,6 +771,99 @@ function AppContent() {
                         onClose={toggleWorkspace}
                       />
                     )}
+                    </div>
+
+                    {layout.split && (
+                      <div
+                        className="tc-split-divider"
+                        role="separator"
+                        aria-orientation="vertical"
+                        data-split-divider
+                        onPointerDown={startResize}
+                      >
+                        <GripVertical size={12} aria-hidden="true" />
+                      </div>
+                    )}
+
+                    {layout.split && layout.activeTab && (
+                      <section
+                        className="tc-chat-secondary tc-split-drop flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                        data-split-drop="secondary"
+                        data-drop-active={dragOverPane === 'secondary' ? '1' : undefined}
+                        onDragOver={e => onStageDragOver('secondary', e)}
+                        onDragLeave={() => setDragOverPane(null)}
+                        onDrop={e => onStageDrop('secondary', e)}
+                        onPointerDown={() => layout.focusPane('secondary')}
+                      >
+                        <div className="tc-split-tabs flex shrink-0 items-center gap-1 overflow-x-auto" data-split-tabs>
+                          {layout.tabs.map(id => {
+                            const session = sessions.find(item => item.id === id);
+                            const label = session?.title || '新对话';
+                            return (
+                              <div
+                                key={id}
+                                className={`tc-split-tab ${id === layout.activeTab ? 'is-active' : ''}`}
+                                data-split-tab={id}
+                              >
+                                <button
+                                  type="button"
+                                  className="tc-split-tab-label"
+                                  title={label}
+                                  onClick={() => {
+                                    layout.activateTab(id);
+                                    layout.focusPane('secondary');
+                                  }}
+                                >
+                                  {label}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="tc-split-tab-close"
+                                  aria-label={`关闭 ${label}`}
+                                  data-split-tab-close={id}
+                                  onClick={() => layout.closeTab(id)}
+                                >
+                                  <X size={12} />
+                                </button>
+                              </div>
+                            );
+                          })}
+                          <div className="relative ml-auto shrink-0">
+                            <button
+                              type="button"
+                              className="tc-split-add"
+                              aria-label="在右侧添加会话"
+                              data-split-add
+                              onClick={() => setSplitPickerOpen(open => !open)}
+                            >
+                              <Plus size={14} />
+                            </button>
+                            {splitPickerOpen && (
+                              <div className="tc-glass tc-pop-in tc-split-picker" data-split-picker>
+                                {sessions
+                                  .filter(item => item.id !== layout.primaryId && !layout.tabs.includes(item.id))
+                                  .map(item => (
+                                    <button
+                                      key={item.id}
+                                      type="button"
+                                      className="tc-split-picker-item"
+                                      onClick={() => {
+                                        layout.addTab(item.id);
+                                        setSplitPickerOpen(false);
+                                      }}
+                                    >
+                                      {item.title || '新对话'}
+                                    </button>
+                                  ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <div className="tc-split-pane-body min-h-0 flex-1 overflow-hidden">
+                          {renderEmbeddedChat(layout.activeTab)}
+                        </div>
+                      </section>
+                    )}
                   </div>
                 ) : (
                   <MainEmptyState
@@ -675,7 +892,7 @@ function AppContent() {
               窗口按钮和拖动区仍然可用 —— 全屏 fixed 会把它们盖住。
             · 遮罩点击 = 关闭（次要出口），右上角 × 是主出口（Esc 也行）。
             · 尺寸用 min() 夹住：窗口再大也不会把弹窗撑成第二块全屏页面。 */}
-        {isSettingsPage && (
+        {!embedded && isSettingsPage && (
           <div
             className="absolute inset-0 z-40 flex items-center justify-center p-3 sm:p-6"
             data-settings-modal
@@ -745,20 +962,20 @@ function AppContent() {
 
         {/* 全局更新提醒：portal 到 body，关闭弹窗只改这一个 open，
             左下角图标由 updateVisible 独立派生，不跟着弹窗一起消失。 */}
-        <UpdateReminder
+        {!embedded && <UpdateReminder
           open={updateReminderOpen}
           onOpenChange={setUpdateReminderOpen}
           blocked={updateBlocked}
-        />
+        />}
 
         {/* 升级失败站内信（左下角铃铛）：有未读才出现，打开即全部已读 */}
-        <UpgradeNoticePanel
+        {!embedded && <UpgradeNoticePanel
           open={upgradeStatus.noticePanelOpen}
           notices={upgradeStatus.notices}
           onClose={() => upgradeStatus.setNoticePanelOpen(false)}
           onMarkRead={id => void upgradeStatus.markRead(id)}
           onClearAll={() => void upgradeStatus.clearAll()}
-        />
+        />}
 
         {/* 审批卡已内嵌进消息流（2026-11-18，ui-review P-1）：不再在 App 层挂
             浮层。数据源仍是全局 permissionStore，挂载点见 ChatMessages 里的

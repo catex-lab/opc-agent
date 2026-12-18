@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Pin, PinOff } from 'lucide-react';
 import { AppLogo } from './AppLogo';
 import { useTranslation } from '../i18n';
 
@@ -53,9 +54,15 @@ interface WindowBridge {
     query(): Promise<{ maximized: boolean }>;
     onStateChange(cb: (state: { maximized: boolean }) => void): () => void;
   };
+  chatWindow?: {
+    togglePin(): Promise<boolean | null>;
+    isPinned(): Promise<boolean>;
+  };
 }
 
-const bridge = (window as unknown as { opc?: WindowBridge }).opc?.windowControl;
+const opcBridge = (window as unknown as { opc?: WindowBridge }).opc;
+const bridge = opcBridge?.windowControl;
+const chatWindowBridge = opcBridge?.chatWindow;
 
 /**
  * 三个按钮的字形。
@@ -116,6 +123,7 @@ export function TitleBar({
   sidebarCollapsed = false,
   canCollapseSidebar = false,
   onToggleSidebar,
+  popout = false,
 }: {
   compact?: boolean;
   /** 二级栏当前是否收起（开关的 aria-expanded 与底片「亮着」状态取它） */
@@ -124,6 +132,8 @@ export function TitleBar({
   canCollapseSidebar?: boolean;
   /** 切换二级栏。整格 56×39 都是点击区，键盘走 Enter / 空格 */
   onToggleSidebar?: () => void;
+  /** 当前标题栏属于独立聊天窗：多显示一枚图钉按钮 */
+  popout?: boolean;
 }) {
   const { t } = useTranslation();
   // 左侧第一格与导航条**同宽**，应用标记在这一格里居中 ——
@@ -170,6 +180,17 @@ export function TitleBar({
       };
 
   const [maximized, setMaximized] = useState(false);
+  const [pinned, setPinned] = useState(false);
+
+  useEffect(() => {
+    if (!popout || !chatWindowBridge) return;
+    let alive = true;
+    // 主进程才是图钉状态的持有者（重启后按会话恢复），首帧必须问它。
+    void chatWindowBridge.isPinned().then(value => {
+      if (alive) setPinned(value === true);
+    }).catch(() => { /* 开发态没有桥，按未置顶画 */ });
+    return () => { alive = false; };
+  }, [popout]);
 
   useEffect(() => {
     if (!bridge) return;
@@ -284,6 +305,24 @@ export function TitleBar({
           落点一致（用户不必重新学一个位置）。`ml-auto` 把它们推到最右，
           标题文字再长也不会把按钮挤走。 */}
       <div className="ml-auto flex h-full shrink-0 items-stretch" data-caption-group>
+        {popout && chatWindowBridge && (
+          <button
+            type="button"
+            data-popout-pin
+            aria-label={pinned ? '取消置顶' : '置顶窗口'}
+            aria-pressed={pinned}
+            title={pinned ? '取消置顶' : '置顶窗口'}
+            onClick={() => {
+              void chatWindowBridge.togglePin?.().then(value => {
+                if (typeof value === 'boolean') setPinned(value);
+              });
+            }}
+            className="tc-caption-btn flex items-center justify-center"
+            style={{ color: pinned ? 'var(--td-brand-color)' : undefined }}
+          >
+            {pinned ? <PinOff size={13} /> : <Pin size={13} />}
+          </button>
+        )}
         <CaptionButton action="minimize" label={t('window.minimize')}>
           <Glyph d="M0 5h10" />
         </CaptionButton>

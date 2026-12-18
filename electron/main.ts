@@ -29,6 +29,8 @@ import { installCrashGuard } from '../server/crash-guard.js';
 import { decideCloseAction } from './close-policy.js';
 import { updater } from './updater/index.js';
 import { browserPanel, normalizeBrowserUrl, runBrowserSmoke } from './browser-view.js';
+// 会话独立窗口：与主窗口平级的一等窗口，注册在国际化/主题/IPC 白名单里。
+import { chatWindows } from './chat-windows.js';
 import { terminal, type TerminalState } from './terminal.js';
 import { harnessManager } from './harness-manager.js';
 import { getOrCreateCredentialKey, type CredentialKeyResult } from './credential-key.js';
@@ -171,8 +173,12 @@ let appOrigin: string | null = null;
  * 路径每轮都变，origin 才是稳定的身份。
  */
 function isTrustedIpcSender(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
-  if (!mainWindow || mainWindow.isDestroyed()) return false;
-  if (event.sender !== mainWindow.webContents) return false;
+  const senderIsApp = !!mainWindow && !mainWindow.isDestroyed()
+    && event.sender === mainWindow.webContents;
+  // 独立窗口跑的是同一份前端、同一个 origin、同一个 preload，也是本应用
+  // 的一等窗口 —— 它必须能拿 token / 选目录 / 窗口控制，否则「原生功能保留」
+  // 就是空话。这里只按注册表判定，不接受页面自己传来的「我是弹窗」声明。
+  if (!senderIsApp && !chatWindows.owns(event.sender)) return false;
   const frame = event.senderFrame;
   if (!frame || frame !== event.sender.mainFrame) return false;
   if (!appOrigin) return false;
@@ -355,6 +361,7 @@ function applyNativeTheme(mode: ThemeMode) {
     //    会被整块盖住 —— 用户看到的还是不透的窗口，且很难查出是哪一行干的
     mainWindow.setBackgroundColor(WINDOW_GLASS ? TRANSPARENT_BG : bg);
   }
+  chatWindows.setBackgroundColor(bg);
   return bg;
 }
 
@@ -382,8 +389,10 @@ let currentThemeMode: ThemeMode = 'system';
  * 只是丢包 —— 所以渲染进程侧另有一次 `invoke` 拉初始值（见 registerIpc）。
  */
 function pushWindowState() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.webContents.send('opc:window-state', { maximized: mainWindow.isMaximized() });
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('opc:window-state', { maximized: mainWindow.isMaximized() });
+  }
+  chatWindows.broadcastWindowState();
 }
 
 /**
@@ -414,23 +423,54 @@ function registerIpc() {
   // 最小化/最大化/关闭必须由页面发指令、主进程执行。
   ipcMain.on('opc:window-control', (_e, action: 'minimize' | 'maximize' | 'close') => {
     if (rejectUntrustedIpc(_e, 'opc:window-control')) return;
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (action === 'minimize') mainWindow.minimize();
+    // 按钮永远操作**发消息的那个窗口**。独立窗口里点 × 只关自己，
+    // 不能把主窗口一起带走；主窗口点 × 也不影响已经弹出的聊天窗。
+    const target = chatWindows.windowOf(_e.sender)
+      ?? (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null);
+    if (!target) return;
+    if (action === 'minimize') target.minimize();
     else if (action === 'maximize') {
       // 一个通道承担「最大化 / 还原」两件事：按钮只有一个，状态由主进程判定，
       // 免得页面记的 isMaximized 与真实状态分叉。
-      if (mainWindow.isMaximized()) mainWindow.unmaximize();
-      else mainWindow.maximize();
-    } else if (action === 'close') mainWindow.close();
+      if (target.isMaximized()) target.unmaximize();
+      else target.maximize();
+    } else if (action === 'close') target.close();
   });
 
   // 初始状态：页面挂载时拉一次。事件推送只能覆盖「之后的」变化，
   // 窗口若以最大化状态恢复（Electron 会记住上次尺寸/状态），首帧就拉不到了。
   ipcMain.handle('opc:window-state', (_e) => {
     if (rejectUntrustedIpc(_e, 'opc:window-state')) return null;
-    return {
-      maximized: !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized(),
-    };
+    const target = chatWindows.windowOf(_e.sender)
+      ?? (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null);
+    return { maximized: !!target && target.isMaximized() };
+  });
+
+  // 独立聊天窗：只有本应用窗口能调用。sessionId 在管理器里做白名单校验，
+  // 前端传进来的 title 只用于系统任务栏标题，不参与路径拼装。
+  ipcMain.handle('opc:chat-window-open', (_e, sessionId: unknown, title?: unknown) => {
+    if (rejectUntrustedIpc(_e, 'opc:chat-window-open')) return { ok: false, reason: 'untrusted' };
+    if (typeof sessionId !== 'string') return { ok: false, reason: 'invalid-session-id' };
+    const result = chatWindows.open(sessionId, typeof title === 'string' ? title : undefined);
+    console.log(`[ChatWindows] 打开会话窗口 ${sessionId}: ${result.ok ? 'ok' : result.reason}`);
+    return result;
+  });
+
+  ipcMain.handle('opc:chat-window-toggle-pin', (_e) => {
+    if (rejectUntrustedIpc(_e, 'opc:chat-window-toggle-pin')) return null;
+    const sessionId = chatWindows.sessionIdOf(_e.sender);
+    return sessionId ? chatWindows.togglePin(sessionId) : null;
+  });
+
+  ipcMain.handle('opc:chat-window-pinned', (_e) => {
+    if (rejectUntrustedIpc(_e, 'opc:chat-window-pinned')) return false;
+    const sessionId = chatWindows.sessionIdOf(_e.sender);
+    return sessionId ? chatWindows.isPinned(sessionId) : false;
+  });
+
+  ipcMain.handle('opc:chat-window-own', (_e) => {
+    if (rejectUntrustedIpc(_e, 'opc:chat-window-own')) return false;
+    return chatWindows.sessionIdOf(_e.sender) !== null;
   });
 
   // 关于页：版本与构建信息。版本号必须走 app.getVersion()（读打包后的
@@ -915,6 +955,18 @@ async function createWindow() {
     appOrigin = null;
   }
 
+  // 独立聊天窗复用主窗口的 origin / 图标 / preload / 玻璃与主题口径。
+  // 必须在第一次双击之前配好；重复配置是幂等的（只是覆盖依赖）。
+  chatWindows.configure({
+    origin: appOrigin ?? '',
+    icon: join(__dirname, 'icon.png'),
+    preload: join(__dirname, 'preload.cjs'),
+    backgroundColor: SURFACE_CONTENT[resolvedMode(currentThemeMode)],
+    transparentBackground: TRANSPARENT_BG,
+    transparent: WINDOW_GLASS,
+    appIsGlass: WINDOW_GLASS,
+  });
+
   /**
    * 默认窗口尺寸：按屏幕工作区取比例，再夹到合理区间。
    *
@@ -1084,9 +1136,10 @@ async function createWindow() {
   });
 
   mainWindow.on('closed', () => {
-    // P4：shell 是一个能执行任意命令的活对象，不能比窗口活得久。
-    // 与 browserPanel.destroy() 同一个理由，同一处收尾。
-    terminal.kill();
+    // P4：shell 是一个能执行任意命令的活对象，不能比最后一个窗口活得久。
+    // 独立聊天窗还在时用得到终端/浏览器面板，所以这里只在没有弹窗时收口；
+    // 有弹窗时由 before-quit 负责最终清理（应用显式退出）。
+    if (chatWindows.size === 0) terminal.kill();
     mainWindow = null;
   });
 
@@ -1350,11 +1403,16 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+    // Dock 点击要恢复的是**主窗口**。只看「还有没有窗口」会让 macOS 上
+    // 留着两个独立聊天窗时点 Dock 永远出不来主窗口。
+    if (!mainWindow || mainWindow.isDestroyed()) void createWindow();
+    else showMainWindow();
   });
 }
 
 app.on('window-all-closed', () => {
+  // 关掉最后一个窗口时才退出。独立聊天窗仍在时这个事件根本不会触发，
+  // 这正是「主窗口关闭后独立窗口保留」的生命周期基础。
   if (process.platform !== 'darwin') app.quit();
 });
 
@@ -1365,6 +1423,8 @@ app.on('before-quit', () => {
   // 置位后 `close` 拦截全部放行 —— 否则「退出」会被自己的确认框挡住，
   // 系统关机时更会变成关不掉的拒绝关机。
   isQuitting = true;
+  // 显式退出才落盘独立窗口的位置/图钉；只关主窗口不进这里，弹窗照常留着。
+  chatWindows.saveAll();
   updater.dispose();
   if (USE_HARNESS) {
     // M01：agent 子进程的收口在 harness 自己手里（disconnect → shutdown →

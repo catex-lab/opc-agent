@@ -1,0 +1,34 @@
+# macOS / Linux 发版资产配置。
+#
+# 基础规则（asar / asarUnpack / 依赖瘦身 / 不重建原生模块）全部继承
+# electron-builder.yml，只覆盖 `files` 一处：基础配置为了控制 Windows 包体，
+# 排除了 darwin / linux 的 node-pty 与 vendor 二进制；在 Mac / Linux runner 上
+# 这些正是运行时要用的，必须保留。
+#
+# 用法（CI 多系统发版）：
+#   npx electron-builder --dir -c electron-builder.unix.yml
+extends: ./electron-builder.yml
+
+files:
+  - dist/**
+  - dist-electron/**
+  - node_modules/**
+  - package.json
+  - THIRD-PARTY-LICENSES.txt
+  - '!**/*.map'
+  - '!**/*.ts'
+  - '!**/*.tsbuildinfo'
+  - '!**/{CHANGELOG.md,README.md,readme.md,LICENSE,LICENSE.md}'
+  - '!**/{.github,.vscode,__tests__,test,tests,example,examples,docs}/**'
+  # 专有/超大组件的分发口径与 Windows 保持一致（按需下载 / 用户自装）。
+  - '!node_modules/@openai/codex-win32-x64/**'
+  - '!node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/**'
+  - '!node_modules/@anthropic-ai/claude-agent-sdk/**'
+
+mac:
+  target:
+    - target: dir
+
+linux:
+  target:
+    - target: dir

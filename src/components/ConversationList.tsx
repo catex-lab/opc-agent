@@ -41,6 +41,7 @@ import { useAgentRemarks, setAgentRemark } from '../agentRemarks';
 import { countFor, usePermissionSnapshot } from '../permissions/permissionStore';
 import { permissionWaitingDetail } from './PermissionCard';
 import { useTranslation } from '../i18n';
+import { OPC_SESSION_DND } from '../lib/chatLayoutDnd';
 import { agentStatusViewOf, availabilityLabelOf, type RegisteredAgent, type Session } from '../types';
 
 const LAST_READ_KEY = 'opc:lastRead';
@@ -90,6 +91,8 @@ interface ConversationListProps {
   /** 点「+」菜单里的「重新探测」：去通讯录（那里才是发现 / 探测 Agent 的地方） */
   onAddContacts: () => void;
   onSelect: (sessionId: string) => void;
+  /** 双击会话项：弹成独立桌面窗口（单击仍走 onSelect） */
+  onDetach?: (sessionId: string, title?: string) => void;
   onDelete: (sessionId: string) => void;
   /** 置顶 / 取消置顶 */
   onTogglePin: (sessionId: string, pinned: boolean) => void;
@@ -121,6 +124,7 @@ export function ConversationList({
   getAgent,
   onAddContacts,
   onSelect,
+  onDetach,
   onDelete,
   onTogglePin,
   onExport,
@@ -380,6 +384,19 @@ export function ConversationList({
                 }}
                 onKeyDown={e => {
                   if (e.key === 'Enter') onSelect(session.id);
+                }}
+                // 双击 = 弹成独立桌面窗口；单击的选会话逻辑保持原样。
+                // 双击必然先触发两次 click，两次都指向同一会话，不会有副作用。
+                onDoubleClick={e => {
+                  e.preventDefault();
+                  onDetach?.(session.id, displayName);
+                }}
+                // 拖进应用内分栏。只写自定义 MIME，dragover 一侧据此决定
+                // 要不要亮放置区，避免把「拖选文字」误当成拖会话。
+                draggable
+                onDragStart={e => {
+                  e.dataTransfer.setData(OPC_SESSION_DND, session.id);
+                  e.dataTransfer.effectAllowed = 'copy';
                 }}
                 // 会话操作（置顶 / 删除）收进右键菜单。
                 // 原先删除按钮在悬停时浮现在行右上角，会压住时间戳和未读点，
