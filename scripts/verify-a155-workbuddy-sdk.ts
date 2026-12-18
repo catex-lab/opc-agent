@@ -164,11 +164,27 @@ console.log('\n[2] 源码契约：适配器与 HTTP 路由都走同一份 runtim
   ok(!factory.some(l => /new SdkAdapter\(def\.descriptor\)/.test(l)),
     '工厂不再只传 def.descriptor');
 
-  // index.ts：模型清单与登录检查各一处
-  const runtimeCalls = idx.filter(l => l.includes("...sdkRuntimeFor('workbuddy')")).length;
+  // index.ts：模型清单与登录检查各一处。
+  // 1.1 起 runtime 先存局部变量（还要传给 agentSdkEnv / sdkAuthChildFor）再
+  // spread 进 SDK 调用 —— 钉不变量（两处都取 runtime 且真的展开进调用），
+  // 不钉 `...sdkRuntimeFor(...)` 的字面量形状（搬一行就假红）。
+  const runtimeCalls = idx.filter(l => /=\s*sdkRuntimeFor\('workbuddy'\)/.test(l)).length;
   ok(runtimeCalls === 2, '★ index.ts 两处（/api/models、/api/check-login）都用 runtime',
     `n=${runtimeCalls}`);
+  ok(idx.some(l => /\.\.\.checkRuntime\b/.test(l)) && idx.some(l => /\.\.\.modelRuntime\b/.test(l)),
+    '★ 两处 runtime 都实际展开进 SDK 调用（不是取了值没用）');
   ok(idx.some(l => l.includes('function sdkRuntimeFor')), 'index.ts 的 runtime 由同一辅助函数产出');
+  // 反向探针：runtime 不再展开进调用时判红
+  const runtimeProbe = idx.map(l =>
+    l.replace('...checkRuntime', '...{}').replace('...modelRuntime', '...{}')
+  );
+  ok(
+    !(
+      runtimeProbe.some(l => /\.\.\.checkRuntime\b/.test(l)) &&
+      runtimeProbe.some(l => /\.\.\.modelRuntime\b/.test(l))
+    ),
+    '反向探针：runtime 不再展开进调用时判红'
+  );
 
   // 定义表：三项都声明在 workbuddy 条目里
   ok(/environment:\s*'internal'/.test(defs), '定义表：workbuddy 声明 environment=internal');
