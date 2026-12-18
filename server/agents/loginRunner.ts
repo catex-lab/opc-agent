@@ -30,6 +30,7 @@ import os from 'node:os';
 import { findDef } from './definitions.js';
 import { expandPath, findExecutable } from './probe.js';
 import { runCanary } from './canary.js';
+import { agentSpawnEnv } from '../agent-credentials.js';
 
 const OUTPUT_TAIL_BYTES = 64 * 1024;
 
@@ -160,9 +161,8 @@ export function startLogin(
         kill(): void;
       };
     };
-    const mergedEnv = extraEnv && Object.keys(extraEnv).length > 0
-      ? ({ ...process.env, ...extraEnv } as Record<string, string>)
-      : (process.env as Record<string, string>);
+    // 统一走 agentChildEnv 出口：只带该 Agent 自己的凭据，剔除本机 token / 别家 Key
+    const mergedEnv = agentSpawnEnv(agentId, extraEnv) as Record<string, string>;
     const proc = pty.spawn(resolvedCommand, args, {
       name: 'xterm',
       cols: 100,
@@ -188,7 +188,7 @@ export function startLogin(
   try {
     const child: ChildProcess = spawn(resolvedCommand, args, {
       cwd: os.tmpdir(),
-      env: extraEnv && Object.keys(extraEnv).length > 0 ? { ...process.env, ...extraEnv } : process.env,
+      env: agentSpawnEnv(agentId, extraEnv),
       shell: false,
       windowsHide: false, // 登录要看输出，允许弹独立控制台（PTY 失败时的可见性兜底）
       stdio: ['pipe', 'pipe', 'pipe'],

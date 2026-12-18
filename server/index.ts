@@ -72,7 +72,13 @@ import { redactUrl } from "./log-redact.js";
 // F0-02②：头像路由已迁 server/routes/avatars.ts；这两个符号仍被
 // 「用户自建 Agent」分区的 Logo 路由使用，随该分区迁移时一并挪走。
 // 验证闭环路由已迁 server/routes/verify.ts（F0-02②），四个模块随迁。
-import { loadAgentCredentials } from "./agent-credentials.js";
+import {
+  agentSdkEnv,
+  credentialLookupEnv,
+  loadAgentCredentials,
+  maskCredential,
+  saveCredential,
+} from "./agent-credentials.js";
 // auth 类错误（401/凭据失效）的自动善后：对该 Agent 立刻 re-probe 一次。
 // 与群聊 turn-runner 走同一个模块 —— 单聊、群聊的口径必须一致。
 // B2：进程级异常兜底 + Express 统一错误中间件。策略「记日志继续跑」由
@@ -516,21 +522,22 @@ app.get("/api/check-login", async (_req, res) => {
     return res.json(response);
   }
 
-  // 1. 检查环境变量
-  const apiKey = process.env.CODEBUDDY_API_KEY;
-  const authToken = process.env.CODEBUDDY_AUTH_TOKEN;
-  const internetEnv = process.env.CODEBUDDY_INTERNET_ENVIRONMENT;
-  const baseUrl = process.env.CODEBUDDY_BASE_URL;
+  // 1. 检查环境变量（P0-05：应用内保存的 Key 不再写进 process.env，判定用只读视图）
+  const envView = credentialLookupEnv('workbuddy');
+  const apiKey = envView.CODEBUDDY_API_KEY;
+  const authToken = envView.CODEBUDDY_AUTH_TOKEN;
+  const internetEnv = envView.CODEBUDDY_INTERNET_ENVIRONMENT;
+  const baseUrl = envView.CODEBUDDY_BASE_URL;
   
   if (apiKey || authToken) {
     response.envConfigured = true;
     // 脱敏显示
     if (apiKey) {
-      response.envVars!.apiKey = apiKey.slice(0, 8) + '****' + apiKey.slice(-4);
+      response.envVars!.apiKey = maskCredential(apiKey);
       response.apiKey = response.envVars!.apiKey;
     }
     if (authToken) {
-      response.envVars!.authToken = authToken.slice(0, 8) + '****' + authToken.slice(-4);
+      response.envVars!.authToken = maskCredential(authToken);
     }
     if (internetEnv) {
       response.envVars!.internetEnv = internetEnv;
@@ -547,13 +554,17 @@ app.get("/api/check-login", async (_req, res) => {
   try {
     let needsLogin = false;
 
+    const checkRuntime = sdkRuntimeFor('workbuddy');
+    const checkAuthChild = sdkAuthChildFor(checkRuntime);
     const authPromise = unstable_v2_authenticate({
       // A155：以前写死 environment: 'external' —— 查的是 CodeBuddy 国际站，
       // WorkBuddy 桌面端的登录态在 ~/.workbuddy，这里必须用同一套参数。
-      ...sdkRuntimeFor('workbuddy'),
+      ...checkRuntime,
       // A231：authenticate 不透传 settingSources，登录类子进程一律套 shim
       // （SDK 默认 --setting-sources none 会让「已登录」也显示未登录）。
-      ...sdkAuthChildFor(sdkRuntimeFor('workbuddy')),
+      ...checkAuthChild,
+      // P0-05：SDK 会合并 process.env，传净化覆盖层剔除本机 token / 别家 Key
+      env: agentSdkEnv('workbuddy', checkAuthChild.env),
       // A222：显式预算。SDK 默认 300000ms，会让这个 GET 挂 5 分钟并常驻
       // 一个登录 CLI；与探测共用 8 秒口径，需要真登录请走 /login/start。
       timeout: SDK_LOGIN_WAIT_MS,
@@ -620,33 +631,31 @@ app.post("/api/save-env-config", (req, res) => {
     return res.status(400).json({ error: '请至少配置 API Key 或 Auth Token' });
   }
   
-  const configuredVars: string[] = [];
-  
-  // 设置环境变量（仅在当前进程有效）
-  if (apiKey) {
-    process.env.CODEBUDDY_API_KEY = apiKey;
-    configuredVars.push('CODEBUDDY_API_KEY');
+  // P0-05（2026-12-18）：**不再把凭据写进 process.env**。
+  // API Key / Base URL 改为落到应用内凭据存储（与「Agent API Key」同一处，
+  // 按需注入给 WorkBuddy 子进程）；AUTH_TOKEN / INTERNET_ENVIRONMENT 不再由本
+  // 接口设置，需在启动应用前自行 export。
+  if (!apiKey) {
+    return res.status(400).json({
+      error:
+        '已停用：CODEBUDDY_AUTH_TOKEN 不再写入进程环境。请填写 API Key 保存到应用内凭据，或在启动应用前自行 export 该环境变量',
+    });
   }
-  if (authToken) {
-    process.env.CODEBUDDY_AUTH_TOKEN = authToken;
-    configuredVars.push('CODEBUDDY_AUTH_TOKEN');
+  try {
+    saveCredential('workbuddy', { key: apiKey, baseUrl });
+  } catch (e: any) {
+    return res.status(500).json({ error: e?.message || '保存凭据失败' });
   }
-  if (internetEnv) {
-    process.env.CODEBUDDY_INTERNET_ENVIRONMENT = internetEnv;
-    configuredVars.push('CODEBUDDY_INTERNET_ENVIRONMENT');
-  }
-  if (baseUrl) {
-    process.env.CODEBUDDY_BASE_URL = baseUrl;
-    configuredVars.push('CODEBUDDY_BASE_URL');
-  }
-  
-  // 凭据/环境变更后两套缓存都要作废，否则用户看到的清单还是旧的
-  invalidateAllModelCaches('POST /api/env 环境变量变更');
-  
-  res.json({ 
-    success: true, 
-    message: `已设置: ${configuredVars.join(', ')}`,
-    note: '环境变量仅在当前服务器进程有效，重启后需要重新设置'
+  invalidateAllModelCaches('POST /api/env 凭据变更');
+  const ignored: string[] = [];
+  if (authToken) ignored.push('CODEBUDDY_AUTH_TOKEN');
+  if (internetEnv) ignored.push('CODEBUDDY_INTERNET_ENVIRONMENT');
+  res.json({
+    success: true,
+    message: `已保存 API Key${baseUrl ? ' 与接入地址' : ''}（持久化，按需注入给 WorkBuddy）${
+      ignored.length ? `；${ignored.join(' / ')} 未设置（请在启动前 export）` : ''
+    }`,
+    note: 'API Key 保存在应用内凭据存储；不再写入进程环境变量',
   });
 });
 
@@ -671,11 +680,14 @@ async function loadSdkModels(force = false): Promise<{
   // 真的要问 SDK 了才记时间；命中上面那条缓存分支时保留原始取数时刻
   _setSdkProbedAt(Date.now());
   console.log("[Models] Creating session to fetch available models...");
+  const modelRuntime = sdkRuntimeFor('workbuddy');
   const session = await unstable_v2_createSession({
     // A155 / A211：取模型清单必须和对话、登录检查连到**同一个产品版本**。
     // sdkRuntimeFor() 现在按生效 profile 派生三项；写死国内版会在官方把活跃
     // 目录切到 .workbuddy-ai 之后拿回另一套清单，或直接 401。
-    ...sdkRuntimeFor('workbuddy'),
+    ...modelRuntime,
+    // P0-05：SDK 合并 process.env，传净化覆盖层剔除本机 token / 别家 Key
+    env: agentSdkEnv('workbuddy', modelRuntime.env),
     cwd: process.cwd()
   });
 

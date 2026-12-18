@@ -6,9 +6,9 @@
  *   1. **声明与识别必须一致** —— `credential.keyEnv` 里写的变量名，必须
  *      同时出现在 `authEnvs` 里。否则用户在设置页填了 Key，探测仍然说
  *      「未登录」（它只认 authEnvs），而界面会显示「已配置」—— 两边各说各话。
- *   2. **保存真的落到进程环境** —— 适配器读的是 `process.env`，不是我们的
- *      文件。写完不注入，等于写了个没人读的 JSON。
- *   3. **清除真的把变量删掉** —— 只删文件不删环境变量，界面会回到「未配置」
+ *   2. **保存真的能被读到** —— P0-05 起不再写进 `process.env`（停广播），
+ *      生效层是 credentialEnvFor / credentialLookupEnv / agentSpawnEnv。
+ *   3. **清除真的让凭据不可见** —— 只删文件不清视图，界面会回到「未配置」
  *      但调用仍然带着旧 Key，是最难查的一类状态不一致。
  *   4. **宿主继承的全局开关必须净化** —— `NODE_TLS_REJECT_UNAUTHORIZED=0`
  *      会被 SDK 透传给所有 Agent CLI，等于全局关闭 TLS 证书校验（见 [8] 段）。
@@ -43,9 +43,15 @@ function eq(a: unknown, b: unknown, label: string) {
 
 // 动态 import：必须在 OPC_DATA_DIR 设好之后（db.ts 在 import 时就定下 dataDir）
 const { AGENT_DEFS, findDef } = await import('../server/agents/definitions.js');
-const { listCredentials, getCredential, saveCredential, clearCredential } = await import(
-  '../server/agent-credentials.js'
-);
+const {
+  listCredentials,
+  getCredential,
+  saveCredential,
+  clearCredential,
+  credentialEnvFor,
+  credentialLookupEnv,
+  agentSpawnEnv,
+} = await import('../server/agent-credentials.js');
 const {
   inspectCodexCredentials,
   inspectKimiCodeCredentials,
@@ -114,13 +120,16 @@ console.log('\n[2] 列表：只列声明过的，且初始为未配置');
   ok(!!wb.hint, '带填写指引');
 }
 
-console.log('\n[3] 保存：落盘 + 注入进程环境');
+console.log('\n[3] 保存：落盘 + 按需注入视图（不写 process.env）');
 {
   const view = saveCredential('workbuddy', { key: 'cb-abcdefghijklmn' });
   ok(view.configured, '保存后标记为已配置');
   ok(view.masked.includes('****'), '只回显掩码', view.masked);
   ok(!view.masked.includes('abcdefghij'), '掩码不泄露中段', view.masked);
-  eq(process.env.CODEBUDDY_API_KEY, 'cb-abcdefghijklmn', 'Key 已注入 process.env（SDK 读的就是这里）');
+  ok(process.env.CODEBUDDY_API_KEY === undefined, '★ 停广播：保存后不写进 process.env');
+  eq(credentialEnvFor('workbuddy').CODEBUDDY_API_KEY, 'cb-abcdefghijklmn', '按需视图拿到 Key（spawn 时注入）');
+  eq(credentialLookupEnv('workbuddy').CODEBUDDY_API_KEY, 'cb-abcdefghijklmn', '只读判定视图拿到 Key');
+  eq(agentSpawnEnv('workbuddy').CODEBUDDY_API_KEY, 'cb-abcdefghijklmn', 'agentSpawnEnv 给该 Agent 注入 Key');
 
   const file = path.join(tmp, 'agent-credentials.json');
   ok(fs.existsSync(file), '凭据文件已落盘', file);
@@ -135,27 +144,28 @@ console.log('\n[3] 保存：落盘 + 注入进程环境');
 console.log('\n[4] 只改接入地址时不清掉 Key');
 {
   saveCredential('gemini', { key: 'AIzaTESTKEY1234', baseUrl: 'https://gw.example.com/' });
-  eq(process.env.GEMINI_API_KEY, 'AIzaTESTKEY1234', 'gemini Key 已注入');
-  eq(process.env.GOOGLE_GEMINI_BASE_URL, 'https://gw.example.com', '接入地址去掉尾部斜杠后注入');
+  eq(credentialEnvFor('gemini').GEMINI_API_KEY, 'AIzaTESTKEY1234', 'gemini Key 在按需视图里');
+  eq(credentialEnvFor('gemini').GOOGLE_GEMINI_BASE_URL, 'https://gw.example.com', '接入地址去掉尾部斜杠后注入');
 
   // 不带 key 的第二次保存（只改 baseUrl）
   const v = saveCredential('gemini', { baseUrl: 'https://gw2.example.com' });
   eq(v.configured, true, '第二次保存（只给 baseUrl）仍保留 Key');
-  eq(process.env.GEMINI_API_KEY, 'AIzaTESTKEY1234', 'Key 没被空值覆盖');
-  eq(process.env.GOOGLE_GEMINI_BASE_URL, 'https://gw2.example.com', '接入地址已更新');
+  eq(credentialEnvFor('gemini').GEMINI_API_KEY, 'AIzaTESTKEY1234', 'Key 没被空值覆盖');
+  eq(credentialEnvFor('gemini').GOOGLE_GEMINI_BASE_URL, 'https://gw2.example.com', '接入地址已更新');
 }
 
-console.log('\n[5] 清除：文件与进程环境一起清');
+console.log('\n[5] 清除：文件与按需视图一起清');
 {
   const v = clearCredential('workbuddy')!;
   eq(v.configured, false, '清除后为未配置');
-  eq(process.env.CODEBUDDY_API_KEY, undefined, '环境变量已删除（否则调用仍带着旧 Key）');
+  eq(credentialEnvFor('workbuddy').CODEBUDDY_API_KEY, undefined, '按需视图已清空（否则调用仍带着旧 Key）');
+  ok(process.env.CODEBUDDY_API_KEY === undefined, '进程环境始终没有 Key');
   const raw = JSON.parse(fs.readFileSync(path.join(tmp, 'agent-credentials.json'), 'utf8'));
   eq(raw.workbuddy, undefined, '文件里该条目已删除');
   ok(!!raw.gemini, '其它 Agent 的凭据不受影响');
 
   clearCredential('gemini');
-  eq(process.env.GOOGLE_GEMINI_BASE_URL, undefined, '清除 gemini 时接入地址一起删');
+  eq(credentialEnvFor('gemini').GOOGLE_GEMINI_BASE_URL, undefined, '清除 gemini 时接入地址一起删');
 }
 
 console.log('\n[6] 边界：不支持的 Agent 直接拒绝');

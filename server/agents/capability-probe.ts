@@ -235,7 +235,7 @@ export async function probeCapabilities(
   const res = await spawn(target, argv, {
     timeoutMs,
     cwd: options.cwd,
-    env: childEnv(),
+    env: childEnv(agentId),
   });
 
   if (res.timedOut) {

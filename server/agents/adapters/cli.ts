@@ -25,6 +25,7 @@ import { currentPermissionRules } from '../../permission-rules.js';
 // 两档、弹不出范围选择器，但授权检查在公共路径上：有授权就自动放行，无授权照旧问。
 import { hasAgentGrant } from '../../permission-grants.js';
 import { agentChildEnv } from '../../child-env.js';
+import { agentSpawnEnv, credentialLookupEnv } from '../../agent-credentials.js';
 import {
   CLI_PERMISSION_OPTIONS,
   buildDenialMessage,
@@ -317,15 +318,18 @@ export function describeCliFailure(input: CliFailureInput): string {
  * 导出给能力标定（P3）复用：标定也必须用同一套环境起子进程，
  * 否则会出现「标定说 JSON 解析不了、正常对话却好好的」这种口径不一致。
  */
-export function childEnv(): NodeJS.ProcessEnv {
-  return agentChildEnv({
+export function childEnv(agentId?: string): NodeJS.ProcessEnv {
+  const extra = {
     NO_COLOR: '1',
     FORCE_COLOR: '0',
     CI: '1',
     TERM: 'dumb',
     // 部分 CLI 会因 stdin 非 TTY 而进入交互模式，显式关掉
     NODE_NO_WARNINGS: '1',
-  });
+  };
+  // 传了 agentId：走按需注入（只带该 Agent 自己的凭据 + 剔除别家 Key）；
+  // 没传（如跨 Agent 的工具调用）：只做剔除，不注入任何凭据。
+  return agentId ? agentSpawnEnv(agentId, extra) : agentChildEnv(extra);
 }
 
 /**
@@ -760,7 +764,8 @@ export class CliAdapter implements AgentProvider {
 
     // 其余 Agent 统一走纯函数解析（支持 authFileBaseEnv 覆盖配置根与
     // authFileFirst 优先级），命中顺序与文案都从这里出。
-    const resolved = resolveCliCredentialSources(d, { env: process.env, home: os.homedir() });
+    // 判定「是否已配置」：进程 env + 应用内保存的凭据（只读视图，不传给子进程）
+    const resolved = resolveCliCredentialSources(d, { env: credentialLookupEnv(d.descriptor.id), home: os.homedir() });
     if (resolved.hit) {
       const hint =
         resolved.hit.kind === 'env'
@@ -930,7 +935,7 @@ export class CliAdapter implements AgentProvider {
         // 挂一个看不见的窗口，stdout 永远不出东西。
         // A176：会话 id 由宿主注入，MCP 配置里不写死；kb.search 只信任这个环境变量。
         env: {
-          ...childEnv(),
+          ...childEnv(this.descriptor.id),
           ...(ctx.sessionId ? { OPC_KB_SESSION_ID: ctx.sessionId } : {}),
           ...(target.env ?? {}),
         },

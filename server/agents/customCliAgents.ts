@@ -36,6 +36,7 @@
  */
 
 import fs from 'node:fs';
+import { agentChildEnv } from '../child-env.js';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -286,6 +287,8 @@ export function trialCustomCli(
 
     const child = spawn(resolvedPath, args, {
       cwd: cwd || process.cwd(),
+      // 不传 env 默认继承整份 process.env（含 token 与别家 Key）；统一走收口函数
+      env: agentChildEnv(),
       shell: false,
       windowsHide: true,
       stdio: spec.stdin ? ['pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'],

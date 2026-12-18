@@ -64,6 +64,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { promises as fsPromises } from 'node:fs';
 import { dataDirPath } from './paths.js';
+import { agentChildEnv } from './child-env.js';
 import * as db from './db.js';
 
 /** 单条 git 命令的预算。正常毫秒级；网络完全不参与（绝不 push/pull） */
@@ -75,7 +76,11 @@ const GIT_TIMEOUT_MS = 30_000;
  * 会把部分消息翻成中文——虽然 A244 之后判定不再依赖文案，但日志一致性
  * 仍值得钉死，成本为零。Git for Windows 不带 .mo，此项对它无感。
  */
-const GIT_ENV = { ...process.env, LC_ALL: 'C', LANGUAGE: 'C' };
+// 统一走 agentChildEnv 出口：git 子进程不需要也不该拿到本机 token / 厂商 Key
+const gitEnv = (extra?: Record<string, string>) => ({
+  ...agentChildEnv({ LC_ALL: 'C', LANGUAGE: 'C' }),
+  ...(extra ?? {}),
+});
 
 export function git(
   args: string[],
@@ -87,7 +92,7 @@ export function git(
     execFile(
       'git',
       args,
-      { cwd, timeout: GIT_TIMEOUT_MS, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: { ...GIT_ENV, ...extraEnv } },
+      { cwd, timeout: GIT_TIMEOUT_MS, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: gitEnv(extraEnv) },
       (err, stdout, stderr) => {
         resolve({ ok: !err, stdout: stdout?.toString() ?? '', stderr: stderr?.toString() ?? '' });
       }

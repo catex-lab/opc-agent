@@ -2,8 +2,11 @@
  * #15 多账号 profile · 服务端与接线闸门。
  *
  * 最怕的不是「切不了」，而是**切了但没生效**：active 改了、界面显示新账号，
- * 进程环境里却还是上一把 Key，或残留了上一个账号的网关地址。所以这里的
- * 每条正向断言都同时钉住「落盘形状」「内存 active」「process.env」三层。
+ * 生效层却还是上一把 Key，或残留了上一个账号的网关地址。所以这里的每条正向
+ * 断言都同时钉住「落盘形状」「内存 active」「按需注入的凭据视图」三层。
+ *
+ * 2026-12-18（P0-05）：应用内凭据**不再写进 process.env**（停广播），
+ * 生效层改为 credentialEnvFor / credentialLookupEnv / agentSpawnEnv。
  *
  * 另守一条兼容红线：**单账号时仍按旧形状写盘**。老版本读不懂
  * `{active, profiles}`，一旦升级就写新形状，用户降级 / 回滚会直接丢 Key。
@@ -76,7 +79,7 @@ console.log('\n[1] 接线契约：三个端点 + 统一缓存失效 + 前端动�
     deleteRoute:
       /deleteProfile\(agentId, name\)/.test(routeBody(f.routes, 'app.delete("/api/agent-credentials/:agentId/profiles/:name"')) &&
       /invalidateAllModelCaches\(/.test(routeBody(f.routes, 'app.delete("/api/agent-credentials/:agentId/profiles/:name"')),
-    maskedOnly: /mask\(key\)/.test(f.store) && /masked: mask\(/.test(f.store),
+    maskedOnly: /maskCredential\(key\)/.test(f.store) && /masked: maskCredential\(/.test(f.store),
     frontend:
       /data-credential-profiles=/.test(f.editor) &&
       /data-credential-profile=/.test(f.editor) &&
@@ -93,7 +96,7 @@ console.log('\n[1] 接线契约：三个端点 + 统一缓存失效 + 前端动�
     ['switchRoute', 'routes', 'switchProfile(agentId, name)', 'listProfiles(agentId)'],
     ['profilesRoute', 'routes', 'res.json(listProfiles(agentId))', 'res.json({})'],
     ['deleteRoute', 'routes', 'deleteProfile(agentId, name)', 'listProfiles(agentId)'],
-    ['maskedOnly', 'store', 'masked: mask(key)', 'masked: key'],
+    ['maskedOnly', 'store', 'masked: maskCredential(key)', 'masked: key'],
     ['frontend', 'editor', 'data-credential-profiles=', 'data-removed='],
   ];
   for (const [key, file, from, to] of probes) {
@@ -115,6 +118,9 @@ const {
   listProfiles,
   deleteProfile,
   getRawCredential,
+  credentialEnvFor,
+  credentialLookupEnv,
+  agentSpawnEnv,
   loadAgentCredentials,
   __resetCredentialCache,
 } = await import('../server/agent-credentials.js');
@@ -137,7 +143,9 @@ console.log('\n[2] 旧形状兼容：老数据当 default 账号读，升级不�
     '账号列表出参不含明文 Key（只有掩码）'
   );
   loadAgentCredentials();
-  eq(process.env.ARK_API_KEY, KEY_A, '冷启动注入的是 active 账号的 Key');
+  eq(credentialEnvFor('doubao').ARK_API_KEY, KEY_A, '冷启动按需视图是 active 账号的 Key');
+  ok(process.env.ARK_API_KEY === undefined, '★ 停广播：应用内凭据不写进 process.env');
+  eq(agentSpawnEnv('doubao').ARK_API_KEY, KEY_A, 'agentSpawnEnv 给该 Agent 注入自己的 Key');
 }
 
 console.log('\n[3] 单账号仍写旧形状；另存新账号才升级形状');
@@ -156,7 +164,8 @@ console.log('\n[3] 单账号仍写旧形状；另存新账号才升级形状');
   ok(!!shape.profiles && shape.active === '工作号', '第二个账号落成新形状且立刻激活');
   eq(Object.keys(shape.profiles).sort(), ['default', '工作号'].sort(), '两个账号都在');
   eq(getRawCredential('doubao').key, KEY_B, '原始 Key 读到的是新账号');
-  eq(process.env.ARK_API_KEY, KEY_B, '进程环境也换成新账号的 Key');
+  eq(credentialEnvFor('doubao').ARK_API_KEY, KEY_B, '按需视图换成新账号的 Key');
+  ok(process.env.ARK_API_KEY === undefined, '★ 保存后 process.env 仍不含 Key');
 
   // 跨模块肯定式：鉴权校验拿到的必须是当前 active 账号，而不是 default
   const endpoint = readonlyEndpointOf('doubao');
@@ -170,12 +179,12 @@ console.log('\n[4] 切换：env 与网关地址一起换，旧值不残留');
 {
   /** 「切到新账号后 env 真是新 Key」这条断言抽出来给反向探针对照。 */
   const switchedProbe = () =>
-    getRawCredential('doubao').key === KEY_A && process.env.ARK_API_KEY === KEY_A;
+    getRawCredential('doubao').key === KEY_A && credentialEnvFor('doubao').ARK_API_KEY === KEY_A;
 
   const view = switchProfile('doubao', 'default');
   eq(view.activeProfile, 'default', '切回 default');
   eq(getRawCredential('doubao').key, KEY_A, '原始 Key 回到 A');
-  eq(process.env.ARK_API_KEY, KEY_A, '进程环境回到 A');
+  eq(credentialEnvFor('doubao').ARK_API_KEY, KEY_A, '按需视图回到 A');
   ok(switchedProbe(), '切换后三层一致（肯定式）');
 
   // 反向探针：同一条探针在「不切换」时为真、「切到 B」时为假。
@@ -188,10 +197,13 @@ console.log('\n[4] 切换：env 与网关地址一起换，旧值不残留');
   // 网关地址残留：profile 有 baseUrl，切到没有 baseUrl 的账号必须清掉
   saveCredential('gemini', { key: 'AIza-GEM-A', baseUrl: 'https://gw-a.example.com', name: 'A' });
   saveCredential('gemini', { key: 'AIza-GEM-B', name: 'default' });
-  eq(process.env.GOOGLE_GEMINI_BASE_URL, undefined, '切到没有网关地址的账号时旧网关被清掉');
+  eq(credentialEnvFor('gemini').GOOGLE_GEMINI_BASE_URL, undefined, '切到没有网关地址的账号时旧网关被清掉');
   switchProfile('gemini', 'A');
-  eq(process.env.GOOGLE_GEMINI_BASE_URL, 'https://gw-a.example.com', '切回来网关地址恢复');
-  eq(process.env.GEMINI_API_KEY, 'AIza-GEM-A', 'Key 也跟着切回来');
+  eq(credentialEnvFor('gemini').GOOGLE_GEMINI_BASE_URL, 'https://gw-a.example.com', '切回来网关地址恢复');
+  eq(credentialEnvFor('gemini').GEMINI_API_KEY, 'AIza-GEM-A', 'Key 也跟着切回来');
+  eq(credentialLookupEnv('gemini').GEMINI_API_KEY, 'AIza-GEM-A', '只读判定视图同步到新账号');
+  ok(process.env.GEMINI_API_KEY === undefined && process.env.GOOGLE_GEMINI_BASE_URL === undefined,
+    '★ 切换全程不写 process.env');
 }
 
 console.log('\n[5] 删除：回落 active，最后一个账号不许删');
@@ -201,7 +213,7 @@ console.log('\n[5] 删除：回落 active，最后一个账号不许删');
   const after = deleteProfile('doubao', '工作号');
   eq(after.active, 'default', '删掉当前账号后回落到 default');
   eq(after.profiles.map(p => p.name), ['default'], '只剩一个账号');
-  eq(process.env.ARK_API_KEY, KEY_A, '删除后 env 指向留下的那个账号');
+  eq(credentialEnvFor('doubao').ARK_API_KEY, KEY_A, '删除后按需视图指向留下的那个账号');
   ok(
     raw().doubao.profiles === undefined,
     '剩一个账号时退回旧形状（再次保证降级可读）'
@@ -225,7 +237,8 @@ console.log('\n[5] 删除：回落 active，最后一个账号不许删');
 
   const cleared = clearCredential('doubao');
   eq(cleared?.profileCount, 0, '清除后账号数归零');
-  eq(process.env.ARK_API_KEY, undefined, '清除后环境变量也删干净');
+  eq(credentialEnvFor('doubao').ARK_API_KEY, undefined, '清除后按需视图为空');
+  eq(credentialLookupEnv('doubao').ARK_API_KEY, undefined, '清除后只读判定视图也为空');
 }
 
 console.log('\n[6] 非法输入边界');

@@ -167,7 +167,7 @@ export class CliPort implements AgentPort {
           return (yield* q);
         }
         const env: Record<string, string> = {
-          ...(childEnv() as Record<string, string>),
+          ...(childEnv(port.agentId) as Record<string, string>),
           ...(target.env ?? {}),
           NO_COLOR: '1',
           FORCE_COLOR: '0',

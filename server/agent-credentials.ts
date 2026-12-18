@@ -9,9 +9,15 @@
  * 地方能填**。于是「豆包 / Gemini 未登录」变成用户自己解不开的死结：
  * 名册写着未登录，点进去也没有登录入口。
  *
- * 这里补的就是那条入口：设置页填 Key → 落盘到 data 目录 → 注入 `process.env`
- * → 探测与调用读到的就是它。对适配器而言，这与「用户自己 export 过」**完全
- * 等价**，所以不需要在适配器里加任何分支。
+ * 这里补的就是那条入口：设置页填 Key → 落盘到 data 目录 → **spawn 某个 Agent 时
+ * 按需注入给该 Agent 的子进程**（`credentialEnvFor` / `agentSpawnEnv` / `agentSdkEnv`）。
+ *
+ * 2026-12-18（P0-05）：**不再把 Key 写进 `process.env`**。以前启动时全量注入
+ * 进程环境，等于把每个厂商的 Key 广播给所有子进程与整个 Node 进程（任何插件/
+ * 依赖都能读到）。现在进程 env 只反映「用户自己 export 的」；应用内保存的凭据
+ * 只在拉起对应 Agent 时经 `agentChildEnv` 的显式变量传入，且 `agentChildEnv`
+ * 会剔掉其他厂商的 Key。进程内「是否已配置」的判定走 `credentialLookupEnv()`
+ * 只读视图（绝不可传给子进程）。
  *
  * ## 为什么落在 data 目录而不是数据库
  *
@@ -31,6 +37,7 @@ import fs from 'fs';
 import path from 'path';
 import { allAgentDefs, findDef, isRetiredAgentId } from './agents/definitions.js';
 import { dataDirPath } from './paths.js';
+import { agentChildEnv, agentSdkEnvOverlay } from './child-env.js';
 
 /**
  * 落盘结构（#15 多账号 profile，向后兼容）。
@@ -146,54 +153,105 @@ export function credentialSpecOf(agentId: string) {
 }
 
 /**
- * 把一条凭据注入进程环境。
+ * 某个 Agent 当前激活账号应注入子进程的凭据变量（只含显式要设的，不含宿主环境）。
  *
  * 空串视为「没填」—— 写一个空的环境变量会让 `authEnvs` 的
  * `trim().length > 0` 判断失效，还会让 CLI 以为「Key 存在但为空」。
  */
-function applyToEnv(agentId: string, entry: ProfileEntry): void {
+export function credentialEnvFor(agentId: string): Record<string, string> {
   const spec = credentialSpecOf(agentId);
-  if (!spec) return;
-
+  if (!spec) return {};
+  const entry = activeEntryOf(readStore(), agentId);
+  const out: Record<string, string> = {};
   const key = (entry.key ?? '').trim();
-  if (key) {
-    // 写第一个候选名（其余候选保持原样：用户环境里若已有别名，不该被清掉）
-    process.env[spec.keyEnv[0]] = key;
-  }
-
+  if (key) out[spec.keyEnv[0]] = key;
   if (spec.baseUrlEnv) {
     const base = (entry.baseUrl ?? '').trim().replace(/\/+$/, '');
-    if (base) process.env[spec.baseUrlEnv] = base;
-    else delete process.env[spec.baseUrlEnv];
+    if (base) out[spec.baseUrlEnv] = base;
   }
+  return out;
+}
+
+/** 该 Agent 允许透传 / 注入的凭据变量名（authEnvs + credential.keyEnv + baseUrlEnv） */
+export function allowedCredentialEnvNames(agentId: string): string[] {
+  const def = findDef(agentId);
+  if (!def) return [];
+  const names = new Set<string>();
+  for (const n of def.authEnvs ?? []) names.add(n);
+  for (const n of def.credential?.keyEnv ?? []) names.add(n);
+  if (def.credential?.baseUrlEnv) names.add(def.credential.baseUrlEnv);
+  return [...names];
 }
 
 /**
- * 启动时调用：把已保存的凭据全部注入进程环境。
+ * 拉起某个 Agent 子进程时用的完整 env：宿主 env（已剔除敏感项）+
+ * 该 Agent 已保存的凭据（按需注入）+ 调用方显式变量。
+ */
+export function agentSpawnEnv(
+  agentId: string,
+  extra: Record<string, string | undefined> = {}
+): NodeJS.ProcessEnv {
+  return agentChildEnv(
+    { ...credentialEnvFor(agentId), ...extra },
+    { allowCredentialEnv: allowedCredentialEnvNames(agentId) }
+  );
+}
+
+/**
+ * 厂商 SDK 通道用的 env 覆盖层（见 child-env.ts agentSdkEnvOverlay）：
+ * 把宿主里的敏感变量显式置 undefined 抹掉，再叠加该 Agent 的已存凭据与显式变量。
+ */
+export function agentSdkEnv(
+  agentId: string,
+  extra: Record<string, string | undefined> = {}
+): Record<string, string> {
+  return agentSdkEnvOverlay(
+    { ...credentialEnvFor(agentId), ...extra },
+    { allowCredentialEnv: allowedCredentialEnvNames(agentId) }
+  );
+}
+
+/**
+ * 仅用于**进程内**「这个 Agent 是否已配置凭据」的判定：process.env + 已保存凭据的只读视图。
  *
- * 必须在 `registry` 首次探测**之前**跑完（server/index.ts 顶部），
- * 否则冷启动那一轮探测会按「没有 Key」给出 needs-auth，用户要等 5 分钟
- * TTL 过期或手动刷新才会看到正确状态。
+ * ⚠️ 绝不能把它传给 spawn / SDK —— 那会把全部厂商 Key 又塞回子进程。
+ * 不传 agentId 时叠加全部已保存凭据（供跨 Agent 的通用判定）；传了只叠加该 Agent。
+ */
+export function credentialLookupEnv(agentId?: string): NodeJS.ProcessEnv {
+  const store = readStore();
+  const out: NodeJS.ProcessEnv = { ...process.env };
+  const ids = agentId ? [agentId] : Object.keys(store);
+  for (const id of ids) {
+    const spec = credentialSpecOf(id);
+    if (!spec) continue;
+    const entry = activeEntryOf(store, id);
+    const key = (entry.key ?? '').trim();
+    if (key) out[spec.keyEnv[0]] = key;
+    if (spec.baseUrlEnv) {
+      const base = (entry.baseUrl ?? '').trim().replace(/\/+$/, '');
+      if (base) out[spec.baseUrlEnv] = base;
+    }
+  }
+  return out;
+}
+
+/**
+ * 启动时调用：预热内存镜像。
+ *
+ * 2026-12-18：**不再把凭据写进 process.env**（P0-05）。以前这里全量注入进程环境，
+ * 等于把所有厂商的 Key 广播给所有子进程。现在改为按需注入（见 agentSpawnEnv）。
+ * 保留这个函数是给 server/index.ts 的启动顺序留位，并确保冷启动首轮探测前
+ * 凭据缓存已就绪。
  */
 export function loadAgentCredentials(): void {
-  const store = readStore();
-  for (const agentId of Object.keys(store)) {
-    // #15：每个 Agent 只注入它当前激活的那个账号，不是把所有账号的 Key 依次
-    // 覆盖进同一组环境变量（那样最后一个 profile 会意外生效）。
-    applyToEnv(agentId, activeEntryOf(store, agentId));
-  }
+  readStore();
 }
 
-/** 切换 / 删除账号前先把这组变量清干净，避免上个账号的网关地址残留。 */
-function resetEnvFor(agentId: string): void {
-  const spec = credentialSpecOf(agentId);
-  if (!spec) return;
-  for (const n of spec.keyEnv) delete process.env[n];
-  if (spec.baseUrlEnv) delete process.env[spec.baseUrlEnv];
-}
-
-/** 掩码：只露头尾，够用户确认「填的是哪一把」而不泄露全文 */
-function mask(key: string): string {
+/**
+ * 掩码：只露头尾，够用户确认「填的是哪一把」而不泄露全文。
+ * 全应用唯一口径（P0-05）：其他地方一律调用 maskCredential，不许各写一套头尾长度。
+ */
+export function maskCredential(key: string): string {
   const v = key.trim();
   if (!v) return '';
   if (v.length <= 10) return `${v.slice(0, 2)}****`;
@@ -243,7 +301,7 @@ function viewOf(agentId: string): CredentialView | null {
     baseUrlEnv: spec.baseUrlEnv,
     hint: spec.hint,
     configured: key.length > 0,
-    masked: mask(key),
+    masked: maskCredential(key),
     baseUrl: (entry.baseUrl ?? '').trim(),
     fromEnv: !key && !!envHit,
     activeProfile: norm.active,
@@ -347,11 +405,6 @@ export function saveCredential(
 
   writeStore(store);
 
-  // 清除时要把之前注入的变量删掉，否则「清除」后状态仍然是已配置
-  const active = store[agentId] ? activeEntryOf(store, agentId) : {};
-  if (!active.key) for (const n of spec.keyEnv) if (process.env[n]) delete process.env[n];
-  applyToEnv(agentId, active);
-
   return viewOf(agentId)!;
 }
 
@@ -380,7 +433,7 @@ export function listProfiles(agentId: string): ProfileListView {
       return {
         name,
         configured: key.length > 0,
-        masked: mask(key),
+        masked: maskCredential(key),
         baseUrl: (e.baseUrl ?? '').trim(),
       };
     }),
@@ -401,10 +454,8 @@ export function switchProfile(agentId: string, name: string): CredentialView {
   store[agentId] = denormalizeEntry(norm);
   writeStore(store);
 
-  // 关键是「先清后写」：不清的话新账号没填网关地址时，旧账号的
-  // baseUrl 会残留，请求打到上一个账号的网关上。
-  resetEnvFor(agentId);
-  applyToEnv(agentId, norm.profiles[target]);
+  // 2026-12-18：不再改写 process.env（P0-05）。下一次 spawn 时
+  // credentialEnvFor() 会读到新激活账号；清除/切换不会留下上个账号的 baseUrl。
   return viewOf(agentId)!;
 }
 
@@ -428,9 +479,6 @@ export function deleteProfile(agentId: string, name: string): ProfileListView {
   }
   store[agentId] = denormalizeEntry(norm);
   writeStore(store);
-
-  resetEnvFor(agentId);
-  applyToEnv(agentId, norm.profiles[norm.active]);
   return listProfiles(agentId);
 }
 
@@ -440,7 +488,6 @@ export function clearCredential(agentId: string): CredentialView | null {
   const store = { ...readStore() };
   delete store[agentId];
   writeStore(store);
-  resetEnvFor(agentId);
   return viewOf(agentId);
 }
 

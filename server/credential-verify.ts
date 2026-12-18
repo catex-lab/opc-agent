@@ -29,7 +29,7 @@
  */
 
 import { findDef } from './agents/definitions.js';
-import { credentialSpecOf, getRawCredential } from './agent-credentials.js';
+import { credentialLookupEnv, credentialSpecOf, getRawCredential } from './agent-credentials.js';
 import {
   modelsUrlOf,
   normalizeBaseUrl,
@@ -108,7 +108,7 @@ export function readonlyEndpointOf(agentId: string): ReadonlyEndpoint | null {
   }
 
   // 环境变量也算「已配置」：开发态 export 的 Key 同样应该能被校验。
-  const key = saved.key || spec.keyEnv.map(n => (process.env[n] ?? '').trim()).find(Boolean) || '';
+  const key = saved.key || spec.keyEnv.map(n => (credentialLookupEnv(agentId)[n] ?? '').trim()).find(Boolean) || '';
   if (!key) return null;
 
   const dialect: ProviderDialect = def.http?.dialect ?? (agentId === 'gemini' ? 'gemini' : 'openai');
@@ -222,7 +222,7 @@ export async function verifyCredential(
     const spec = credentialSpecOf(agentId);
     const hasKey =
       !!stored.key ||
-      !!spec?.keyEnv.map(n => (process.env[n] ?? '').trim()).find(Boolean);
+      !!spec?.keyEnv.map(n => (credentialLookupEnv(agentId)[n] ?? '').trim()).find(Boolean);
     return finish(false, '', hasKey ? 'no-readonly-endpoint' : 'no-credential');
   }
 

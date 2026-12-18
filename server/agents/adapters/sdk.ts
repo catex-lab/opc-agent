@@ -52,7 +52,7 @@ import { appendFailureAdvice } from '../recovery.js';
 // （见 node_modules/@tencent-ai/agent-sdk/lib/transport/process-transport.js），
 // 不走我们的 agentChildEnv 收口。必须在 options.env 里用 undefined 覆盖掉
 // 本机 token —— SDK 正是用 `undefined` 表示该变量不传给子进程（类型也允许）。
-import { OPC_LOCAL_TOKEN_ENV } from '../../../shared/harness-protocol.js';
+import { agentSdkEnv, credentialLookupEnv } from '../../agent-credentials.js';
 // P5 修2：首内容等待说明的看门狗（与 claude/codex 同一份）
 // A222：登录流全局单飞。探测必须先让路，且只在流活着时下发它的 URL。
 import { activeLoginFlowAuthUrl, isLoginFlowActive } from '../loginFlow.js';
@@ -169,21 +169,15 @@ export function cliOverride(): string | undefined {
 }
 
 /**
- * B5：SDK 自己 spawn CLI 子进程，不走我们的 `agentChildEnv()` 收口 ——
- * 它的 transport 是 `{ ...process.env, ...options.env }`（`process-transport.js`），
- * 所以本机 API token 会随 `process.env` 一起被继承到 CLI 手里。
+ * B5（2026-12-18 重写，P0-05）：SDK 自己 spawn CLI 子进程，transport 是
+ * `{ ...process.env, ...options.env }`（process-transport.js），不走我们的
+ * `agentChildEnv()` 收口。旧的 `withoutLocalToken` 只从一个**本来就不含 token**
+ * 的对象上删键，逻辑无效（V30-SEC-1）。
  *
- * CLI 子进程不需要这个 token（它只用于宿主 → OPC server 的本机鉴权），
- * 显式从注入的 env 里摘掉。两处 options（会话池 / one-shot 回退）共用，
- * 避免"改了一处、另一处还在漏"。
- *
- * 注意：`Options.env`（one-shot）类型是 `Record<string, string>` 不收
- * undefined，所以用解构剔除而不是塞 undefined —— 两条路径行为一致。
+ * 现在统一用 `agentSdkEnv()`：它返回覆盖层，把宿主里所有需要剔除的变量
+ * （本机 token / 更新信任锚 / CDP / 别家厂商 Key）显式置 undefined（SDK 语义：
+ * undefined = 不传给子进程），再叠加该 Agent 自己允许的凭据。
  */
-export function withoutLocalToken(env: Record<string, string>): Record<string, string> {
-  const { [OPC_LOCAL_TOKEN_ENV]: _omit, ...rest } = env;
-  return rest;
-}
 /** 空闲多久后回收 CLI 进程（每个 ≈24MB 内存 + 一个 node 进程） */
 const SESSION_IDLE_MS = 10 * 60 * 1000;
 /** 池上限：同时活着的 CLI 进程数（LRU 淘汰） */
@@ -455,7 +449,8 @@ export class SdkAdapter implements AgentProvider {
       const live = activeLoginFlowAuthUrl();
       const state = this.loginStateOf();
       const envOk = Boolean(
-        process.env.CODEBUDDY_API_KEY || process.env.CODEBUDDY_AUTH_TOKEN
+        credentialLookupEnv(this.descriptor.id).CODEBUDDY_API_KEY ||
+          credentialLookupEnv(this.descriptor.id).CODEBUDDY_AUTH_TOKEN
       );
       this.status = {
         availability: 'needs-auth',
@@ -479,7 +474,8 @@ export class SdkAdapter implements AgentProvider {
 
     // 环境变量配置的凭据最优先，无需网络往返
     const envOk = Boolean(
-      process.env.CODEBUDDY_API_KEY || process.env.CODEBUDDY_AUTH_TOKEN
+      credentialLookupEnv(this.descriptor.id).CODEBUDDY_API_KEY ||
+        credentialLookupEnv(this.descriptor.id).CODEBUDDY_AUTH_TOKEN
     );
 
     let needsLogin = false;
@@ -494,9 +490,12 @@ export class SdkAdapter implements AgentProvider {
       // `this.runtime` 带着 internal / workbuddy.cn / ~/.workbuddy 三项。
       // A231：authenticate 不透传 settingSources，子进程拿 SDK 默认 none
       // 会「看不见登录态」—— 必须再套 sdkAuthChildFor 的 shim（见 sdkRuntime.ts）。
+      const authChild = sdkAuthChildFor(this.runtime);
       return unstable_v2_authenticate({
         ...this.runtime,
-        ...sdkAuthChildFor(this.runtime),
+        ...authChild,
+        // 探测也是 SDK spawn 的 CLI：同样走净化覆盖层，不能让它继承宿主 token / 别家 Key
+        env: agentSdkEnv(this.descriptor.id, authChild.env),
         // A178：把 SDK 默认的 300 秒登录等待压到 8 秒（见 SDK_LOGIN_WAIT_MS）
         timeout: SDK_LOGIN_WAIT_MS,
         onAuthUrl: async (authState: { authUrl?: string }) => {
@@ -889,7 +888,7 @@ export class SdkAdapter implements AgentProvider {
       ...this.runtime,
       // B5：SDK 合并 env 时 options.env 覆盖 process.env；undefined = 不传给
       // 子进程（实测 spawnSync 确认）。CLI 子进程不需要本机 API token。
-      env: withoutLocalToken(this.runtime.env),
+      env: agentSdkEnv(this.descriptor.id, this.runtime.env),
       cwd: ctx.cwd || process.cwd(),
       model: ctx.model,
       ...(fallback ? { fallbackModel: fallback } : {}),
@@ -1277,7 +1276,7 @@ export class SdkAdapter implements AgentProvider {
           // （OPC_SDK_SESSION_POOL=0）就立刻退回「接到另一个产品」。
           ...this.runtime,
           // B5：同会话池路径，回退 one-shot 也不能把本机 token 交给 CLI 子进程。
-          env: withoutLocalToken(this.runtime.env),
+          env: agentSdkEnv(this.descriptor.id, this.runtime.env),
           cwd: ctx.cwd || process.cwd(),
           model: ctx.model,
           ...(fallback ? { fallbackModel: fallback } : {}),

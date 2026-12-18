@@ -26,6 +26,7 @@
  */
 
 import fs from 'node:fs';
+import { credentialLookupEnv } from '../../agent-credentials.js';
 import { normalizeSessionCapabilities, type CapabilityDecl, type CapabilityInput } from '../../../shared/agent-capabilities.js';
 import { injectionDeclFor } from '../../extensions/targets.js';
 import path from 'node:path';
@@ -363,8 +364,9 @@ export class ClaudeSdkAdapter implements AgentProvider {
       return this.status;
     }
 
+    const envView = credentialLookupEnv('claude');
     const envConfigured = Boolean(
-      process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_CODE_OAUTH_TOKEN
+      envView.ANTHROPIC_API_KEY || envView.CLAUDE_CODE_OAUTH_TOKEN
     );
     this.status = {
       ...(envConfigured
@@ -389,8 +391,9 @@ export class ClaudeSdkAdapter implements AgentProvider {
   refreshCredential(): AgentStatus | null {
     if (!this.status?.installed) return null;
     const now = new Date().toISOString();
+    const envView = credentialLookupEnv('claude');
     const envConfigured = Boolean(
-      process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_CODE_OAUTH_TOKEN
+      envView.ANTHROPIC_API_KEY || envView.CLAUDE_CODE_OAUTH_TOKEN
     );
     const resolved: Pick<AgentStatus, 'availability' | 'message' | 'probeState' | 'statusSummary' | 'statusDetail'> =
       envConfigured

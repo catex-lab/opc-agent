@@ -47,6 +47,7 @@ import { bundledBinary } from '../../agents/adapters/codex-sdk.js';
 import { codexSandboxFor } from '../../agents/permissions.js';
 import { killProcessTree } from '../../agents/probe.js';
 import { sdkAccountEnvFor } from '../../sdk-accounts.js';
+import { agentSpawnEnv } from '../../agent-credentials.js';
 import { normalizePermissionOptions, type PermissionOption } from '../../../shared/permissions.js';
 import type { ScenarioTool } from '../../../shared/scenarios.js';
 import {
@@ -666,10 +667,11 @@ export class CodexAppServerPort implements AgentPort {
       throw new PortError('Codex 运行组件未就绪（找不到 codex 可执行文件）', false, 'not_installed');
     }
     const accountEnv = sdkAccountEnvFor(this.agentId);
-    const childEnv = Object.keys(accountEnv).length > 0 ? { ...process.env, ...accountEnv } : process.env;
     return spawn(bin, ['app-server'], {
       cwd: process.cwd(),
-      env: childEnv,
+      // 统一走 agentChildEnv 出口：剔除本机 token / 别家 Key / CDP 等敏感变量，
+      // 只注入该 Agent 自己的凭据与 SDK 账号变量。
+      env: agentSpawnEnv(this.agentId, accountEnv),
       shell: false,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],

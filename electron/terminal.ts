@@ -43,6 +43,7 @@
  */
 
 import { statSync } from 'node:fs';
+import { agentChildEnv } from '../server/child-env.js';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 
 /** 输出历史尾巴上限。再老的内容对「回来看看刚才输了什么」没有意义。 */
@@ -219,7 +220,7 @@ export class TerminalSession {
         cols: DEFAULT_COLS,
         rows: DEFAULT_ROWS,
         cwd,
-        env: { ...process.env, PROMPT: '$S' },
+        env: { ...agentChildEnv(), PROMPT: '$S' },
         // Windows 10+ 上 ConPTY 是默认；显式写出来，换平台时不靠隐式判断
         useConpty: process.platform === 'win32' ? true : undefined,
       });
@@ -280,7 +281,7 @@ export class TerminalSession {
         // 看着像 shell 串行了。提示符由渲染进程的自回显负责显示，cmd 这边压成
         // 一个空格即可（实测 PROMPT='' 会回退默认值，$S 才有效）。
         // 只影响这个子进程的环境，不动用户自己终端的 PROMPT。
-        env: { ...process.env, PROMPT: '$S' },
+        env: { ...agentChildEnv(), PROMPT: '$S' },
       });
     } catch (e) {
       return { ok: false, error: `启动 ${command} 失败：${e instanceof Error ? e.message : String(e)}` };

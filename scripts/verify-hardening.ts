@@ -249,74 +249,182 @@ console.log('\n[4] lucide 图标显式 size（A141 档位）');
   ok(/A141/.test(dialog), '肯定式：注释写明 24 是按钮档、14 是图标档，避免下棒误读');
 }
 
-// ------------------------------------------------- 5 本机 token 不进 Agent 子进程
-console.log('\n[5] 本机 API token 不随 Agent 子进程外泄');
+// -------------------------------------- 5 敏感 env 不随 Agent 子进程外泄（真实行为）
+console.log('\n[5] 敏感 env 不进 Agent 子进程（真实子进程探针 + 反向探针）');
 {
-  const { agentChildEnv } = await import('../server/child-env.js');
-  const saved = process.env.OPC_LOCAL_TOKEN;
+  const { spawnSync } = await import('node:child_process');
+  const {
+    agentChildEnv,
+    agentSdkEnvOverlay,
+    ALWAYS_STRIP_ENV,
+    PROVIDER_CREDENTIAL_ENV_NAMES,
+    isProviderCredentialEnvName,
+  } = await import('../server/child-env.js');
+  const {
+    agentSpawnEnv,
+    agentSdkEnv,
+    saveCredential,
+    __resetCredentialCache,
+  } = await import('../server/agent-credentials.js');
+
+  /** 真起一个 node 子进程，把它的 process.env 打印出来（唯一可信的「实际 env」） */
+  const probeChildEnv = (env: NodeJS.ProcessEnv): Record<string, string> => {
+    const r = spawnSync(process.execPath, ['-e', 'process.stdout.write(JSON.stringify(process.env))'], {
+      env,
+      encoding: 'utf8',
+      timeout: 15_000,
+      windowsHide: true,
+    });
+    if (r.status !== 0) throw new Error(`env probe child failed: ${r.stderr || r.error}`);
+    return JSON.parse(r.stdout) as Record<string, string>;
+  };
+
+  /** 不变量：给定一份实际子进程 env，返回它泄漏了哪些敏感变量名 */
+  const leakedSecrets = (env: Record<string, string | undefined>): string[] =>
+    Object.keys(env).filter(
+      k => env[k] !== undefined && (ALWAYS_STRIP_ENV.includes(k) || isProviderCredentialEnvName(k))
+    );
+
+  // 宿主环境注入「真凭据 + 本机敏感变量」夹具
+  const fixtures: Record<string, string> = {
+    OPC_LOCAL_TOKEN: 'probe-local-token',
+    OPC_UPDATE_PUBLIC_KEY: 'probe-update-key',
+    OPC_UPDATE_REPO: 'probe/repo',
+    OPC_UPDATE_MANIFEST_URL: 'https://example.invalid/manifest.json',
+    OPC_UPDATE_ALLOW_OVERRIDE: '1',
+    OPC_CDP_ENDPOINT: 'http://127.0.0.1:9222',
+    OPC_CDP_TARGET: 'ws://127.0.0.1:9222/devtools/page/x',
+    OPENAI_API_KEY: 'probe-openai-value-1234567890',
+    ANTHROPIC_API_KEY: 'probe-anthropic-value-1234567890',
+    OPC_CUSTOM_KEY_CUSTOM_AB12: 'probe-custom-key-1234567890',
+    BENIGN_PROBE: 'keep-me',
+  };
+  const saved: Record<string, string | undefined> = {};
   try {
-    process.env.OPC_LOCAL_TOKEN = 'probe-local-token';
-    const child = agentChildEnv({ NO_COLOR: '1', OPC_KEEP: 'yes' });
-    ok(child.NO_COLOR === '1' && child.OPC_KEEP === 'yes', 'extra 变量照常叠加（净化不是清空环境）');
-    ok(!('OPC_LOCAL_TOKEN' in child), '★ 子进程环境里没有 OPC_LOCAL_TOKEN');
-    ok(process.env.OPC_LOCAL_TOKEN === 'probe-local-token', '净化只作用于子进程副本，不动主进程 env');
-    ok(!('OPC_LOCAL_TOKEN' in agentChildEnv()), '默认路径（无 extra）同样不带 token');
-  } finally {
-    if (saved === undefined) delete process.env.OPC_LOCAL_TOKEN;
-    else process.env.OPC_LOCAL_TOKEN = saved;
-  }
+    for (const [k, v] of Object.entries(fixtures)) {
+      saved[k] = process.env[k];
+      process.env[k] = v;
+    }
+    // 存一条应用内凭据（workbuddy 的 CODEBUDDY_API_KEY）——绝不能因此写进 process.env
+    __resetCredentialCache();
+    saveCredential('workbuddy', { key: 'probe-workbuddy-key-1234567890' });
+    ok(process.env.CODEBUDDY_API_KEY === undefined,
+      '★ 保存应用内凭据不再写进主进程 process.env（P0-05 停广播）');
 
-  const source = stripComments(read('server/child-env.ts'));
-  const contract = (s: string) => /delete env\[OPC_LOCAL_TOKEN_ENV\]/.test(s);
-  ok(contract(source), '★ 收口函数在 overlay 之后显式删 token');
-  ok(!contract(source.replace(/delete env\[OPC_LOCAL_TOKEN_ENV\];/g, '')),
-    '★ 反向探针：删掉这一步 → 契约判红');
+    // (1) 通用出口：agentChildEnv（无 agentId）
+    const plain = probeChildEnv(agentChildEnv());
+    ok(plain.BENIGN_PROBE === 'keep-me', '普通环境变量照常继承（净化不是清空环境）');
+    ok(leakedSecrets(plain).length === 0,
+      '★ agentChildEnv 实际子进程 env 不含 token / 更新锚 / CDP / 任何厂商 Key',
+      leakedSecrets(plain).join(',') || '0 泄漏');
+    ok(!('ELECTRON_RUN_AS_NODE' in plain), '宿主继承的 ELECTRON_RUN_AS_NODE 被剔除');
 
-  const extraKeys = ['ELECTRON_RUN_AS_NODE', 'OPC_UPDATE_PUBLIC_KEY', 'OPC_UPDATE_REPO', 'OPC_UPDATE_MANIFEST_URL', 'OPC_UPDATE_ALLOW_OVERRIDE'];
-  const savedExtra: Record<string, string | undefined> = {};
-  try {
-    for (const k of extraKeys) {
-      savedExtra[k] = process.env[k];
-      process.env[k] = 'probe';
-    }
-    const cleaned = agentChildEnv();
-    for (const k of extraKeys) {
-      ok(!(k in cleaned), `★ 子进程环境剔除 ${k}`);
-      ok(source.includes(`delete env.${k}`), `收口函数显式删除 ${k}`);
-    }
-  } finally {
-    for (const k of extraKeys) {
-      if (savedExtra[k] === undefined) delete process.env[k];
-      else process.env[k] = savedExtra[k];
-    }
-  }
+    // (2) 按需注入：agentSpawnEnv('workbuddy') 只带本家 Key
+    const wb = probeChildEnv(agentSpawnEnv('workbuddy'));
+    ok(wb.CODEBUDDY_API_KEY === 'probe-workbuddy-key-1234567890',
+      '★ 该 Agent 自己的已存 Key 被按需注入到子进程');
+    ok(leakedSecrets(wb).filter(k => k !== 'CODEBUDDY_API_KEY').length === 0,
+      '★ 子进程 env 不含本机 token / 别家厂商 Key / CDP / 自建 Key',
+      leakedSecrets(wb).filter(k => k !== 'CODEBUDDY_API_KEY').join(',') || '0 泄漏');
+    const other = probeChildEnv(agentSpawnEnv('claude'));
+    ok(!('CODEBUDDY_API_KEY' in other) && !('OPENAI_API_KEY' in other),
+      '★ 别的 Agent 子进程拿不到 workbuddy 的 Key，也拿不到宿主里别家的 Key');
 
-  // 回归（2026-12-16）：显式声明的 ELECTRON_RUN_AS_NODE 必须活到子进程。
-  // DSH 的 ACP 启动靠它把桌面 exe 当 node 跑；若被无差别删掉，exe 以 GUI 模式启动，
-  // 撞上正在运行的 DSH 桌面版 user-data-dir 锁（Unable to move the cache 0x5）后 code=0 退出。
-  {
-    const savedNodeMode = process.env.ELECTRON_RUN_AS_NODE;
-    try {
-      process.env.ELECTRON_RUN_AS_NODE = 'host-inherited';
-      ok(!('ELECTRON_RUN_AS_NODE' in agentChildEnv()), '宿主继承的 ELECTRON_RUN_AS_NODE 仍被剔除');
-      const explicit = agentChildEnv({ ELECTRON_RUN_AS_NODE: '1' });
-      ok(explicit.ELECTRON_RUN_AS_NODE === '1',
-        '★ 调用方显式传入的 ELECTRON_RUN_AS_NODE 保留（Electron 系 Agent 靠它当 node 跑）');
-    } finally {
-      if (savedNodeMode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
-      else process.env.ELECTRON_RUN_AS_NODE = savedNodeMode;
+    // (3) SDK 通道覆盖层：模拟腾讯 SDK `{...process.env, ...options.env}` 后再起子进程
+    const overlay = agentSdkEnv('workbuddy', { CODEBUDDY_CONFIG_DIR: '/tmp/probe-config' });
+    const merged = { ...process.env, ...overlay } as Record<string, string | undefined>;
+    ok(merged.OPENAI_API_KEY === undefined && merged.OPC_LOCAL_TOKEN === undefined,
+      '★ SDK 覆盖层把宿主敏感变量显式置 undefined（合并后不再存在）');
+    const sdkChild = probeChildEnv(merged as NodeJS.ProcessEnv);
+    ok(leakedSecrets(sdkChild).filter(k => k !== 'CODEBUDDY_API_KEY').length === 0,
+      '★ 模拟 SDK 合并后的子进程 env 不含敏感变量',
+      leakedSecrets(sdkChild).filter(k => k !== 'CODEBUDDY_API_KEY').join(',') || '0 泄漏');
+    ok(sdkChild.CODEBUDDY_API_KEY === 'probe-workbuddy-key-1234567890',
+      'SDK 子进程拿到该 Agent 自己的 Key');
+    ok(sdkChild.CODEBUDDY_CONFIG_DIR === '/tmp/probe-config', 'SDK 显式变量照常生效');
+    ok(agentSdkEnvOverlay().OPC_LOCAL_TOKEN === undefined, '覆盖层默认路径同样抹掉 token');
+
+    // (4) 探测路径 runCapture：传了 agentId 走按需注入，实际子进程同样干净
+    const { runCapture } = await import('../server/agents/probe.js');
+    const res = await runCapture(
+      {
+        command: process.execPath,
+        prefixArgs: ['-e', 'process.stdout.write(JSON.stringify(process.env))'],
+        displayPath: process.execPath,
+      },
+      [],
+      { agentId: 'workbuddy', timeoutMs: 15_000 }
+    );
+    const probed = JSON.parse(res.stdout) as Record<string, string>;
+    ok(leakedSecrets(probed).filter(k => k !== 'CODEBUDDY_API_KEY').length === 0,
+      '★ 探测 runCapture 实际子进程 env 不含敏感变量',
+      leakedSecrets(probed).filter(k => k !== 'CODEBUDDY_API_KEY').join(',') || '0 泄漏');
+    ok(probed.CODEBUDDY_API_KEY === 'probe-workbuddy-key-1234567890',
+      '探测子进程拿到该 Agent 自己的 Key（探测不被停广播误伤）');
+
+    // (5) 反向探针：把「原始全量继承」喂给同一判定函数，必须判红
+    ok(leakedSecrets({ ...process.env }).length >= 5,
+      '★ 反向探针：全量继承 process.env 会被同一判定判红（不是恒绿）');
+    ok(leakedSecrets({ ...process.env, ...agentSdkEnvOverlay() }).includes('OPC_LOCAL_TOKEN') === false,
+      '反向探针对照：经覆盖层抹除后判定通过');
+
+    // (6) 定义表 ↔ 静态名单同步：新增 Agent 的凭据变量漏加进 child-env 名单就判红
+    const { allAgentDefs } = await import('../server/agents/definitions.js');
+    const declared = new Set<string>();
+    for (const d of allAgentDefs()) {
+      for (const n of d.authEnvs ?? []) declared.add(n);
+      for (const n of d.credential?.keyEnv ?? []) declared.add(n);
+      if (d.credential?.baseUrlEnv) declared.add(d.credential.baseUrlEnv);
     }
+    const missing = [...declared].filter(n => !PROVIDER_CREDENTIAL_ENV_NAMES.includes(n));
+    ok(missing.length === 0,
+      `★ 定义表声明的 ${declared.size} 个凭据变量全部在 child-env 剔除名单里`,
+      missing.join(',') || '无遗漏');
+
+    // (7) 静态兜底：生产 spawn 文件不得再出现裸 `...process.env`（剥注释后锚定）
+    const spawnFiles = [
+      'server/engine/ports/sdk.ts',
+      'server/engine/ports/codex-appserver.ts',
+      'server/engine/ports/cli.ts',
+      'server/agents/adapters/sdk.ts',
+      'server/agents/adapters/cli.ts',
+      'server/agents/adapters/acp.ts',
+      'server/verify-runner.ts',
+      'server/worktree.ts',
+      'server/agents/loginRunner.ts',
+      'server/agents/customCliAgents.ts',
+      'server/agent-subagents.ts',
+      'server/acp-session-admin.ts',
+      'server/agents/claudeSdkLocator.ts',
+      'server/agents/vendorComponents.ts',
+      'electron/terminal.ts',
+    ];
+    for (const file of spawnFiles) {
+      const src = stripComments(read(file));
+      ok(!/\.\.\.process\.env/.test(src) && !/env:\s*process\.env\b/.test(src),
+        `${file} 不再裸继承 process.env`);
+    }
+    const sdkAdapterSrc = stripComments(read('server/agents/adapters/sdk.ts'));
+    ok(!/withoutLocalToken/.test(sdkAdapterSrc) && /agentSdkEnv\(/.test(sdkAdapterSrc),
+      'SDK 适配器用 agentSdkEnv 取代无效的 withoutLocalToken');
+
+    // 回归（2026-12-16）：显式声明的 ELECTRON_RUN_AS_NODE 必须活到子进程（DSH 靠它当 node 跑）
+    process.env.ELECTRON_RUN_AS_NODE = 'host-inherited';
+    ok(!('ELECTRON_RUN_AS_NODE' in agentChildEnv()), '宿主继承的 ELECTRON_RUN_AS_NODE 仍被剔除');
+    ok(agentChildEnv({ ELECTRON_RUN_AS_NODE: '1' }).ELECTRON_RUN_AS_NODE === '1',
+      '★ 调用方显式传入的 ELECTRON_RUN_AS_NODE 保留（Electron 系 Agent 靠它当 node 跑）');
     const { AGENT_DEFS } = await import('../server/agents/definitions.js');
     const dsh = AGENT_DEFS.find(d => d.descriptor.id === 'deepseek-harness');
     ok(dsh?.acp?.env?.ELECTRON_RUN_AS_NODE === '1', 'DSH 定义表声明 ELECTRON_RUN_AS_NODE=1');
     const acpSrc = stripComments(read('server/agents/adapters/acp.ts'));
-    ok(/agentChildEnv\(\{[\s\S]{0,200}?def\.acp\?\.env/.test(acpSrc),
-      'acp.ts 把定义表 acp.env 交给收口函数（位于 agentChildEnv 的 extra 里）');
-    const explicitContract = (s: string) =>
-      /if\s*\(\s*extra\.ELECTRON_RUN_AS_NODE === undefined\s*\)\s*delete env\.ELECTRON_RUN_AS_NODE;/.test(s);
-    ok(explicitContract(source), '★ 收口函数只删宿主继承值，显式传入值保留');
-    ok(!explicitContract(source.replace('if (extra.ELECTRON_RUN_AS_NODE === undefined) ', '')),
-      '★ 反向探针：退回无条件删除 → 契约判红');
+    ok(/agentSpawnEnv\(def\.descriptor\.id,[\s\S]{0,200}?def\.acp\?\.env/.test(acpSrc),
+      'acp.ts 把定义表 acp.env 交给收口函数（位于 agentSpawnEnv 的 extra 里）');
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    __resetCredentialCache();
   }
 
   const updaterConfig = stripComments(read('electron/updater/config.ts'));
@@ -336,33 +444,19 @@ console.log('\n[5] 本机 API token 不随 Agent 子进程外泄');
   const agentFiles = [
     'server/agents/adapters/acp.ts',
     'server/agents/adapters/cli.ts',
-    'server/agents/modelAvailability.ts',
-    'server/agents/modelCatalog.ts',
     'server/agents/probe.ts',
   ];
   for (const file of agentFiles) {
     const src = stripComments(read(file));
-    ok(/agentChildEnv\(/.test(src) && !/\.\.\.process\.env/.test(src),
+    ok(/agentChildEnv\(|agentSpawnEnv\(|agentSdkEnv\(/.test(src) && !/\.\.\.process\.env/.test(src),
       `${file} 子进程环境走收口函数、不再裸继承 process.env`);
   }
-
-  // B5（2026-11-26）：SDK 通道由厂商自己 spawn（`{...process.env,...options.env}`），
-  // 不走 agentChildEnv。必须在两条 options 路径里都摘掉本机 token。
-  //
-  // 钉不变量、不钉写法：早期实现靠 `[OPC_LOCAL_TOKEN_ENV]: undefined` 覆盖，
-  // 后来改成 `withoutLocalToken()` 解构剔除（因为 one-shot 的 `Options.env`
-  // 类型是 `Record<string, string>` 不收 undefined）。两种写法都满足
-  // 「子进程拿不到 token」，所以断言钉的是「有收口函数、且两条路径都走了它」。
-  const sdk = stripComments(read('server/agents/adapters/sdk.ts'));
-  ok(sdk.includes("OPC_LOCAL_TOKEN_ENV"), 'SDK 适配器导入 token 常量');
-  ok(/function withoutLocalToken\([\s\S]*?\[OPC_LOCAL_TOKEN_ENV\]: _\w*[\s\S]*?\.\.\.rest/.test(sdk),
-    'SDK 侧有收口函数：把 token 从 env 里解构剔除（不留空串，空串仍会传进子进程）');
-  const sdkSpreads = (sdk.match(/env: withoutLocalToken\(/g) ?? []).length;
-  ok(sdkSpreads >= 2,
-    `SDK 会话池 + one-shot 两条路径都用收口函数（实际 ${sdkSpreads} 处）`);
-  ok(!/env:\s*\{\s*\.\.\.this\.runtime\.env\s*\}/.test(sdk),
-    '没有哪条路径直接把 runtime.env 原样交给 SDK（那样 token 会漏）');
-  ok(!sdk.includes("OPC_LOCAL_TOKEN_ENV]: '"), 'SDK 不会用空字符串冒充「剔除」（空串仍会传进子进程）');
+  // 模型目录 / 可用性标定的子进程都经 runCapture（上面已做真行为断言）：只钉不裸继承 + 传 agentId
+  for (const file of ['server/agents/modelAvailability.ts', 'server/agents/modelCatalog.ts']) {
+    const src = stripComments(read(file));
+    ok(!/\.\.\.process\.env/.test(src) && /agentId/.test(src) && /runCapture\(/.test(src),
+      `${file} 经 runCapture 走收口函数（带 agentId）、不再裸继承 process.env`);
+  }
 }
 
 console.log(`\n=== ${pass}/${total} 通过 ===`);

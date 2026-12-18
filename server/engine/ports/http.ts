@@ -17,6 +17,7 @@
  * 历史由上游按 token 预算截好后放在 OpenContext.history 里。
  */
 import http from 'node:http';
+import { credentialLookupEnv } from '../../agent-credentials.js';
 import https from 'node:https';
 import type { AgentEvent } from '../../agents/types.js';
 import type { AgentDefinition, HttpSpec } from '../../agents/definitions.js';
@@ -95,13 +96,14 @@ export class HttpPort implements AgentPort {
         const startedAt = Date.now();
         const emit = (ev: AgentEvent): void => q.push(ev);
 
-        const keyName = port.def.authEnvs?.find(n => (process.env[n] ?? '').trim().length > 0);
+        const lookup = credentialLookupEnv(port.agentId);
+        const keyName = port.def.authEnvs?.find(n => (lookup[n] ?? '').trim().length > 0);
         if (!keyName) {
           q.push({ type: 'error', message: '未配置 API Key' });
           q.close();
           return (yield* q);
         }
-        const key = process.env[keyName]!.trim();
+        const key = lookup[keyName]!.trim();
         const model = ctx.model ?? port.spec.defaultModel ?? '';
         const text = input
           .map(b => (b.type === 'text' ? b.text : b.type === 'image' ? '[图片已省略]' : `[资源已省略：${b.uri}]`))

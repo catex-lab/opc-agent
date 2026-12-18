@@ -35,6 +35,7 @@
  */
 
 import http from 'node:http';
+import { credentialLookupEnv } from '../../agent-credentials.js';
 import https from 'node:https';
 import tls from 'node:tls';
 import { AsyncQueue, linkAbort } from '../channel.js';
@@ -272,9 +273,9 @@ export class HttpAdapter implements AgentProvider {
     // 密钥只从环境变量取。不落盘、不进 db —— 一个要用户到处粘贴的密钥
     // 一旦写进本地数据库，泄露面就从「环境变量」扩大到「整个应用数据」。
     //
-    // A30：设置页填的 Key 由 server/agent-credentials.ts 注入 process.env，
-    // 所以这里读到的仍然是「环境变量」—— 适配器不需要知道它从哪来。
-    const keyEnv = this.def.authEnvs?.find(n => (process.env[n] ?? '').trim().length > 0);
+    // A30 / P0-05：设置页填的 Key 不再注入 process.env，判定时用只读视图
+    // credentialLookupEnv（进程 env + 应用内保存的凭据）；真正发请求时取同一份值。
+    const keyEnv = this.def.authEnvs?.find(n => (credentialLookupEnv(this.descriptor.id)[n] ?? '').trim().length > 0);
     if (!keyEnv) {
       const how = this.def.credential
         ? `请在「设置 → 登录配置 → Agent API Key」填入 ${this.def.credential.keyEnv.join(' 或 ')}（也支持环境变量）`
@@ -330,12 +331,13 @@ export class HttpAdapter implements AgentProvider {
   async *send(ctx: SendContext): AsyncIterable<AgentEvent> {
     if (!this.status) await this.probe();
 
-    const keyName = this.def.authEnvs?.find(n => (process.env[n] ?? '').trim().length > 0);
+    const lookup = credentialLookupEnv(this.descriptor.id);
+    const keyName = this.def.authEnvs?.find(n => (lookup[n] ?? '').trim().length > 0);
     if (!keyName) {
       yield { type: 'error', message: this.status?.message || '未配置 API Key' };
       return;
     }
-    const key = process.env[keyName]!.trim();
+    const key = lookup[keyName]!.trim();
 
     // 本次请求用的模型。Gemini 的模型名在路径里，所以模型必须在拼 URL 之前定下来。
     // 也必须先于 init 事件声明：init 要把本轮实际使用的模型报给前端。

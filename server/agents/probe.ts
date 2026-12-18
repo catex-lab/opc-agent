@@ -15,6 +15,7 @@
 
 import { spawn } from 'child_process';
 import { agentChildEnv } from '../child-env.js';
+import { agentSpawnEnv } from '../agent-credentials.js';
 import fs from 'fs';
 import http from 'http';
 import net from 'net';
@@ -861,9 +862,9 @@ export function killProcessTree(pid: number | undefined): void {
 export function runCapture(
   target: LaunchTarget,
   args: string[],
-  opts: { timeoutMs?: number; cwd?: string; env?: NodeJS.ProcessEnv } = {}
+  opts: { timeoutMs?: number; cwd?: string; env?: NodeJS.ProcessEnv; agentId?: string } = {}
 ): Promise<ExecResult> {
-  const { timeoutMs = 8000, cwd, env } = opts;
+  const { timeoutMs = 8000, cwd, env, agentId } = opts;
 
   return new Promise(resolve => {
     let stdout = '';
@@ -885,8 +886,12 @@ export function runCapture(
       child = spawn(target.command, [...target.prefixArgs, ...args], {
         cwd,
         // target.env 是启动目标的一部分（如 Trae 的 ELECTRON_RUN_AS_NODE=1），
-        // 必须垫在 process.env 之上；显式传入的 env 优先级最高。
-        env: agentChildEnv({ ...(target.env ?? {}), ...(env ?? {}) }),
+        // 必须垫在宿主环境之上；显式传入的 env 优先级最高。
+        // 统一走 agentChildEnv 出口：传了 agentId 时只注入该 Agent 自己的凭据
+        // （别家 Key / 本机 token / CDP 一律剔除）；没传就只做剔除、不注入。
+        env: agentId
+          ? agentSpawnEnv(agentId, { ...(target.env ?? {}), ...(env ?? {}) })
+          : agentChildEnv({ ...(target.env ?? {}), ...(env ?? {}) }),
         shell: false,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],

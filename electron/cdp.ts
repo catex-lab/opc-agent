@@ -30,9 +30,10 @@
  * 1. **只绑回环**。Chromium 现在默认就只绑 `127.0.0.1`，这里仍然显式
  *    `--remote-debugging-address=127.0.0.1`：安全默认值不该依赖
  *    「上游某天会不会改默认」。
- * 2. **端点要落地**。Agent 是外部 CLI 子进程，看不见我们的内存。所以除了
- *    把 ws 端点写进数据目录的 `cdp.json`，还塞进 `process.env` ——
- *    `CliAdapter.childEnv()` 是 `...process.env`，Agent 一 spawn 就继承到了。
+ * 2. **端点要落地**。Agent 是外部 CLI 子进程，看不见我们的内存，所以把
+ *    ws 端点写进数据目录的 `cdp.json`。
+ *    （2026-12-18 P0-02 收口：`agentChildEnv` 现在会剔除 `OPC_CDP_ENDPOINT` /
+ *    `OPC_CDP_TARGET`，不再靠继承 process.env 把调试端点漏给每个 Agent 子进程。）
  * 3. **区分描述符里的 target 与调试端口本身的覆盖面**。调试端口是浏览器级的，
  *    `/json/list` 会把应用主窗口也列出来。所以描述符只挑预览视图的 target，
  *    主窗口按 URL 排除。注意这**只管描述符**：端口本身仍然覆盖整个应用
@@ -337,7 +338,8 @@ export async function refreshCdpDescriptor(viewUrl: string): Promise<CdpDescript
   last = next;
   writeCdpDescriptor(next);
 
-  // Agent 是外部 CLI 子进程，靠继承环境变量发现端点（childEnv 是 ...process.env）
+  // 仍写入 process.env 供本进程内需要的一方读取；Agent 子进程经 agentChildEnv 收口时
+  // 会被剔除（OPC_CDP_* 在 ALWAYS_STRIP_ENV 里），端点以数据目录 cdp.json 为准。
   process.env.OPC_CDP_ENDPOINT = `http://127.0.0.1:${port}`;
   if (next.target) process.env.OPC_CDP_TARGET = next.target.wsUrl;
   else delete process.env.OPC_CDP_TARGET;

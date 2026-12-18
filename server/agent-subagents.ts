@@ -21,6 +21,7 @@
  * 两者都会被解析成「有子代理」的假数据。宁可明确说「这个 Agent 没接」。
  */
 import { spawn, type ChildProcess } from 'node:child_process';
+import { agentSpawnEnv } from './agent-credentials.js';
 import { findDef } from './agents/definitions.js';
 import { expandPath, findExecutable, killProcessTree } from './agents/probe.js';
 import { listCustomSubagents } from './subagent-defs.js';
@@ -175,7 +176,8 @@ export async function listAgentSubagents(
       ? opts.spawnChild(args)
       : spawn(exe!, [...args], {
           cwd: process.cwd(),
-          env: process.env,
+          // 只带该 Agent 自己的凭据，剔除本机 token / 别家 Key
+          env: agentSpawnEnv(agentId),
           shell: false,
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe'],

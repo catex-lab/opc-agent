@@ -28,6 +28,7 @@
  * 打包态找不到时才回落到这里解析 `<dataDir>/vendor/<id>/` 下的真实文件。
  */
 import fs from 'node:fs';
+import { agentChildEnv } from '../child-env.js';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -261,7 +262,7 @@ export function systemTarPath(): string | null {
 
 function runTar(tar: string, args: string[], signal: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(tar, args, { windowsHide: true, signal });
+    const child = spawn(tar, args, { windowsHide: true, signal, env: agentChildEnv() });
     let stdout = '';
     let stderr = '';
     child.stdout?.on('data', d => {

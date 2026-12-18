@@ -12,7 +12,7 @@ import { makeProvenance, type Provenance } from '../../shared/provenance.js';
 import type { AcpModelDiscoveryInfo } from '../agents/adapters/acp.js';
 import { agentAcceptsModel, findDef } from '../agents/definitions.js';
 import { clearAgentLogo, deleteAvatarFileIfUnused } from '../avatar-store.js';
-import { clearCredential, getRawCredentialKey, saveCredential } from '../agent-credentials.js';
+import { clearCredential, credentialLookupEnv, getRawCredentialKey, saveCredential } from '../agent-credentials.js';
 import {
   createCustomSpec,
   customSpecToDefinition,
@@ -119,8 +119,9 @@ function resolveProviderKey(body: Record<string, unknown>): { key: string; error
   if (agentId.startsWith("custom-")) {
     const stored = getRawCredentialKey(agentId);
     if (stored) return { key: stored };
-    const envName = findDef(agentId)?.authEnvs?.find(n => (process.env[n] ?? "").trim());
-    if (envName) return { key: process.env[envName]!.trim() };
+    const lookup = credentialLookupEnv(agentId);
+    const envName = findDef(agentId)?.authEnvs?.find(n => (lookup[n] ?? "").trim());
+    if (envName) return { key: lookup[envName]!.trim() };
   }
   return { key: "", error: "请填写 API Key" };
 }

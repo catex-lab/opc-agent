@@ -18,6 +18,7 @@
  *    直接 spawn 可执行文件在 Windows 上找不到 npm.cmd。
  */
 
+import { agentChildEnv } from './child-env.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 // P2：执行前对整条命令兜底，挡住探测层未来新增来源带来的 shell 元字符。
 import { isShellSafeCommand, unsafeReason } from './shell-safety.js';
@@ -151,13 +152,13 @@ export function runVerifyCommand(opts: RunOptions): Promise<VerifyRunResult> {
         cwd,
         shell: true,
         windowsHide: true,
-        env: {
-          ...process.env,
+        // 统一走 agentChildEnv 出口：项目验证脚本不该拿到本机 token / 厂商 Key / CDP
+        env: agentChildEnv({
           // 关掉颜色控制字符：报告要给人读，ANSI 码只会变成乱码
           NO_COLOR: '1',
           FORCE_COLOR: '0',
           CI: '1',
-        },
+        }),
       });
     } catch (err) {
       finish('error', null, `启动失败：${(err as Error).message}`);

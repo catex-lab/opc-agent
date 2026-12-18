@@ -20,7 +20,6 @@
  * - 预检超时/异常不当作已登录（宁可不发，也不弹一个用户关不掉的浏览器授权页）。
  */
 
-import { agentChildEnv } from '../child-env.js';
 import type { AgentDefinition } from './definitions.js';
 import { expandPath, findExecutable, resolveAnyLaunchTarget, runCapture } from './probe.js';
 
@@ -72,7 +71,8 @@ export async function runCliAuthProbe(
 
   const res = await runCapture(target, probe.args, {
     timeoutMs: probe.timeoutMs ?? 20_000,
-    env: agentChildEnv({ NO_COLOR: '1', FORCE_COLOR: '0', CI: '1', TERM: 'dumb' }),
+    agentId: id,
+    env: { NO_COLOR: '1', FORCE_COLOR: '0', CI: '1', TERM: 'dumb' },
   });
   const text = `${res.stdout}\n${res.stderr}`;
 

@@ -24,6 +24,7 @@
  * 只负责执行 stat —— 便于闸门用临时目录穷举各分支。
  */
 import fs from 'node:fs';
+import { agentChildEnv } from '../child-env.js';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -84,7 +85,7 @@ function detectGlobalRoot(): string | null {
     return execFileSync(
       process.platform === 'win32' ? 'npm.cmd' : 'npm',
       ['root', '-g'],
-      { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }
+      { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: agentChildEnv() }
     ).trim() || null;
   } catch {
     return null;

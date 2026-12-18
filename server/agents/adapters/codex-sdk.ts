@@ -34,6 +34,7 @@
  */
 
 import fs from 'node:fs';
+import { credentialLookupEnv } from '../../agent-credentials.js';
 import { normalizeSessionCapabilities, type CapabilityDecl, type CapabilityInput } from '../../../shared/agent-capabilities.js';
 import { injectionDeclFor } from '../../extensions/targets.js';
 import path from 'node:path';
@@ -233,7 +234,7 @@ export class CodexSdkAdapter implements AgentProvider {
       return this.status;
     }
     this.status = {
-      ...(process.env.OPENAI_API_KEY
+      ...(credentialLookupEnv('codex').OPENAI_API_KEY
         ? {
             availability: 'ready' as const,
             message: '已通过环境变量配置凭据（未校验）',
@@ -257,7 +258,7 @@ export class CodexSdkAdapter implements AgentProvider {
   refreshCredential(): AgentStatus | null {
     if (!this.status?.installed) return null;
     const now = new Date().toISOString();
-    const envConfigured = Boolean(process.env.OPENAI_API_KEY);
+    const envConfigured = Boolean(credentialLookupEnv('codex').OPENAI_API_KEY);
     const resolved: Pick<AgentStatus, 'availability' | 'message' | 'probeState' | 'statusSummary' | 'statusDetail'> =
       envConfigured
         ? {

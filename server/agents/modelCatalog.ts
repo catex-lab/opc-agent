@@ -34,7 +34,6 @@
 import fs from 'fs';
 import path from 'path';
 import { dataDirPath } from '../paths.js';
-import { agentChildEnv } from '../child-env.js';
 import { redactSecret } from '../log-redact.js';
 import { modelTagKind } from '../../shared/model-tag.js';
 import { makeProvenance, type Provenance } from '../../shared/provenance.js';
@@ -1003,14 +1002,14 @@ export function mergeModelOptions(
 
 // ============= 取数 =============
 
-/** 子进程环境：关掉颜色与交互，避免 CLI 以为自己在 TTY 里 */
-function childEnv(): NodeJS.ProcessEnv {
-  return agentChildEnv({
+/** 子进程环境：关掉颜色与交互，避免 CLI 以为自己在 TTY 里（agentId 由 runCapture 注入） */
+function childEnv(): Record<string, string> {
+  return {
     NO_COLOR: '1',
     FORCE_COLOR: '0',
     CI: '1',
     TERM: 'dumb',
-  });
+  };
 }
 
 /** 展示给用户的失败原因最长多少字（太长会把设置页整行撑坏） */
@@ -1083,7 +1082,7 @@ async function runCliEnumeration(spec: {
   bin: string;
   args: string[];
   extraDirs?: string[];
-}): Promise<{ stdout: string | null; failure?: string }> {
+}, agentId?: string): Promise<{ stdout: string | null; failure?: string }> {
   const binPath = findExecutable(spec.bin, (spec.extraDirs ?? []).map(expandPath));
   if (!binPath) {
     return { stdout: null, failure: cliFailureReason({ kind: 'missing', bin: spec.bin }) };
@@ -1099,6 +1098,7 @@ async function runCliEnumeration(spec: {
   try {
     res = await runCapture(target, spec.args, {
       timeoutMs: CLI_TIMEOUT_MS,
+      agentId,
       env: childEnv(),
     });
   } catch (e) {
@@ -1209,7 +1209,7 @@ async function refreshCatalog(): Promise<CatalogState> {
   const enumerated = await Promise.all(
     Object.entries(CATALOG_SOURCES).map(async ([agentId, src]) => {
       if (!src.cli) return null;
-      const result = await runCliEnumeration(src.cli);
+      const result = await runCliEnumeration(src.cli, agentId);
       if (result.failure) {
         console.warn(`[ModelCatalog] ${agentId} 枚举失败：${result.failure}`);
         issues[agentId] = { reason: result.failure, at: Date.now() };
