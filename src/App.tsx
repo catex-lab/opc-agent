@@ -3,7 +3,7 @@
  */
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { MemoryRouter, Routes, Route } from "react-router-dom";
+import { Routes, Route } from "react-router-dom";
 import { Plus, X, GripVertical } from "lucide-react";
 import {  } from "./hooks/useSessions";
 import {  } from "./hooks/useModels";
@@ -72,7 +72,14 @@ function App() {
   );
 }
 
-function AppContent({ embedded = false }: { embedded?: boolean }) {
+function AppContent({
+  embedded = false,
+  sessionIdOverride = null,
+}: {
+  embedded?: boolean;
+  /** 分栏右栏用：不嵌套 Router，直接指定这一栏要看的会话 */
+  sessionIdOverride?: string | null;
+}) {
   const {
     navigate,
     isSettingsPage,
@@ -201,7 +208,7 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
     setSessionPinned,
     setSessionReasoningEffort,
     setSessions,
-  } = useAppState();
+  } = useAppState(sessionIdOverride);
 
   /**
    * 应用内分栏状态（不跨重启）。独立聊天窗里的那一整份 AppContent 不会用到
@@ -247,7 +254,9 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
     if (embedded) return;
     const el = stageRef.current;
     if (!el) return;
-    const update = () => setStageNarrow(el.clientWidth < 1100);
+    // 1080 窗口里聊天区仍有 ~780px，足够左右各一条会话；只有真的窄到
+    // 两栏都放不下输入框时（<760px）才改成上下排列。
+    const update = () => setStageNarrow(el.clientWidth < 760);
     update();
     const observer = new ResizeObserver(update);
     observer.observe(el);
@@ -291,16 +300,21 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
     });
   }, []);
 
-  /** 两种拖法（原生拖放 / 长按指针）共用的落点执行路径，避免规则漂移 */
-  const dropSession = useCallback((pane: 'primary' | 'secondary', id: string) => {
+  /**
+   * 两种拖法（原生拖放 / 长按指针）共用的落点执行路径。
+   *
+   * 用户的心智模型是「把会话拖进聊天区 = 并列」，不是「拖到某个精确的小条」。
+   * 所以只要落在整个聊天舞台内（无论命中左栏还是右侧提示区），都新增右栏标签；
+   * 只有拖的正是当前左栏会话时才什么都不做（避免自己并列自己）。
+   */
+  const dropSession = useCallback((_pane: 'primary' | 'secondary', id: string) => {
     setDragOverPane(null);
-    if (pane === 'primary') {
-      selectAsPrimary(id);
-      handleSelectSession(id);
-    } else {
-      layout.addTab(id);
+    if (id === layout.primaryId) {
+      layout.focusPane('primary');
+      return;
     }
-  }, [layout.addTab, handleSelectSession, selectAsPrimary]);
+    layout.addTab(id);
+  }, [layout.addTab, layout.primaryId, layout.focusPane]);
 
   const onStageDragOver = useCallback((pane: 'primary' | 'secondary', e: React.DragEvent) => {
     if (!hasSessionDrag(e.dataTransfer)) return;
@@ -384,12 +398,6 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   }, [layout.setPrimaryWidth]);
-
-  const renderEmbeddedChat = useCallback((sessionId: string) => (
-    <MemoryRouter key={sessionId} initialEntries={[`/chat/${sessionId}`]}>
-      <AppContent embedded />
-    </MemoryRouter>
-  ), []);
 
   return (
     /*
@@ -968,7 +976,7 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
                           </div>
                         </div>
                         <div className="tc-split-pane-body min-h-0 flex-1 overflow-hidden">
-                          {renderEmbeddedChat(layout.activeTab)}
+                          <AppContent embedded sessionIdOverride={layout.activeTab} />
                         </div>
                       </section>
                     )}

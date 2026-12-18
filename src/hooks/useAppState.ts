@@ -38,12 +38,16 @@ import { api } from "../api";
 import { httpErrorText } from "../lib/http-error";
 import { sessionAdditionalDirectories } from "../../shared/acp-session-admin";
 
-export function useAppState() {
+export function useAppState(sessionIdOverride?: string | null) {
   const navigate = useNavigate();
-  const { sessionId: urlSessionId, projectId: urlProjectId } = useParams<{
+  const params = useParams<{
     sessionId?: string;
     projectId?: string;
   }>();
+  // 应用内分栏的右栏没有自己的路由（嵌套 Router 会被 React Router 直接判错），
+  // 因此由外层显式指定它要看哪个会话；不传时仍完全走 URL 参数。
+  const urlSessionId = sessionIdOverride ?? params.sessionId;
+  const urlProjectId = params.projectId;
   /**
    * A164：扩展视图的深链参数。
    *

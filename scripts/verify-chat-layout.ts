@@ -73,7 +73,8 @@ ok(!/max-width: 1100px/.test(read('src/index.css')), '响应式不再只看窗�
 ok(/layout\.tabs\.map/.test(app), '右栏按标签列表渲染');
 ok(/data-split-tab-close/.test(app), '每个标签有关闭出口');
 ok(/data-split-add/.test(app), '保留「+」添加会话入口');
-ok(/MemoryRouter/.test(app) && /AppContent embedded/.test(app), '右栏复用完整聊天路由与页面（不是精简版）');
+ok(/sessionIdOverride/.test(app) && /AppContent embedded/.test(app), '右栏复用完整聊天页面（不是精简版）');
+ok(!/MemoryRouter/.test(app), '右栏不嵌套 Router（嵌套会直接渲染崩溃）');
 ok(!/localStorage|sessionStorage/.test(layoutHook), '分栏状态不写浏览器存储（不跨重启）');
 
 // 4. 独立窗口：主进程注册、preload 暴露、同会话单窗口、按会话记忆
