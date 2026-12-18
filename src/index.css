@@ -6683,6 +6683,22 @@ html[data-opc-glass='1'] [data-composer-send] {
   animation: tc-split-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
+/* 拖拽时才出现的首个右栏落点。宽度固定 32%，不抢左栏输入区；
+   出现/消失走 160ms 过渡，避免拖动时突然跳一下。 */
+.tc-split-empty-drop {
+  flex: 0 0 32%;
+  gap: 6px;
+  border: 1px dashed var(--tc-glass-border);
+  border-radius: var(--tc-column-radius);
+  background-color: var(--tc-surface-content);
+  color: var(--td-text-color-secondary);
+  animation: tc-split-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.tc-split-empty-hint {
+  font-size: var(--text-body-lg, 14px);
+  color: var(--td-text-color-primary);
+}
+
 @keyframes tc-split-in {
   from { opacity: 0; transform: translateX(8px); }
   to { opacity: 1; transform: translateX(0); }
@@ -6766,13 +6782,38 @@ html[data-opc-glass='1'] [data-composer-send] {
 }
 .tc-split-picker-item:hover { background-color: var(--tc-fill-hover); }
 
-/* 窄窗口改成上下分栏：两条会话都能看见，宽度不再互相挤。 */
-@media (max-width: 1100px) {
-  .tc-chat-stage { flex-direction: column; }
-  .tc-chat-primary { flex-basis: 50% !important; }
-  .tc-chat-secondary { flex: 1 1 0% !important; animation-name: tc-split-in-vertical; }
-  .tc-split-divider { flex-basis: 8px; cursor: row-resize; }
-  .tc-split-divider svg { transform: rotate(90deg); }
+/* 聊天区自己窄（而不是窗口窄）时改成上下分栏。
+   多屏排列时窗口可以横跨两块屏、CSS 视口宽度很大，但聊天区仍可能很窄；
+   用视口 media query 会判错，这里由 ResizeObserver 写 data-stage-narrow。 */
+.tc-chat-stage[data-stage-narrow='1'] { flex-direction: column; }
+.tc-chat-stage[data-stage-narrow='1'] .tc-chat-primary { flex-basis: 50% !important; }
+.tc-chat-stage[data-stage-narrow='1'] .tc-chat-secondary { flex: 1 1 0% !important; animation-name: tc-split-in-vertical; }
+.tc-chat-stage[data-stage-narrow='1'] .tc-split-divider { flex-basis: 8px; cursor: row-resize; }
+.tc-chat-stage[data-stage-narrow='1'] .tc-split-divider svg { transform: rotate(90deg); }
+
+/* 长按会话项的跟手提示。必须 pointer-events:none，否则 elementFromPoint
+   只会命中浮层，落区判定永远为空。 */
+.tc-session-drag-ghost {
+  position: fixed;
+  z-index: 80;
+  pointer-events: none;
+  max-width: 240px;
+  padding: 6px 10px;
+  border: 1px solid var(--tc-glass-border);
+  border-radius: 8px;
+  background-color: color-mix(in srgb, var(--tc-surface-raised) 94%, transparent);
+  color: var(--td-text-color-primary);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--td-text-color-primary) 16%, transparent);
+  font-size: var(--text-body, 14px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: tc-ghost-in 120ms ease-out both;
+}
+
+@keyframes tc-ghost-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
 }
 
 @keyframes tc-split-in-vertical {

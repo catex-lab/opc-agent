@@ -42,7 +42,12 @@ const manager = codeOf(read('electron/chat-windows.ts'));
 let layoutHook = codeOf(read('src/hooks/useChatLayout.ts'));
 const dnd = codeOf(read('src/lib/chatLayoutDnd.ts'));
 
-if (probeDnd) list = list.replace(/onDoubleClick=/g, '').replace(/draggable/g, '');
+if (probeDnd) {
+  list = list
+    .replace(/onDoubleClick=/g, '')
+    .replace(/draggable/g, '')
+    .replace(/onSessionPointerDrag/g, 'onNoDrag');
+}
 if (probeIpc) main = main.replace(/opc:chat-window-open/g, 'opc:unused-window-open');
 if (probePersist) layoutHook += '\nlocalStorage.setItem("chatLayout", JSON.stringify(layout));\n';
 
@@ -51,12 +56,18 @@ ok(/onDoubleClick/.test(list), '会话列表项有双击处理器');
 ok(/onDetach\?\.\(session\.id/.test(list), '双击把会话 id 交给弹窗回调（不是写死当前会话）');
 ok(/draggable/.test(list), '会话列表项可拖拽');
 ok(/setData\(OPC_SESSION_DND, session\.id\)/.test(list), '拖拽写入统一 MIME');
+ok(/onSessionPointerDrag/.test(list) && /beginPointerDrag/.test(app), '长按指针拖拽与落点处理器已接线');
+ok(/250/.test(list), '长按阈值存在（区分单击与按住不放）');
+ok(/tc-split-empty-drop/.test(app), '首次拖拽时会出现右侧落点（否则无法创建第一组分栏）');
+ok(/elementFromPoint/.test(app), '落点用真实命中判定，不靠坐标估算');
 
 // 2. MIME 契约：两侧都从同一个常量来，避免一边改字符串后静默失效
 const mimeValue = dnd.match(/export const OPC_SESSION_DND = ['"]([^'"]+)['"]/)?.[1];
 ok(!!mimeValue && mimeValue.startsWith('application/'), '拖拽 MIME 是自定义 application/* 类型');
 ok(/OPC_SESSION_DND/.test(list) && /readDraggedSession|hasSessionDrag/.test(app), '放置区复用同一份拖拽契约');
 ok(/data-split-drop="primary"/.test(app) && /data-split-drop="secondary"/.test(app), '左右两个放置区都在场');
+ok(/ResizeObserver/.test(app) && /data-stage-narrow/.test(app), '按聊天容器实际宽度切换上下分栏（多屏口径）');
+ok(!/max-width: 1100px/.test(read('src/index.css')), '响应式不再只看窗口视口宽度');
 
 // 3. 分栏：右栏是标签容器，第三个及更多会话进标签；状态不落盘
 ok(/layout\.tabs\.map/.test(app), '右栏按标签列表渲染');
@@ -74,6 +85,9 @@ ok(/\/chat\//.test(manager) && /\?popout=1/.test(manager), '独立窗口加载�
 ok(/chat-windows\.json/.test(manager), '按会话记忆窗口尺寸/位置/图钉');
 ok(/if \(existing && !existing\.isDestroyed\(\)\)/.test(manager), '同一会话重复双击只聚焦已有窗口');
 ok(/popout/.test(codeOf(read('src/components/TitleBar.tsx'))), '独立窗口标题栏有图钉入口');
+ok(/isPopout\(\)/.test(app), '弹窗身份由主进程 IPC 判定（不只靠 URL query）');
+ok(/!embedded && !popout && <NavRail/.test(app), '独立窗口不渲染左侧导航条');
+ok(/!popout && !embedded && compact \? handleBackToList/.test(app), '独立窗口不渲染返回按钮');
 ok(/chatWindows\.owns\(event\.sender\)/.test(main), '独立窗口与主窗口同享 IPC 信任白名单');
 
 // 5. 生命周期：主窗口关闭不退出应用；只有最后一个窗口关闭才退出

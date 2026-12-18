@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Search,
@@ -93,6 +93,12 @@ interface ConversationListProps {
   onSelect: (sessionId: string) => void;
   /** 双击会话项：弹成独立桌面窗口（单击仍走 onSelect） */
   onDetach?: (sessionId: string, title?: string) => void;
+  /** 长按会话项：进入指针拖拽（触摸板/无边框窗口下原生 drag 不稳） */
+  onSessionPointerDrag?: (
+    sessionId: string,
+    title: string,
+    point: { x: number; y: number }
+  ) => void;
   onDelete: (sessionId: string) => void;
   /** 置顶 / 取消置顶 */
   onTogglePin: (sessionId: string, pinned: boolean) => void;
@@ -125,6 +131,7 @@ export function ConversationList({
   onAddContacts,
   onSelect,
   onDetach,
+  onSessionPointerDrag,
   onDelete,
   onTogglePin,
   onExport,
@@ -143,6 +150,26 @@ export function ConversationList({
   const [menu, setMenu] = useState<{ targetId: string; x: number; y: number } | null>(null);
   /** 待确认删除的会话（null = 没有对话框） */
   const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string } | null>(null);
+
+  /**
+   * 长按拖拽的计时器与「本次点击已被长按消费」标记。
+   * 250ms 是「按住不放」与「正常点一下」的分界；达标后浮出跟手提示，
+   * 随后的 click 必须吞掉，否则长按结束还会顺带打开会话。
+   */
+  const pressRef = useRef<{
+    timer: number;
+    id: string;
+    title: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const longPressedRef = useRef(false);
+  const cancelPress = () => {
+    if (pressRef.current) {
+      clearTimeout(pressRef.current.timer);
+      pressRef.current = null;
+    }
+  };
 
   const lastRead = useMemo(() => readLastReadMap(), [sessions, currentSessionId]);
   /** 免打扰 / 手动标记未读（本地标记，见 sessionFlags.ts） */
@@ -377,10 +404,46 @@ export function ConversationList({
                 role="button"
                 tabIndex={0}
                 onClick={() => {
+                  if (longPressedRef.current) {
+                    longPressedRef.current = false;
+                    return;
+                  }
                   // 点开即清掉「手动未读」标记，否则红点会一直挂着
                   setManuallyUnread(session.id, false);
                   markSessionRead(session.id);
                   onSelect(session.id);
+                }}
+                onPointerDown={e => {
+                  if (e.button !== 0 || !onSessionPointerDrag) return;
+                  cancelPress();
+                  longPressedRef.current = false;
+                  const point = { x: e.clientX, y: e.clientY };
+                  const timer = window.setTimeout(() => {
+                    pressRef.current = null;
+                    longPressedRef.current = true;
+                    onSessionPointerDrag(session.id, displayName, point);
+                  }, 250);
+                  pressRef.current = { timer, id: session.id, title: displayName, ...point };
+                }}
+                onPointerMove={e => {
+                  const press = pressRef.current;
+                  if (!press) return;
+                  // 还没到阈值就明显移动了：交给原生 drag，别再弹自定义提示。
+                  if (Math.abs(e.clientX - press.x) > 8 || Math.abs(e.clientY - press.y) > 8) {
+                    cancelPress();
+                  }
+                }}
+                onPointerUp={() => {
+                  cancelPress();
+                  // click 在同一轮事件里先到；给它机会消费标记，再兜底清掉，
+                  // 免得在行外松手后下一次点击被误吞。
+                  if (longPressedRef.current) {
+                    window.setTimeout(() => { longPressedRef.current = false; }, 0);
+                  }
+                }}
+                onPointerCancel={() => {
+                  cancelPress();
+                  longPressedRef.current = false;
                 }}
                 onKeyDown={e => {
                   if (e.key === 'Enter') onSelect(session.id);
@@ -481,7 +544,9 @@ export function ConversationList({
                       />
                     )}
                     <span
-                      className="truncate text-secondary"
+                      // flex 子项默认 min-width:auto，没有 min-w-0 时 truncate
+                      // 不会生效 —— 多屏拉宽窗口后长预览会顶出列表栏。
+                      className="min-w-0 truncate text-secondary"
                       style={{ color: 'var(--td-text-color-secondary)' }}
                     >
                       {preview}

@@ -213,8 +213,46 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   /** 最近一次由本组件主动指定的左栏会话，用来区分「URL 变了」与「我们正在改 URL」 */
   const primaryIntent = useRef<string | null>(null);
-  const popout = !embedded && typeof window !== 'undefined'
-    && new URLSearchParams(window.location.search).has('popout');
+  const [popoutByIpc, setPopoutByIpc] = useState(false);
+  const [stageNarrow, setStageNarrow] = useState(false);
+  const [pointerDrag, setPointerDrag] = useState<{
+    id: string; title: string; x: number; y: number;
+  } | null>(null);
+  const endPointerDragRef = useRef<(() => void) | null>(null);
+
+  /**
+   * 弹窗身份以主进程注册表为准，URL 上的 ?popout=1 只用于首帧。
+   * 只认 URL 会在路由/服务器把 query 丢掉时把弹窗误判成主窗口 —— 现象正是
+   * 「弹出来的窗口仍有导航条，也没有图钉按钮」。
+   */
+  useEffect(() => {
+    if (embedded) return;
+    const bridge = (window as unknown as {
+      opc?: { chatWindow?: { isPopout(): Promise<boolean> } };
+    }).opc?.chatWindow;
+    if (!bridge?.isPopout) return;
+    void bridge.isPopout().then(value => {
+      if (value === true) setPopoutByIpc(true);
+    }).catch(() => { /* 浏览器开发态没有桥，按 URL 判断即可 */ });
+  }, [embedded]);
+
+  const popout = !embedded && (
+    (typeof window !== 'undefined'
+      && new URLSearchParams(window.location.search).has('popout'))
+    || popoutByIpc
+  );
+
+  // 多屏场景下 CSS 视口宽度不等于聊天区宽度：用容器自己的宽度决定横/纵分栏。
+  useEffect(() => {
+    if (embedded) return;
+    const el = stageRef.current;
+    if (!el) return;
+    const update = () => setStageNarrow(el.clientWidth < 1100);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [embedded, currentSession?.id, layout.split]);
 
   const selectAsPrimary = useCallback((id: string) => {
     primaryIntent.current = id;
@@ -253,6 +291,17 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
     });
   }, []);
 
+  /** 两种拖法（原生拖放 / 长按指针）共用的落点执行路径，避免规则漂移 */
+  const dropSession = useCallback((pane: 'primary' | 'secondary', id: string) => {
+    setDragOverPane(null);
+    if (pane === 'primary') {
+      selectAsPrimary(id);
+      handleSelectSession(id);
+    } else {
+      layout.addTab(id);
+    }
+  }, [layout.addTab, handleSelectSession, selectAsPrimary]);
+
   const onStageDragOver = useCallback((pane: 'primary' | 'secondary', e: React.DragEvent) => {
     if (!hasSessionDrag(e.dataTransfer)) return;
     e.preventDefault();
@@ -264,16 +313,57 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
     if (!hasSessionDrag(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
-    setDragOverPane(null);
     const id = readDraggedSession(e.dataTransfer);
-    if (!id) return;
-    if (pane === 'primary') {
-      selectAsPrimary(id);
-      handleSelectSession(id);
-    } else {
-      layout.addTab(id);
-    }
-  }, [layout, handleSelectSession, selectAsPrimary]);
+    if (id) dropSession(pane, id);
+  }, [dropSession]);
+
+  /**
+   * 长按/指针拖拽：原生 HTML5 拖放在触摸板与某些无边框窗口里不稳定，
+   * 用户「按住会话不放」时必须有反馈并能落进右栏。落点用 elementFromPoint
+   * 实测命中，不靠坐标估算 —— 多屏 / 不同 DPI 下像素换算并不可靠。
+   */
+  const beginPointerDrag = useCallback((
+    id: string,
+    title: string,
+    point: { x: number; y: number }
+  ) => {
+    endPointerDragRef.current?.();
+    setPointerDrag({ id, title, ...point });
+
+    const move = (event: PointerEvent) => {
+      setPointerDrag(prev => (prev ? { ...prev, x: event.clientX, y: event.clientY } : prev));
+      const target = document.elementFromPoint(event.clientX, event.clientY);
+      const zone = target?.closest('[data-split-drop]') as HTMLElement | null;
+      const pane = zone?.dataset.splitDrop === 'primary' || zone?.dataset.splitDrop === 'secondary'
+        ? zone.dataset.splitDrop
+        : null;
+      setDragOverPane(pane);
+    };
+    const up = (event: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      endPointerDragRef.current = null;
+      setPointerDrag(null);
+      setDragOverPane(null);
+      const target = document.elementFromPoint(event.clientX, event.clientY);
+      const zone = target?.closest('[data-split-drop]') as HTMLElement | null;
+      if (zone?.dataset.splitDrop === 'primary' || zone?.dataset.splitDrop === 'secondary') {
+        dropSession(zone.dataset.splitDrop as 'primary' | 'secondary', id);
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    endPointerDragRef.current = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      endPointerDragRef.current = null;
+    };
+  }, [dropSession]);
+
+  useEffect(() => () => endPointerDragRef.current?.(), []);
 
   const startResize = useCallback((e: React.PointerEvent) => {
     if (!stageRef.current) return;
@@ -343,7 +433,7 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
         }}
       >
         {/* 最左：功能导航条。嵌入分栏的那一整份应用只需要聊天列 */}
-        {!embedded && <NavRail
+        {!embedded && !popout && <NavRail
           active={isSettingsPage ? 'settings' : nav}
           onNavigate={handleNavigate}
           onOpenSettings={handleOpenSettings}
@@ -374,7 +464,7 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
         <>
           {/* 中间：会话列表 / 项目 / 通讯录。单栏模式下与内容区互斥；
               收起二级栏后整块不渲染，主区 flex-1 自动补位（图标栏 56px 不动）。 */}
-            {!embedded && showColumn && !collapsedSidebar && (nav === 'chats' ? (
+            {!embedded && !popout && showColumn && !collapsedSidebar && (nav === 'chats' ? (
               <ConversationList
                 sessions={sessions}
                 currentSessionId={currentSessionId}
@@ -386,6 +476,7 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
                   handleSelectSession(id);
                 }}
                 onDetach={detachSession}
+                onSessionPointerDrag={beginPointerDrag}
                 onDelete={handleDeleteSession}
                 onTogglePin={setSessionPinned}
                 onExport={handleExportSession}
@@ -456,7 +547,7 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
                 中间没有缝可拖。手柄自己用负边距把 5px 的占位抵掉，所以
                 渲染它不会让主内容右移、也不会在接缝处露一条异色竖带
                 （见 SidebarResizer.tsx 的「手柄不占布局宽度」）。 */}
-            {!embedded && showColumn && !compact && !collapsedSidebar && <SidebarResizer />}
+            {!embedded && !popout && showColumn && !compact && !collapsedSidebar && <SidebarResizer />}
 
             {/* 右侧：会话内容。
                 A103：这一层**不再自己铺底色** —— 底色交给里面的聊天列，
@@ -559,6 +650,7 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
                   <div
                     ref={stageRef}
                     className="tc-chat-stage relative flex min-h-0 min-w-0 flex-1 flex-row"
+                    data-stage-narrow={stageNarrow ? '1' : undefined}
                     style={{ gap: layout.split ? 8 : 'var(--tc-column-gap)' }}
                   >
                     {/* 左栏。它跟 URL 同源；拖会话到这里会替换左栏并清掉右栏同名标签。 */}
@@ -627,7 +719,7 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
                           workspaceOpen={workspaceOpen}
                           onToggleWorkspace={toggleWorkspace}
                           onDelete={() => handleDeleteSession(currentSession.id)}
-                          onBack={compact ? handleBackToList : undefined}
+                          onBack={!popout && !embedded && compact ? handleBackToList : undefined}
                           sessionId={currentSession.id}
                           sessionTitle={currentSession.title || '新对话'}
                           // A226：跨 Agent 转交。成功后在本地把会话归属改掉 ——
@@ -726,7 +818,7 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
                         onReasoningEffortChange={setSessionReasoningEffort}
                         onClearMessages={clearSessionMessages}
                         onDelete={() => handleDeleteSession(currentSession.id)}
-                        onBack={compact ? handleBackToList : undefined}
+                        onBack={!popout && !embedded && compact ? handleBackToList : undefined}
                         // A33：消息底部操作行的「重新生成」「分支」。
                         // 群聊不让用：一条消息里多个作者，重跑该找谁的上下文、
                         // 分支该切到哪都说不清（如实隐藏而不是给个含糊的动作）。
@@ -783,6 +875,22 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
                       >
                         <GripVertical size={12} aria-hidden="true" />
                       </div>
+                    )}
+
+                    {/* 第一次分栏也需要落点：右栏平时不渲染，拖拽时才出现，
+                        否则「拖到右侧」永远没有目标，分栏根本无从开始。 */}
+                    {!layout.split && (pointerDrag || dragOverPane) && (
+                      <section
+                        className="tc-split-empty-drop tc-split-drop flex min-h-0 min-w-0 flex-col items-center justify-center"
+                        data-split-drop="secondary"
+                        data-drop-active={dragOverPane === 'secondary' ? '1' : undefined}
+                        onDragOver={e => onStageDragOver('secondary', e)}
+                        onDragLeave={() => setDragOverPane(null)}
+                        onDrop={e => onStageDrop('secondary', e)}
+                      >
+                        <span className="tc-split-empty-hint">松手放这里，并列两个会话</span>
+                        <span className="text-caption">也可以继续拖入更多会话，作为上方标签切换</span>
+                      </section>
                     )}
 
                     {layout.split && layout.activeTab && (
@@ -962,6 +1070,17 @@ function AppContent({ embedded = false }: { embedded?: boolean }) {
 
         {/* 全局更新提醒：portal 到 body，关闭弹窗只改这一个 open，
             左下角图标由 updateVisible 独立派生，不跟着弹窗一起消失。 */}
+        {/* 长按拖拽的跟手提示。pointer-events:none，绝不能挡住 elementFromPoint 的命中判定。 */}
+        {!embedded && pointerDrag && (
+          <div
+            className="tc-session-drag-ghost"
+            data-session-drag-ghost={pointerDrag.id}
+            style={{ left: pointerDrag.x + 12, top: pointerDrag.y + 12 }}
+          >
+            {pointerDrag.title || '会话'}
+          </div>
+        )}
+
         {!embedded && <UpdateReminder
           open={updateReminderOpen}
           onOpenChange={setUpdateReminderOpen}
