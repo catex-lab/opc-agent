@@ -60,6 +60,10 @@ ok(/onSessionPointerDrag/.test(list) && /beginPointerDrag/.test(app), '长按指
 ok(/250/.test(list), '长按阈值存在（区分单击与按住不放）');
 ok(/tc-split-empty-drop/.test(app), '首次拖拽时会出现右侧落点（否则无法创建第一组分栏）');
 ok(/elementFromPoint/.test(app), '落点用真实命中判定，不靠坐标估算');
+ok(/ghostRef\.current\.style\.transform/.test(app), '拖拽浮层直接改 DOM，不触发整树重渲染');
+ok(/setProperty\('--tc-primary-width'/.test(app), '分隔条拖动中只改 CSS 变量，松手才写 state');
+ok(/data-split-tabs-more/.test(app) && /tc-split-tabs-more/.test(read('src/index.css')), '标签过多时收敛到溢出菜单');
+ok(/data-chat-overflow/.test(read('src/components/GroupChatHeader.tsx')), '群聊头部次要动作可收进溢出菜单');
 
 // 2. MIME 契约：两侧都从同一个常量来，避免一边改字符串后静默失效
 const mimeValue = dnd.match(/export const OPC_SESSION_DND = ['"]([^'"]+)['"]/)?.[1];
@@ -72,6 +76,8 @@ ok(!/max-width: 1100px/.test(read('src/index.css')), '响应式不再只看窗�
 // 3. 分栏：右栏是标签容器，第三个及更多会话进标签；状态不落盘
 ok(/layout\.tabs\.map/.test(app), '右栏按标签列表渲染');
 ok(/data-split-tab-close/.test(app), '每个标签有关闭出口');
+ok(!/overflow-x-auto/.test(app), '标签栏不横向滚动（改为溢出菜单）');
+ok(/height: 52px/.test(read('src/index.css')), '右栏标签与会话头部同为 52px 基线');
 ok(/data-split-add/.test(app), '保留「+」添加会话入口');
 ok(/sessionIdOverride/.test(app) && /AppContent embedded/.test(app), '右栏复用完整聊天页面（不是精简版）');
 ok(!/MemoryRouter/.test(app), '右栏不嵌套 Router（嵌套会直接渲染崩溃）');

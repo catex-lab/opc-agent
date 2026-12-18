@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Tooltip } from 'tdesign-react';
-import { Check, Pencil, Menu, Workflow, GitBranch, ListChecks, ClipboardList, SlidersHorizontal, Network } from 'lucide-react';
+import { Check, Pencil, Menu, MoreHorizontal, Workflow, GitBranch, ListChecks, ClipboardList, SlidersHorizontal, Network } from 'lucide-react';
 import { GroupAvatar } from './UserAvatar';
 import { PanelHeader } from './PanelHeader';
 import { KbScopeChip } from './kb/KbScopeChip';
+import { MENU_ITEM_CLASS } from './menuItem';
 import { WorkspaceBadge } from './WorkspaceBadge';
 import { useTranslation } from '../i18n';
 import { ORCHESTRATION_META, type OrchestrationMode, type RegisteredAgent } from '../types';
@@ -144,6 +145,8 @@ export function GroupChatHeader({
    */
   const [isolateHintOpen, setIsolateHintOpen] = useState(false);
   const [workspaceOpenNonce, setWorkspaceOpenNonce] = useState(0);
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const overflowRef = useRef<HTMLDivElement>(null);
   const { t } = useTranslation();
   const isolateHintRef = useRef<HTMLDivElement>(null);
   // A225/A244：并行隔离开关三态（true 明确开 / false 明确关 / undefined 自动）。
@@ -198,6 +201,25 @@ export function GroupChatHeader({
     // 与其留下一个更难认的群，不如什么都不做。
     if (next && next !== title) onRename(next);
   };
+
+  // 与主按钮共用同一条开关逻辑，避免溢出菜单里点出来的是另一套状态。
+  const toggleWorktree = () => {
+    if (sessionId && worktreeAvailable) {
+      setIsolateHintOpen(false);
+      setGroupWorktree(sessionId, !(worktreeState !== false));
+    } else {
+      setIsolateHintOpen(v => !v);
+    }
+  };
+
+  useEffect(() => {
+    if (!overflowOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!overflowRef.current?.contains(e.target as Node)) setOverflowOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [overflowOpen]);
 
   return (
     <PanelHeader
@@ -357,16 +379,7 @@ export function GroupChatHeader({
             <Tooltip content={worktreeTip}>
               <button
                 type="button"
-                onClick={() => {
-                  if (sessionId && worktreeAvailable) {
-                    setIsolateHintOpen(false);
-                    // A244：点击在「明确开 / 明确关」之间切换。自动档（没动过）
-                    // 第一次点击 = 明确关（用户想退出自动策略）；关着再点 = 明确开。
-                    setGroupWorktree(sessionId, !(worktreeState !== false));
-                  } else {
-                    setIsolateHintOpen(v => !v);
-                  }
-                }}
+                onClick={toggleWorktree}
                 aria-disabled={!worktreeAvailable}
                 aria-pressed={worktreeAvailable ? worktreeOn : undefined}
                 aria-expanded={!worktreeAvailable ? isolateHintOpen : undefined}
@@ -473,6 +486,44 @@ export function GroupChatHeader({
               <Menu size={16} />
             </button>
           </Tooltip>
+
+          {/* 窄头部：次要动作收进这里，标题与核心模式仍留在行上 */}
+          <div className="relative" ref={overflowRef} data-chat-overflow>
+            <Tooltip content={t('groupSettings.panelAria')}>
+              <button
+                type="button"
+                onClick={() => setOverflowOpen(open => !open)}
+                data-chat-overflow-button
+                aria-label={t('groupSettings.panelAria')}
+                aria-expanded={overflowOpen}
+                className="tc-header-action transition-colors hover:bg-[var(--tc-fill-hover)]"
+              >
+                <MoreHorizontal size={16} />
+              </button>
+            </Tooltip>
+            {overflowOpen && (
+              <div className="tc-glass tc-pop-in absolute right-0 top-full z-[60] mt-1 w-[180px] rounded-xl py-1 shadow-popup" data-chat-overflow-menu>
+                {onOpenTasks && (
+                  <button type="button" className={MENU_ITEM_CLASS} onClick={() => { setOverflowOpen(false); onOpenTasks(); }}>
+                    <ListChecks size={14} /> {t('header.tasksTip')}
+                  </button>
+                )}
+                {onOpenWorkflow && (
+                  <button type="button" className={MENU_ITEM_CLASS} onClick={() => { setOverflowOpen(false); onOpenWorkflow(); }}>
+                    <Workflow size={14} /> {t('header.runMenuTip')}
+                  </button>
+                )}
+                {onOpenOrchestration && (
+                  <button type="button" className={MENU_ITEM_CLASS} onClick={() => { setOverflowOpen(false); onOpenOrchestration(); }}>
+                    <SlidersHorizontal size={14} /> {t('orch.settingsEntry')}
+                  </button>
+                )}
+                <button type="button" className={MENU_ITEM_CLASS} onClick={() => { setOverflowOpen(false); toggleWorktree(); }}>
+                  <GitBranch size={14} /> {worktreeTip}
+                </button>
+              </div>
+            )}
+          </div>
         </>
       }
     >

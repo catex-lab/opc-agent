@@ -958,3 +958,16 @@
  * 宽度下都是同一颗 32×32 纯图标位，名称 / 状态 / 路径走 Tooltip。
  * 上面保留的只有与文字无关的容器声明与名字地板；原先 1024/900/1080/
  * 980/860/760/680 七档「隐藏文字」规则整体移除，避免两种形态并存。 */
+
+/* 2026-12-18 定版：真的放不下时不是继续挤图标，而是「名称 + ⋯」。
+ * 按 .chat-row 自身宽度判定（分栏右栏比窗口窄得多，不能用视口媒体查询）。 */
+[data-chat-overflow] { display: none; }
+@container chat-row (max-width: 520px) {
+  .chat-row [data-workspace-badge],
+  .chat-row [data-kb-chip],
+  .chat-row [data-chat-tasks],
+  .chat-row [data-chat-orchestration],
+  .chat-row [data-chat-worktree],
+  .chat-row [data-chat-pipeline-chip] { display: none; }
+  .chat-row [data-chat-overflow] { display: block; }
+}

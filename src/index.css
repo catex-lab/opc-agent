@@ -6642,10 +6642,9 @@ html[data-opc-glass='1'] [data-composer-send] {
 /* 会话分栏（应用内双栏 + 右栏标签）                                    */
 /* ------------------------------------------------------------------ */
 
-/* 左栏宽度由内联 flex-basis 控制；过渡只作用在 flex-basis 上，拖动分隔条时
-   跟手，切到分栏/退出分栏时又不会突然跳一下。 */
+/* 左栏宽度走 --tc-primary-width；拖动分隔条时直接改 CSS 变量，
+   不能加 flex-basis 过渡，否则手柄跟手会慢半拍。 */
 .tc-chat-primary {
-  transition: flex-basis 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
   min-width: 0;
 }
 
@@ -6710,13 +6709,32 @@ html[data-opc-glass='1'] [data-composer-send] {
   container-type: inline-size;
 }
 
+/* 与 ChatHeader / PanelHeader compact 的 52px 同高：两栏标题必须同一条基线。 */
 .tc-split-tabs {
-  min-height: 36px;
+  height: 52px;
+  flex: 0 0 52px;
+  align-items: center;
   padding: 4px 6px;
   border-bottom: 1px solid var(--tc-divider);
-  scrollbar-width: none;
+  overflow: hidden;
 }
-.tc-split-tabs::-webkit-scrollbar { display: none; }
+
+/* 右栏很窄时只保留当前标签，其余收进 ··· 菜单（不再横向滚动）。 */
+.tc-split-tabs-more {
+  display: none;
+  width: 26px;
+  height: 26px;
+  border: 0.5px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+  font-size: 12px;
+}
+@container (max-width: 420px) {
+  .tc-split-tab:not(.is-active) { display: none; }
+  .tc-split-tabs-more { display: inline-flex; align-items: center; justify-content: center; }
+}
 
 .tc-split-tab {
   display: inline-flex;

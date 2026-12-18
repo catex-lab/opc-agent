@@ -217,14 +217,17 @@ function AppContent({
   const layout = useChatLayout();
   const [dragOverPane, setDragOverPane] = useState<'primary' | 'secondary' | null>(null);
   const [splitPickerOpen, setSplitPickerOpen] = useState(false);
+  const [splitTabMenuOpen, setSplitTabMenuOpen] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
   /** 最近一次由本组件主动指定的左栏会话，用来区分「URL 变了」与「我们正在改 URL」 */
   const primaryIntent = useRef<string | null>(null);
   const [popoutByIpc, setPopoutByIpc] = useState(false);
   const [stageNarrow, setStageNarrow] = useState(false);
-  const [pointerDrag, setPointerDrag] = useState<{
-    id: string; title: string; x: number; y: number;
-  } | null>(null);
+  // 只存「在拖谁」，不存坐标。坐标每帧走 DOM ref 直接改 transform，
+  // 避免 pointermove 每次都重渲染两个 ChatPage（那正是拖动闪动的来源）。
+  const [pointerDrag, setPointerDrag] = useState<{ id: string; title: string } | null>(null);
+  const dragStartPointRef = useRef({ x: 0, y: 0 });
+  const ghostRef = useRef<HTMLDivElement | null>(null);
   const endPointerDragRef = useRef<(() => void) | null>(null);
 
   /**
@@ -342,10 +345,15 @@ function AppContent({
     point: { x: number; y: number }
   ) => {
     endPointerDragRef.current?.();
-    setPointerDrag({ id, title, ...point });
+    dragStartPointRef.current = point;
+    setPointerDrag({ id, title });
 
     const move = (event: PointerEvent) => {
-      setPointerDrag(prev => (prev ? { ...prev, x: event.clientX, y: event.clientY } : prev));
+      // 跟手浮层直接改 DOM，不进 React state：两个 ChatPage 不会跟着重渲染。
+      if (ghostRef.current) {
+        ghostRef.current.style.transform =
+          `translate3d(${event.clientX + 12}px, ${event.clientY + 12}px, 0)`;
+      }
       const target = document.elementFromPoint(event.clientX, event.clientY);
       const zone = target?.closest('[data-split-drop]') as HTMLElement | null;
       const pane = zone?.dataset.splitDrop === 'primary' || zone?.dataset.splitDrop === 'secondary'
@@ -383,21 +391,24 @@ function AppContent({
     if (!stageRef.current) return;
     e.preventDefault();
     const rect = stageRef.current.getBoundingClientRect();
+    let lastPercent = layout.primaryWidth;
     const move = (event: PointerEvent) => {
-      const percent = ((event.clientX - rect.left) / rect.width) * 100;
-      layout.setPrimaryWidth(percent);
+      lastPercent = ((event.clientX - rect.left) / rect.width) * 100;
+      // 拖动中只改 CSS 变量，不触发 React 重渲染；松手才写回 state。
+      stageRef.current?.style.setProperty('--tc-primary-width', `${lastPercent}%`);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
+      layout.setPrimaryWidth(lastPercent);
     };
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
-  }, [layout.setPrimaryWidth]);
+  }, [layout.primaryWidth, layout.setPrimaryWidth]);
 
   return (
     /*
@@ -659,14 +670,17 @@ function AppContent({
                     ref={stageRef}
                     className="tc-chat-stage relative flex min-h-0 min-w-0 flex-1 flex-row"
                     data-stage-narrow={stageNarrow ? '1' : undefined}
-                    style={{ gap: layout.split ? 8 : 'var(--tc-column-gap)' }}
+                    style={{
+                      gap: layout.split ? 8 : 'var(--tc-column-gap)',
+                      '--tc-primary-width': `${layout.primaryWidth}%`,
+                    } as React.CSSProperties}
                   >
                     {/* 左栏。它跟 URL 同源；拖会话到这里会替换左栏并清掉右栏同名标签。 */}
                     <div
                       className="tc-chat-primary tc-split-drop flex min-h-0 min-w-0 flex-col"
                       data-split-drop="primary"
                       data-drop-active={dragOverPane === 'primary' ? '1' : undefined}
-                      style={{ flex: layout.split ? `0 0 ${layout.primaryWidth}%` : '1 1 0%' }}
+                      style={{ flex: layout.split ? '0 0 var(--tc-primary-width, 52%)' : '1 1 0%' }}
                       onDragOver={e => onStageDragOver('primary', e)}
                       onDragLeave={() => setDragOverPane(null)}
                       onDrop={e => onStageDrop('primary', e)}
@@ -911,7 +925,7 @@ function AppContent({
                         onDrop={e => onStageDrop('secondary', e)}
                         onPointerDown={() => layout.focusPane('secondary')}
                       >
-                        <div className="tc-split-tabs flex shrink-0 items-center gap-1 overflow-x-auto" data-split-tabs>
+                        <div className="tc-split-tabs flex shrink-0 items-center gap-1" data-split-tabs>
                           {layout.tabs.map(id => {
                             const session = sessions.find(item => item.id === id);
                             const label = session?.title || '新对话';
@@ -944,6 +958,39 @@ function AppContent({
                               </div>
                             );
                           })}
+                          {/* 标签过多时：只留当前标签 + 溢出菜单，避免横向滚动 */}
+                          <div className="relative shrink-0">
+                            <button
+                              type="button"
+                              className="tc-split-tabs-more"
+                              data-split-tabs-more
+                              aria-label="更多标签"
+                              aria-expanded={splitTabMenuOpen}
+                              onClick={() => setSplitTabMenuOpen(open => !open)}
+                            >
+                              ···
+                            </button>
+                            {splitTabMenuOpen && (
+                              <div className="tc-glass tc-pop-in tc-split-picker" data-split-tabs-menu>
+                                {layout.tabs.map(id => {
+                                  const session = sessions.find(item => item.id === id);
+                                  return (
+                                    <button
+                                      key={id}
+                                      type="button"
+                                      className="tc-split-picker-item"
+                                      onClick={() => {
+                                        layout.activateTab(id);
+                                        setSplitTabMenuOpen(false);
+                                      }}
+                                    >
+                                      {session?.title || '新对话'}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
                           <div className="relative ml-auto shrink-0">
                             <button
                               type="button"
@@ -1081,9 +1128,14 @@ function AppContent({
         {/* 长按拖拽的跟手提示。pointer-events:none，绝不能挡住 elementFromPoint 的命中判定。 */}
         {!embedded && pointerDrag && (
           <div
+            ref={ghostRef}
             className="tc-session-drag-ghost"
             data-session-drag-ghost={pointerDrag.id}
-            style={{ left: pointerDrag.x + 12, top: pointerDrag.y + 12 }}
+            style={{
+              left: 0,
+              top: 0,
+              transform: `translate3d(${dragStartPointRef.current.x + 12}px, ${dragStartPointRef.current.y + 12}px, 0)`,
+            }}
           >
             {pointerDrag.title || '会话'}
           </div>
