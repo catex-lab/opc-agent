@@ -6,7 +6,7 @@
  * 列表里的会话是按需加载的：打开过哪个会话，哪个才有 `messages`；
  * 没打开过的会话 `messages` 是空数组。直接拿 state 导出，导出一半是空的，
  * 而用户以为「导出坏了」。所以这里按 sessionId 现拉 `GET /api/sessions/:id`，
- * 拿全量再生成。
+ * 并按游标把所有分页拉完再生成（见 `fetchAllSessionMessages`）。
  *
  * ## 纯函数与副作用分离
  *
@@ -227,30 +227,83 @@ export function buildSessionMarkdown(
 /**
  * 拉全量会话并触发下载。
  *
- * 失败不静默：Toast 报错由调用方决定怎么呈现，这里 throw，
- * 让「以为导出成功、其实文件夹里什么都没有」不发生。
+ * `GET /api/sessions/:id` 是分页接口（默认最新 50 条，`?before=<msgId>&limit=N`
+ * 往前翻）。导出必须按游标把所有页拉完再生成——只拉一页会把最早的记录静默
+ * 截掉，而用户看到的导出文件「看起来是完整的」。拉取中途失败/游标断裂一律
+ * throw，不产出半截文件冒充成功；Toast 报错由调用方呈现。
  */
+export const EXPORT_PAGE_LIMIT = 100;
+
+/** 分页拉取用的最小响应形状（真实现是 api.get，闸门可注入真 HTTP 抓取） */
+export type ExportPageFetcher = (
+  url: string
+) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
+
+/**
+ * 按游标循环拉取会话全部消息（最新一页 → 往前翻到 hasMore=false）。
+ *
+ * 返回按时间正序（旧 → 新）的完整消息数组。任何一页失败、或服务端声称
+ * 还有更早消息却没给游标/游标原地打转，都抛错而不是返回已拉到的部分。
+ */
+export async function fetchAllSessionMessages(
+  sessionId: string,
+  get: ExportPageFetcher = url => api.get(url)
+): Promise<{ session: any; messages: ExportMessageRow[] }> {
+  const pages: ExportMessageRow[][] = [];
+  const seenCursors = new Set<string>();
+  let cursor: string | null = null;
+  let session: any = null;
+  // 防御性上限：正常会话远达不到；只为避免服务端异常时无限循环
+  const MAX_PAGES = 10_000;
+  for (let pageNo = 0; pageNo < MAX_PAGES; pageNo++) {
+    const qs = new URLSearchParams({ limit: String(EXPORT_PAGE_LIMIT) });
+    if (cursor) qs.set('before', cursor);
+    const res = await get(`/api/sessions/${encodeURIComponent(sessionId)}?${qs.toString()}`);
+    if (!res.ok) {
+      throw new Error(`导出自会话失败（HTTP ${res.status}）`);
+    }
+    const data = await res.json();
+    if (!session) session = data.session ?? null;
+    const page: ExportMessageRow[] = Array.isArray(data.messages) ? data.messages : [];
+    pages.push(page);
+    if (!data.hasMore) break;
+    const next = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
+    if (!next) {
+      throw new Error('导出失败：服务端声明还有更早消息，但没有返回翻页游标');
+    }
+    if (seenCursors.has(next)) {
+      throw new Error('导出失败：分页游标重复，继续拉取会陷入死循环');
+    }
+    seenCursors.add(next);
+    cursor = next;
+  }
+  if (pages.length >= MAX_PAGES) {
+    throw new Error('导出失败：消息页数异常（超过安全上限）');
+  }
+  // 页序是「新 → 旧」，逐页反转拼接成正序，只做一次数组拷贝
+  const messages: ExportMessageRow[] = [];
+  for (let i = pages.length - 1; i >= 0; i--) {
+    for (const m of pages[i]) messages.push(m);
+  }
+  return { session, messages };
+}
+
 export async function exportSessionToMarkdown(
   sessionId: string,
   resolveName: AgentNameResolver = id => id
 ): Promise<{ fileName: string; chars: number }> {
-  const res = await api.get(`/api/sessions/${sessionId}`);
-  if (!res.ok) {
-    throw new Error(`导出自会话失败（HTTP ${res.status}）`);
-  }
-  const data = await res.json();
+  const { session, messages: rows } = await fetchAllSessionMessages(sessionId);
   const meta: SessionExportMeta = {
-    id: data.session?.id ?? sessionId,
-    title: data.session?.title ?? '未命名会话',
-    model: data.session?.model ?? '',
-    agent_id: data.session?.agent_id ?? null,
-    kind: data.session?.kind ?? null,
-    agent_ids: data.session?.agent_ids ?? null,
-    cwd: data.session?.cwd ?? null,
-    scenario_id: data.session?.scenario_id ?? null,
-    created_at: data.session?.created_at ?? new Date().toISOString(),
+    id: session?.id ?? sessionId,
+    title: session?.title ?? '未命名会话',
+    model: session?.model ?? '',
+    agent_id: session?.agent_id ?? null,
+    kind: session?.kind ?? null,
+    agent_ids: session?.agent_ids ?? null,
+    cwd: session?.cwd ?? null,
+    scenario_id: session?.scenario_id ?? null,
+    created_at: session?.created_at ?? new Date().toISOString(),
   };
-  const rows: ExportMessageRow[] = Array.isArray(data.messages) ? data.messages : [];
 
   const markdown = buildSessionMarkdown(meta, rows, resolveName);
   const fileName = `${safeFileName(meta.title)}.md`;
