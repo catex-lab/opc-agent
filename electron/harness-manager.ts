@@ -19,8 +19,11 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import {
+  CRED_KEY_REQUEST_TYPE,
+  CRED_KEY_RESPONSE_TYPE,
   HANDSHAKE_PREFIX,
   HANDSHAKE_TIMEOUT_MS,
+  OPC_CRED_KEY_IPC_ENV,
   OPC_HARNESS_ENV,
   OPC_LOCAL_TOKEN_ENV,
   OPC_STDIN_PIPE_ENV,
@@ -29,6 +32,7 @@ import {
 } from '../shared/harness-protocol.js';
 import { generateToken, removeTokenFile, writeTokenFile } from '../harness/token.js';
 import { dataDirPath } from '../server/paths.js';
+import { getOrCreateCredentialKey } from './credential-key.js';
 
 const RESTART_DELAYS_MS = [100, 200, 300];
 const STABLE_UPTIME_MS = 60_000;
@@ -141,6 +145,8 @@ class HarnessManager {
         // 声明「stdin 是本进程握着的管道」→ harness 挂 stdin 关闭监听，
         // 与 IPC disconnect 双保险（父死亡两条路都会触发收口）
         [OPC_STDIN_PIPE_ENV]: '1',
+        // 声明父进程会回应凭据主密钥请求（safeStorage 只在 main 可用）
+        [OPC_CRED_KEY_IPC_ENV]: '1',
         // token 只经 env 传递，绝不进 argv（§7.5：不进命令行/日志）
         PORT: String(opts.port),
         ...launch.env,
@@ -150,6 +156,32 @@ class HarnessManager {
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
     });
     this.child = child;
+    // 凭据主密钥请求：harness 启动时经 stdio[3] IPC 要一次（不进 env/argv/日志）。
+    // 每次 spawn（含看门狗重启）都要重新应答 —— 新子进程没有旧进程的内存密钥。
+    child.on('message', (msg: unknown) => {
+      const m = msg as { type?: string } | null;
+      if (!m || m.type !== CRED_KEY_REQUEST_TYPE) return;
+      void (async () => {
+        let res: Awaited<ReturnType<typeof getOrCreateCredentialKey>>;
+        try {
+          res = await getOrCreateCredentialKey(dataDirPath);
+        } catch {
+          res = { available: false, reason: 'key-request-failed' };
+        }
+        if (!res.available) {
+          console.warn(
+            `[Credentials] 系统钥匙串加密不可用（${res.reason || 'unknown'}），凭据将以明文降级保存`
+          );
+        }
+        try {
+          if (child.connected) {
+            child.send({ type: CRED_KEY_RESPONSE_TYPE, ...res });
+          }
+        } catch {
+          /* 子进程已退出，看门狗会拉起新一代再问一次 */
+        }
+      })();
+    });
     writeTokenFile(dataDirPath, {
       token: this.token,
       pid: child.pid ?? 0,

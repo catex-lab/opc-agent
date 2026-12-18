@@ -25,12 +25,21 @@
  * 「发个数据库给我看看」都附带一份凭据。凭据单独一个文件，且权限收紧到
  * 仅当前用户可读写（POSIX 0600；Windows 走用户目录 ACL）。
  *
- * ## 为什么不加密
+ * ## 加密落盘（1.2 第二步）
  *
- * Electron 的 `safeStorage` 只能加密「本来就要靠系统凭据保护」的东西，而
- * 解密密钥同样在这台机器上 —— 加密挡不住任何能在本机读文件的人，却会让
- * 「换个用户账户/换台机器迁移数据」直接解不开。这里选择**如实存明文 + 收紧
- * 文件权限 + 界面上只显示掩码**，并在文档里写清边界，而不是做一层假加密。
+ * 2026-12-18 起凭据文件默认**加密落盘**：主密钥由 Electron 主进程生成、
+ * 经 OS 钥匙串（`safeStorage`）保护后存到 `data/credential-master.key`，
+ * 再经 harness IPC 交给本进程；`agent-credentials.json` 用 AES-256-GCM
+ * 加密（见 `credential-crypto.ts`），磁盘上既没有明文 Key 也没有明文主密钥。
+ *
+ * 旧明文文件在首次读取时一次性迁移：先备份到同目录 `.bak` → 写加密文件
+ * 并回读校验 → 成功后删除 `.bak`；任何一步失败都保留原明文文件并记录
+ * 错误（`credentialStorageStatus().migrationError`），不丢用户 Key。
+ *
+ * 拿不到 `safeStorage` 的环境（非 Electron 的 dev / 闸门 / Linux 只有
+ * basic_text 后端）**如实降级**为明文 + 0600 权限，并在设置页标注，
+ * 不假装加密；已加密文件在无密钥环境里读不出时进入 locked 状态，
+ * 拒绝写入以免覆盖丢数据。
  */
 
 import fs from 'fs';
@@ -38,6 +47,14 @@ import path from 'path';
 import { allAgentDefs, findDef, isRetiredAgentId } from './agents/definitions.js';
 import { dataDirPath } from './paths.js';
 import { agentChildEnv, agentSdkEnvOverlay } from './child-env.js';
+import {
+  credentialCryptoBackend,
+  credentialCryptoUnavailableReason,
+  decryptStoreText,
+  encryptStoreText,
+  isCredentialEncryptionReady,
+  isEncryptedEnvelope,
+} from './credential-crypto.js';
 
 /**
  * 落盘结构（#15 多账号 profile，向后兼容）。
@@ -115,27 +132,121 @@ function activeEntryOf(store: Store, agentId: string): ProfileEntry {
 }
 
 const STORE_PATH = path.join(dataDirPath, 'agent-credentials.json');
+const STORE_BACKUP_PATH = `${STORE_PATH}.bak`;
 
 /** 内存镜像：避免每次探测都读盘 */
 let cache: Store | null = null;
 
+/** 磁盘上的凭据文件是否为加密信封（null = 文件不存在/未读取） */
+/** 已加密但当前环境解不开的原因（非空时拒绝写入，避免覆盖丢 Key） */
+let lockedReason: string | null = null;
+/** 旧明文一次性迁移失败的原因（原文件保留未动） */
+let migrationError: string | null = null;
+
+function parseStoreObject(parsed: unknown): Store {
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Store) : {};
+}
+
+/**
+ * 旧明文 → 加密的一次性迁移：先备份 `.bak` → 写加密 tmp 并回读校验 →
+ * rename 覆盖 → 成功后删 `.bak`。任何一步失败都保留原明文文件并记错误。
+ */
+function migratePlaintextStore(rawText: string): void {
+  const tmpPath = `${STORE_PATH}.enc.tmp`;
+  try {
+    fs.copyFileSync(STORE_PATH, STORE_BACKUP_PATH);
+    const encrypted = encryptStoreText(rawText);
+    fs.writeFileSync(tmpPath, encrypted, { encoding: 'utf8', mode: 0o600 });
+    const verify = decryptStoreText(fs.readFileSync(tmpPath, 'utf8'));
+    if (!verify.ok || verify.plain !== rawText) {
+      throw new Error('加密回读校验不一致');
+    }
+    fs.renameSync(tmpPath, STORE_PATH);
+    try {
+      fs.chmodSync(STORE_PATH, 0o600);
+    } catch {
+      /* Windows chmod 语义有限 */
+    }
+    migrationError = null;
+    try {
+      fs.unlinkSync(STORE_BACKUP_PATH);
+    } catch (err) {
+      console.warn('[Credentials] 迁移成功但删除 .bak 失败（不影响使用）:', (err as Error).message);
+    }
+    console.log('[Credentials] 凭据文件已从明文迁移为系统钥匙串加密存储');
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      /* 清临时文件失败不影响原文件 */
+    }
+    migrationError = (err as Error).message || 'migration-failed';
+    console.error('[Credentials] 明文凭据迁移失败（原文件保留未动）:', migrationError);
+  }
+}
+
 function readStore(): Store {
   if (cache) return cache;
+  let raw: string;
   try {
-    const raw = fs.readFileSync(STORE_PATH, 'utf8');
-    const parsed = JSON.parse(raw);
-    cache = parsed && typeof parsed === 'object' ? (parsed as Store) : {};
+    raw = fs.readFileSync(STORE_PATH, 'utf8');
   } catch {
-    // 文件不存在 / 内容坏了都当成「还没配过」。**不要**因此覆盖原文件 ——
-    // 解析失败时用户手写的凭据还在，覆盖等于静默销毁它。
+    // 文件不存在：当成「还没配过」
+    lockedReason = null;
     cache = {};
+    return cache;
   }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    // 内容坏了都当成「还没配过」。**不要**因此覆盖原文件 ——
+    // 解析失败时用户手写的凭据还在，覆盖等于静默销毁它。
+    lockedReason = null;
+    cache = {};
+    return cache;
+  }
+
+  if (isEncryptedEnvelope(parsed)) {
+    const dec = decryptStoreText(raw);
+    if (!dec.ok) {
+      lockedReason =
+        dec.reason === 'no-key'
+          ? (credentialCryptoUnavailableReason() ?? 'no-key')
+          : 'decrypt-failed';
+      cache = {};
+      return cache;
+    }
+    lockedReason = null;
+    try {
+      cache = parseStoreObject(JSON.parse(dec.plain));
+    } catch {
+      cache = {};
+    }
+    return cache;
+  }
+
+  // 旧明文格式：能加密就立即一次性迁移，再把原内容交给内存视图
+  lockedReason = null;
+  const store = parseStoreObject(parsed);
+  if (isCredentialEncryptionReady()) {
+    migratePlaintextStore(raw);
+  }
+  cache = store;
   return cache;
 }
 
 function writeStore(next: Store): void {
+  if (lockedReason) {
+    throw new Error(
+      `凭据文件已加密，但当前环境无法解密（${lockedReason}），已拒绝覆盖以免丢失数据`
+    );
+  }
+  const plain = JSON.stringify(next, null, 2);
+  const ready = isCredentialEncryptionReady();
+  const payload = ready ? encryptStoreText(plain) : plain;
   const tmp = `${STORE_PATH}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.writeFileSync(tmp, payload, { encoding: 'utf8', mode: 0o600 });
   fs.renameSync(tmp, STORE_PATH);
   // rename 之后权限由 tmp 带来；再显式 chmod 一次，兜住 Windows 上
   // rename 不带权限位的差异（POSIX 下是幂等的）
@@ -145,6 +256,38 @@ function writeStore(next: Store): void {
     /* Windows 上 chmod 语义有限，失败不影响功能 */
   }
   cache = next;
+  migrationError = null;
+  // 写入已是加密态（或明确降级态）后，遗留的明文 .bak 不该继续躺在盘上
+  try {
+    if (fs.existsSync(STORE_BACKUP_PATH) && fs.statSync(STORE_BACKUP_PATH).isFile()) {
+      fs.unlinkSync(STORE_BACKUP_PATH);
+    }
+  } catch {
+    /* 清理遗留备份失败不影响本次保存 */
+  }
+}
+
+export interface CredentialStorageStatus {
+  /** encrypted = 已用系统钥匙串保护的主密钥加密；plaintext-degraded = 如实降级明文；locked = 加密文件解不开 */
+  mode: 'encrypted' | 'plaintext-degraded' | 'locked';
+  encrypted: boolean;
+  backend: string;
+  reason: string | null;
+  migrationError: string | null;
+}
+
+/** 设置页「凭据如何落盘」的唯一事实出口（不泄露任何 Key 内容） */
+export function credentialStorageStatus(): CredentialStorageStatus {
+  readStore();
+  const ready = isCredentialEncryptionReady();
+  const mode = lockedReason ? 'locked' : ready ? 'encrypted' : 'plaintext-degraded';
+  return {
+    mode,
+    encrypted: mode === 'encrypted',
+    backend: ready ? credentialCryptoBackend() : 'none',
+    reason: lockedReason ?? (ready ? null : credentialCryptoUnavailableReason()),
+    migrationError,
+  };
 }
 
 /** 取某个 Agent 的凭据规格（没有就返回 undefined） */

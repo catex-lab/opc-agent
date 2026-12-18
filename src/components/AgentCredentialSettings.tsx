@@ -25,6 +25,46 @@ interface CredentialView {
   fromEnv: boolean;
 }
 
+interface CredentialStorageStatus {
+  mode: 'encrypted' | 'plaintext-degraded' | 'locked';
+  encrypted: boolean;
+  backend: string;
+  reason: string | null;
+  migrationError: string | null;
+}
+
+type Translate = ReturnType<typeof useTranslation>['t'];
+
+/** 加密不可用/解不开的原因码 → 人话（未知码原样展示，不吞信息） */
+function storageReasonText(t: Translate, reason: string | null): string {
+  switch (reason) {
+    case 'not-electron':
+      return t('settings.credential.storage.reason.notElectron');
+    case 'no-parent-channel':
+      return t('settings.credential.storage.reason.noParentChannel');
+    case 'key-timeout':
+      return t('settings.credential.storage.reason.keyTimeout');
+    case 'key-request-failed':
+      return t('settings.credential.storage.reason.keyRequestFailed');
+    case 'safe-storage-unavailable':
+      return t('settings.credential.storage.reason.safeStorageUnavailable');
+    case 'basic-text-backend':
+      return t('settings.credential.storage.reason.basicTextBackend');
+    case 'decrypt-failed':
+      return t('settings.credential.storage.reason.decryptFailed');
+    case 'key-file-error':
+      return t('settings.credential.storage.reason.keyFileError');
+    case 'key-file-invalid':
+      return t('settings.credential.storage.reason.keyFileInvalid');
+    case 'no-key':
+      return t('settings.credential.storage.reason.noKey');
+    case 'invalid-key':
+      return t('settings.credential.storage.reason.invalidKey');
+    default:
+      return reason ?? t('settings.credential.storage.reason.unknown');
+  }
+}
+
 interface AgentCredentialSettingsProps {
   onSaved?: () => void;
 }
@@ -32,6 +72,7 @@ interface AgentCredentialSettingsProps {
 export function AgentCredentialSettings({ onSaved }: AgentCredentialSettingsProps) {
   const { t } = useTranslation();
   const [list, setList] = useState<CredentialView[]>([]);
+  const [storage, setStorage] = useState<CredentialStorageStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -44,6 +85,11 @@ export function AgentCredentialSettings({ onSaved }: AgentCredentialSettingsProp
       if (!res.ok) throw new Error(httpErrorText(res.status));
       const data = await res.json();
       setList(Array.isArray(data.credentials) ? data.credentials : []);
+      setStorage(
+        data.storage && typeof data.storage === 'object'
+          ? (data.storage as CredentialStorageStatus)
+          : null
+      );
     } catch (err) {
       setError((err as Error).message || t('settings.credential.loadFailedShort'));
     } finally {
@@ -69,10 +115,46 @@ export function AgentCredentialSettings({ onSaved }: AgentCredentialSettingsProp
       </div>
     );
   }
-  if (list.length === 0) return null;
+
+  const storageNote = storage ? (
+    <div
+      data-credential-storage={storage.mode}
+      className="rounded-md px-3 py-2 text-xs"
+      style={{
+        backgroundColor: 'var(--tc-surface-raised)',
+        border: '1px solid var(--tc-edge)',
+        color:
+          storage.mode === 'locked'
+            ? 'var(--td-error-color)'
+            : storage.mode === 'plaintext-degraded'
+              ? 'var(--td-warning-color)'
+              : 'var(--td-text-color-secondary)',
+      }}
+    >
+      <div>
+        {storage.mode === 'encrypted'
+          ? t('settings.credential.storage.encrypted')
+          : storage.mode === 'locked'
+            ? t('settings.credential.storage.locked', {
+                reason: storageReasonText(t, storage.reason),
+              })
+            : t('settings.credential.storage.degraded', {
+                reason: storageReasonText(t, storage.reason),
+              })}
+      </div>
+      {storage.migrationError && (
+        <div className="mt-1" style={{ color: 'var(--td-warning-color)' }}>
+          {t('settings.credential.storage.migrationError', { error: storage.migrationError })}
+        </div>
+      )}
+    </div>
+  ) : null;
+
+  if (list.length === 0 && !storageNote) return null;
 
   return (
     <div className="space-y-2" data-agent-credentials>
+      {storageNote}
       {list.map(item => {
         const isEditing = editing === item.agentId;
         return (

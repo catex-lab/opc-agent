@@ -51,6 +51,35 @@ export interface HarnessHandshake {
 /** main 侧等握手的最长时间。超过即视为启动失败，交给看门狗重启 */
 export const HANDSHAKE_TIMEOUT_MS = 30_000;
 
+/**
+ * 凭据主密钥的 IPC 请求/响应（1.2 第二步）。
+ *
+ * `safeStorage` 只在 Electron 主进程可用，而 harness 是 `ELECTRON_RUN_AS_NODE=1`
+ * 拉起的纯 Node 子进程 —— 所以主密钥由主进程用 OS 钥匙串保护后经 stdio[3]
+ * IPC 交给 harness（**不进 env、不进 argv、不落明文盘**）。
+ *
+ * spawn 方声明支持这条通道才发请求：闸门直接拉起 harness 时没设这个 env，
+ * 不会白等超时，直接走「如实降级」。
+ */
+export const OPC_CRED_KEY_IPC_ENV = 'OPC_HARNESS_CRED_KEY_IPC';
+export const CRED_KEY_REQUEST_TYPE = 'opc:credential-key-request';
+export const CRED_KEY_RESPONSE_TYPE = 'opc:credential-key-response';
+
+export interface CredentialKeyRequest {
+  type: typeof CRED_KEY_REQUEST_TYPE;
+}
+
+export interface CredentialKeyResponse {
+  type: typeof CRED_KEY_RESPONSE_TYPE;
+  available: boolean;
+  /** 64 位十六进制（32 字节）主密钥；仅在 available=true 时出现 */
+  key?: string;
+  /** 加密后端标识（如 'os-safe-storage'） */
+  backend?: string;
+  /** 不可用原因（如 'safe-storage-unavailable' / 'basic-text-backend' / 'decrypt-failed'） */
+  reason?: string;
+}
+
 /** 渲染端事件：harness 重启相关的用户可见状态（preload opc.onHarnessEvent） */
 export type HarnessUiEvent =
   | { type: 'restarting' }

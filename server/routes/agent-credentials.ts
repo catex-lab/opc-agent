@@ -8,6 +8,7 @@
 import type { Express } from 'express';
 import {
   clearCredential,
+  credentialStorageStatus,
   deleteProfile,
   listCredentials,
   listProfiles,
@@ -27,7 +28,8 @@ export function registerAgentCredentialRoutes(app: Express): void {
    */
   app.get("/api/agent-credentials", (_req, res) => {
     try {
-      res.json({ credentials: listCredentials() });
+      // storage：凭据落盘方式是加密还是如实降级（1.2 第二步），设置页据此标注
+      res.json({ credentials: listCredentials(), storage: credentialStorageStatus() });
     } catch (error: any) {
       console.error("[Credentials] list error:", error);
       res.status(500).json({ error: error?.message || "读取凭据失败" });

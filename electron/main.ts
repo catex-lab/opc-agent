@@ -31,6 +31,8 @@ import { updater } from './updater/index.js';
 import { browserPanel, normalizeBrowserUrl, runBrowserSmoke } from './browser-view.js';
 import { terminal, type TerminalState } from './terminal.js';
 import { harnessManager } from './harness-manager.js';
+import { getOrCreateCredentialKey, type CredentialKeyResult } from './credential-key.js';
+import { dataDirPath } from '../server/paths.js';
 import {
   OPC_HARNESS_ENV,
   OPC_TOKEN_HEADER,
@@ -61,6 +63,20 @@ let serverModules: ServerModules | null = null;
 /** 老路（OPC_HARNESS=0）：主进程内联启动。幂等。 */
 async function ensureInlineServer(): Promise<ServerModules> {
   if (serverModules) return serverModules;
+  // 内联形态下 server 就跑在主进程里，同样先备好凭据主密钥再加载 server
+  // （server/index.ts 模块顶层会 loadAgentCredentials() 读盘/触发明文迁移）
+  const { initCredentialCrypto } = await import('../server/credential-crypto.js');
+  let keyRes: CredentialKeyResult;
+  try {
+    keyRes = await getOrCreateCredentialKey(dataDirPath);
+  } catch {
+    keyRes = { available: false, reason: 'key-request-failed' };
+  }
+  initCredentialCrypto(
+    keyRes.available && keyRes.key
+      ? { key: keyRes.key, backend: keyRes.backend }
+      : { reason: keyRes.reason }
+  );
   const m = await import('../server/index.js');
   serverModules = { startServer: m.startServer };
   server = m.startServer()!;

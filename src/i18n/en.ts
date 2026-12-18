@@ -1182,6 +1182,28 @@ export const en: Record<MessageKey, string> = {
   'settings.credential.saveFailed': 'Failed to save',
   'settings.credential.switchAccount': 'Switch account',
   'settings.credential.switchedAccount': 'Switched to account {name}',
+  'settings.credential.storage.encrypted':
+    'Credentials are encrypted with a master key protected by the system keychain.',
+  'settings.credential.storage.degraded':
+    'System keychain encryption is unavailable here ({reason}); credentials are stored in plain text in the local data directory (current user only).',
+  'settings.credential.storage.locked':
+    'The credential file is encrypted but cannot be decrypted in this environment ({reason}); it is temporarily read-only and the file is untouched.',
+  'settings.credential.storage.migrationError':
+    'Migrating the legacy plain-text credential file failed (original file left untouched): {error}',
+  'settings.credential.storage.reason.notElectron': 'not running inside Electron',
+  'settings.credential.storage.reason.noParentChannel': 'no IPC channel to the main process',
+  'settings.credential.storage.reason.keyTimeout': 'timed out waiting for the main process key',
+  'settings.credential.storage.reason.keyRequestFailed': 'main process returned no key',
+  'settings.credential.storage.reason.safeStorageUnavailable': 'system keychain unavailable',
+  'settings.credential.storage.reason.basicTextBackend':
+    'Linux only offers the basic_text backend (not real encryption)',
+  'settings.credential.storage.reason.decryptFailed':
+    'failed to decrypt the master key or credential file',
+  'settings.credential.storage.reason.keyFileError': 'failed to read/write the master key file',
+  'settings.credential.storage.reason.keyFileInvalid': 'master key file is malformed',
+  'settings.credential.storage.reason.noKey': 'no decryption key in this environment',
+  'settings.credential.storage.reason.invalidKey': 'master key is malformed',
+  'settings.credential.storage.reason.unknown': 'unknown reason',
   'settings.credential.testConnectivity': 'Test connectivity',
   'settings.credential.verify': 'Verify credential',
   'settings.credential.verified': 'Credential verified by a real request',
