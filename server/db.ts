@@ -24,6 +24,8 @@ import type { OrchestrationBudget } from '../shared/orchestration-budget.js';
 import type { MessageKind } from '../shared/message-kind.js';
 // B1：完整性检查与损坏隔离。纯函数模块，闸门可直接 import。
 import { checkIntegrity, listCorruptArchives, quarantineDatabase } from './db-safety.js';
+// P0-07：自动备份（VACUUM INTO 一致性快照 + 轮转）。纯 fs/sqlite 模块。
+import { backupDatabase } from './db-backup.js';
 // B1：删除回收站（软删除）。表结构、保留期、清理都在那个模块。
 import * as trashStore from './trash.js';
 
@@ -55,11 +57,25 @@ console.error(`[DB] 数据库文件: ${dbPath}`);
 // 而旧数据完整躺在 data/corrupt-<时间戳>/ 里等他自己救。
 //
 // 只在**主文件已存在**时检查：首次启动不该被走一遍 PRAGMA。
-if (fs.existsSync(dbPath)) {
+//
+// P0-07：检查之前先自动备份（迁移/建表前）。备份失败不阻断启动，只留日志 +
+// 状态文件（设置页 / /api/health 可见）。本次启动发生隔离时记进 bootQuarantine，
+// 供界面启动横幅提示（隔离目录与抢救指引）。
+const hadDbAtBoot = fs.existsSync(dbPath);
+let bootQuarantine: { dir: string; at: string; detail: string; moved: string[] } | null = null;
+
+if (hadDbAtBoot) {
+  const backup = backupDatabase(dbPath, dataDir, 'startup');
+  if (!backup.ok) {
+    console.error(`[DB] 启动备份失败（不阻断启动）：${backup.error}`);
+  } else {
+    console.error(`[DB] 已自动备份到 ${backup.backup.file}`);
+  }
   const integrity = checkIntegrity(dbPath);
   if (!integrity.ok) {
     const q = quarantineDatabase(dbPath, dataDir);
     if (q.dir) {
+      bootQuarantine = { dir: q.dir, at: new Date().toISOString(), detail: integrity.detail, moved: q.moved };
       // 用 stderr + 明显分隔：这条日志是用户唯一能看到的"数据还在哪儿"的线索
       console.error(
         [
@@ -88,6 +104,11 @@ if (fs.existsSync(dbPath)) {
   }
 }
 
+/** 本次启动是否隔离过损坏库（界面启动横幅用）；没有则 null。 */
+export function bootQuarantineInfo(): { dir: string; at: string; detail: string; moved: string[] } | null {
+  return bootQuarantine;
+}
+
 // 创建数据库连接（Node 22 内置 SQLite，无需原生依赖）
 const db = new DatabaseSync(dbPath);
 
@@ -107,6 +128,9 @@ export function getDb(): DatabaseSync {
 db.exec('PRAGMA journal_mode = WAL');
 // 开启外键约束（SQLite 默认关闭）
 db.exec('PRAGMA foreign_keys = ON');
+// 并发写保护：多个连接（运行中服务 + 备份/更新前快照 + 知识库）撞锁时等一会儿，
+// 而不是立刻抛 SQLITE_BUSY。
+db.exec('PRAGMA busy_timeout = 5000');
 
 // 初始化数据库表
 db.exec(`
@@ -804,6 +828,15 @@ function migrateGroupWorkspaceSlotKey(): void {
 }
 
 migrateGroupWorkspaceSlotKey();
+
+// P0-07：全新数据目录首次建表完成后留一份基线备份（老库在打开前已备过
+// startup 那份）。用同一个连接做 VACUUM INTO，避免再开连接抢锁。
+if (!hadDbAtBoot) {
+  const backup = backupDatabase(dbPath, dataDir, 'init', { conn: db });
+  if (!backup.ok) {
+    console.error(`[DB] 初始化备份失败（不阻断启动）：${backup.error}`);
+  }
+}
 
 /** node:sqlite 的 changes 在部分版本返回 BigInt，统一转成 number */
 function toNumber(value: number | bigint): number {

@@ -15,7 +15,7 @@ import {
   Select,
   Switch
 } from 'tdesign-react';
-import { Bot, Sparkles, Code, FileText, Globe, Lightbulb, Monitor, Sun, Moon, KeyRound, X, Brain, ShieldAlert, Layers, Info, UserRound, Plus, PencilLine, Trash2, Check, CircleCheck, CircleX, RefreshCw, Power, Minimize2, HelpCircle } from 'lucide-react';
+import { Bot, Sparkles, Code, FileText, Globe, Lightbulb, Monitor, Sun, Moon, KeyRound, X, Brain, ShieldAlert, Layers, Info, UserRound, Plus, PencilLine, Trash2, Check, CircleCheck, CircleX, RefreshCw, Power, Minimize2, HelpCircle, Database } from 'lucide-react';
 import { EnumSelect } from './EnumSelect';
 import { TcButton } from './TcButton';
 import '../settings-select.css';
@@ -45,6 +45,7 @@ import { ProfilePanel } from './ProfilePanel';
 import { LoginTerminalDialog } from './LoginTerminalDialog';
 import AboutPanel from './AboutPanel';
 import { TrashPanel } from './TrashPanel';
+import { DataSafetyPanel } from './DataSafetyPanel';
 import { CustomAgent, PermissionMode, ThemePreference, RegisteredAgent } from '../types';
 import {
   TRANSPARENCY_DEFAULT,
@@ -151,6 +152,7 @@ type SettingsSectionKey =
   | 'models'
   | 'agents'
   | 'trash'
+  | 'data'
   | 'about';
 
 const SETTINGS_SECTIONS: Array<{
@@ -187,6 +189,8 @@ const SETTINGS_SECTIONS: Array<{
   // B1：删除的东西去哪了。放在「关于」之前 —— 它是数据类设置，
   // 用户找「我删的会话还能不能救」时会往设置里翻，但平时不该占显眼位置。
   { key: 'trash', labelKey: 'settings.section.trash', hintKey: 'settings.section.trashHint', Icon: Trash2 },
+  // P0-07 / P0-10：自动备份状态与损坏隔离记录（以前界面完全看不到）
+  { key: 'data', labelKey: 'settings.section.data', hintKey: 'settings.section.dataHint', Icon: Database },
   // 排最后：这是「偶尔来一次」的分区，不该抢占前面几项的位置
   { key: 'about', labelKey: 'settings.section.about', hintKey: 'settings.section.aboutHint', Icon: Info },
 ];
@@ -1470,6 +1474,7 @@ export function SettingsPage({
         {/* B1：最近删除。放在「关于」之前 —— 用户找「删掉的会话还能不能救」
             会往设置里翻，但不该抢占常用分区的位置。 */}
         {section === 'trash' && <TrashPanel />}
+        {section === 'data' && <DataSafetyPanel />}
         {section === 'about' && <AboutPanel />}
           </div>
         </div>

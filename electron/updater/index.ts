@@ -9,8 +9,9 @@
  *
  * ## 三条不可退让的约束
  *
- * 1. **绝不写用户数据目录**。下载与标记落在系统 temp 下的
- *    `opc-agent-update/`，`data/`（会话库、图片缓存）一个字节都不碰。
+ * 1. **不往用户数据目录写更新资产**。下载与标记落在系统 temp 下的
+ *    `opc-agent-update/`；`data/` 里唯一会写的是升级前对 chat.db 的一致性
+ *    备份（`data/backups/`，见 server/db-backup.ts，P0-07）。
  * 2. **只有白名单里的那个文件会被替换**：`<resources>/app.asar`。
  *    清单里的文件名已经在解析阶段拒绝路径分隔符 / `..` / 盘符。
  * 3. **fail closed**：网络、验签、摘要、写盘任一失败都停在 error 态，
@@ -53,6 +54,7 @@ import { clearApplyArtifacts, sweepStagedFiles } from './apply-artifacts.js';
 import { decideBootOutcome, isDismissableError } from './boot-outcome.js';
 import { createElapsed, roundMs } from './clock.js';
 import { SWAP_HELPER_SOURCE } from './swap-helper-source.js';
+import { backupDatabase } from '../../server/db-backup.js';
 
 /** 下载/暂存目录：系统 temp，绝不写进 data/ */
 function stagingDir(): string {
@@ -609,6 +611,23 @@ class UpdateController {
     const targetAsar = join(process.resourcesPath, 'app.asar');
     if (!existsSync(targetAsar)) {
       return { ok: false, error: '找不到 resources/app.asar（不是打包形态）' };
+    }
+
+    // P0-07：替换程序文件之前先给 chat.db 备一份（VACUUM INTO 一致性快照）。
+    // 备份失败不阻断更新（只是少一层保险），但必须留日志，状态文件由备份模块写。
+    try {
+      const dataDir = process.env.OPC_DATA_DIR || app.getPath('userData');
+      const dbFile = join(dataDir, 'chat.db');
+      if (existsSync(dbFile)) {
+        const backup = backupDatabase(dbFile, dataDir, 'update');
+        if (!backup.ok) {
+          console.warn(`[Updater] 更新前备份 chat.db 失败（不阻断更新）：${backup.error}`);
+        } else {
+          console.log(`[Updater] 更新前已备份 chat.db：${backup.backup.file}`);
+        }
+      }
+    } catch (e) {
+      console.warn(`[Updater] 更新前备份异常（不阻断更新）：${e instanceof Error ? e.message : String(e)}`);
     }
 
     const helperPath = join(dir, 'update-swap.cjs');

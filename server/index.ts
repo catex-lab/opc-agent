@@ -8,6 +8,8 @@ import path from "path";
 import fs from "fs";
 import crypto from "node:crypto";
 import * as db from "./db.js";
+// P0-07：备份状态（设置页 / health 用）。纯 fs/sqlite 模块，无副作用。
+import { readBackupStatus } from "./db-backup.js";
 // M01：本机 token 鉴权常量（§7.5）。shared 无副作用，四方共用。
 import { OPC_HEALTH_PATH, OPC_LOCAL_TOKEN_ENV, OPC_TOKEN_HEADER } from "../shared/harness-protocol.js";
 // M01 的第四个豁免面：`<img>` 发不出请求头，内容寻址的只读图片必须免 token。
@@ -215,12 +217,6 @@ let serverPort: number | null = null;
   });
 }
 
-const app = express();
-
-// B2：进程级异常兜底。放在 app 创建之前 —— 越早越好，模块加载期的异步错误
-// （如 registry 的首次探测）也算在内。幂等，被 import 多次不会重复注册。
-installCrashGuard();
-
 /**
  * 监听端口。
  *
@@ -228,7 +224,34 @@ installCrashGuard();
  * 避免和用户已经跑着的开发服务器（3000）抢端口。真实端口在 listen
  * 回调里通过 `server.address()` 取回。
  */
-const PORT = process.env.PORT !== undefined ? Number(process.env.PORT) : 3000;
+/**
+ * 解析监听端口。非法值**显式报错**而不是让 `app.listen(NaN)` 抛出晦涩的
+ * 系统错误（或悄悄换端口）。合法范围：0（系统分配）～ 65535 的整数。
+ * 未设置（undefined）时用开发默认 3000；空串按未设置处理。
+ */
+export function parsePortValue(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === '') return 3000;
+  const text = raw.trim();
+  if (!/^\d+$/.test(text)) {
+    throw new Error(`[Server] 无效的 PORT 环境变量：${JSON.stringify(raw)}（应为 0-65535 的整数）`);
+  }
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 0 || n > 65535) {
+    throw new Error(`[Server] 无效的 PORT 环境变量：${JSON.stringify(raw)}（应为 0-65535 的整数）`);
+  }
+  return n;
+}
+
+// 必须在 installCrashGuard() **之前**解析：crash guard 会捕获 uncaughtException
+// 并「进程继续运行」，若放在它后面，非法 PORT 只会打一行日志然后静默退出 0
+// （服务根本没起来，调用方却以为启动成功）。放在前面则直接失败退出、退出码非零。
+const PORT = parsePortValue(process.env.PORT);
+
+const app = express();
+
+// B2：进程级异常兜底。放在 app 创建之前 —— 越早越好，模块加载期的异步错误
+// （如 registry 的首次探测）也算在内。幂等，被 import 多次不会重复注册。
+installCrashGuard();
 
 // Middleware
 //
@@ -444,12 +467,42 @@ setConfiguredModelLookup((agentId, modelId) => {
 
 // 健康检查
 app.get("/api/health", (_req, res) => {
+  // P0-07：把损坏隔离计数与最近备份时间带进 health —— 桌面端看门狗、设置页、
+  // 排障脚本都只打这一个口，不该再去翻数据目录猜。
+  let backup = { lastBackupAt: null as string | null, lastError: null as string | null, retention: 0 };
+  try {
+    const st = readBackupStatus(db.dataDirPath);
+    backup = { lastBackupAt: st.lastBackupAt, lastError: st.lastError, retention: st.retention };
+  } catch {
+    /* 备份状态读不了不影响健康检查本身 */
+  }
   res.json({
     status: "ok",
     timestamp: new Date().toISOString(),
     // 前端/设置页据此显式提示「本机 API 鉴权未启用」，而不是静默降级
     localApiAuth: process.env[OPC_LOCAL_TOKEN_ENV] ? 'token' : 'disabled',
+    corruptArchives: db.corruptArchives().length,
+    quarantinedThisBoot: !!db.bootQuarantineInfo(),
+    lastBackupAt: backup.lastBackupAt,
+    lastBackupError: backup.lastError,
+    backupRetention: backup.retention,
   });
+});
+
+// P0-07 / P0-10：数据安全状态（设置页「数据与备份」+ 启动隔离横幅用）。
+// 隔离目录历史上一直存在（B1），但没有任何界面入口 —— 用户只能从 stderr
+// 日志里知道自己的库被隔离了。这里把隔离记录与备份状态一起交出去。
+app.get("/api/db-safety", (_req, res) => {
+  try {
+    res.json({
+      corruptArchives: db.corruptArchives(),
+      bootQuarantine: db.bootQuarantineInfo(),
+      backup: readBackupStatus(db.dataDirPath),
+    });
+  } catch (error: any) {
+    console.error("[DB Safety] Error:", error);
+    res.status(500).json({ error: "读取数据安全状态失败" });
+  }
 });
 
 // 登录方式类型
@@ -1103,6 +1156,23 @@ server = app.listen(PORT, HOST, () => {
     .catch(err => console.error('[Registry] 启动探测失败:', (err as Error).message));
 });
 
+  // P0-08：监听失败给出可读原因（端口占用/无权限/地址不可用），而不是
+  // 裸抛系统栈；并明确退出，避免「没在监听、进程却假活着」。
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    const code = err.code ?? 'UNKNOWN';
+    const hint =
+      code === 'EADDRINUSE'
+        ? `端口 ${PORT} 已被占用（可能已有另一个实例在运行）`
+        : code === 'EACCES'
+          ? `没有权限监听端口 ${PORT}`
+          : code === 'EADDRNOTAVAIL'
+            ? `地址 ${HOST} 不可用`
+            : '监听失败';
+    console.error(`[Server] HTTP 监听失败（${code}）：${hint} —— ${err.message}`);
+    process.exitCode = 1;
+    setImmediate(() => process.exit(1));
+  });
+
   return server;
 }
 
@@ -1126,6 +1196,15 @@ export function shutdown(signal: string) {
     registry.disposeAll();
   } catch (err) {
     console.error('[Server] 清理失败:', (err as Error).message);
+  }
+  // P0-07：退出前把 WAL 收敛回主文件并关闭连接 —— 否则 -wal 会越堆越大，
+  // 下次打开要重放；异常退出时更可能留下半截 WAL。
+  try {
+    const conn = db.getDb();
+    conn.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    conn.close();
+  } catch (err) {
+    console.warn('[Server] 关闭数据库失败（忽略）:', (err as Error).message);
   }
   process.exit(0);
 }

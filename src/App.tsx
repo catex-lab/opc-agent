@@ -12,6 +12,7 @@ import { KnowledgeBasePanel } from "./components/kb/KnowledgeBasePanel";
 import { TitleBar } from "./components/TitleBar";
 import { CursorGlow } from "./components/CursorGlow";
 import { UpdateReminder } from "./components/UpdateReminder";
+import { DataSafetyBanner } from "./components/DataSafetyBanner";
 import { UpgradeNoticePanel } from "./components/UpgradeNoticePanel";
 import { ConversationList } from "./components/ConversationList";
 import { ContactsPanel } from "./components/ContactsPanel";
@@ -217,6 +218,8 @@ function AppContent() {
         canCollapseSidebar={canCollapseSidebar}
         onToggleSidebar={toggleSidebarCollapsed}
       />
+      {/* 启动发现 chat.db 损坏被隔离时的横幅（P0-10）：只在本次启动隔离过时出现 */}
+      <DataSafetyBanner onOpenSettings={handleOpenSettings} />
       {/* 跟随鼠标的玻璃反光。固定定位 + `pointer-events: none`，不参与布局；
           只在窗口真有 acrylic 材质时（`data-opc-glass=1`）才亮，见组件注释。 */}
       <CursorGlow />
