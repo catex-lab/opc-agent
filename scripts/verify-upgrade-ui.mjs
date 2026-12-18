@@ -38,7 +38,7 @@ const now = Date.now();
 const ago = ms => new Date(now - ms).toISOString();
 const MIN = 60_000;
 
-const PI_CMD = 'npm i -g @earendil-works/pi-coding-agent@latest';
+const PI_CMD = 'npm i -g @earendil-works/pi-coding-agent@1.6.2';
 let upgraded = false;
 let startCalls = 0;
 let skipCalls = 0;
@@ -87,7 +87,7 @@ const server = createServer(async (req, res) => {
       previewCalls++;
       const agentId = query.get('agentId');
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      if (agentId === 'pi') res.end(JSON.stringify({ command: PI_CMD }));
+      if (agentId === 'pi') res.end(JSON.stringify({ command: PI_CMD, targetVersion: '1.6.2', confirmToken: 'tok-ui-fixture', expiresAt: Date.now() + 120000 }));
       else res.end(JSON.stringify({ error: '该 Agent 没有可核实的升级来源，不代跑' }));
       return;
     }

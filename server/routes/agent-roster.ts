@@ -20,6 +20,7 @@ import { getLoginState, startLogin, stopLogin, writeLogin } from '../agents/logi
 import {
   getUpgradeState,
   previewUpgrade,
+  resolveUpgradePkg,
   setUpgradeExitHook,
   startUpgrade,
   stopUpgrade,
@@ -32,6 +33,7 @@ import {
   pushUpgradeNotice,
 } from '../upgrade-notices.js';
 import { hideBuiltinAgent, loadHiddenAgentIds, showBuiltinAgent } from '../agents/hiddenAgents.js';
+import { fetchLatestVersionForPkg } from '../agents/versionCheck.js';
 import type { CapabilityProfile } from '../../shared/capabilities.js';
 
 /**
@@ -165,7 +167,8 @@ export function registerAgentRosterRoutes(app: Express): void {
       if (!isValidAgentId(agentId)) return res.status(400).json({ error: 'agentId 非法' });
       if (!registry.hasAgent(agentId)) return res.status(404).json({ error: 'Agent 不存在' });
       const installedVersion = registry.get(agentId)?.status?.version;
-      const result = startUpgrade(agentId, installedVersion);
+      const confirmToken = typeof (req.body ?? {}).confirmToken === 'string' ? (req.body as any).confirmToken : undefined;
+      const result = startUpgrade(agentId, installedVersion, confirmToken);
       if ('error' in result) return res.status(400).json({ error: result.error });
       res.json({ ok: true, pty: result.pty, command: result.command });
     } catch (error: any) {
@@ -180,15 +183,28 @@ export function registerAgentRosterRoutes(app: Express): void {
     res.json(getUpgradeState(agentId));
   });
 
-  app.get("/api/agents/upgrade-terminal/preview", (req, res) => {
+  app.get("/api/agents/upgrade-terminal/preview", async (req, res) => {
     try {
       const agentId = String((req.query ?? {}).agentId ?? '');
       if (!isValidAgentId(agentId)) return res.status(400).json({ error: 'agentId 非法' });
       if (!registry.hasAgent(agentId)) return res.status(404).json({ error: 'Agent 不存在' });
       const installedVersion = registry.get(agentId)?.status?.version;
-      const preview = previewUpgrade(agentId, installedVersion);
+      // 先过守卫（无源 / vendor / 脚本安装）再联网解析确切目标版本
+      const guard = resolveUpgradePkg(agentId, installedVersion);
+      if ('error' in guard) return res.status(400).json({ error: guard.error });
+      const latest = await fetchLatestVersionForPkg(guard.pkg);
+      if ('error' in latest) {
+        return res.status(502).json({ error: `无法确认目标版本（${latest.error}），请稍后重试` });
+      }
+      const preview = previewUpgrade(agentId, installedVersion, latest.version);
       if ('error' in preview) return res.status(400).json({ error: preview.error });
-      res.json({ command: preview.command });
+      // 一次性确认令牌 + 命令原文：start 必须原样带回令牌
+      res.json({
+        command: preview.command,
+        targetVersion: preview.targetVersion,
+        confirmToken: preview.confirmToken,
+        expiresAt: preview.expiresAt,
+      });
     } catch (error: any) {
       console.error('[UpgradeRunner] Preview error:', error);
       res.status(500).json({ error: error?.message || '取升级命令失败' });

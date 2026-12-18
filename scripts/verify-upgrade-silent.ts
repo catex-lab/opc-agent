@@ -27,6 +27,7 @@ import {
   __setUpgradeSpawnerForTest,
   getAllUpgradeStates,
   getUpgradeState,
+  previewUpgrade,
   setUpgradeExitHook,
   startUpgrade,
   stopAllUpgrades,
@@ -41,6 +42,13 @@ import {
 } from '../server/upgrade-notices.js';
 
 const PROBE = process.argv.find(a => a.startsWith('--probe='))?.slice(8) ?? '';
+
+/** 新契约：start 必须带 preview 签发的一次性令牌 */
+function startWithToken(agentId: string, installedVersion: string, targetVersion: string) {
+  const pv = previewUpgrade(agentId, installedVersion, targetVersion);
+  if ('error' in pv) return pv;
+  return startUpgrade(agentId, installedVersion, pv.confirmToken);
+}
 
 const failures: string[] = [];
 let total = 0;
@@ -87,21 +95,21 @@ console.log('\n[1] 单元：并发多会话 / 按 id 隔离 / 退出收口');
     return c.child;
   });
 
-  const pi = startUpgrade('pi', '1.6.1');
+  const pi = startWithToken('pi', '1.6.1', '1.6.2');
   ok(!('error' in pi) && pi.started, 'pi 启动');
-  const oc = startUpgrade('opencode', '1.19.5');
+  const oc = startWithToken('opencode', '1.19.5', '1.20.0');
   ok(!('error' in oc) && oc.started, 'opencode 在 pi 升级中仍能启动（并发）');
   eq(starts.length, 2, '两个子进程都在跑');
 
   // 反向探针：把「同 Agent 复用」退化成再起一个（实测应红）
-  const again = startUpgrade('pi', '1.6.1');
+  const again = startWithToken('pi', '1.6.1', '1.6.2');
   ok(!('error' in again) && again.started === false, '同 Agent 重复点 → 复用不重起');
   eq(starts.length, PROBE === 'no-concurrency' ? 3 : 2, '没有第三个子进程');
 
   ok(getUpgradeState('pi').running, 'state(pi) 显示 pi 在跑');
   ok(getUpgradeState('opencode').running, 'state(opencode) 显示 opencode 在跑');
-  eq(getUpgradeState('pi').command, 'npm i -g @earendil-works/pi-coding-agent@latest', 'state(pi) 命令原文');
-  eq(getUpgradeState('opencode').command, 'npm i -g opencode-ai@latest', 'state(opencode) 命令原文');
+  eq(getUpgradeState('pi').command, 'npm i -g @earendil-works/pi-coding-agent@1.6.2', 'state(pi) 命令原文');
+  eq(getUpgradeState('opencode').command, 'npm i -g opencode-ai@1.20.0', 'state(opencode) 命令原文');
   eq(getUpgradeState('pi').sessions.length, 2, 'sessions 快照含两个会话');
 
   // 按 id 停：只停 pi，opencode 继续
@@ -127,7 +135,7 @@ console.log('\n[1] 单元：并发多会话 / 按 id 隔离 / 退出收口');
     fresh.push(c);
     return c.child;
   });
-  startUpgrade('pi', '1.6.1');
+  startWithToken('pi', '1.6.1', '1.6.2');
   fresh[0].exit(7);
   await new Promise(r => setTimeout(r, 30));
   eq(hookCalls.length, 1, '退出钩子触发一次');

@@ -30,6 +30,7 @@ export function AgentUpgradeDialog({ agent, onClose, onStarted }: AgentUpgradeDi
   const { t } = useTranslation();
   const dialogRef = useModalA11y({ open: true, onClose });
   const [command, setCommand] = useState('');
+  const [confirmToken, setConfirmToken] = useState('');
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
 
@@ -39,10 +40,17 @@ export function AgentUpgradeDialog({ agent, onClose, onStarted }: AgentUpgradeDi
     void api
       .get(`/api/agents/upgrade-terminal/preview?agentId=${encodeURIComponent(agent.id)}`)
       .then(async r => {
-        const d = (await r.json().catch(() => ({}))) as { command?: string; error?: string };
+        const d = (await r.json().catch(() => ({}))) as {
+          command?: string;
+          confirmToken?: string;
+          error?: string;
+        };
         if (cancelled) return;
         if (!r.ok) setError(String(d.error ?? '取升级命令失败'));
-        else setCommand(String(d.command ?? ''));
+        else {
+          setCommand(String(d.command ?? ''));
+          setConfirmToken(String(d.confirmToken ?? ''));
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -56,7 +64,8 @@ export function AgentUpgradeDialog({ agent, onClose, onStarted }: AgentUpgradeDi
     try {
       const r = await api.post('/api/agents/upgrade-terminal/start', {
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agentId: agent.id }),
+        // 服务端确认令牌：绑定 agentId + 命令原文 + 短时过期（一次性）
+        body: JSON.stringify({ agentId: agent.id, confirmToken }),
       });
       const d = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!r.ok) {
@@ -70,7 +79,7 @@ export function AgentUpgradeDialog({ agent, onClose, onStarted }: AgentUpgradeDi
       setError((err as Error).message || '启动失败');
       setStarting(false);
     }
-  }, [agent.id, onClose, onStarted]);
+  }, [agent.id, confirmToken, onClose, onStarted]);
 
   return createPortal(
     <div
@@ -125,7 +134,7 @@ export function AgentUpgradeDialog({ agent, onClose, onStarted }: AgentUpgradeDi
               fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
             }}
           >
-{command || 'npm i -g <pkg>@latest'}
+{command || 'npm i -g <pkg>@<version>'}
           </pre>
           <p className="flex items-start gap-1.5 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
             <AlertTriangle size={13} className="mt-0.5 shrink-0" style={{ color: 'var(--td-warning-color)' }} />

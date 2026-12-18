@@ -33,10 +33,12 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import { findDef } from './definitions.js';
 import { parseVersion, resolveUpdateSourcePkg } from './versionCheck.js';
+import { agentChildEnv } from '../child-env.js';
 
 const OUTPUT_TAIL_BYTES = 64 * 1024;
 
@@ -189,10 +191,40 @@ export function writeUpgrade(agentId: string, data: string): void {
  * 守卫 + 命令拼装的唯一实现：startUpgrade 与 previewUpgrade 共用。
  * 拒绝都给**原因**（原因即指引）：没声明来源 / vendor 型 / 脚本安装。
  */
-function resolveUpgradeCommand(
+const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/** 确认令牌有效期：够用户看一眼命令并点确认，过期须重新预览 */
+export const UPGRADE_CONFIRM_TTL_MS = 2 * 60 * 1000;
+
+export interface UpgradeConfirmRecord {
+  agentId: string;
+  command: string;
+  targetVersion: string;
+  expiresAt: number;
+}
+
+/** 一次性确认令牌表（内存，进程内有效；重启后需重新预览） */
+const confirmTokens = new Map<string, UpgradeConfirmRecord>();
+let nowFn: () => number = () => Date.now();
+
+function issueConfirmToken(agentId: string, command: string, targetVersion: string): {
+  confirmToken: string;
+  expiresAt: number;
+} {
+  // 顺手清过期项，避免长时间运行后表无限增长
+  const now = nowFn();
+  for (const [k, v] of confirmTokens) if (v.expiresAt < now) confirmTokens.delete(k);
+  const confirmToken = randomBytes(24).toString('hex');
+  const expiresAt = now + UPGRADE_CONFIRM_TTL_MS;
+  confirmTokens.set(confirmToken, { agentId, command, targetVersion, expiresAt });
+  return { confirmToken, expiresAt };
+}
+
+/** 守卫 + 选包（不含版本锁定）：start 与 preview 共用 */
+export function resolveUpgradePkg(
   agentId: string,
   installedVersion?: string
-): { command: string; pkg: string } | { error: string } {
+): { pkg: string } | { error: string } {
   const def = findDef(agentId);
   if (!def) return { error: 'Agent 不存在' };
   const source = def.updateSource;
@@ -200,26 +232,57 @@ function resolveUpgradeCommand(
   if (source.kind === 'vendor') {
     return { error: '内置组件随 OPC Agent 发版升级，升级应用本体即可' };
   }
-  // install 信息合并在 descriptor.install（AGENT_DEFS 模块加载时合并），
-  // 不在 def 顶层——读错层级等于没有守卫（2026-11-29 实测教训）。
   const installMethod = def.descriptor.install?.method;
   if (installMethod && installMethod !== 'npm') {
     return {
       error: `该 Agent 是「${installMethod}」安装，npm 升级不会生效于本机已装副本——请用官方渠道升级`,
     };
   }
-  // 与版本检查同一套选包逻辑：双线分发按已装主版本走 alt
   const pkg = resolveUpdateSourcePkg(source, parseVersion(installedVersion ?? '')?.major ?? 0);
-  return { command: `npm i -g ${pkg}@latest`, pkg };
+  return { pkg };
 }
 
-/** 「确认区」用：只算命令原文，不拉进程——命令原文先展示再执行。 */
+function resolveUpgradeCommand(
+  agentId: string,
+  installedVersion?: string,
+  targetVersion?: string
+): { command: string; pkg: string; targetVersion: string } | { error: string } {
+  // install 信息合并在 descriptor.install（AGENT_DEFS 模块加载时合并），
+  // 不在 def 顶层——读错层级等于没有守卫（2026-11-29 实测教训）。
+  const resolved = resolveUpgradePkg(agentId, installedVersion);
+  if ('error' in resolved) return resolved;
+  const { pkg } = resolved;
+  const version = (targetVersion ?? '').trim();
+  if (!VERSION_RE.test(version)) {
+    return { error: '缺少确切的目标版本（不再使用 @latest：请先预览解析到的版本）' };
+  }
+  return { command: `npm i -g ${pkg}@${version}`, pkg, targetVersion: version };
+}
+
+/**
+ * 「确认区」用：只算命令原文并签发一次性确认令牌，不拉进程——命令原文先展示再执行。
+ * `targetVersion` 必须由调用方解析出确切版本（见 versionCheck.fetchLatestVersionForPkg）。
+ */
 export function previewUpgrade(
   agentId: string,
-  installedVersion?: string
-): { command: string } | { error: string } {
-  const resolved = resolveUpgradeCommand(agentId, installedVersion);
-  return 'error' in resolved ? resolved : { command: resolved.command };
+  installedVersion: string | undefined,
+  targetVersion: string | undefined
+):
+  | { command: string; targetVersion: string; confirmToken: string; expiresAt: number }
+  | { error: string } {
+  const resolved = resolveUpgradeCommand(agentId, installedVersion, targetVersion);
+  if ('error' in resolved) return resolved;
+  const { confirmToken, expiresAt } = issueConfirmToken(
+    agentId,
+    resolved.command,
+    resolved.targetVersion
+  );
+  return {
+    command: resolved.command,
+    targetVersion: resolved.targetVersion,
+    confirmToken,
+    expiresAt,
+  };
 }
 
 /**
@@ -229,11 +292,32 @@ export function previewUpgrade(
  */
 export function startUpgrade(
   agentId: string,
-  installedVersion?: string
+  installedVersion?: string,
+  confirmToken?: string
 ): { started: boolean; pty: boolean; command: string } | { error: string } {
-  const resolved = resolveUpgradeCommand(agentId, installedVersion);
+  // 1) 先过守卫（无源 / vendor / 脚本安装）：拒绝原因本身即指引，不必先要令牌
+  const guard = resolveUpgradePkg(agentId, installedVersion);
+  if ('error' in guard) return guard;
+
+  // 2) 确认令牌校验：服务端不信任前端「已经确认过」这句话
+  const token = typeof confirmToken === 'string' ? confirmToken.trim() : '';
+  if (!token) {
+    return { error: '缺少确认令牌：请先在确认框预览升级命令再确认' };
+  }
+  const record = confirmTokens.get(token);
+  if (!record) return { error: '确认令牌无效或已使用，请重新预览确认' };
+  // 一次性：校验即消费（无论后续成败都不能复用同一个令牌）
+  confirmTokens.delete(token);
+  if (record.agentId !== agentId) return { error: '确认令牌与 Agent 不匹配，请重新确认' };
+  if (record.expiresAt < nowFn()) return { error: '确认令牌已过期，请重新预览确认' };
+
+  // 3) 重算命令，必须与令牌绑定的命令原文逐字一致
+  const resolved = resolveUpgradeCommand(agentId, installedVersion, record.targetVersion);
   if ('error' in resolved) return resolved;
-  const { command } = resolved;
+  if (resolved.command !== record.command) {
+    return { error: '升级命令与确认时不一致，请重新预览确认' };
+  }
+  const { command, pkg, targetVersion } = resolved;
 
   const session = sessionOf(agentId);
   // 同一 Agent 正在跑 → 复用（静默态下用户可能重复点徽标）
@@ -266,7 +350,7 @@ export function startUpgrade(
   };
 
   const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const args = ['i', '-g', `${resolved.pkg}@latest`];
+  const args = ['i', '-g', `${pkg}@${targetVersion}`];
   // PTY 优先：彩色实时输出。Windows 的 .cmd 不能直接 CreateProcess，
   // 套 cmd /c（与登录代管「裸命令名」的可靠性同源）。
   if (!injectedSpawner) {
@@ -289,7 +373,8 @@ export function startUpgrade(
         cols: 100,
         rows: 30,
         cwd: os.tmpdir(),
-        env: process.env as Record<string, string>,
+        // env 走收口：npm lifecycle 脚本读不到本机 token / 厂商 Key / CDP / 更新信任锚
+        env: agentChildEnv() as Record<string, string>,
       });
       proc.onData(chunk => pushOutput(session, typeof chunk === 'string' ? chunk : String(chunk)));
       proc.onExit(e => onExit(e.exitCode));
@@ -313,10 +398,12 @@ export function startUpgrade(
     const isWin = process.platform === 'win32';
     const spawnFile = isWin ? (process.env.ComSpec ?? 'cmd.exe') : npmBin;
     const spawnArgs = isWin ? ['/d', '/s', '/c', 'npm', ...args] : args;
+    const childEnv = agentChildEnv();
     const child: ChildProcess =
-      injectedSpawner?.(npmBin, args) ??
+      injectedSpawner?.(npmBin, args, childEnv) ??
       spawn(spawnFile, spawnArgs, {
         cwd: os.tmpdir(),
+        env: childEnv,
         shell: false,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
@@ -350,7 +437,7 @@ export function setUpgradeExitHook(fn: ((agentId: string, exitCode: number | nul
 
 // ============= 测试注入口（闸门专用） =============
 
-type SpawnerLike = (file: string, args: string[]) => ChildProcess;
+type SpawnerLike = (file: string, args: string[], env: NodeJS.ProcessEnv) => ChildProcess;
 let injectedSpawner: SpawnerLike | null = null;
 
 /** @internal 闸门注入 spawner（不跑真实 npm） */
@@ -364,4 +451,11 @@ export function __resetUpgradeRunnerForTest(): void {
   lastStartedId = null;
   injectedSpawner = null;
   exitHook = null;
+  confirmTokens.clear();
+  nowFn = () => Date.now();
+}
+
+/** @internal 闸门注入时钟（验证令牌过期，不真等 2 分钟） */
+export function __setUpgradeClockForTest(fn: (() => number) | null): void {
+  nowFn = fn ?? (() => Date.now());
 }

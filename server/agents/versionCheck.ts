@@ -108,6 +108,19 @@ export function verdictFor(
 // ============= 抓取与已装版本解析 =============
 
 /**
+ * 升级确认框专用：解析某个 npm 包当前的最新**确切版本**（用于把命令钉到 pkg@x.y.z，
+ * 不再使用 @latest）。匿名 GET、同 fetchLatestNpm 的镜像顺序与超时纪律。
+ */
+export async function fetchLatestVersionForPkg(
+  pkg: string,
+  fetchImpl?: FetchLike
+): Promise<{ version: string } | { error: string }> {
+  const impl = fetchImpl ?? injectedFetch ?? ((url, init) => fetch(url, init));
+  return fetchLatestNpm(pkg, impl);
+}
+
+
+/**
  * 查 npm 官方 latest。逐镜像尝试，全部失败返回错误原因（已脱敏：只有
  * HTTP 状态码 / 超时 / 网络错误短语，不含本机路径与凭据）。
  */
