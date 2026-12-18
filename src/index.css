@@ -6710,7 +6710,7 @@ html[data-opc-glass='1'] [data-composer-send] {
    出现/消失走 160ms 过渡，避免拖动时突然跳一下。 */
 .tc-split-empty-drop {
   flex: 0 0 32%;
-  gap: 6px;
+  gap: 8px;
   border: 1px dashed var(--tc-glass-border);
   border-radius: var(--tc-column-radius);
   background-color: var(--tc-surface-content);

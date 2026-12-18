@@ -489,12 +489,15 @@ export function GroupChatHeader({
 
           {/* 窄头部：次要动作收进这里，标题与核心模式仍留在行上 */}
           <div className="relative" ref={overflowRef} data-chat-overflow>
-            <Tooltip content={t('groupSettings.panelAria')}>
+            {/* 这颗「···」与主设置按钮是两件事：主按钮开群设置面板，
+                这里只是把窄栏放不下的次要动作收拢。两者 aria-label 必须不同，
+                否则同一页面出现两个「群聊设置」，严格定位与读屏都会混淆。 */}
+            <Tooltip content={t('chat.moreActions')}>
               <button
                 type="button"
                 onClick={() => setOverflowOpen(open => !open)}
                 data-chat-overflow-button
-                aria-label={t('groupSettings.panelAria')}
+                aria-label={t('chat.moreActions')}
                 aria-expanded={overflowOpen}
                 className="tc-header-action transition-colors hover:bg-[var(--tc-fill-hover)]"
               >
@@ -502,7 +505,7 @@ export function GroupChatHeader({
               </button>
             </Tooltip>
             {overflowOpen && (
-              <div className="tc-glass tc-pop-in absolute right-0 top-full z-[60] mt-1 w-[180px] rounded-xl py-1 shadow-popup" data-chat-overflow-menu>
+              <div className="tc-glass tc-pop-in absolute right-0 top-full z-[60] mt-1 w-44 rounded-xl py-1 shadow-popup" data-chat-overflow-menu>
                 {onOpenTasks && (
                   <button type="button" className={MENU_ITEM_CLASS} onClick={() => { setOverflowOpen(false); onOpenTasks(); }}>
                     <ListChecks size={14} /> {t('header.tasksTip')}
