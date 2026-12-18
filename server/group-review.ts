@@ -238,7 +238,9 @@ export function rebuildBatch(sessionId: string): WorktreeBatch | null {
   const slots = new Map<string, WorktreeSlot>();
   for (const saved of db.listGroupWorkspaces(sessionId)) {
     // 键与 DB 唯一索引同口径：槽位优先，退化到 Agent
-    slots.set(db.groupWorkspaceKey(saved), {
+    const slotKey = db.groupWorkspaceKey(saved);
+    slots.set(slotKey, {
+      slotKey,
       agentId: saved.agent_id,
       ...(saved.member_id ? { memberId: saved.member_id } : {}),
       dir: saved.dir,
@@ -293,7 +295,12 @@ export async function buildReviewSnapshot(sessionId: string): Promise<ReviewSnap
       const files =
         slot.status === 'merged' || slot.status === 'abandoned'
           ? []
-          : (await worktreeChangedFiles({ agentId: slot.agent_id, dir: slot.dir, branch: slot.branch }))
+          : (await worktreeChangedFiles({
+              slotKey: db.groupWorkspaceKey(slot),
+              agentId: slot.agent_id,
+              dir: slot.dir,
+              branch: slot.branch,
+            }))
               .map(porcelainPath)
               .filter(Boolean);
       const scores = parseReviewScores(slot.review_scores);
@@ -420,7 +427,13 @@ export async function applyDecision(
 
   const outcome = await mergeWorktree(
     batch,
-    { agentId, ...(slot.member_id ? { memberId: slot.member_id } : {}), dir: slot.dir, branch: slot.branch },
+    {
+      slotKey,
+      agentId,
+      ...(slot.member_id ? { memberId: slot.member_id } : {}),
+      dir: slot.dir,
+      branch: slot.branch,
+    },
     who
   );
   if (outcome.kind === 'merged') {

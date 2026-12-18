@@ -171,6 +171,15 @@ async function hydrateWorktree(baseDir: string, dir: string): Promise<void> {
 export interface WorktreeSlot {
   agentId: string;
   /**
+   * 槽位键（与 `batch.slots` 的键、`db.groupWorkspaceKey` 同口径）：
+   * 编排路径 = `memberId`（uuid），非编排路径退化为 `agentId`。
+   *
+   * 清理保留（`cleanupWorktrees` 的 keep）必须按这个键查，不能按 `agentId`：
+   * 编排路径下两者不同 ⇒ keep 永远查不中 ⇒ conflict / failed 的现场被当
+   * 「已合并」删掉；同一 Agent 占两个槽位时按 agentId 查还会误保留/误删。
+   */
+  slotKey: string;
+  /**
    * 二期：槽位 id（`group_orchestration_members.id`）。
    *
    * 同一个 Agent 可以以「主控 / 审查」两个身份进同一个群，两个身份必须各有
@@ -239,7 +248,9 @@ async function createOneWorktree(
     };
   }
   await hydrateWorktree(baseDir, dir);
-  return { slot: { agentId, ...(memberId ? { memberId } : {}), dir, branch } };
+  return {
+    slot: { slotKey: memberId || agentId, agentId, ...(memberId ? { memberId } : {}), dir, branch },
+  };
 }
 
 /** DB 里的槽位是否仍然真能用：目录在、分支在、检出的 HEAD 仍指向它 */
@@ -327,6 +338,7 @@ export async function createOrReuseWorktrees(
     const saved = db.getGroupWorkspace(sessionId, slotKey);
     if (saved && (await reusableSlotExists(saved, repoDir, root))) {
       const slot: WorktreeSlot = {
+        slotKey,
         agentId,
         ...(memberId ? { memberId } : {}),
         dir: saved.dir,
@@ -478,11 +490,18 @@ async function cleanupSlot(baseDir: string, slot: WorktreeSlot): Promise<void> {
  * 用户现场在哪。
  */
 export async function cleanupWorktrees(batch: WorktreeBatch, keep: Set<string> = new Set()): Promise<void> {
+  let retained = 0;
   for (const slot of batch.slots.values()) {
-    if (keep.has(slot.agentId)) continue;
+    // keep 与 batch.slots 的键同为「槽位键」：编排路径下是 memberId（uuid），
+    // 非编排路径退化为 agentId。按 agentId 查会漏掉编排槽位（现场被误删），
+    // 也会在同 Agent 两槽位时把没保留的那个一起留住。
+    if (keep.has(slot.slotKey)) {
+      retained += 1;
+      continue;
+    }
     await cleanupSlot(batch.baseDir, slot);
   }
-  if (keep.size === 0) {
+  if (retained === 0) {
     try {
       await fsPromises.rm(batch.root, { recursive: true, force: true });
     } catch {

@@ -36,9 +36,10 @@ fs.writeFileSync(emptyGlobal, '');
 process.env.GIT_CONFIG_GLOBAL = emptyGlobal;
 
 // 动态 import：让 GIT_ENV 抓到上面的 GIT_CONFIG_GLOBAL
-const { createWorktrees, mergeWorktree, cleanupWorktrees, isGitWorkTree } = await import(
+const { createWorktrees, createOrReuseWorktrees, mergeWorktree, cleanupWorktrees, isGitWorkTree } = await import(
   '../server/worktree.js'
 );
+const db = await import('../server/db.js');
 
 const failures: string[] = [];
 const checks = { total: 0 };
@@ -202,6 +203,103 @@ const repo2 = makeRepo('conflict');
 {
   await cleanupWorktrees(batch, new Set());
   ok(!fs.existsSync(batch.root), '清理：无保留时根目录一并清掉');
+}
+
+// ── [8] 编排槽位（uuid 键）：conflict/failed 现场保留，按槽位键查 keep ──
+//
+// 缺陷（V30-DATA-1 / GRP-1）：路由层 `keep.add(slotKey)` 加的是槽位键
+// （编排路径下是 memberId uuid），清理层却按 `slot.agentId` 查 keep ——
+// 永远查不中 ⇒ 冲突/失败的检出与分支被当「已合并」删掉。双槽位同 Agent
+// 时按 agentId 查还会把没保留的那个也一起留住。这一段全部走真实 git。
+{
+  const repo4 = makeRepo('orch');
+  const mkSession = (id: string) => {
+    const now = new Date().toISOString();
+    db.createSession({
+      id,
+      title: '编排槽位保留',
+      model: '',
+      agent_id: null,
+      sdk_session_id: null,
+      kind: 'group',
+      agent_ids: JSON.stringify(['alpha']),
+      orchestration: 'broadcast',
+      cwd: repo4,
+      reasoning_effort: null,
+      scenario_id: null,
+      system_prompt: null,
+      created_at: now,
+      updated_at: now,
+    });
+  };
+
+  // 8.1 槽位对象自身带 slotKey，且与 batch.slots 的键逐字一致
+  const sessionA = `orch-wt-${Date.now()}-a`;
+  mkSession(sessionA);
+  const uuidLead = '6f1c2a9e-1111-4b2c-9d3e-aaaaaaaaaaaa';
+  const uuidRev = '6f1c2a9e-2222-4b2c-9d3e-bbbbbbbbbbbb';
+  const batchA = await createOrReuseWorktrees(
+    sessionA,
+    [
+      { agentId: 'alpha', memberId: uuidLead },
+      { agentId: 'alpha', memberId: uuidRev },
+    ],
+    repo4,
+    {}
+  );
+  ok(batchA.slots.size === 2, '编排槽位：两个 uuid 槽位各得一个检出');
+  ok(
+    [...batchA.slots].every(([k, s]) => s.slotKey === k),
+    '编排槽位：槽位对象携带的 slotKey 与 slots 的键一致'
+  );
+  const leadSlot = batchA.slots.get(uuidLead)!;
+  const revSlot = batchA.slots.get(uuidRev)!;
+  ok(leadSlot.agentId === 'alpha' && revSlot.agentId === 'alpha', '编排槽位：两份槽位的 agentId 是同一个 Agent');
+  ok(leadSlot.slotKey === uuidLead && revSlot.slotKey === uuidRev, '编排槽位：slotKey 是 uuid 而不是 agentId');
+
+  // 8.2 conflict 槽位：路由层 keep.add(uuid)，cleanup 必须保留检出/分支/根目录
+  fs.writeFileSync(path.join(leadSlot.dir, 'base.txt'), 'lead version\n');
+  fs.writeFileSync(path.join(repo4, 'base.txt'), 'main version\n');
+  gitSync(['commit', '-a', '-q', '-m', 'main change'], repo4);
+  const conflictOut = await mergeWorktree(batchA, leadSlot, 'Lead');
+  ok(conflictOut.kind === 'conflict', '编排冲突：同文件双方改动判为冲突', JSON.stringify(conflictOut));
+
+  // 8.3 双槽位同 Agent：另一个槽位（rev）未保留 → cleanup 只删它，保留 lead
+  const keep = new Set<string>();
+  if (conflictOut.kind === 'conflict') keep.add(uuidLead);
+  await cleanupWorktrees(batchA, keep);
+  ok(fs.existsSync(leadSlot.dir), '编排冲突：keep 的 uuid 槽位检出保留（按 agentId 查会误删）');
+  ok(
+    gitSync(['branch', '--list', leadSlot.branch], repo4).trim() !== '',
+    '编排冲突：keep 的 uuid 槽位分支保留'
+  );
+  ok(fs.existsSync(batchA.root), '编排冲突：有保留槽位时根目录不删');
+  ok(!fs.existsSync(revSlot.dir), '双槽位同 Agent：未保留的另一个槽位检出被清掉（不连带保留）');
+  ok(
+    gitSync(['branch', '--list', revSlot.branch], repo4).trim() === '',
+    '双槽位同 Agent：未保留的另一个槽位分支被清掉'
+  );
+
+  // 8.4 failed 槽位（uuid 键）：路由层 keep.add(uuid) 同样保留现场
+  const sessionB = `orch-wt-${Date.now()}-b`;
+  mkSession(sessionB);
+  const uuidFail = '6f1c2a9e-3333-4b2c-9d3e-cccccccccccc';
+  const batchB = await createOrReuseWorktrees(sessionB, [{ agentId: 'alpha', memberId: uuidFail }], repo4, {});
+  const failSlot = batchB.slots.get(uuidFail)!;
+  fs.writeFileSync(path.join(failSlot.dir, 'precious.txt'), 'keep me\n');
+  // 删分支引用让 commit 失败（与 [5] 同款模拟 failed 槽位）
+  gitSync(['update-ref', '-d', `refs/heads/${failSlot.branch}`], repo4);
+  const failOut = await mergeWorktree(batchB, failSlot, 'Alpha');
+  ok(failOut.kind === 'failed', '编排失败：提交失败如实报 failed', JSON.stringify(failOut));
+  const keepFail = new Set<string>();
+  if (failOut.kind === 'failed') keepFail.add(uuidFail);
+  await cleanupWorktrees(batchB, keepFail);
+  ok(fs.existsSync(failSlot.dir), '编排失败：keep 的 uuid 槽位检出不删（A244：成果不许丢）');
+  ok(
+    fs.existsSync(path.join(failSlot.dir, 'precious.txt')),
+    '编排失败：Agent 的改动仍在检出里'
+  );
+  ok(fs.existsSync(batchB.root), '编排失败：有保留槽位时根目录不删');
 }
 
 // ── 收尾：删临时仓库与残留数据 ───────────────────────────────────
