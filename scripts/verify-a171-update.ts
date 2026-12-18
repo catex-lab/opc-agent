@@ -380,7 +380,18 @@ ok(stale.includes('data-update-legacy'), '旧版提示带测试锚点');
 ok(stale.includes('data-update-manual-link'), '普通失败仍保留「手动下载」入口');
 
 const updaterSource = read('electron/updater/index.ts');
-ok(!updaterSource.includes('OPC_DATA_DIR'), '更新链路不读写 data/（无 OPC_DATA_DIR）');
+// 1.7（P0-07）起更新替换前会把 chat.db 一致性备份到 data/backups/ —— 这是
+// data/ 里唯一允许的写入；更新资产（下载包 / 标记）仍只落系统 temp。
+ok(
+  updaterSource.includes("backupDatabase(dbFile, dataDir, 'update')"),
+  '更新替换前备份 chat.db 到 data/backups/'
+);
+const updaterDataDirLines = updaterSource.split('\n').filter(l => l.includes('OPC_DATA_DIR'));
+ok(
+  updaterDataDirLines.length === 1 && updaterDataDirLines[0].includes("app.getPath('userData')"),
+  'OPC_DATA_DIR 仅用于定位 chat.db 做升级前备份（不用于更新资产）',
+  updaterDataDirLines.join(' | ')
+);
 ok(updaterSource.includes('isLegacyPubkeyFailure'), '主进程只在签名失败 + 旧版本时置旧版标记');
 ok(updaterSource.includes("message: '此版本需手动更新一次'"), '旧版错误文案与界面一致');
 ok(updaterSource.includes("app.getPath('temp')"), '暂存目录落在系统 temp');
