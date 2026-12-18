@@ -7,7 +7,7 @@
  * 加密后存到 `data/credential-master.key`（见 `electron/credential-key.ts`），
  * 再经 harness 的 IPC 通道交给本模块（见 `harness/index.ts`）。本文件不
  * import electron —— harness 是 `ELECTRON_RUN_AS_NODE=1` 的纯 Node 子进程，
- * `require('electron')` 在那里只会拿到可执行文件路径。
+ * 在那里加载 electron 模块只会拿到可执行文件路径（不是 API 对象）。
  *
  * ## 为什么不是「用 safeStorage 直接加密整个 JSON」
  *

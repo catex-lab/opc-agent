@@ -158,11 +158,27 @@ function checkContracts() {
   // `agentChildEnv()` 收口。断言钉「走收口 + 收口函数保留全量 env（只删 token）」
   // 这个不变量，而不是钉 `...process.env` 这个会随重构漂移的实现字面量。
   const childEnv = read('server/child-env.ts');
-  ok(/\.\.\.process\.env/.test(childEnv), '契约：子进程环境收口函数保留 process.env 全量（CDP 端点因此能到 Agent）');
-  ok(/delete env\[OPC_LOCAL_TOKEN_ENV\]/.test(childEnv), '契约：收口函数只剔除本机 token（不误删 CDP 端点）');
+  ok(/\.\.\.process\.env/.test(childEnv), '契约：子进程环境收口函数保留 process.env 全量（普通变量照常继承）');
+  // P0-02 / 1.1：本机 token 与 CDP 端点都属于「本应用的敏感变量」，无条件剔除
+  // （CDP 端点等于调试口访问权，不能顺着 env 交给不可信的 Agent 子进程）。
+  ok(
+    /ALWAYS_STRIP_ENV[\s\S]*?OPC_LOCAL_TOKEN_ENV[\s\S]*?'OPC_CDP_ENDPOINT'/.test(childEnv),
+    '契约：收口函数无条件剔除本机 token 与 CDP 端点（ALWAYS_STRIP_ENV）'
+  );
+  // 反向探针：把 CDP 端点从剔除清单副本里删掉，断言必须判红
+  {
+    const stripped = childEnv.replace("'OPC_CDP_ENDPOINT',", '');
+    ok(
+      !/ALWAYS_STRIP_ENV[\s\S]*?OPC_LOCAL_TOKEN_ENV[\s\S]*?'OPC_CDP_ENDPOINT'/.test(stripped),
+      '反向探针：剔除清单去掉 CDP 端点 → 判红'
+    );
+  }
   for (const adapter of ['server/agents/adapters/cli.ts', 'server/agents/adapters/acp.ts']) {
     const src = read(adapter);
-    ok(/agentChildEnv\(/.test(src), `契约：${path.basename(adapter)} 的子进程走统一环境收口（端点因此能到 Agent 手里）`);
+    ok(
+      /agentSpawnEnv\(|agentChildEnv\(/.test(src),
+      `契约：${path.basename(adapter)} 的子进程走统一环境收口（本机 token 与别家 Key 不随 env 外传）`
+    );
   }
 
   // 面板状态持久化
