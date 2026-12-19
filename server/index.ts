@@ -143,6 +143,7 @@ import { makeProvenance, type Provenance } from "../shared/provenance.js";
 // A115/A135：用户资料与界面偏好的 HTTP 读写已迁 server/routes/*；
 // 这里只保留 index.html 内联用的 prefsAsInlineScript（A135 首帧同步读取）。
 import { loadPrefs, prefsAsInlineScript } from "./preferences.js";
+import { toStartupProbePolicy } from "../shared/startup-probe.js";
 // i18n pilot：把系统 locale 一并注入 index.html，前端据此解析默认界面语言。
 // 计算放在服务端的原因见 server/system-locale.ts 顶部注释。
 import { systemLocaleTag } from "./system-locale.js";
@@ -1149,12 +1150,9 @@ server = app.listen(PORT, HOST, () => {
   const startupProbeMode = startupPrefs.startupProbeMode ?? 'all';
   const startupProbeAgentIds = startupPrefs.startupProbeAgentIds ?? [];
   // GET /api/agents 的冷启动兜底与启动块必须读同一份策略，否则关掉开关后
-  // 一打开通讯录又会被兜底探测，用户看到的是「关了没用」。
-  registry.configureStartupProbe({
-    enabled: startupProbeEnabled,
-    mode: startupProbeMode,
-    agentIds: startupProbeAgentIds,
-  });
+  // 一打开通讯录又会被兜底探测，用户看到的是「关了没用」。策略构造走 shared
+  // 的单一出口，与运行期 PATCH 刷新用的是同一个函数，避免两处语义分叉。
+  registry.configureStartupProbe(toStartupProbePolicy(startupPrefs));
 
   if (!startupProbeEnabled) {
     console.log('[Registry] 启动自动探测已关闭（用户偏好）；手动重新探测仍可用');

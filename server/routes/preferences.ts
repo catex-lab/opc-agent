@@ -12,6 +12,8 @@
 
 import type { Express } from 'express';
 import { loadPrefs, savePrefs, validatePrefsPatch } from '../preferences.js';
+import { toStartupProbePolicy } from '../../shared/startup-probe.js';
+import { registry } from '../agents/registry.js';
 
 export function registerPreferencesRoutes(app: Express): void {
   app.get("/api/preferences", (_req, res) => {
@@ -32,7 +34,26 @@ export function registerPreferencesRoutes(app: Express): void {
       return;
     }
     try {
-      res.json(savePrefs(result.patch));
+      const saved = savePrefs(result.patch);
+      // 运行期改启动探测偏好后立刻同步 registry 的内存策略。
+      //
+      // 为什么必须同步：GET /api/agents 的冷启动兜底读的是 registry 里那份策略
+      // （configureStartupProbe 原本只在启动块调一次）。用户在同一进程里关掉
+      // 开关后，磁盘/注入都变成 false，但内存里还是启动时的 enabled=true ——
+      // 于是再打开通讯录仍被兜底探测，表现就是「关了没用，还得重启」。
+      // 手动重新探测 / 单 Agent 探测不读这个策略，照常可用。
+      const touchesStartupProbe =
+        result.patch.startupProbeEnabled !== undefined ||
+        result.patch.startupProbeMode !== undefined ||
+        result.patch.startupProbeAgentIds !== undefined;
+      if (touchesStartupProbe) {
+        registry.configureStartupProbe(toStartupProbePolicy(saved));
+        console.log(
+          `[Preferences] 启动探测策略已热更新：` +
+            `enabled=${saved.startupProbeEnabled !== false} mode=${saved.startupProbeMode ?? 'all'}`
+        );
+      }
+      res.json(saved);
     } catch (error: any) {
       console.error("[Preferences] Save error:", error);
       res.status(500).json({ error: error?.message || "保存界面偏好失败" });

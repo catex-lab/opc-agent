@@ -26,3 +26,32 @@ export function isStartupProbeAgentId(value: unknown): value is string {
     value === value.trim()
   );
 }
+
+/** 策略形状的来源：偏好对象里与之相关的三项（服务端 Prefs / 前端镜像都满足） */
+export interface StartupProbePolicySource {
+  startupProbeEnabled?: boolean;
+  startupProbeMode?: StartupProbeMode;
+  startupProbeAgentIds?: string[];
+}
+
+export interface StartupProbePolicy {
+  enabled: boolean;
+  mode: StartupProbeMode;
+  agentIds: string[];
+}
+
+/**
+ * 把偏好收敛成 registry 用的策略 —— 启动块与运行期 PATCH 共用这一个出口。
+ *
+ * 两处各写一份「enabled !== false / mode ?? 'all' / ids ?? []」迟早分叉：
+ * 用户运行期关掉开关后，若只有磁盘更新、registry 内存里还是启动时的旧策略，
+ * 当前进程的 `ensureProbedInBackground()` 仍会兜底探测 —— 表现就是「关了没用」。
+ * 缺键语义仍固定为「开启 + 全部」。
+ */
+export function toStartupProbePolicy(src: StartupProbePolicySource): StartupProbePolicy {
+  return {
+    enabled: src.startupProbeEnabled !== false,
+    mode: src.startupProbeMode ?? STARTUP_PROBE_DEFAULT_MODE,
+    agentIds: src.startupProbeAgentIds ? [...src.startupProbeAgentIds] : [],
+  };
+}
