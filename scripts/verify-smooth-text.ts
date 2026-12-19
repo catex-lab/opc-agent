@@ -13,7 +13,16 @@
  * 运行：npx tsx scripts/verify-smooth-text.ts
  */
 import { nextRevealLength, syntaxSafeLength, SMOOTH_FRAME_MS, SYNTAX_HOLD_MS } from '../src/hooks/useSmoothText';
-import { advancePacing, arriveText, createPacing, wordEdge, REVEAL_SPREAD_MS } from '../src/hooks/revealPacing';
+import {
+  advancePacing,
+  arriveText,
+  createPacing,
+  graphemeBoundary,
+  wordEdge,
+  MAX_SNAPSHOT_MS,
+  REVEAL_SPREAD_MS,
+  spreadForBatch,
+} from '../src/hooks/revealPacing';
 import { splitMarkdownChunks } from '../src/answer/markdownChunks';
 
 let pass = 0;
@@ -138,11 +147,54 @@ console.log('\n[6] 到达节拍：按到达时间线性展开，晚到自动追�
   ok(advancePacing(createPacing('abc', 0), 1000).shown === 0, '没有批次时不擅自推进');
   ok(advancePacing(createPacing('abc', 3), 1000).shown === 3, '已追平时幂等');
 
-  // 大积压：超过 MAX_LAG 直接跳到尾部，不会慢放
+  // 2026-12-19 改：大块到达（整段返回通道）不再一帧跳到尾部，改为**有限时长平滑展开**。
+  // 旧断言「积压 500 字立即跳到尾部附近」描述的正是「等半天后整块弹出」的缺陷本身。
   const huge = arriveText(createPacing('前'.repeat(100), 100), '前'.repeat(100) + '后'.repeat(500), 0);
-  const jumped = advancePacing(huge, 16);
-  ok(jumped.shown > 400, '积压 500 字时立即跳到尾部附近', String(jumped.shown));
-  ok(jumped.shown <= 600, '跳帧不越过目标', String(jumped.shown));
+  const early = advancePacing(huge, 16);
+  ok(early.shown >= 100, '大块到达不倒退', String(early.shown));
+  ok(early.shown < 200, '整段 500 字到达时 16ms 只揭示少量（不一帧弹出）', String(early.shown));
+  const doneHuge = advancePacing(early, MAX_SNAPSHOT_MS);
+  ok(doneHuge.shown === 600, '有限时长（≤ MAX_SNAPSHOT_MS）内收敛到全文', String(doneHuge.shown));
+  ok(spreadForBatch(10) === REVEAL_SPREAD_MS, '小批量仍用 340ms 基础展开');
+  ok(spreadForBatch(800) === MAX_SNAPSHOT_MS, '大批量展开时长封顶 MAX_SNAPSHOT_MS', String(spreadForBatch(800)));
+  ok(spreadForBatch(300) > REVEAL_SPREAD_MS && spreadForBatch(300) < MAX_SNAPSHOT_MS, '中批量按时长线性放大', String(spreadForBatch(300)));
+}
+
+console.log('\n[9] 字素簇边界：不拆 emoji / 组合字符 / ZWJ / 国旗');
+{
+  const emoji = '你好😀世界'; // 😀 = 代理对，占 [2,4)
+  ok(graphemeBoundary(emoji, 3) === 2, '代理对中间回退到高代理之前', String(graphemeBoundary(emoji, 3)));
+  ok(graphemeBoundary(emoji, 4) === 4, '代理对之后是合法边界');
+  ok(graphemeBoundary(emoji, 2) === 2, '代理对之前是合法边界');
+  const combining = 'e\u0301x'; // e + 组合尖音符
+  ok(graphemeBoundary(combining, 1) === 0, '组合重音不单独成帧', String(graphemeBoundary(combining, 1)));
+  ok(graphemeBoundary(combining, 2) === 2, '组合字符之后是合法边界');
+  const zwj = '👨\u200d👩\u200d👧!'; // 8 code units + '!'
+  let badZwj = 0;
+  for (let i = 1; i < zwj.length; i++) {
+    const b = graphemeBoundary(zwj, i);
+    if (b !== 0 && b !== 8 && b !== zwj.length) badZwj++;
+  }
+  ok(badZwj === 0, 'ZWJ 家庭 emoji 不在序列中间断开', String(badZwj));
+  const flag = '🇨🇳x';
+  ok(graphemeBoundary(flag, 2) === 0, '国旗（两个区域指示符）不在中间断开', String(graphemeBoundary(flag, 2)));
+  ok(graphemeBoundary(flag, 4) === 4, '国旗之后是合法边界');
+  // 节拍器全程不切代理对
+  const src = '中文😀🎉🚀abc🙂组合e\u0301' + '字'.repeat(40);
+  let st = arriveText(createPacing('', 0), src, 0);
+  let split = 0;
+  for (let t = 0; t <= 2000; t += 16) {
+    st = advancePacing(st, t);
+    const at = st.shown;
+    if (at > 0 && at < src.length) {
+      const prev = src.charCodeAt(at - 1);
+      const cur = src.charCodeAt(at);
+      if (prev >= 0xd800 && prev <= 0xdbff && cur >= 0xdc00 && cur <= 0xdfff) split++;
+      if (cur === 0x200d) split++;
+    }
+  }
+  ok(split === 0, '节拍器逐帧推进从不切在代理对/ZWJ 中间', String(split));
+  ok(st.shown === src.length, '含 emoji 的文本最终收敛到全文', `${st.shown}/${src.length}`);
 }
 
 console.log('\n[7] 词边界：不把英文词拆成两半');

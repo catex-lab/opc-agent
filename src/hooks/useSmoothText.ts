@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { noteReveal } from '../utils/runTiming';
 import {
   advancePacing,
   arriveText,
   createPacing,
+  graphemeBoundary,
   nextRevealLength,
   REVEAL_SPREAD_MS,
   SMOOTH_FRAME_MS,
@@ -53,6 +54,16 @@ export { nextRevealLength, SMOOTH_FRAME_MS };
  * 这段时间里高度仍由消息区的贴底逻辑兜住，追完才撤光标占位。
  */
 export const SMOOTH_SETTLE_MS = 160;
+/**
+ * 收尾追赶的时长上限（2026-12-19 加入）。
+ *
+ * 固定 160ms 只适合「尾巴几十字」；整段到达的通道常常 `block_open(全文)` 与
+ * `run_end` 在同一毫秒到达（本机实测 deepseek-harness 就是 7432ms 同刻），
+ * 若此刻已挂载的块还剩 400 字，160ms 收尾会在 2–3 帧内把它全部倒出来 ——
+ * 又变回「整块弹出」。现在按剩余字数放大收尾时长（每字 2ms），上限 1200ms：
+ * 小尾巴仍是 160ms，大尾巴在有限时长内平滑收完。
+ */
+export const SMOOTH_SETTLE_MAX_MS = 1200;
 
 /**
  * 语法保护的兜底时长（ms）。
@@ -213,6 +224,12 @@ export interface SmoothTextOptions {
    * 限时揭示；否则保持旧行为（初始即全文，中途切进正在流的会话不重放）。
    */
   fresh?: boolean;
+  /**
+   * 这一轮是**用户主动停止**的（不是自然结束）。
+   * 停止后不再继续吐字：跳过 160ms 收尾与首帧整段揭示，立刻对齐到已到达的全文。
+   * 自然结束时 run_end 往往紧跟整段正文到达，intro 仍需播完（不能靠 streaming 翻假区分）。
+   */
+  stopped?: boolean;
 }
 
 interface IntroState {
@@ -255,10 +272,27 @@ export function useSmoothText(
    * 已经在跑的动画。intro 也只在挂载时决定一次（首帧文本够长才做）。
    */
   const freshRef = useRef(options.fresh === true);
+  const stoppedRef = useRef(options.stopped === true);
+  stoppedRef.current = options.stopped === true;
   const introRef = useRef<IntroState | null>(null);
-  if (freshRef.current && introRef.current === null && text.length >= INTRO_MIN_CHARS) {
-    const duration = Math.min(INTRO_MAX_MS, Math.max(INTRO_MIN_MS, text.length * INTRO_MS_PER_CHAR));
-    introRef.current = { startAt: performance.now(), duration, total: text.length, done: false };
+  /**
+   * intro 只在**挂载那一帧**判定一次（2026-12-19 修正）。
+   *
+   * 旧代码把判定写在渲染体里且用挂载时定死的 `freshRef.current`：正文块先以
+   * 短文本挂载（如 `开头。` 3 字 < INTRO_MIN_CHARS），后续一次到达大段正文时
+   * 会在运行期**补建**一个 introRef —— 但 intro 的 rAF 效果只在挂载时启动过
+   * 一次（当时 introRef 还是 null），动画永远不会跑，而 `introRef.done=false`
+   * 又把流式循环与收尾路径永久挡住 ⇒ streaming 落假那一帧直接返回全文，
+   * 整段在 3→403 一帧内弹出（verify:stream-pacing [4] 的偶发红灯）。
+   * 运行期的大块到达本来就该走收尾/到达时间戳节拍，不需要补 intro。
+   */
+  const introInitRef = useRef(false);
+  if (!introInitRef.current) {
+    introInitRef.current = true;
+    if (freshRef.current && text.length >= INTRO_MIN_CHARS) {
+      const duration = Math.min(INTRO_MAX_MS, Math.max(INTRO_MIN_MS, text.length * INTRO_MS_PER_CHAR));
+      introRef.current = { startAt: performance.now(), duration, total: text.length, done: false };
+    }
   }
   const initialShown = introRef.current ? '' : text;
   const [shown, setShown] = useState(initialShown);
@@ -319,6 +353,15 @@ export function useSmoothText(
     const tick = (now: number) => {
       const target = targetRef.current;
       const cur = shownRef.current;
+      // 用户主动停止：立刻对齐到已到达的全文，不再继续吐字
+      if (stoppedRef.current) {
+        shownRef.current = target;
+        pacingRef.current = createPacing(target, target.length);
+        setShown(target);
+        intro.done = true;
+        setIntroRunning(false);
+        return;
+      }
       // 目标被整体替换：放弃旧前缀，直接对齐并收尾
       if (cur.length > 0 && !target.startsWith(cur)) {
         shownRef.current = target;
@@ -330,6 +373,8 @@ export function useSmoothText(
       }
       const p = Math.min(1, Math.max(0, (now - intro.startAt) / intro.duration));
       let next = Math.min(target.length, Math.floor(intro.total * p));
+      // 2026-12-19：切分点落在字素簇内部（代理对 / 组合字符 / ZWJ）时回退，不露半个 emoji
+      next = graphemeBoundary(target, next);
       if (next < cur.length) next = cur.length;
       // 语法保护与流式路径同一口径（未闭合结构先停在结构起点，最多等 SYNTAX_HOLD_MS）
       const safe = syntaxSafeLength(target, next);
@@ -381,7 +426,14 @@ export function useSmoothText(
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  useEffect(() => {
+  /**
+   * 收尾 effect 必须是 layout effect（2026-12-19）：
+   * `streaming` 翻假的那一帧 `settling` 还是旧值 false，若用普通 useEffect，
+   * 渲染返回 `revealing=false` 会把全文一次性吐出去，等 effect 跑完再切回收尾
+   * 起点 —— 观感是「先整块闪一下全文，再倒回慢慢补」，采样上就是一帧跳几百字
+   * 再倒退。layout effect 在绘制前同步 setSettling(true)，这一帧不会上屏。
+   */
+  useLayoutEffect(() => {
     const wasStreaming = prevStreamingRef.current;
     prevStreamingRef.current = streaming;
     if (streaming) {
@@ -400,6 +452,11 @@ export function useSmoothText(
       setShown(target);
       setSettling(false);
     };
+    // 用户主动停止：不再继续吐字（也不播 160ms 收尾），直接对齐
+    if (stoppedRef.current) {
+      align();
+      return;
+    }
     if (target.length <= cur.length || !target.startsWith(cur)) {
       align();
       return;
@@ -414,12 +471,20 @@ export function useSmoothText(
     const startLen = cur.length;
     const budget = target.length - startLen;
     const startedAt = performance.now();
+    // 2026-12-19：大尾巴按字数放宽（上限 SMOOTH_SETTLE_MAX_MS），小尾巴仍 160ms
+    const settleMs = Math.min(
+      SMOOTH_SETTLE_MAX_MS,
+      Math.max(SMOOTH_SETTLE_MS, budget * 2)
+    );
     pacingRef.current = createPacing(target.slice(0, startLen), startLen);
     let raf = 0;
     setSettling(true);
     const tick = (now: number) => {
-      const p = Math.min(1, (now - startedAt) / SMOOTH_SETTLE_MS);
-      const next = target.slice(0, Math.min(target.length, startLen + Math.ceil(budget * p)));
+      // rAF 的 now 是帧起点，可能略早于 layout effect 里取的 startedAt（实测 p=-0.02）；
+      // 不钳到 0 会让 ceil(budget*p) 为负、cut 落到 startLen 之前，正文先清空再长出来。
+      const p = Math.min(1, Math.max(0, (now - startedAt) / settleMs));
+      const cut = graphemeBoundary(target, Math.min(target.length, startLen + Math.ceil(budget * p)));
+      const next = target.slice(0, cut);
       if (next !== shownRef.current) {
         shownRef.current = next;
         setShown(next);
@@ -479,7 +544,11 @@ export function useSmoothText(
       if (next <= cur.length) {
         // 批次还在途中：等下一帧；批次已空却仍有积压（异常路径）：用每帧估算器兜底
         if (pacing.arrivals.length > 0 || cur.length >= target.length) return;
-        next = nextRevealLength(cur.length, target.length);
+        // 异常路径（没有登记批次却仍有积压）：每帧推进积压的 1/8，不做「跳到最后」
+        next = Math.min(
+          target.length,
+          cur.length + Math.max(1, Math.ceil((target.length - cur.length) / 8))
+        );
       }
 
       /**
@@ -507,6 +576,9 @@ export function useSmoothText(
           next = Math.max(cur.length, safe);
         }
       }
+      if (next <= cur.length) return;
+      // 2026-12-19：字素簇边界（代理对 / 组合字符 / ZWJ / 国旗）—— 不切半个 emoji
+      next = graphemeBoundary(target, next);
       if (next <= cur.length) return;
       const nextText = target.slice(0, next);
       shownRef.current = nextText;

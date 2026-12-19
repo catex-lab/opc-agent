@@ -612,6 +612,7 @@ export interface AgentStatus {
  *   「登录态失效」，否则用户会反复去登录一个本来就在的账号。
  */
 export type AgentProbeState =
+  | 'probing'
   | 'timeout'
   | 'credential-invalid'
   | 'probe-failed'

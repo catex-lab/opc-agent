@@ -87,9 +87,13 @@ async function main() {
 
   await check('探测中：按钮 disabled + aria-busy，文案变为「探测中…」', () => {
     const html = renderAgent(baseAgent(), { probing: true });
-    const tag = html.match(/<button[^>]*data-agent-reprobe[^>]*>/)?.[0] ?? '';
-    assert.ok(/disabled(=|\s|>)/.test(tag), '探测中必须禁用，防止重复点击');
+    // TDesign Button 在 disabled 时会渲染成 <div class="t-button t-button--is-disabled">
+    // （不是 <button disabled>）—— 这是组件库行为，禁用语义看 disabled 属性 +
+    // is-disabled 类 + aria-busy，而不是标签名。
+    const tag = html.match(/<(?:button|div)[^>]*data-agent-reprobe[^>]*>/)?.[0] ?? '';
+    assert.ok(/disabled(=|\s|>)/.test(tag), `探测中必须禁用，防止重复点击（实际标签：${tag}）`);
     assert.match(tag, /aria-busy="true"/);
+    assert.match(tag, /is-disabled/, '禁用态应有 t-button--is-disabled 类');
     assert.match(html, /探测中…/);
     assert.match(html, /data-agent-probe-state="probing"/);
   });

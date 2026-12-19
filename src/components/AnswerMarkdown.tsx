@@ -401,6 +401,7 @@ function AnswerMarkdownImpl({
   text,
   streaming,
   fresh = false,
+  stopped = false,
   cwd,
   at,
 }: {
@@ -412,13 +413,15 @@ function AnswerMarkdownImpl({
    * 交给 `useSmoothText` 做首帧限时揭示，避免「突然闪现全文」。
    */
   fresh?: boolean;
+  /** 这一轮是用户主动停止的：立刻对齐已到达的全文，不再继续吐字（2026-12-19） */
+  stopped?: boolean;
   /** 会话工作目录：代码改动卡要靠它把相对路径补成绝对路径 */
   cwd?: string | null;
   /** 消息时间（证据块摘要里的「时间」），没有就不显示 */
   at?: string;
 }) {
   const plain = stripEmoji(text);
-  const { shown, settling, revealing } = useSmoothText(plain, streaming, { fresh });
+  const { shown, settling, revealing } = useSmoothText(plain, streaming, { fresh, stopped });
   // 收尾追赶 / 首帧整段揭示期间仍按「流式」规划分段：正文还没揭示完，不能提前把
   // 未闭合的表格/列表当成已收尾的结构（否则会闪一下卡片再变回去）
   const planStreaming = revealing || settling;

@@ -372,6 +372,119 @@ async function main() {
     assert.equal(calls.alpha, 0);
   });
 
+  console.log('7) 探测可靠性（2026-12-19）：超时不冻结、迟到不覆盖、单点失败不阻断、声明预算对齐');
+
+  await check('probeSingle 超时不写 probedAt（下一轮仍会重试，不被 5 分钟 TTL 冻住）', async () => {
+    installProviders({
+      alpha: { probe: () => new Promise<AgentStatus>(() => {}) },
+      beta: { probe: async () => readyStatus() },
+    });
+    const r = await registry.probeSingle('alpha', { timeoutMs: 50 });
+    assert.equal(r!.reason, 'timeout');
+    assert.equal(R.hasProbedResult('alpha'), false, '超时不是真实结果，hasProbedResult 应为 false');
+    assert.equal(R.isFresh('alpha'), false, '超时后不应被 isFresh 当成新鲜缓存');
+    R.inflight.delete('alpha'); // 清掉永不返回的底层任务，避免影响后续用例
+  });
+
+  await check('迟到回包在无新探测时落库（真实结果覆盖超时标记）', async () => {
+    const d = deferred<AgentStatus>();
+    installProviders({ gamma: { probe: () => d.promise } });
+    const r = await registry.probeSingle('gamma', { timeoutMs: 40 });
+    assert.equal(r!.reason, 'timeout');
+    d.resolve(readyStatus('late-ok'));
+    await new Promise(res => setTimeout(res, 20));
+    assert.equal(R.statuses.get('gamma')?.availability, 'ready');
+    assert.equal(R.statuses.get('gamma')?.version, 'late-ok');
+    assert.equal(R.hasProbedResult('gamma'), true);
+  });
+
+  await check('迟到回包不会覆盖更新一轮的探测结果（代数守卫）', async () => {
+    const stale = deferred<AgentStatus>();
+    installProviders({ alpha: { probe: () => stale.promise } });
+    const r = await registry.probeSingle('alpha', { timeoutMs: 40 });
+    assert.equal(r!.reason, 'timeout');
+    // 模拟硬超时清理后槽位释放，用户再次探测起了新一代任务
+    R.inflight.delete('alpha');
+    installProviders({ alpha: { probe: async () => readyStatus('new-ok') } });
+    const r2 = await registry.probeSingle('alpha', { timeoutMs: 1500 });
+    assert.equal(r2!.status.version, 'new-ok');
+    stale.resolve(readyStatus('stale-old'));
+    await new Promise(res => setTimeout(res, 20));
+    assert.equal(R.statuses.get('alpha')?.version, 'new-ok', '旧一代的迟到结果不得覆盖新一代结果');
+  });
+
+  await check('provider.probe() 同步抛错 / 单项失败不阻断 probeAll 其余项', async () => {
+    const calls = installProviders({
+      alpha: {
+        probe: (() => {
+          throw new Error('sync boom');
+        }) as () => Promise<AgentStatus>,
+      },
+      beta: { probe: async () => readyStatus('b') },
+      gamma: { probe: async () => readyStatus('g') },
+    });
+    const infos = await registry.probeAll(true);
+    assert.equal(infos.length, 3);
+    assert.equal(calls.beta, 1, 'beta 必须仍被探测');
+    assert.equal(calls.gamma, 1, 'gamma 必须仍被探测');
+    const alpha = infos.find(i => i.id === 'alpha');
+    assert.equal(alpha?.status.availability, 'unknown');
+    assert.equal(alpha?.status.probeState, 'probe-failed');
+    assert.ok(infos.find(i => i.id === 'beta')?.status.availability === 'ready');
+    assert.ok(infos.find(i => i.id === 'gamma')?.status.availability === 'ready');
+  });
+
+  await check('声明的 probeBudgetMs 不被外层硬预算截断（deveco 15000 → 16000）', () => {
+    const deveco = fakeProvider('deveco', async () => readyStatus(), 'cli');
+    assert.equal(R.probeBudgetFor(deveco), 16_000);
+    assert.equal(R.singleProbeTimeoutFor(deveco, false), 16_000);
+    const normal = fakeProvider('workbuddy', async () => readyStatus(), 'sdk');
+    assert.equal(R.probeBudgetFor(normal), 20_000, '未声明预算的 SDK 仍是 20s');
+  });
+
+  await check('探测中状态：全量探测期间未出结果的条目显示 probing，完成后回真实状态', async () => {
+    const d = deferred<AgentStatus>();
+    installProviders({
+      alpha: { probe: () => d.promise },
+      beta: { probe: async () => readyStatus('b') },
+    });
+    const running = registry.probeAll(true);
+    // 探测还在跑：alpha 尚无结果，名册/详情都应给出 probing，而不是「未探测」
+    const alphaDuring = registry.list().find(i => i.id === 'alpha');
+    assert.equal(alphaDuring?.status.probeState, 'probing', 'list() 应把未出结果的条目标成 probing');
+    assert.equal(registry.get('alpha')?.status.probeState, 'probing', 'get() 同样给出 probing');
+    d.resolve(readyStatus('a'));
+    await running;
+    const alphaAfter = registry.list().find(i => i.id === 'alpha');
+    assert.equal(alphaAfter?.status.availability, 'ready');
+    assert.equal(alphaAfter?.status.probeState, undefined, '完成后不得残留 probing 标记');
+  });
+
+  await check('探测超时已有结论的条目不显示 probing（timeout 优先保留）', () => {
+    R.statuses.set('alpha', {
+      availability: 'unknown',
+      installed: false,
+      message: '探测超时',
+      probeState: 'timeout',
+      probedAt: new Date().toISOString(),
+    });
+    R.probeAllRunning = true;
+    try {
+      assert.equal(registry.list().find(i => i.id === 'alpha')?.status.probeState, 'timeout');
+    } finally {
+      R.probeAllRunning = false;
+    }
+  });
+
+  await check('CLI 版本探测有限重试总预算仍小于外层 CLI 硬预算', async () => {
+    const probe = await import('../server/agents/probe.js');
+    assert.ok(probe.PROBE_VERSION_RETRY_MS >= probe.PROBE_VERSION_TIMEOUT_MS);
+    assert.ok(
+      probe.PROBE_VERSION_TIMEOUT_MS + probe.PROBE_VERSION_RETRY_MS < 12_000,
+      '3s 首探 + 8s 重试必须留在 12s 外层预算内'
+    );
+  });
+
   console.log(`\nA177 结果：通过 ${passed}，失败 ${failed}`);
   if (failed > 0) {
     console.log('失败项：');

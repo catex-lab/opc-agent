@@ -252,7 +252,12 @@ export class RunProjector {
         if (last.type === 'text' || last.type === 'thinking') last.text += delta;
         if (!delta) return [];
         return [
-          this.make({ type: 'block_delta', blockId: last.id, channel: 'text', delta }),
+          this.make({
+            type: 'block_delta',
+            blockId: last.id,
+            channel: kind === 'thinking' ? 'thinking' : 'text',
+            delta,
+          }),
         ];
       }
     }
@@ -299,7 +304,13 @@ export class RunProjector {
       if (block && (block.type === 'text' || block.type === 'thinking') && sameFormat) {
         block.text += delta;
         return delta
-          ? [this.make({ type: 'block_delta', blockId: block.id, channel: 'text', delta })]
+          ? [this.make({
+              type: 'block_delta',
+              blockId: block.id,
+              // 思考增量用独立通道：首字判据（t2/t3）据此只认正文，不再把思考算进去
+              channel: kind === 'thinking' ? 'thinking' : 'text',
+              delta,
+            })]
           : [];
       }
     }

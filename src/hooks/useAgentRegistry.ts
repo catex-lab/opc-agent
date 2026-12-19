@@ -187,7 +187,10 @@ export function useAgentRegistry() {
       pollCount.current = 0;
       return;
     }
-    if (pollCount.current >= (hasUnknown ? 20 : 50)) return;
+    // 2026-12-19：本机实测冷启动整轮探测最长 ~52s（最慢 ACP 握手），旧上限 20 拍
+    // （60s）贴着边缘；慢机 / 多个慢 Agent 时轮询会先停、界面停在「未探测」直到
+    // 下一次 60s 重拉。放宽到 40 拍（2 分钟），仍在有 unknown 时 3s 一次。
+    if (pollCount.current >= (hasUnknown ? 40 : 50)) return;
     const timer = setTimeout(() => {
       pollCount.current += 1;
       void load();

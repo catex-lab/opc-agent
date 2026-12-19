@@ -48,6 +48,7 @@ import {
   isIdeLauncher,
   probeVersion,
   PROBE_VERSION_TIMEOUT_MS,
+  PROBE_VERSION_RETRY_MS,
   expandPath,
   shortcutInstallRoot,
   allHostsUnreachable,
@@ -639,7 +640,15 @@ export class CliAdapter implements AgentProvider {
     // P5：探测预算支持 per-agent 覆盖（shim 冷启动慢的 CLI，如 pi 实测 2992ms
     // 卡在默认 3s 边缘）。缺省仍是全局 3s。
     const probeBudget = this.def.probeBudgetMs ?? PROBE_VERSION_TIMEOUT_MS;
-    const { version, raw, timedOut } = await probeVersion(binPath, probeBudget);
+    let { version, raw, timedOut } = await probeVersion(binPath, probeBudget);
+    let effectiveBudget = probeBudget;
+    // 2026-12-19：默认 3s 超时后**有限重试一次**（放宽到 8s，总计 11s < 12s 硬预算）。
+    // 实测 cursor-agent 3.0–3.6s、zcode 3.5s，旧逻辑每次都超时 ⇒ 每次重启都 unknown。
+    // 显式声明了 probeBudgetMs 的条目不再重试（它们的预算已经是放宽后的值）。
+    if (timedOut && !this.def.probeBudgetMs) {
+      effectiveBudget = PROBE_VERSION_RETRY_MS;
+      ({ version, raw, timedOut } = await probeVersion(binPath, effectiveBudget));
+    }
 
     // 版本探测超时（不再连环试三个参数）：状态如实标成「未知」。
     // 不能因为"没拿到版本号"就判不可用 —— CLI 本身可能是好的，只是启动慢；
@@ -649,8 +658,12 @@ export class CliAdapter implements AgentProvider {
         availability: 'unknown',
         installed: true,
         binaryPath: binPath,
+        // 2026-12-19：必须带 probeState='timeout'，否则 UI 只能按 availability
+        // 显示「未探测」，用户分不清「还没探」与「探了但超时」；A177 的
+        // classifyProbeFailure 也会把它错归为 unknown 而不是 timeout。
+        probeState: 'timeout',
         message:
-          `命令版本探测超过 ${Math.round(probeBudget / 1000)} 秒未返回，状态未知。` +
+          `命令版本探测超过 ${Math.round(effectiveBudget / 1000)} 秒未返回，状态未知。` +
           '这不影响发送消息；首条消息可能需要等进程冷启动。',
         probedAt: now,
       };

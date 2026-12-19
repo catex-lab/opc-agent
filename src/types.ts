@@ -261,6 +261,11 @@ export interface Message {
   model?: string;
   timestamp: Date;
   isStreaming?: boolean;
+  /**
+   * 用户主动停止（不是自然结束、也不是失败）。仅前端运行态字段，不落库。
+   * 揭示动画见到它立刻对齐到已到达的全文，不再继续吐字（2026-12-19）。
+   */
+  stopped?: boolean;
   toolCalls?: ToolCall[];  // 保留用于兼容
   contentBlocks?: ContentBlock[];  // 保留用于兼容（老消息/生图）
   /**
@@ -665,7 +670,7 @@ export interface AgentStatus {
    * probeState 是 `timeout` —— 界面必须显示「探测超时」，
    * 不能让用户去重登一个其实已经登录好的账号。
    */
-  probeState?: 'timeout' | 'credential-invalid' | 'probe-failed' | 'session-invalid';
+  probeState?: 'probing' | 'timeout' | 'credential-invalid' | 'probe-failed' | 'session-invalid';
   /**
    * P1：最近一次真实健康度检测（canary）。checking → ok | failed。
    * 结论（failed 时）已并入 RegisteredAgent.diagnostic（服务端按 at 取最新）；
@@ -1126,6 +1131,10 @@ export function agentStatusViewOf(agent: {
       label: DIAGNOSTIC_LABEL_ZH[diag.class] ?? diag.class,
       labelKey: `diag.${diag.class}.label`,
     };
+  }
+  // 探测进行中：不是可用性结论，只表示「后台正在探测 / 排队中」
+  if (probeState === 'probing') {
+    return { ...AVAILABILITY_META['unknown'], key: 'probe-probing', label: '探测中…' };
   }
   // 配色直接借用既有档位（warn / danger），不在这里再写一份 hex：
   // 状态词换了、颜色语义没换，圆点与标签自然保持同一套令牌。

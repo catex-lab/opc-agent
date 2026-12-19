@@ -972,6 +972,18 @@ function extractVersion(raw: string): string | undefined {
  */
 export const PROBE_VERSION_TIMEOUT_MS = 3000;
 
+/**
+ * 版本探测超时后的**有限重试**预算（2026-12-19 实测加入）。
+ *
+ * 默认 3 秒是「快失败」阈值，但 `.cmd` 垫片 → node → JS 的三层冷启动在部分
+ * CLI 上稳定超过它：本机实测 `cursor-agent --version` 3063/3602ms、
+ * `zcode.cjs --version` 3514ms —— 每次都卡在 3 秒边缘被判「探测超时」，
+ * 于是每次重启这两个 Agent 都显示「状态未知」。这里在超时后只放宽重试一次
+ * （3s + 8s = 11s，仍小于 registry 给 CLI 的 12s 硬预算），把「启动慢但可用」
+ * 与「真挂死」区分开；真正挂死的代价是多等 8 秒，且不改变 unknown 的结论。
+ */
+export const PROBE_VERSION_RETRY_MS = 8000;
+
 export async function probeVersion(
   binPath: string,
   timeoutMs = PROBE_VERSION_TIMEOUT_MS

@@ -407,7 +407,7 @@ export function useChat(options: UseChatOptions) {
         : {
             ...s,
             messages: s.messages.map(m => (
-              m.id === turn.messageId ? { ...m, isStreaming: false } : m
+              m.id === turn.messageId ? { ...m, isStreaming: false, stopped: true } : m
             )),
           }
     )));
@@ -953,12 +953,12 @@ export function useChat(options: UseChatOptions) {
           case 'block_close':
           case 'snapshot':
             if (typeof data.seq === 'number' && runId) ctx.noteSeq(runId, data.seq);
-            // A210：t3 与服务端 t2 用同一判据 —— 非 thinking 的
-            // block_delta / text 型 block_open 才算「首字」，工具块不算。
+            // A210：t3 与服务端 t2 用同一判据 —— 正文增量（channel=text）或 text 型
+            // block_open 才算「首字」；思考（channel=thinking）与工具（input/output）不算。
             // 判据两边写死同一条，否则分段相减会量到不同的东西。
             if (
               firstContentAt === null &&
-              ((data.type === 'block_delta' && data.channel !== 'thinking') ||
+              ((data.type === 'block_delta' && data.channel === 'text') ||
                 (data.type === 'block_open' && data.block?.type === 'text'))
             ) {
               firstContentAt = Date.now();
@@ -1059,6 +1059,8 @@ export function useChat(options: UseChatOptions) {
                 ? {
                     ...m,
                     isStreaming: false,
+                    // 用户停的：标记 stopped，揭示动画立刻对齐、不再吐字
+                    ...(userStopped ? { stopped: true } : {}),
                     // 用户自己按的停止不是失败：已经吐出来的字留着，
                     // 不贴「请求失败：signal is aborted without reason」这种内部话
                     error: userStopped

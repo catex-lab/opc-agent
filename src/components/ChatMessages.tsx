@@ -1938,10 +1938,18 @@ export function ChatMessages({
   const seenBlocksRef = useRef<{
     sessionId?: string | null;
     messages: Set<string>;
-    blocks: Set<string>;
+    /**
+     * 已经**有过非空正文**的 text 块 id（2026-12-19 修正）。
+     *
+     * 旧实现登记的是「块 id 见过就算」：整段返回的通道先发一个空 text 块
+     * （block_open text:''），稍后一次送来全文（block_patch / 大 delta）时，
+     * 块 id 早已在集合里 ⇒ fresh=false ⇒ 不走首帧限时揭示，整段直接闪现。
+     * 现在只有「这块曾经显示过正文」才登记；空块挂载后第一次拿到正文仍算 fresh。
+     */
+    textBlocks: Set<string>;
     /** 上次提交时每条消息的块数组引用：引用没变 = 该消息没更新，跳过遍历 */
     lastBlocks: Map<string, readonly Block[]>;
-  }>({ messages: new Set(), blocks: new Set(), lastBlocks: new Map() });
+  }>({ messages: new Set(), textBlocks: new Set(), lastBlocks: new Map() });
   const freshTextIds = new Set<string>();
   {
     const seen = seenBlocksRef.current;
@@ -1952,7 +1960,9 @@ export function ChatMessages({
         const blocks = toBlocks(m);
         if (seen.lastBlocks.get(m.id) === blocks) continue;
         for (const b of blocks) {
-          if (b.type === 'text' && !seen.blocks.has(b.id)) freshTextIds.add(b.id);
+          if (b.type === 'text' && b.text.length > 0 && !seen.textBlocks.has(b.id)) {
+            freshTextIds.add(b.id);
+          }
         }
       }
     }
@@ -1963,7 +1973,7 @@ export function ChatMessages({
       seenBlocksRef.current = {
         sessionId: currentSessionId,
         messages: new Set(),
-        blocks: new Set(),
+        textBlocks: new Set(),
         lastBlocks: new Map(),
       };
     }
@@ -1973,12 +1983,12 @@ export function ChatMessages({
       if (!seen.messages.has(m.id)) {
         seen.messages.add(m.id);
         seen.lastBlocks.set(m.id, blocks);
-        for (const b of blocks) seen.blocks.add(b.id);
+        for (const b of blocks) if (b.type === 'text' && b.text.length > 0) seen.textBlocks.add(b.id);
         continue;
       }
       if (seen.lastBlocks.get(m.id) === blocks) continue;
       seen.lastBlocks.set(m.id, blocks);
-      for (const b of blocks) seen.blocks.add(b.id);
+      for (const b of blocks) if (b.type === 'text' && b.text.length > 0) seen.textBlocks.add(b.id);
     }
   });
 
@@ -2000,7 +2010,9 @@ export function ChatMessages({
      * 写完了。改用「最后一段正文」判据：它后面就算挂上了轨迹，行盒也留着
      * （settle 态，字形不可见），下一段正文接管时才把行盒平移过去。
      */
-    tailText?: boolean
+    tailText?: boolean,
+    /** 这一轮是用户主动停止的：揭示动画立刻对齐，不再继续吐字（2026-12-19） */
+    stopped?: boolean
   ): React.ReactNode => {
     if (block.type === 'text') {
       /**
@@ -2022,6 +2034,7 @@ export function ChatMessages({
             text={block.text}
             streaming={!!isStreaming && !!isLast}
             fresh={freshTextIds.has(block.id)}
+            stopped={!!stopped}
             cwd={sessionCwd}
             at={at}
           />
@@ -2416,7 +2429,8 @@ export function ChatMessages({
                   defaultOpen,
                   hasAnswer,
                   messageClock,
-                  idx === lastTextIdx
+                  idx === lastTextIdx,
+                  !!message.stopped
                 )}
               </Fragment>
             );
@@ -2432,7 +2446,8 @@ export function ChatMessages({
                 defaultOpen,
                 hasAnswer,
                 messageClock,
-                idx === lastTextIdx
+                idx === lastTextIdx,
+                !!message.stopped
               )}
             </Fragment>
           );

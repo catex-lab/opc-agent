@@ -74,10 +74,16 @@ export function peekRunTiming(runId: string): RunTimingMarks | null {
   return marks.get(runId) ?? null;
 }
 
-/** 判断一条 RunEvent 是否算「首个正文」 */
+/**
+ * 判断一条 RunEvent 是否算「首个正文」。
+ *
+ * 只认 `channel === 'text'` 的增量（投影器给思考块发的是 `thinking`，给工具块发的是
+ * `input`/`output`）。旧写法 `channel !== 'thinking'` 把工具输出也算成正文，且当时
+ * 投影器把思考增量也标成 `text` ⇒ 思考首字被记成正文首字（2026-12-19 实测）。
+ */
 export function isFirstContentEvent(event: { type: string; channel?: string; block?: { type?: string } }): boolean {
   if (event.type === 'block_delta') {
-    return event.channel !== 'thinking';
+    return event.channel === 'text';
   }
   if (event.type === 'block_open') {
     return event.block?.type === 'text';

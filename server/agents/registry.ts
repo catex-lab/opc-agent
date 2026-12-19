@@ -52,7 +52,16 @@ import type { AgentUpdateCheck } from '../../shared/agent-update.js';
 /** 探测结果缓存有效期 */
 const PROBE_TTL_MS = 5 * 60 * 1000;
 
-/** 探测并发上限：ACP 要起 Python 进程，SDK 要走网络，一次性全开会很慢 */
+/**
+ * 探测并发上限：ACP 要起 Python 进程，SDK 要走网络，一次性全开会很慢。
+ *
+ * 2026-12-19 实测（本机 16 个 Agent）：
+ *   · 全局 2 并发：52s 跑完，14/16 就绪（cursor/zcode 超时问题修复后），
+ *     其中 3 个慢 ACP/SDK 的探测也能在各自预算内完成；
+ *   · 分道 4(CLI)+3(ACP/SDK) 并发：7 个进程互抢 CPU/磁盘，cursor/deveco/
+ *     workbuddy/hermes 的**版本探测**被拖到 12–20s 触发外层超时，就绪数掉到 10/16。
+ * 结论：并发不是瓶颈，资源竞争才是 —— 保持 2，靠「声明预算 + 有限重试」解决误判。
+ */
 const PROBE_CONCURRENCY = 2;
 
 /**
@@ -175,8 +184,19 @@ class AgentRegistry {
    * Agent，没有这张表就会并发起多个 ACP 进程，互相抢 stdio 并留下孤儿进程。
    */
   private inflight = new Map<string, Promise<AgentStatus>>();
+  /**
+   * 每个 Agent 的探测代数（2026-12-19 加入）。
+   *
+   * 硬超时会把 inflight 清掉并放行，但底层 `provider.probe()` 仍在跑；用户
+   * 下一轮再探测时就会起一个新任务。旧任务迟到返回若直接写 statuses/probedAt，
+   * 会把**更新的结果**覆盖成旧结果（状态回退）。每次 startProbe 自增，迟到
+   * 回包只在代数仍匹配时才落库。
+   */
+  private probeGen = new Map<string, number>();
   /** 是否已经完成过至少一轮全量探测 */
   private probedOnce = false;
+  /** 全量探测是否正在跑（含启动前的 5s 延迟）：用于把未出结果的条目呈现为「探测中」 */
+  private probeAllRunning = false;
   /**
    * 已经做过「用前凭据校验」的会话。
    *
@@ -220,11 +240,27 @@ class AgentRegistry {
     this.installEnvCache = installEnv();
   }
 
+  /**
+   * 正在探测中的条目呈现为 probeState='probing'（2026-12-19）。
+   *
+   * 之前「还没轮到探测」「正在探测」与「探测失败后未知」在名册上全是同一个
+   * 「未探测」，启动后 5s 延迟 + 52s 整轮探测期间用户分不清是在跑还是没探到。
+   * 只对**尚无任何 probeState 的 unknown** 加这个标记：超时（timeout）、
+   * 凭据无效、探测失败等已有结论的状态保持原样，不被覆盖。
+   */
+  private statusForView(id: string, status: AgentStatus): AgentStatus {
+    if (status.availability !== 'unknown' || status.probeState) return status;
+    if (this.probeAllRunning || this.inflight.has(id)) {
+      return { ...status, probeState: 'probing' };
+    }
+    return status;
+  }
+
   /** 全部 Agent 的 描述 + 状态 */
   list(): AgentInfo[] {
     const out: AgentInfo[] = [];
     for (const [id, provider] of this.providers) {
-      const status = this.statuses.get(id) ?? unknownStatus();
+      const status = this.statusForView(id, this.statuses.get(id) ?? unknownStatus());
       out.push(this.toInfo(id, provider.descriptor, status));
     }
     return out;
@@ -236,7 +272,7 @@ class AgentRegistry {
     return this.toInfo(
       id,
       provider.descriptor,
-      this.statuses.get(id) ?? unknownStatus()
+      this.statusForView(id, this.statuses.get(id) ?? unknownStatus())
     );
   }
 
@@ -545,18 +581,25 @@ class AgentRegistry {
    * `probeAll()` 是循环调用 `probeOne()`，**不是**反过来。
    */
   private startProbe(id: string, provider: AgentProvider): Promise<AgentStatus> {
+    const gen = (this.probeGen.get(id) ?? 0) + 1;
+    this.probeGen.set(id, gen);
+    const isCurrent = () => this.probeGen.get(id) === gen;
     const task = (async (): Promise<AgentStatus> => {
       const budget = this.probeBudgetFor(provider);
-      const live = provider.probe().catch((err: unknown): AgentStatus => {
-        const message = (err as Error)?.message || String(err);
-        return {
-          availability: 'unknown',
-          installed: false,
-          message: `探测失败：${message}`,
-          probeState: 'probe-failed',
-          probedAt: new Date().toISOString(),
-        };
-      });
+      // 同步抛错也要收成 unknown：否则 async IIFE 直接 reject，probeAll 的
+      // 并发队列里这个 worker 会中断，后面的 Agent 被一起阻断。
+      const live = Promise.resolve()
+        .then(() => provider.probe())
+        .catch((err: unknown): AgentStatus => {
+          const message = (err as Error)?.message || String(err);
+          return {
+            availability: 'unknown',
+            installed: false,
+            message: `探测失败：${message}`,
+            probeState: 'probe-failed',
+            probedAt: new Date().toISOString(),
+          };
+        });
 
       // 硬超时：探测**只是状态判断**，不能成为发消息的前置阻塞。
       // 到点先按「未知」放行；底层探测若之后真的回来，再覆盖成真实结果。
@@ -578,8 +621,10 @@ class AgentRegistry {
 
       if (status.probeState === 'timeout') {
         // 超时标记不写 probedAt：下一轮仍应重试，不能被 5 分钟 TTL 冻住
-        this.statuses.set(id, withProbeOutcome(status));
+        if (isCurrent()) this.statuses.set(id, withProbeOutcome(status));
         void live.then(real => {
+          // 迟到回包：只有这一代探测仍是当前代才落库，避免覆盖更新的结果
+          if (!isCurrent()) return;
           this.statuses.set(id, withProbeOutcome(real));
           this.probedAt.set(id, Date.now());
           this.scheduleUpdateCheck(id, real);
@@ -587,6 +632,7 @@ class AgentRegistry {
         return status;
       }
 
+      if (!isCurrent()) return status;
       this.statuses.set(id, withProbeOutcome(status));
       this.probedAt.set(id, Date.now());
       this.scheduleUpdateCheck(id, status);
@@ -600,16 +646,34 @@ class AgentRegistry {
     return task;
   }
 
+  /**
+   * provider 自己声明的探测预算（CLI 的 `probeBudgetMs`，如 deveco/pi = 15000）。
+   *
+   * 外层硬超时必须 ≥ 内层预算 + 余量，否则会出现「内层还在按 15s 跑、外层 12s 就
+   * 判超时」的错位（2026-12-19 复核：deveco/pi 声明 15000 但 CLI 硬预算只有 12s）。
+   */
+  private declaredProbeBudget(provider: AgentProvider): number {
+    const declared = findDef(provider.descriptor.id)?.probeBudgetMs;
+    return typeof declared === 'number' && Number.isFinite(declared) && declared > 0
+      ? declared
+      : 0;
+  }
+
   /** 按 Agent 类型给探测硬预算：SDK 不再沿用 120/45 秒的冷启动长预算 */
   private probeBudgetFor(provider: AgentProvider): number {
+    let base: number;
     switch (provider.descriptor.kind) {
       case 'sdk':
-        return SDK_PROBE_TIMEOUT_MS;
+        base = SDK_PROBE_TIMEOUT_MS;
+        break;
       case 'acp':
-        return ACP_PROBE_TIMEOUT_MS;
+        base = ACP_PROBE_TIMEOUT_MS;
+        break;
       default:
-        return SINGLE_PROBE_TIMEOUT_MS;
+        base = SINGLE_PROBE_TIMEOUT_MS;
     }
+    const declared = this.declaredProbeBudget(provider);
+    return declared > 0 ? Math.max(base, declared + 1_000) : base;
   }
 
   /** 复用进行中的探测（同一 Agent 并发点击只起一次进程） */
@@ -707,10 +771,11 @@ class AgentRegistry {
         probeState: 'timeout',
         probedAt: new Date().toISOString(),
       };
-      // 只写目标 Agent；底层探测若后来返回，会以真实结果覆盖这条超时标记
+      // 只写目标 Agent；底层探测若后来返回，会以真实结果覆盖这条超时标记。
+      // 注意不写 this.probedAt（与 startProbe 同口径）：超时不是真实结果，
+      // 写进去会被 isFresh 当成新鲜状态冻住 5 分钟，下一轮全量探测不再重试。
       const marked = withProbeOutcome(status);
       this.statuses.set(id, marked);
-      this.probedAt.set(id, Date.now());
       return {
         agentId: id,
         ok: false,
@@ -747,14 +812,19 @@ class AgentRegistry {
     // `hadProbe` 不再区分冷/热：SDK 的 60s+31s 长预算已被硬超时取代，
     // 留参是为了不改变调用方签名（前端仍可按需传 requested）。
     void hadProbe;
+    let base: number;
     switch (provider.descriptor.kind) {
       case 'sdk':
-        return SDK_PROBE_TIMEOUT_MS;
+        base = SDK_PROBE_TIMEOUT_MS;
+        break;
       case 'acp':
-        return ACP_PROBE_TIMEOUT_MS;
+        base = ACP_PROBE_TIMEOUT_MS;
+        break;
       default:
-        return SINGLE_PROBE_TIMEOUT_MS;
+        base = SINGLE_PROBE_TIMEOUT_MS;
     }
+    const declared = this.declaredProbeBudget(provider);
+    return declared > 0 ? Math.max(base, declared + 1_000) : base;
   }
 
 
@@ -763,29 +833,40 @@ class AgentRegistry {
    * @param force 忽略 TTL 强制重探
    */
   async probeAll(force = false): Promise<AgentInfo[]> {
-    // 首轮全量探测让窗口先 idle 5 秒，别和首帧/首批消息抢进程资源。
-    // 显式 force（用户在设置里点「重新探测」）不等。
-    if (!force && !this.probedOnce) {
-      // 不能 unref：这个延迟是「本轮探测的前半段」，不是可丢弃的装饰。
-      // unref 之后如果进程里暂时没有别的句柄，Node 会直接退出，
-      // 首轮探测就再也不会发生（闸门脚本里实测 exit 13）。
-      await new Promise<void>(resolve => setTimeout(resolve, PROBE_START_DELAY_MS));
-    }
-    const ids = [...this.providers.keys()];
-    const queue = [...ids];
-    const workers = Array.from(
-      { length: Math.min(PROBE_CONCURRENCY, queue.length) },
-      async () => {
-        while (queue.length) {
-          const id = queue.shift()!;
-          await this.probeOne(id, force);
-        }
+    this.probeAllRunning = true;
+    try {
+      // 首轮全量探测让窗口先 idle 5 秒，别和首帧/首批消息抢进程资源。
+      // 显式 force（用户在设置里点「重新探测」）不等。
+      if (!force && !this.probedOnce) {
+        // 不能 unref：这个延迟是「本轮探测的前半段」，不是可丢弃的装饰。
+        // unref 之后如果进程里暂时没有别的句柄，Node 会直接退出，
+        // 首轮探测就再也不会发生（闸门脚本里实测 exit 13）。
+        await new Promise<void>(resolve => setTimeout(resolve, PROBE_START_DELAY_MS));
       }
-    );
-    await Promise.all(workers);
-    // A71：顺手刷新安装环境（60s 缓存，多数时候是空操作）
-    this.installEnvCache = installEnv();
-    this.probedOnce = true;
+      const ids = [...this.providers.keys()];
+      const queue = [...ids];
+      const workers = Array.from(
+        { length: Math.min(PROBE_CONCURRENCY, queue.length) },
+        async () => {
+          while (queue.length) {
+            const id = queue.shift()!;
+            // 单个 Agent 探测抛错不能中断整个 worker（否则队列里后面的 Agent
+            // 永远轮不到、状态永久停在未探测）
+            try {
+              await this.probeOne(id, force);
+            } catch (err) {
+              console.error(`[Registry] 探测 ${id} 失败:`, (err as Error)?.message || err);
+            }
+          }
+        }
+      );
+      await Promise.all(workers);
+      // A71：顺手刷新安装环境（60s 缓存，多数时候是空操作）
+      this.installEnvCache = installEnv();
+      this.probedOnce = true;
+    } finally {
+      this.probeAllRunning = false;
+    }
     return this.list();
   }
 

@@ -367,7 +367,13 @@ export type Block =
 
 export type RunStatus = 'ok' | 'aborted' | 'error';
 
-export type BlockDeltaChannel = 'text' | 'input' | 'output';
+/**
+ * 增量通道。
+ * `thinking` 只用于**思考块**的增量：它让「首字」判据（t2/t3）能直接按 channel 区分
+ * 正文与思考，而不必再拿 blockId 回查块类型（2026-12-19 实测：思考增量也曾是
+ * `text`，导致 TTFT 把思考首字算成正文首字）。`text` 仅表示正文/文本块增量。
+ */
+export type BlockDeltaChannel = 'text' | 'thinking' | 'input' | 'output';
 
 interface Seq {
   /** 每个 run 内单调递增，从 1 开始。断线重放靠它定位 */
