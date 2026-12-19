@@ -303,6 +303,21 @@ jobs:
           npm run build
           npm run build:electron
 
+      # 与 release job 的「打包前置自检」同款：postinstall 的 electron 二进制
+      # 下载是隐式行为，runner 上可能不落 dist/（v1.0.31 首跑实测双平台同时
+      # 报 electronDist does not exist）。electron-builder.yml 的 electronDist
+      # 指着 node_modules/electron/dist，缺失时在配置加载后立刻失败。
+      - name: 打包前置自检（electron 运行时）
+        shell: bash
+        run: |
+          echo "node $(node -v) / npm $(npm -v)"
+          echo "electron $(node -p "require('electron/package.json').version")"
+          if [ ! -f 'node_modules/electron/dist/electron' ] && [ ! -f 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron' ]; then
+            echo 'electron 运行时缺失，显式补装'
+            node node_modules/electron/install.js
+          fi
+          test -d 'node_modules/electron/dist' || { echo 'electron dist 仍缺失：install.js 没有落下 dist/' >&2; exit 1; }
+
       - name: 打包平台应用目录
         shell: bash
         run: npx electron-builder --dir -c electron-builder.unix.yml
