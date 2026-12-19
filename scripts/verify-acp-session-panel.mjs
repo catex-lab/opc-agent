@@ -88,6 +88,15 @@ console.log('\n[A] 静态契约：入口接线');
   ok(/\/api\/sessions\/adopt/.test(app), 'A-5 接回调 /api/sessions/adopt');
   ok(/data-acp-panel/.test(panel) && /data-acp-fork/.test(panel) && /data-acp-dirs/.test(panel),
     'A-6 面板三个分区各有锚点');
+
+  /* B4 视觉收口：品牌实底芯片只给主题卡/主按钮。stripComments 已剥注释，
+     所以注释里提到旧类名不会把这条断言污染成假红。 */
+  ok(!/tc-chip-brand/.test(panel), 'A-7 面板不再借用品牌实底徽章');
+  const css = stripComments(await readFile(join(ROOT, 'src/index.css'), 'utf8'));
+  ok(/\.tc-acp-status[\s\S]{0,400}var\(--td-success-color\)/.test(css),
+    'A-8 已声明标签走成功令牌淡底，不是黑块');
+  ok(/\.tc-acp-meta-chip[\s\S]{0,300}var\(--tc-fill-hover\)/.test(css),
+    'A-9 当前目录标记走中性填充，不是品牌色');
 }
 
 const ACP_AGENT = {
@@ -326,6 +335,41 @@ async function clickReal(page, selector) {
   return true;
 }
 
+/**
+ * 读真实计算样式，并把设计令牌转成 computed 值再比对。
+ * 不写死 rgb/px 期望——期望值必须与被测对象不同源（同一份令牌从根节点现取）。
+ */
+async function styleInfo(page, selector) {
+  return page.locator(selector).first().evaluate(el => {
+    const cs = getComputedStyle(el);
+    const probe = document.createElement('span');
+    document.body.appendChild(probe);
+    probe.style.color = 'var(--td-success-color)';
+    const success = getComputedStyle(probe).color;
+    probe.style.color = 'var(--td-brand-color)';
+    const brand = getComputedStyle(probe).color;
+    probe.remove();
+    const root = getComputedStyle(document.documentElement);
+    const token = name => root.getPropertyValue(name).trim();
+    return {
+      color: cs.color,
+      background: cs.backgroundColor,
+      fontSize: cs.fontSize,
+      width: cs.width,
+      height: cs.height,
+      success,
+      brand,
+      tokens: {
+        titleLg: token('--text-title-lg'),
+        title: token('--text-title'),
+        body: token('--text-body'),
+        secondary: token('--text-secondary'),
+        caption: token('--text-caption'),
+      },
+    };
+  });
+}
+
 /** 打开 ⋯ 菜单 → 点「原生会话能力」。返回面板是否真的出现了。 */async function openPanel(page) {
   const summary = page.locator('[data-chat-more] summary');
   if ((await summary.count()) === 0) return false;
@@ -360,6 +404,36 @@ console.log('\n[B] 全声明：三个分区都可用，真实点击能分支');
   eq(h.state.capsCalls, 1, 'B-3 打开面板真的去协商了一次');
   eq(await h.page.locator('[data-acp-cap="fork:on"]').count(), 1, 'B-4 fork 芯片显示已声明');
   eq(await h.page.locator('[data-acp-cap="close:on"]').count(), 1, 'B-5 close 芯片显示已声明');
+
+  /* B4 视觉收口：亮色主题里「已声明」不能再是黑块，字号只用既有八档。 */
+  const dlgStyle = await styleInfo(h.page, '[data-acp-panel]');
+  ok(parseFloat(dlgStyle.width) === 900 && parseFloat(dlgStyle.height) === 700,
+    'B-D1 弹窗固定 900×700（与设置页同一档，不跟内容走）', `${dlgStyle.width}×${dlgStyle.height}`);
+  const statusStyle = await styleInfo(h.page, '[data-acp-status]');
+  ok(statusStyle.color === statusStyle.success, 'B-D2 已声明文字 = 成功令牌，不是石墨黑', statusStyle.color);
+  ok(statusStyle.background !== statusStyle.brand && statusStyle.background !== 'rgba(0, 0, 0, 0)',
+    'B-D3 已声明是淡语义底，不是品牌实底黑块', statusStyle.background);
+  const h3Style = await styleInfo(h.page, '[data-acp-panel] h3');
+  ok(h3Style.fontSize === h3Style.tokens.titleLg, 'B-D4 弹窗标题走 16px 档', h3Style.fontSize);
+  const secStyle = await styleInfo(h.page, '[data-acp-panel] .text-title');
+  ok(secStyle.fontSize === secStyle.tokens.title, 'B-D5 分区标题走 15px 档', secStyle.fontSize);
+  const descStyle = await styleInfo(h.page, '[data-acp-panel] section p.text-secondary');
+  ok(descStyle.fontSize === descStyle.tokens.secondary, 'B-D6 分区说明走 12px 档', descStyle.fontSize);
+  const capStyle = await styleInfo(h.page, '[data-acp-cap="additionalDirectories:on"]');
+  ok(capStyle.fontSize === capStyle.tokens.caption, 'B-D7 能力芯片走 11px 档', capStyle.fontSize);
+  const capText = await h.page.locator('[data-acp-caps]').innerText();
+  ok(capText.includes('分支') && capText.includes('会话列表') && !capText.includes('additionalDirectories'),
+    'B-D8 能力芯片显示中文短名，不摆协议原话', capText.replace(/\s+/g, ' ').slice(0, 80));
+  const rawTitle = await h.page.locator('[data-acp-cap="additionalDirectories:on"]').getAttribute('title');
+  ok(Boolean(rawTitle && rawTitle.includes('additionalDirectories')), 'B-D9 协议原话保留在 title 供排查', String(rawTitle));
+  const cwdChip = h.page.locator('[data-acp-cwd-chip]');
+  eq(await cwdChip.count(), 1, 'B-D10 当前目录行有独立中性标记');
+  eq((await cwdChip.first().innerText()).trim(), '当前目录', 'B-D11 标记文案从「只看当前目录」改为状态词「当前目录」');
+  /* 可选视觉留证：不改闸门判定，只在显式给路径时存一张真页面截图。 */
+  if (process.env.ACP_PANEL_SHOT) {
+    await h.page.screenshot({ path: process.env.ACP_PANEL_SHOT });
+    console.log(`  · 面板截图：${process.env.ACP_PANEL_SHOT}`);
+  }
 
   // 列表：协商出 list 之后自动拉一次
   await h.page.waitForSelector('[data-acp-list]', { timeout: 15000 });
@@ -519,6 +593,21 @@ console.log('\n[G] 会话生命周期：门控、真实点击、两步确认与�
   const err = await h.page.locator('[data-acp-row-error]').innerText();
   ok(err.includes('已经接回'), 'G-33 显示后端的人话原因', err);
   ok(h.errors.length === 0, 'G-34 无页面运行时错误', h.errors.join(' | '));
+  await h.ctx.close();
+}
+
+console.log('\n[H] 设计收口后的两个出口：重新协商 / 完成');
+{
+  const h = await open('full');
+  await openPanel(h.page);
+  await h.page.waitForSelector('[data-acp-caps]', { timeout: 15000 });
+  const before = h.state.capsCalls;
+  ok(await clickReal(h.page, '[data-acp-reprobe]'), 'H-1 重新协商按钮能被真实鼠标命中');
+  await h.page.waitForTimeout(400);
+  eq(h.state.capsCalls, before + 1, 'H-2 重新协商真的再握手一次（不是摆设按钮）');
+  ok(await clickReal(h.page, '[data-acp-done]'), 'H-3 完成按钮能被真实鼠标命中');
+  eq(await h.page.locator('[data-acp-panel]').count(), 0, 'H-4 完成按钮真的关掉面板');
+  ok(h.errors.length === 0, 'H-5 无页面运行时错误', h.errors.join(' | '));
   await h.ctx.close();
 }
 

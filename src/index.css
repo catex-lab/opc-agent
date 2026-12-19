@@ -1698,6 +1698,98 @@ html[data-opc-glass='1'].dark .tc-btn-brand:active:not(:disabled) {
 }
 
 /* =====================================================================
+   ACP 原生会话能力面板（B4 视觉收口，2026-12-19）
+
+   状态语义与品牌实底必须分开：`.tc-chip-brand` 是「品牌选中态」（石墨黑实底
+   + 反向文字），只给主题卡/主按钮；「已声明」是成功语义，「当前目录」是中性
+   元信息。此前面板把三者都画成黑色徽章，浅色弹窗里像贴了黑块。
+
+   只复用既有令牌：成功色 12% 淡底、三级文字、--tc-edge / --fill-hover、
+   8pt 间距、11px caption。不新增色值、不新增字号档。
+   ===================================================================== */
+.tc-acp-cap-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--td-radius-medium);
+  background-color: var(--tc-surface-aside);
+  border: 1px solid var(--tc-edge);
+}
+.tc-acp-cap-chips {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.tc-acp-cap-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 22px;
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  border: 1px solid var(--tc-edge-strong);
+  background-color: var(--tc-surface-content);
+  color: var(--td-text-color-secondary);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+.tc-acp-cap-chip[data-on='1'] {
+  color: var(--td-text-color-primary);
+}
+.tc-acp-cap-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--td-text-color-disabled);
+}
+.tc-acp-cap-chip[data-on='1'] .tc-acp-cap-dot {
+  background-color: var(--td-success-color);
+}
+.tc-acp-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 20px;
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--td-success-color) 12%, transparent);
+  color: var(--td-success-color);
+  font-size: var(--text-caption);
+}
+.tc-acp-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--td-radius-small);
+  background-color: var(--tc-fill-hover);
+  color: var(--td-text-color-secondary);
+  font-size: var(--text-caption);
+  font-weight: 400;
+}
+.tc-acp-index {
+  color: var(--td-text-color-placeholder);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.tc-acp-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: 52px;
+  padding: 0 var(--space-5);
+  border-top: 1px solid var(--tc-edge);
+}
+.tc-acp-foot-note {
+  color: var(--td-text-color-secondary);
+  font-size: var(--text-secondary);
+}
+
+/* =====================================================================
    版本更新徽标（2026-11-29）—— 详情页「版本」行的检查结论。
 
    颜色纪律：只认既有三色令牌（警告橙 / 成功绿 / 错误红）+ color-mix

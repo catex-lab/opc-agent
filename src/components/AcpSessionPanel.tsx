@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { GitBranch, FolderPlus, ListTree, Loader2, RefreshCw, X, Check, Power, RotateCcw, Trash2 } from 'lucide-react';
 import { TcButton } from './TcButton';
 import { useOverflowY } from '../hooks/useOverflowY';
-import { useTranslation } from '../i18n';
+import { useTranslation, type MessageKey } from '../i18n';
 import { api } from '../api';
 import { httpErrorText } from '../lib/http-error';
 import type { AcpRemoteSession, AcpSessionAdminCaps } from '../../shared/acp-session-admin';
@@ -60,14 +60,20 @@ type ProbeState =
 /** 六项能力的键。单独收窄成布尔键，避免把 agentName/agentVersion 混进芯片行。 */
 type CapKey = 'fork' | 'list' | 'additionalDirectories' | 'resume' | 'close' | 'delete';
 
-/** 能力行：一个小标签 + 状态。六项按「用户能感知的顺序」排。 */
-const CAP_ROWS: Array<{ key: CapKey; label: string }> = [
-  { key: 'fork', label: 'fork' },
-  { key: 'list', label: 'list' },
-  { key: 'additionalDirectories', label: 'additionalDirectories' },
-  { key: 'resume', label: 'resume' },
-  { key: 'close', label: 'close' },
-  { key: 'delete', label: 'delete' },
+/**
+ * 能力行：中文短名 + 协议原话。
+ *
+ * 原话（fork/list/…）留在 title 里供排查，界面只给中文名 —— 用户关心的是
+ * 「能不能分支」，不是 Agent 在协议里把它叫什么。六个键与 i18n 的
+ * `acp.cap.*` 一一对应，MessageKey 保证漏翻译在编译期就红。
+ */
+const CAP_ROWS: Array<{ key: CapKey }> = [
+  { key: 'fork' },
+  { key: 'list' },
+  { key: 'additionalDirectories' },
+  { key: 'resume' },
+  { key: 'close' },
+  { key: 'delete' },
 ];
 
 export function AcpSessionPanel({
@@ -87,6 +93,8 @@ export function AcpSessionPanel({
   const { ref: scrollRef, overflowing } = useOverflowY<HTMLDivElement>();
 
   const [probe, setProbe] = useState<ProbeState>({ kind: 'loading' });
+  /** 「重新协商」只改这个计数；effect 依赖它重跑，不复制一遍协商代码。 */
+  const [probeNonce, setProbeNonce] = useState(0);
   const [dirInput, setDirInput] = useState('');
   const [dirError, setDirError] = useState('');
   const [dirBusy, setDirBusy] = useState(false);
@@ -142,7 +150,7 @@ export function AcpSessionPanel({
     };
     // t 不稳定（语言切换会换引用），刻意不进依赖：进了会让每次切语言都重启一次协商
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, agentId]);
+  }, [open, agentId, probeNonce]);
 
   const caps = probe.kind === 'ok' ? probe.caps : null;
 
@@ -297,28 +305,36 @@ export function AcpSessionPanel({
   };
 
   if (!open) return null;
-  /** 分区标题：图标 + 名称 + 能力状态。三处共用，保证「不可用」说法一致。 */
+  /**
+   * 分区标题：序号 + 图标 + 名称 + 能力状态。三处共用，保证「不可用」说法一致。
+   *
+   * 「已声明」走成功语义淡底，不再借用 `.tc-chip-brand`（那是品牌实底选中态，
+   * 用在浅色弹窗里就是一块黑补丁）。未声明原因用 secondary 色而不是
+   * placeholder —— 后者在白底只有约 2.5:1，不能承担解释文本。
+   */
   const sectionHead = (
+    index: string,
     icon: ReactNode,
     title: string,
     declared: boolean | null,
     unsupportedHint: string
   ) => (
     <div className="mb-2 flex items-center gap-2">
+      <span className="tc-acp-index">{index}</span>
       <span style={{ color: 'var(--td-text-color-secondary)' }}>{icon}</span>
-      <span className="tc-section-title" style={{ color: 'var(--td-text-color-primary)' }}>
+      <span className="text-title font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
         {title}
       </span>
       {declared === null ? null : declared ? (
-        <span className="tc-chip-brand flex items-center gap-1">
+        <span className="tc-acp-status" data-acp-status="declared">
           <Check size={11} />
           {t('acp.declared')}
         </span>
       ) : (
         <span
-          className="text-caption"
+          className="text-secondary"
           data-acp-unsupported={title}
-          style={{ color: 'var(--td-text-color-placeholder)' }}
+          style={{ color: 'var(--td-text-color-secondary)' }}
         >
           {unsupportedHint}
         </span>
@@ -335,30 +351,31 @@ export function AcpSessionPanel({
       }}
     >
       {/* A138：尺寸不跟内容走 —— 三个分区高度差很大，弹窗跟着变会让整个界面跳。
-          高度直接复用 `.tc-dialog-large`（min(700px,100%)）这一档，不另写像素值：
-          Tailwind 几何任意值是棘轮项（只许减不许增）。 */}
+          高度复用 `.tc-dialog-large`（min(700px,100%)），宽度复用设置页已有的
+          min(900px,100%) 档：会话行要同时放标题、目录标记和三个动作，
+          600px 会把它们挤成一团。Tailwind 几何任意值是棘轮项，不新增档。 */}
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t('acp.title')}
         data-acp-panel
-        className="tc-dialog tc-dialog-large flex w-[min(600px,100%)] flex-col overflow-hidden rounded-2xl"
+        className="tc-dialog tc-dialog-large flex w-[min(900px,100%)] flex-col overflow-hidden rounded-2xl"
       >
         <div
           className="flex shrink-0 items-center justify-between px-5 py-3"
           style={{ borderBottom: '1px solid var(--tc-divider)' }}
         >
           <div className="min-w-0">
-            <h3 className="text-body-lg font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+            <h3 className="text-title-lg font-semibold" style={{ color: 'var(--td-text-color-primary)' }}>
               {t('acp.title')}
               {agentName ? (
-                <span className="ml-2 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                <span className="ml-2 text-secondary font-normal" style={{ color: 'var(--td-text-color-secondary)' }}>
                   {agentName}
                   {caps?.agentVersion ? ` · ${caps.agentVersion}` : ''}
                 </span>
               ) : null}
             </h3>
-            <p className="truncate text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+            <p className="truncate text-secondary" style={{ color: 'var(--td-text-color-secondary)' }}>
               {t('acp.subtitle')}
             </p>
           </div>
@@ -380,7 +397,7 @@ export function AcpSessionPanel({
           className="tc-scroll-fade min-h-0 flex-1 overflow-y-auto px-5 py-4"
         >
           {probe.kind === 'loading' && (
-            <div className="flex items-center gap-2 py-6 text-body" style={{ color: 'var(--td-text-color-placeholder)' }}>
+            <div className="flex items-center gap-2 py-6 text-body" style={{ color: 'var(--td-text-color-secondary)' }}>
               <Loader2 size={14} className="animate-spin" />
               {t('acp.probing')}
             </div>
@@ -391,7 +408,7 @@ export function AcpSessionPanel({
               <p className="text-body" style={{ color: 'var(--tc-status-danger)' }}>
                 {t('acp.probeFailed')}
               </p>
-              <p className="mt-1 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              <p className="mt-1 text-secondary" style={{ color: 'var(--td-text-color-secondary)' }}>
                 {probe.message}
               </p>
             </div>
@@ -399,32 +416,42 @@ export function AcpSessionPanel({
 
           {probe.kind === 'ok' && (
             <>
-              {/* 能力芯片：六项原话。用户能看到「谁说的」，不用猜界面为什么这么画 */}
-              <div className="mb-4 flex flex-wrap gap-1.5" data-acp-caps>
-                {CAP_ROWS.map(row => {
-                  const on = probe.caps[row.key] === true;
-                  return (
-                    <span
-                      key={String(row.key)}
-                      data-acp-cap={`${String(row.key)}:${on ? 'on' : 'off'}`}
-                      className="rounded px-1.5 py-[1px] text-caption"
-                      style={{
-                        backgroundColor: on
-                          ? 'color-mix(in srgb, var(--td-success-color) 12%, transparent)'
-                          : 'var(--tc-fill-hover)',
-                        color: on ? 'var(--td-success-color)' : 'var(--td-text-color-placeholder)',
-                      }}
-                    >
-                      {row.label}
-                    </span>
-                  );
-                })}
+              {/* 握手声明条：中文短名给用户看，协议原话留在 title 供排查。
+                  状态语义只用成功色/中性色，不用品牌黑实底芯片。 */}
+              <div className="tc-acp-cap-strip mb-4" data-acp-caps>
+                <span className="tc-acp-index shrink-0">{t('acp.capsLabel')}</span>
+                <div className="tc-acp-cap-chips" data-acp-cap-list>
+                  {CAP_ROWS.map(row => {
+                    const on = probe.caps[row.key] === true;
+                    return (
+                      <span
+                        key={String(row.key)}
+                        data-acp-cap={`${String(row.key)}:${on ? 'on' : 'off'}`}
+                        data-on={on ? '1' : '0'}
+                        title={`${String(row.key)} · ${t(on ? 'acp.declared' : 'acp.undeclared')}`}
+                        className="tc-acp-cap-chip"
+                      >
+                        <i className="tc-acp-cap-dot" aria-hidden="true" />
+                        {t(`acp.cap.${row.key}` as MessageKey)}
+                      </span>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  data-acp-reprobe
+                  onClick={() => setProbeNonce(n => n + 1)}
+                  className="shrink-0 text-secondary disabled:opacity-40"
+                  style={{ color: 'var(--td-text-color-secondary)' }}
+                >
+                  {t('acp.reprobe')}
+                </button>
               </div>
 
               {/* ① 分支 */}
               <section className="mb-5">
-                {sectionHead(<GitBranch size={14} />, t('acp.forkSection'), probe.caps.fork, t('acp.listUnsupported'))}
-                <p className="mb-2 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                {sectionHead('01', <GitBranch size={14} />, t('acp.forkSection'), probe.caps.fork, t('acp.listUnsupported'))}
+                <p className="mb-2 text-secondary" style={{ color: 'var(--td-text-color-secondary)' }}>
                   {t('acp.forkDesc')}
                 </p>
                 <div className="flex items-center gap-2">
@@ -437,18 +464,18 @@ export function AcpSessionPanel({
                     {forkBusy ? t('acp.forking') : t('acp.forkAction')}
                   </TcButton>
                   {!hasRemoteContext && (
-                    <span className="text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                    <span className="text-secondary" style={{ color: 'var(--td-text-color-secondary)' }}>
                       {t('acp.forkNeedContext')}
                     </span>
                   )}
                 </div>
                 {forkNote && (
-                  <p className="mt-2 text-caption" data-acp-fork-note style={{ color: 'var(--td-success-color)' }}>
+                  <p className="mt-2 text-secondary" data-acp-fork-note style={{ color: 'var(--td-success-color)' }}>
                     {forkNote}
                   </p>
                 )}
                 {forkError && (
-                  <p className="mt-2 text-caption" data-acp-fork-error style={{ color: 'var(--tc-status-danger)' }}>
+                  <p className="mt-2 text-secondary" data-acp-fork-error style={{ color: 'var(--tc-status-danger)' }}>
                     {forkError}
                   </p>
                 )}
@@ -457,16 +484,17 @@ export function AcpSessionPanel({
               {/* ② 额外工作目录 */}
               <section className="mb-5">
                 {sectionHead(
+                  '02',
                   <FolderPlus size={14} />,
                   t('acp.dirsSection'),
                   probe.caps.additionalDirectories,
                   t('acp.dirsUnsupported')
                 )}
-                <p className="mb-2 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                <p className="mb-2 text-secondary" style={{ color: 'var(--td-text-color-secondary)' }}>
                   {t('acp.dirsDesc')}
                 </p>
                 {additionalDirectories.length === 0 ? (
-                  <p className="mb-2 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                  <p className="mb-2 text-secondary" style={{ color: 'var(--td-text-color-secondary)' }}>
                     {t('acp.dirsEmpty')}
                   </p>
                 ) : (
@@ -474,8 +502,8 @@ export function AcpSessionPanel({
                     {additionalDirectories.map(dir => (
                       <li
                         key={dir}
-                        className="flex items-center gap-2 rounded-lg px-2 py-1.5"
-                        style={{ backgroundColor: 'var(--tc-fill-hover)' }}
+                        className="flex items-center gap-2 rounded-lg px-3 py-2"
+                        style={{ border: '1px solid var(--tc-edge)' }}
                       >
                         <span className="min-w-0 flex-1 truncate text-body" title={dir} style={{ color: 'var(--td-text-color-primary)' }}>
                           {dir}
@@ -485,8 +513,8 @@ export function AcpSessionPanel({
                           disabled={dirBusy || !probe.caps.additionalDirectories}
                           onClick={() => void removeDir(dir)}
                           aria-label={t('acp.dirsRemove')}
-                          className="shrink-0 text-caption disabled:opacity-40"
-                          style={{ color: 'var(--td-text-color-placeholder)' }}
+                          className="shrink-0 text-secondary disabled:opacity-40"
+                          style={{ color: 'var(--td-text-color-secondary)' }}
                         >
                           {t('acp.dirsRemove')}
                         </button>
@@ -516,7 +544,7 @@ export function AcpSessionPanel({
                   </TcButton>
                 </div>
                 {dirError && (
-                  <p className="mt-2 text-caption" data-acp-dir-error style={{ color: 'var(--tc-status-danger)' }}>
+                  <p className="mt-2 text-secondary" data-acp-dir-error style={{ color: 'var(--tc-status-danger)' }}>
                     {dirError}
                   </p>
                 )}
@@ -525,12 +553,12 @@ export function AcpSessionPanel({
               {/* ③ Agent 侧会话 */}
               <section>
                 <div className="mb-2 flex items-center justify-between">
-                  {sectionHead(<ListTree size={14} />, t('acp.listSection'), probe.caps.list, t('acp.listUnsupported'))}
+                  {sectionHead('03', <ListTree size={14} />, t('acp.listSection'), probe.caps.list, t('acp.listUnsupported'))}
                   <button
                     type="button"
                     disabled={!probe.caps.list || listBusy}
                     onClick={() => void loadList()}
-                    className="flex items-center gap-1 text-caption disabled:opacity-40"
+                    className="flex items-center gap-1 text-secondary disabled:opacity-40"
                     style={{ color: 'var(--td-text-color-secondary)' }}
                     data-acp-list-refresh
                   >
@@ -538,22 +566,22 @@ export function AcpSessionPanel({
                     {t('acp.listRefresh')}
                   </button>
                 </div>
-                <p className="mb-2 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                <p className="mb-2 text-secondary" style={{ color: 'var(--td-text-color-secondary)' }}>
                   {t('acp.listDesc')}
                 </p>
                 {listError && (
-                  <p className="mb-2 text-caption" data-acp-list-error style={{ color: 'var(--tc-status-danger)' }}>
+                  <p className="mb-2 text-secondary" data-acp-list-error style={{ color: 'var(--tc-status-danger)' }}>
                     {listError}
                   </p>
                 )}
                 {listBusy && !list && (
-                  <div className="flex items-center gap-2 py-3 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                  <div className="flex items-center gap-2 py-3 text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
                     <Loader2 size={12} className="animate-spin" />
                     {t('acp.probing')}
                   </div>
                 )}
                 {list && orderedList.length === 0 && (
-                  <p className="py-3 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                  <p className="py-3 text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
                     {t('acp.listEmpty')}
                   </p>
                 )}
@@ -567,8 +595,8 @@ export function AcpSessionPanel({
                         <li
                           key={row.sessionId}
                           data-acp-session={row.sessionId}
-                          className="flex items-center gap-2 rounded-lg px-2 py-1.5"
-                          style={{ backgroundColor: 'var(--tc-fill-hover)' }}
+                          className="flex items-center gap-3 rounded-lg px-3 py-2"
+                          style={{ border: '1px solid var(--tc-edge)' }}
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
@@ -576,17 +604,19 @@ export function AcpSessionPanel({
                                 {row.title || row.sessionId}
                               </span>
                               {here && (
-                                <span className="tc-chip-brand shrink-0">{t('acp.listFilterCwd')}</span>
+                                <span className="tc-acp-meta-chip shrink-0" data-acp-cwd-chip>
+                                  {t('acp.listFilterCwd')}
+                                </span>
                               )}
                             </div>
-                            <div className="truncate text-caption" title={row.cwd} style={{ color: 'var(--td-text-color-placeholder)' }}>
+                            <div className="truncate text-secondary" title={row.cwd} style={{ color: 'var(--td-text-color-secondary)' }}>
                               {row.cwd || '—'}
                               {row.updatedAt ? ` · ${row.updatedAt.slice(0, 16).replace('T', ' ')}` : ''}
                             </div>
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
                             <TcButton
-                              intent="text"
+                              intent="secondary"
                               disabled={!!adoptingId || !!rowBusy}
                               onClick={() => void doAdopt(row)}
                               data-acp-adopt={row.sessionId}
@@ -602,7 +632,7 @@ export function AcpSessionPanel({
                                 onClick={() => void runLifecycle(row, 'resume')}
                                 data-acp-resume={row.sessionId}
                                 title={t('acp.sessionResumeHint')}
-                                className="flex items-center gap-1 text-caption disabled:opacity-40"
+                                className="flex items-center gap-1 text-secondary disabled:opacity-40"
                                 style={{ color: 'var(--td-text-color-secondary)' }}
                               >
                                 <RotateCcw size={12} />
@@ -615,7 +645,7 @@ export function AcpSessionPanel({
                                 onClick={() => void runLifecycle(row, 'close')}
                                 data-acp-close={row.sessionId}
                                 title={t('acp.sessionCloseHint')}
-                                className="flex items-center gap-1 text-caption disabled:opacity-40"
+                                className="flex items-center gap-1 text-secondary disabled:opacity-40"
                                 style={{ color: 'var(--td-text-color-secondary)' }}
                               >
                                 <Power size={12} />
@@ -631,7 +661,7 @@ export function AcpSessionPanel({
                                   disabled={!!rowBusy}
                                   onClick={() => void runLifecycle(row, 'delete')}
                                   data-acp-delete-confirm={row.sessionId}
-                                  className="text-caption disabled:opacity-40"
+                                  className="text-secondary disabled:opacity-40"
                                   style={{ color: 'var(--tc-status-danger)' }}
                                 >
                                   {t('acp.sessionDeleteConfirm')}
@@ -641,8 +671,8 @@ export function AcpSessionPanel({
                                   disabled={!!rowBusy}
                                   onClick={() => setConfirmDeleteId('')}
                                   data-acp-delete-cancel=""
-                                  className="text-caption disabled:opacity-40"
-                                  style={{ color: 'var(--td-text-color-placeholder)' }}
+                                  className="text-secondary disabled:opacity-40"
+                                  style={{ color: 'var(--td-text-color-secondary)' }}
                                 >
                                   {t('acp.cancel')}
                                 </button>
@@ -656,7 +686,7 @@ export function AcpSessionPanel({
                                 aria-label={t('acp.sessionDelete')}
                                 title={t('acp.sessionDelete')}
                                 className="disabled:opacity-40"
-                                style={{ color: 'var(--td-text-color-placeholder)' }}
+                                style={{ color: 'var(--td-text-color-secondary)' }}
                               >
                                 <Trash2 size={13} />
                               </button>
@@ -668,25 +698,25 @@ export function AcpSessionPanel({
                   </ul>
                 )}
                 {list && list.dropped > 0 && (
-                  <p className="mt-2 text-caption" data-acp-list-dropped style={{ color: 'var(--td-text-color-placeholder)' }}>
+                  <p className="mt-2 text-secondary" data-acp-list-dropped style={{ color: 'var(--td-text-color-secondary)' }}>
                     {t('acp.listDropped', { n: list.dropped })}
                   </p>
                 )}
                 {adoptError && (
-                  <p className="mt-2 text-caption" data-acp-adopt-error style={{ color: 'var(--tc-status-danger)' }}>
+                  <p className="mt-2 text-secondary" data-acp-adopt-error style={{ color: 'var(--tc-status-danger)' }}>
                     {adoptError}
                   </p>
                 )}
                 {rowError && (
-                  <p className="mt-2 text-caption" data-acp-row-error style={{ color: 'var(--tc-status-danger)' }}>
+                  <p className="mt-2 text-secondary" data-acp-row-error style={{ color: 'var(--tc-status-danger)' }}>
                     {rowError}
                   </p>
                 )}
                 {(probe.caps.close || probe.caps.delete) && (
                   <p
-                    className="mt-2 text-caption"
+                    className="mt-2 text-secondary"
                     data-acp-lifecycle-note
-                    style={{ color: 'var(--td-text-color-placeholder)' }}
+                    style={{ color: 'var(--td-text-color-secondary)' }}
                   >
                     {t('acp.lifecycleNote')}
                   </p>
@@ -695,6 +725,13 @@ export function AcpSessionPanel({
             </>
           )}
         </div>
+
+        <footer className="tc-acp-foot">
+          <span className="tc-acp-foot-note">{t('acp.footNote')}</span>
+          <TcButton intent="primary" data-acp-done onClick={onClose}>
+            {t('acp.done')}
+          </TcButton>
+        </footer>
       </div>
     </div>,
     document.body
