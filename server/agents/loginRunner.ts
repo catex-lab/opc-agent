@@ -32,6 +32,13 @@ import { expandPath, findExecutable } from './probe.js';
 import { runCanary } from './canary.js';
 import { agentSpawnEnv } from '../agent-credentials.js';
 
+// 双形态解析基址：开发态 tsx 是 ESM（import.meta.url 可用），打包态 esbuild
+// 把本模块内联进 main.cjs（format:'cjs'），import.meta 是空对象、url 为
+// undefined —— createRequire(undefined) 会抛「filename must be ... Received
+// undefined」，PTY 加载失败退化成管道版（agy 这类必须交互的登录就卡死）。
+// CJS 包装器提供 __filename，以它建 require 可向上解析到 app.asar/node_modules。
+declare const __filename: string | undefined;
+
 const OUTPUT_TAIL_BYTES = 64 * 1024;
 
 /**
@@ -153,7 +160,9 @@ export function startLogin(
     // 动态 require：node-pty 是原生模块，加载失败走管道兜底（terminal.ts 同款取舍）。
     // 用 createRequire 而不是静态 import：node-pty 无 ESM 入口；它是 N-API 模块，
     // Node/Electron 双 ABI 可用（terminal.ts 顶部已实测论证）。
-    const require2 = createRequire(import.meta.url);
+    const require2 = createRequire(
+      typeof __filename === 'string' ? __filename : import.meta.url
+    );
     const pty = require2('node-pty') as {
       spawn(file: string, args: string[], opts: Record<string, unknown>): {
         onData(cb: (chunk: string) => void): void;

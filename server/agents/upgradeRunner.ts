@@ -40,6 +40,11 @@ import { findDef } from './definitions.js';
 import { parseVersion, resolveUpdateSourcePkg } from './versionCheck.js';
 import { agentChildEnv } from '../child-env.js';
 
+// 双形态解析基址：与 claude-sdk.ts / loginRunner.ts 同款。打包态 CJS 下
+// import.meta.url 为 undefined，createRequire(undefined) 会让升级命令的 PTY
+// 通道失效并静默退化管道版；CJS 用 __filename 建 require。
+declare const __filename: string | undefined;
+
 const OUTPUT_TAIL_BYTES = 64 * 1024;
 
 export interface UpgradeRunnerState {
@@ -355,7 +360,9 @@ export function startUpgrade(
   // 套 cmd /c（与登录代管「裸命令名」的可靠性同源）。
   if (!injectedSpawner) {
     try {
-      const require2 = createRequire(import.meta.url);
+      const require2 = createRequire(
+        typeof __filename === 'string' ? __filename : import.meta.url
+      );
       const pty = require2('node-pty') as {
         spawn(file: string, args: string[], opts: Record<string, unknown>): {
           pid?: number;
