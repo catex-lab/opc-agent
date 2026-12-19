@@ -28,6 +28,11 @@ files:
 mac:
   target:
     - target: dir
+  # mac 打包要求图标源 ≥512x512；基础配置的 build/icon.png 只有 256x256
+  # 会报 "Icon must be at least 512x512 pixels"。icon-512.png 由
+  # scripts/make-icons.mjs 从 build/logo-source.png 栅格化生成，
+  # electron-builder 会用它自动转出 icns。
+  icon: build/icon-512.png
 
 linux:
   target:
