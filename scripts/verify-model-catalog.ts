@@ -652,9 +652,12 @@ function honestEmptySummary(catalogSrc: string): boolean {
     ['分区路由没 import 统一入口',
       wiringSrc.replace(/import\s*\{[^}]*invalidateAllModelCaches[^}]*\}\s*from\s*["'][^"']*model-cache\.js["'];?/g, ''), cacheSrc],
     ['env 路径把调用注释掉（注释不能算接线）',
+      // 锚点只钉调用形态（invalidateAllModelCaches('POST /api/env …')），不钉
+      // 括号里的文案——e259319 曾把「环境变量变更」改成「凭据变更」，写死文案
+      // 的 replace 找不到目标就静默空转，坏样本变成好样本、探针放水（CI 实测）。
       wiringSrc.replace(
-        "  invalidateAllModelCaches('POST /api/env 环境变量变更');",
-        "  // invalidateAllModelCaches('POST /api/env 环境变量变更');"
+        /invalidateAllModelCaches\('POST \/api\/env [^']*'\);/,
+        m => `// ${m}`
       ), cacheSrc],
     ['保存凭据绕过统一入口',
       wiringSrc.replace('invalidateAllModelCaches(`saveCredential(${agentId})`);', 'invalidateCatalog();'), cacheSrc],
