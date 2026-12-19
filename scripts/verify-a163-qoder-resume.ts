@@ -176,19 +176,34 @@ if (which.error || which.status !== 0) {
   const secret = String(100 + Math.floor(Math.random() * 800)); // 每轮随机，防止模型蒙对
   const cwd = os.tmpdir();
 
+  // 2026-12-19 实测：init 的 `apiKeySource: none` 只表示没走 API Key 环境变量，
+  // 桌面账号登录照样能发起请求（实测请求进入 model_queue_status: queued、p4 排队）。
+  // 因此「没出正文」绝不能写成「未登录」——旧 skip 文案误导过交接，这里改成带证据的诊断。
+  let lastRunDiag = '';
   const run = (args: string[]): string => {
     const r = spawnSync('qodercli', args, { cwd, encoding: 'utf8', timeout: 180_000 });
     const out = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
     // 只取 assistant 的 text 块，别把 result 里的重复算进来
     const texts: string[] = [];
+    let apiKeySource = '';
+    let queue = '';
     for (const line of (r.stdout ?? '').split('\n')) {
       const s = line.trim();
       if (!s.startsWith('{')) continue;
       try {
         const o = JSON.parse(s) as {
           type?: string;
+          subtype?: string;
+          apiKeySource?: string;
+          status?: string;
+          queue_type?: string;
+          queue_wait_elapsed_ms?: number;
           message?: { content?: Array<{ type?: string; text?: string }> };
         };
+        if (o.type === 'system' && o.subtype === 'init') apiKeySource = o.apiKeySource ?? '';
+        if (o.type === 'system' && o.subtype === 'model_queue_status') {
+          queue = `status=${o.status ?? '?'} type=${o.queue_type ?? '?'} waited=${o.queue_wait_elapsed_ms ?? '?'}ms`;
+        }
         if (o.type !== 'assistant') continue;
         for (const b of o.message?.content ?? []) {
           if (b?.type === 'text' && b.text) texts.push(b.text);
@@ -197,12 +212,13 @@ if (which.error || which.status !== 0) {
         /* 非 JSON 行忽略 */
       }
     }
+    lastRunDiag = `apiKeySource=${apiKeySource || '(init 缺失)'}；服务端队列=${queue || '无排队事件'}；spawn=${r.error?.message ?? `exit ${r.status}`}`;
     return texts.join('\n') || out;
   };
 
   const first = run(['-p', '--output-format', 'stream-json', '--session-id', sid, `请记住这个数字：${secret}。只回复两个字：记住`]);
   if (!first.includes('记住')) {
-    skip('两轮记忆', `首轮没跑通（可能是未登录/网络），首轮输出片段：${first.slice(0, 120)}`);
+    skip('两轮记忆', `首轮没跑通（${lastRunDiag}；排队/超时或输出格式不匹配，apiKeySource:none 不是未登录证据），首轮输出片段：${first.slice(0, 120)}`);
   } else {
     const second = run(['-p', '--output-format', 'stream-json', '-r', sid, '我刚才让你记住的数字是多少？只回答数字']);
     say(
