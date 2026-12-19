@@ -31,6 +31,12 @@ import { dataDirPath } from './paths.js';
 import { isCloseBehavior, type CloseBehavior } from '../shared/close-behavior.js';
 import { isAnswerLanguage, type AnswerLanguage } from '../shared/answer-language.js';
 import { isInterfaceLanguage, type InterfaceLanguage } from '../shared/interface-language.js';
+import {
+  isStartupProbeAgentId,
+  isStartupProbeMode,
+  MAX_STARTUP_PROBE_AGENTS,
+  type StartupProbeMode,
+} from '../shared/startup-probe.js';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 
@@ -81,6 +87,20 @@ export interface Prefs {
   linkOpenMode?: LinkOpenMode;
   /** Phase 3：Enter 发送 / Ctrl(Cmd)+Enter 发送。缺键 = enter */
   sendShortcut?: 'enter' | 'mod-enter';
+  /**
+   * 每次 OPC Agent 进程启动是否自动探测 Agent。缺键 = true。
+   *
+   * 只管启动那一条路径：手动「重新探测」、单 Agent 探测、会话/群聊按需
+   * 探测都不读这个开关，关掉自动探测后仍能手动把名册刷新出来。
+   */
+  startupProbeEnabled?: boolean;
+  /** 启动探测范围。缺键 = all，与加这个功能之前逐字节一致 */
+  startupProbeMode?: StartupProbeMode;
+  /**
+   * `startupProbeMode === 'selected'` 时使用的 Agent id 名单。
+   * 至少 1 项、不重复；启动时失效 id 会被过滤掉，不阻断其余项。
+   */
+  startupProbeAgentIds?: string[];
   /**
    * 回答语言（A209）。
    *
@@ -184,6 +204,19 @@ export function normalizePrefs(input: unknown): Prefs {
   if (isInterfaceLanguage(o.interfaceLanguage)) out.interfaceLanguage = o.interfaceLanguage;
   // C6：出口开关必须从磁盘读回来；漏这一行会让「设置页打开了、重启后失效」。
   if (typeof o.mcpExitEnabled === 'boolean') out.mcpExitEnabled = o.mcpExitEnabled;
+  if (typeof o.startupProbeEnabled === 'boolean') {
+    out.startupProbeEnabled = o.startupProbeEnabled;
+  }
+  if (isStartupProbeMode(o.startupProbeMode)) out.startupProbeMode = o.startupProbeMode;
+  const startupIds = o.startupProbeAgentIds;
+  if (
+    Array.isArray(startupIds) &&
+    startupIds.length <= MAX_STARTUP_PROBE_AGENTS &&
+    startupIds.every(isStartupProbeAgentId) &&
+    new Set(startupIds).size === startupIds.length
+  ) {
+    out.startupProbeAgentIds = [...startupIds];
+  }
   const g = o.glow as Record<string, unknown> | undefined;
   if (g && typeof g === 'object') {
     const size = isIntIn(g.size, PREFS_LIMITS.glowSize) ? g.size : null;
@@ -256,6 +289,40 @@ export function validatePrefsPatch(input: unknown): PrefsValidation {
         else if (typeof v === 'boolean') patch.mcpExitEnabled = v;
         else return { ok: false, error: `mcpExitEnabled 只能是布尔值，收到 ${JSON.stringify(v)}` };
         break;
+      case 'startupProbeEnabled':
+        if (v === null) patch.startupProbeEnabled = null;
+        else if (typeof v === 'boolean') patch.startupProbeEnabled = v;
+        else {
+          return { ok: false, error: `startupProbeEnabled 只能是布尔值，收到 ${JSON.stringify(v)}` };
+        }
+        break;
+      case 'startupProbeMode':
+        if (v === null) patch.startupProbeMode = null;
+        else if (isStartupProbeMode(v)) patch.startupProbeMode = v;
+        else {
+          return { ok: false, error: `startupProbeMode 只能是 all / selected，收到 ${JSON.stringify(v)}` };
+        }
+        break;
+      case 'startupProbeAgentIds': {
+        if (v === null) {
+          patch.startupProbeAgentIds = null;
+          break;
+        }
+        if (!Array.isArray(v)) {
+          return { ok: false, error: 'startupProbeAgentIds 只能是字符串数组或 null' };
+        }
+        if (v.length > MAX_STARTUP_PROBE_AGENTS) {
+          return { ok: false, error: `startupProbeAgentIds 最多 ${MAX_STARTUP_PROBE_AGENTS} 项` };
+        }
+        if (!v.every(isStartupProbeAgentId)) {
+          return { ok: false, error: 'startupProbeAgentIds 里只能是去空白的非空 Agent id 字符串' };
+        }
+        if (new Set(v).size !== v.length) {
+          return { ok: false, error: 'startupProbeAgentIds 不允许重复项' };
+        }
+        patch.startupProbeAgentIds = [...v];
+        break;
+      }
       case 'theme':
         if (v === null) patch.theme = null;
         else if (isTheme(v)) patch.theme = v;
@@ -375,6 +442,24 @@ export function validatePrefsPatch(input: unknown): PrefsValidation {
       default:
         return { ok: false, error: `未知字段 ${key}` };
     }
+  }
+
+  // 跨字段约束：selected 必须有名单。这里读的是**当前磁盘值**，所以前端
+  // 可以在一次 PATCH 里同时送 mode 与 ids，也可以分两次送，结果一致。
+  const current = loadPrefs();
+  const modeAfter =
+    patch.startupProbeMode === null
+      ? 'all'
+      : (patch.startupProbeMode ?? current.startupProbeMode ?? 'all');
+  const idsAfter =
+    patch.startupProbeAgentIds === null
+      ? undefined
+      : (patch.startupProbeAgentIds ?? current.startupProbeAgentIds);
+  if (modeAfter === 'selected' && (!idsAfter || idsAfter.length === 0)) {
+    return {
+      ok: false,
+      error: 'startupProbeMode 为 selected 时，startupProbeAgentIds 至少要有一个 Agent',
+    };
   }
 
   return { ok: true, patch };

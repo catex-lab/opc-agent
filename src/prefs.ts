@@ -31,6 +31,7 @@ import type { CloseBehavior } from '../shared/close-behavior';
 import type { LinkOpenMode } from './answer/linkRouter';
 import type { AnswerLanguage } from '../shared/answer-language';
 import type { InterfaceLanguage } from '../shared/interface-language';
+import type { StartupProbeMode } from '../shared/startup-probe';
 import { api } from './api';
 
 /** 与 `server/preferences.ts` 的 `Prefs` 一一对应（那边是事实来源） */
@@ -62,6 +63,12 @@ export interface Prefs {
   cdpEnabled?: boolean;
   /** C6：外部 agent 的 localhost MCP 出口开关。缺键 = 关 */
   mcpExitEnabled?: boolean;
+  /** 每次启动是否自动探测 Agent。缺键 = true（保持原行为） */
+  startupProbeEnabled?: boolean;
+  /** 启动探测范围。缺键 = all */
+  startupProbeMode?: StartupProbeMode;
+  /** selected 模式下要探测的 Agent id 名单 */
+  startupProbeAgentIds?: string[];
   /**
    * Phase 3：发送快捷键。`enter` = Enter 发送（缺键时的默认），
    * `mod-enter` = Ctrl/Cmd+Enter 发送，Enter 只换行。

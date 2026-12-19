@@ -783,6 +783,8 @@ export interface RegisteredAgent {
     command: string;
     args?: string[];
     note?: string;
+    /** true = 必须交互式终端；无 TTY 时不能降级成空白管道 */
+    ptyRequired?: boolean;
     checkedAt: string;
     checkedFrom: string;
   };

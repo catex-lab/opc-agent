@@ -31,13 +31,15 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
  *
  * 加分区时在这里补一行（这是唯一「手写」的地方，且是刻意的：删/加分区必须经人确认）。
  * 历史：A38/A40 → 5 项；A60 加 model → 6；A95 加 about → 7；A115 加 profile → 8；
- *       B1（2026-11-26）加 trash → 9；1.7（2026-12-18）加 data（数据与备份）→ 10。
+ *       B1（2026-11-26）加 trash → 9；1.7（2026-12-18）加 data（数据与备份）→ 10；
+ *       启动探测偏好（2026-12-19）加 startup（启动与检测）→ 11。
  */
 export const EXPECTED_SECTIONS = [
   { key: 'profile', label: '我的资料' },
   { key: 'memory', label: '记忆' },
   { key: 'permission', label: '权限门禁' },
   { key: 'appearance', label: '外观' },
+  { key: 'startup', label: '启动与检测' },
   { key: 'login', label: '登录配置' },
   { key: 'models', label: '模型清单' },
   { key: 'agents', label: '自定义助手' },

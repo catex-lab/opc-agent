@@ -23,6 +23,7 @@ import { permissionSupportFor } from './permissions.js';
 import { checkAgentUpdate, updateForAgent } from './versionCheck.js';
 import { toAgentInfo, unknownStatus } from './types.js';
 import { normalizeSessionCapabilities } from '../../shared/agent-capabilities.js';
+import type { StartupProbeMode } from '../../shared/startup-probe.js';
 // A160：Agent 自定义 Logo（用户上传）。映射在 data/agent-appearance.json，
 // 不改定义表 —— 恢复默认 = 删映射。
 import { getAgentLogoUrl } from '../avatar-store.js';
@@ -198,6 +199,25 @@ class AgentRegistry {
   /** 全量探测是否正在跑（含启动前的 5s 延迟）：用于把未出结果的条目呈现为「探测中」 */
   private probeAllRunning = false;
   /**
+   * 自定义启动名单里正在探测的条目（2026-12-19）。
+   *
+   * 不能复用 probeAllRunning：那会让**未选中**的 Agent 也显示「探测中」，
+   * 用户明明只勾了 A、B，名册上却像整轮都在跑。
+   */
+  private probingIds = new Set<string>();
+  /**
+   * 启动探测策略（2026-12-19）。
+   *
+   * GET /api/agents 的冷启动兜底也会自动起一轮探测；如果只看 server/index.ts
+   * 的启动块，用户关掉开关后一打开通讯录又被兜底探测，等于开关失效。
+   * 两条自动路径必须共用同一份策略；手动 probeAll(true) / probeOne 不读它。
+   */
+  private startupProbePolicy: {
+    enabled: boolean;
+    mode: StartupProbeMode;
+    agentIds: string[];
+  } = { enabled: true, mode: 'all', agentIds: [] };
+  /**
    * 已经做过「用前凭据校验」的会话。
    *
    * 触发点刻意克制：每个会话只在**第一次发消息**时校验一次，之后不再读盘；
@@ -250,7 +270,7 @@ class AgentRegistry {
    */
   private statusForView(id: string, status: AgentStatus): AgentStatus {
     if (status.availability !== 'unknown' || status.probeState) return status;
-    if (this.probeAllRunning || this.inflight.has(id)) {
+    if (this.probeAllRunning || this.inflight.has(id) || this.probingIds.has(id)) {
       return { ...status, probeState: 'probing' };
     }
     return status;
@@ -829,43 +849,71 @@ class AgentRegistry {
 
 
   /**
+   * 探测队列的共用实现。
+   *
+   * 启动全量探测与「只探所选 Agent」必须走同一条路：首轮 5 秒延迟、并发
+   * 上限、inflight 去重、probeGen 代数守卫、超时不写 probedAt 这些语义
+   * 一旦分叉，用户勾不勾名单就会得到两种完全不同的结果（A177 的教训）。
+   */
+  private async probeQueue(ids: string[], force: boolean): Promise<void> {
+    if (!ids.length) return;
+    // 首轮探测让窗口先 idle 5 秒，别和首帧/首批消息抢进程资源。
+    // 显式 force（用户点「重新探测」）不等。
+    if (!force && !this.probedOnce) {
+      // 不能 unref：这个延迟是「本轮探测的前半段」，不是可丢弃的装饰。
+      // unref 之后如果进程里暂时没有别的句柄，Node 会直接退出，
+      // 首轮探测就再也不会发生（闸门脚本里实测 exit 13）。
+      await new Promise<void>(resolve => setTimeout(resolve, PROBE_START_DELAY_MS));
+    }
+    const queue = [...ids];
+    const workers = Array.from(
+      { length: Math.min(PROBE_CONCURRENCY, queue.length) },
+      async () => {
+        while (queue.length) {
+          const id = queue.shift()!;
+          // 单个 Agent 探测抛错不能中断整个 worker（否则队列里后面的 Agent
+          // 永远轮不到、状态永久停在未探测）
+          try {
+            await this.probeOne(id, force);
+          } catch (err) {
+            console.error(`[Registry] 探测 ${id} 失败:`, (err as Error)?.message || err);
+          }
+        }
+      }
+    );
+    await Promise.all(workers);
+    // A71：顺手刷新安装环境（60s 缓存，多数时候是空操作）
+    this.installEnvCache = installEnv();
+    this.probedOnce = true;
+  }
+
+  /**
    * 探测全部 Agent（带并发上限）。
    * @param force 忽略 TTL 强制重探
    */
   async probeAll(force = false): Promise<AgentInfo[]> {
     this.probeAllRunning = true;
     try {
-      // 首轮全量探测让窗口先 idle 5 秒，别和首帧/首批消息抢进程资源。
-      // 显式 force（用户在设置里点「重新探测」）不等。
-      if (!force && !this.probedOnce) {
-        // 不能 unref：这个延迟是「本轮探测的前半段」，不是可丢弃的装饰。
-        // unref 之后如果进程里暂时没有别的句柄，Node 会直接退出，
-        // 首轮探测就再也不会发生（闸门脚本里实测 exit 13）。
-        await new Promise<void>(resolve => setTimeout(resolve, PROBE_START_DELAY_MS));
-      }
-      const ids = [...this.providers.keys()];
-      const queue = [...ids];
-      const workers = Array.from(
-        { length: Math.min(PROBE_CONCURRENCY, queue.length) },
-        async () => {
-          while (queue.length) {
-            const id = queue.shift()!;
-            // 单个 Agent 探测抛错不能中断整个 worker（否则队列里后面的 Agent
-            // 永远轮不到、状态永久停在未探测）
-            try {
-              await this.probeOne(id, force);
-            } catch (err) {
-              console.error(`[Registry] 探测 ${id} 失败:`, (err as Error)?.message || err);
-            }
-          }
-        }
-      );
-      await Promise.all(workers);
-      // A71：顺手刷新安装环境（60s 缓存，多数时候是空操作）
-      this.installEnvCache = installEnv();
-      this.probedOnce = true;
+      await this.probeQueue([...this.providers.keys()], force);
     } finally {
       this.probeAllRunning = false;
+    }
+    return this.list();
+  }
+
+  /**
+   * 只探测给定 Agent（启动时用户自定义名单走这里）。
+   *
+   * 不存在的 id 直接过滤：用户改过名册后旧偏好里可能残留，不能让整个
+   * 启动探测崩掉。未选中的条目不会被标成「探测中」。
+   */
+  async probeSelected(ids: string[], force = false): Promise<AgentInfo[]> {
+    const wanted = [...new Set(ids)].filter(id => this.providers.has(id));
+    for (const id of wanted) this.probingIds.add(id);
+    try {
+      await this.probeQueue(wanted, force);
+    } finally {
+      for (const id of wanted) this.probingIds.delete(id);
     }
     return this.list();
   }
@@ -891,7 +939,29 @@ class AgentRegistry {
   }
 
   /**
+   * 由启动路径注入用户偏好。
+   *
+   * 必须在任何 `ensureProbedInBackground()` 之前调用（server/index.ts 的
+   * listening 回调里就是这么排的），否则第一次名册请求会按默认全量探测跑。
+   */
+  configureStartupProbe(policy: {
+    enabled: boolean;
+    mode: StartupProbeMode;
+    agentIds: string[];
+  }): void {
+    this.startupProbePolicy = {
+      enabled: policy.enabled,
+      mode: policy.mode,
+      agentIds: [...new Set(policy.agentIds)].filter(id => this.providers.has(id)),
+    };
+  }
+
+  /**
    * 若尚未探测过，就在后台起一轮。
+   *
+   * 这里是 GET /api/agents 的冷启动兜底，必须与 server/index.ts 的启动块
+   * 读同一份用户策略 —— 否则用户关掉「启动自动探测」后，只要打开通讯录
+   * 又被兜底探测一遍，开关就成了安慰剂。
    *
    * 为什么不 await：ACP 握手要 20 秒以上，把首次名册请求挂在那里，
    * 用户会看到一个长时间空白的通讯录。这里只负责「把探测启动起来」，
@@ -899,6 +969,15 @@ class AgentRegistry {
    */
   ensureProbedInBackground(): void {
     if (this.probedOnce || this.inflight.size > 0) return;
+    const policy = this.startupProbePolicy;
+    if (!policy.enabled) return;
+    if (policy.mode === 'selected') {
+      if (!policy.agentIds.length) return;
+      void this.probeSelected(policy.agentIds).catch(err =>
+        console.error('[Registry] 后台所选探测失败:', (err as Error).message)
+      );
+      return;
+    }
     void this.probeAll().catch(err =>
       console.error('[Registry] 后台探测失败:', (err as Error).message)
     );

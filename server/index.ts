@@ -142,7 +142,7 @@ import { listCliConfiguredModels } from "./agents/cliConfiguredModels.js";
 import { makeProvenance, type Provenance } from "../shared/provenance.js";
 // A115/A135：用户资料与界面偏好的 HTTP 读写已迁 server/routes/*；
 // 这里只保留 index.html 内联用的 prefsAsInlineScript（A135 首帧同步读取）。
-import { prefsAsInlineScript } from "./preferences.js";
+import { loadPrefs, prefsAsInlineScript } from "./preferences.js";
 // i18n pilot：把系统 locale 一并注入 index.html，前端据此解析默认界面语言。
 // 计算放在服务端的原因见 server/system-locale.ts 顶部注释。
 import { systemLocaleTag } from "./system-locale.js";
@@ -1138,22 +1138,63 @@ server = app.listen(PORT, HOST, () => {
     if (cfg.enabled && !cfg.externalBaseUrl) void ensureRemoteApproveListener();
   }
 
-  // 启动后立刻在后台探一轮。
+  // 启动后按用户偏好决定是否探测、探哪些。
   //
   // 不 await：ACP 握手 20 秒以上，会拖住启动。但不做又不行 —— 探测只发生在
   // 「用户点重新探测」时的话，冷启动后整个通讯录都是「未探测」，群聊也会因为
-  // 拿不到可用成员而空转。这里只负责把探测跑起来，结果由前端轮询取回。
-  console.log('[Registry] 启动后台探测...');
-  registry
-    .probeAll()
-    .then(agents => {
-      const ready = agents.filter(a => a.status.availability === 'ready');
-      console.log(
-        `[Registry] 探测完成：${ready.length}/${agents.length} 就绪` +
-          (ready.length ? `（${ready.map(a => a.name).join('、')}）` : '')
-      );
-    })
-    .catch(err => console.error('[Registry] 启动探测失败:', (err as Error).message));
+  // 拿不到可用成员而空转。手动重新探测与单 Agent 探测不读这个开关，它只管
+  // 「进程启动时」这一条路径。
+  const startupPrefs = loadPrefs();
+  const startupProbeEnabled = startupPrefs.startupProbeEnabled !== false;
+  const startupProbeMode = startupPrefs.startupProbeMode ?? 'all';
+  const startupProbeAgentIds = startupPrefs.startupProbeAgentIds ?? [];
+  // GET /api/agents 的冷启动兜底与启动块必须读同一份策略，否则关掉开关后
+  // 一打开通讯录又会被兜底探测，用户看到的是「关了没用」。
+  registry.configureStartupProbe({
+    enabled: startupProbeEnabled,
+    mode: startupProbeMode,
+    agentIds: startupProbeAgentIds,
+  });
+
+  if (!startupProbeEnabled) {
+    console.log('[Registry] 启动自动探测已关闭（用户偏好）；手动重新探测仍可用');
+  } else if (startupProbeMode === 'selected') {
+    const configured = startupProbeAgentIds;
+    const ids = configured.filter(id => registry.hasAgent(id));
+    const skipped = configured.filter(id => !registry.hasAgent(id));
+    if (!ids.length) {
+      console.warn('[Registry] 启动探测名单为空或全部失效，跳过自动探测');
+    } else {
+      console.log(`[Registry] 启动所选 ${ids.length} 个 Agent 的探测...`);
+      if (skipped.length) {
+        console.warn(`[Registry] 忽略失效的启动探测项: ${skipped.join('、')}`);
+      }
+      registry
+        .probeSelected(ids)
+        .then(agents => {
+          const ready = agents.filter(
+            a => ids.includes(a.id) && a.status.availability === 'ready'
+          );
+          console.log(
+            `[Registry] 所选探测完成：${ready.length}/${ids.length} 就绪` +
+              (ready.length ? `（${ready.map(a => a.name).join('、')}）` : '')
+          );
+        })
+        .catch(err => console.error('[Registry] 启动所选探测失败:', (err as Error).message));
+    }
+  } else {
+    console.log('[Registry] 启动后台全量探测...');
+    registry
+      .probeAll()
+      .then(agents => {
+        const ready = agents.filter(a => a.status.availability === 'ready');
+        console.log(
+          `[Registry] 探测完成：${ready.length}/${agents.length} 就绪` +
+            (ready.length ? `（${ready.map(a => a.name).join('、')}）` : '')
+        );
+      })
+      .catch(err => console.error('[Registry] 启动探测失败:', (err as Error).message));
+  }
 });
 
   // P0-08：监听失败给出可读原因（端口占用/无权限/地址不可用），而不是

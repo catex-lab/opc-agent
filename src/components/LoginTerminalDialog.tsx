@@ -139,6 +139,7 @@ export function LoginTerminalDialog({ agent, onClose }: LoginTerminalDialogProps
             </h3>
             <p className="truncate text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
               {agent.login?.command} {agent.login?.note ?? ''}
+              {agent.login?.ptyRequired ? ` · ${t('login.terminal.ptyRequired')}` : ''}
               {pty ? '' : ` · ${t('login.terminal.pipe')}`}
             </p>
           </div>

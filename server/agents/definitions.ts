@@ -565,6 +565,13 @@ export interface AgentDefinition {
     args?: string[];
     /** 装完/登完之后用户该知道什么（如实一句话） */
     note?: string;
+    /**
+     * true = 登录流程必须交互式终端（TTY）。
+     *
+     * 这类命令在无 TTY 的管道版里不会打印任何提示，界面看起来像「点了没反应」。
+     * PTY 起不来时 loginRunner 必须显式报错，不能静默降级成空白管道。
+     */
+    ptyRequired?: boolean;
     checkedAt: string;
     checkedFrom: string;
   };
@@ -2489,6 +2496,7 @@ cli: {
       command: 'agy',
       args: [],
       note: '回车选 Google OAuth，粘贴浏览器里的授权码',
+      ptyRequired: true,
       checkedAt: '2026-12-17',
       checkedFrom: '本机 agy 1.5.17 PTY 实测（登录方式菜单 + paste the authorization code 提示）',
     },

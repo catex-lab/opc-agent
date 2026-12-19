@@ -148,6 +148,7 @@ export function startLogin(
   };
 
   // PTY 优先
+  let ptyFailure = '';
   try {
     // 动态 require：node-pty 是原生模块，加载失败走管道兜底（terminal.ts 同款取舍）。
     // 用 createRequire 而不是静态 import：node-pty 无 ESM 入口；它是 N-API 模块，
@@ -180,8 +181,27 @@ export function startLogin(
     };
     setState({ pty: true });
     return { started: true, pty: true };
-  } catch {
-    /* 落到管道版 */
+  } catch (err) {
+    ptyFailure = ((err as Error)?.message || String(err)).slice(0, 300);
+    console.warn('[LoginRunner] PTY 不可用:', ptyFailure);
+  }
+
+  // 静默降级会表现成「点了登录，弹窗一片空白」——失败原因必须进输出。
+  if (ptyFailure) {
+    pushOutput(`\r\n[交互终端不可用：${ptyFailure}]\r\n`);
+    if (def.login.ptyRequired) {
+      const cmdLine = [command, ...args].join(' ');
+      pushOutput(
+        `\r\n[该登录流程必须交互式终端，无 TTY 的管道模式不会显示菜单。` +
+        `请在外部终端执行 ${cmdLine} 完成登录，回到应用后点「重新探测」。]\r\n`
+      );
+      setState({ running: false, exitCode: -1, pty: false });
+      current = null;
+      return {
+        error: `无法启动交互式终端（${ptyFailure}）；请在外部终端运行 ${cmdLine} 完成登录`,
+      };
+    }
+    pushOutput('\r\n[已降级为管道版；交互菜单不可用。]\r\n');
   }
 
   // 管道兜底：交互式菜单不可用（如实标注），但「打印 URL → 回车」类流程可用

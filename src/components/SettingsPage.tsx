@@ -13,10 +13,11 @@ import {
   Link,
   Tag,
   Select,
-  Switch
+  Switch,
+  Checkbox
 } from 'tdesign-react';
 import { Bot, Sparkles, Code, FileText, Globe, Lightbulb, Monitor, Sun, Moon, KeyRound, X, Brain, ShieldAlert, Layers, Info, UserRound, Plus, PencilLine, Trash2, Check, CircleCheck, CircleX, RefreshCw, Power, Minimize2, HelpCircle, Database } from 'lucide-react';
-import { EnumSelect } from './EnumSelect';
+import { EnumSelect, type EnumSelectOption } from './EnumSelect';
 import { TcButton } from './TcButton';
 import '../settings-select.css';
 import { PanelHeader } from './PanelHeader';
@@ -28,6 +29,12 @@ import { bootPref, pushPrefs } from '../prefs';
 import { type LinkOpenMode, readLinkOpenMode, saveLinkOpenMode } from '../answer/linkRouter';
 import { readCdpEnabled, saveCdpEnabled } from '../cdpPref';
 import { readMcpExitEnabled, saveMcpExitEnabled } from '../mcpExitPref';
+import {
+  readStartupProbePref,
+  saveStartupProbePref,
+  type StartupProbePref,
+} from '../startupProbePref';
+import { type StartupProbeMode } from '../../shared/startup-probe';
 import { type AnswerLanguage, readAnswerLanguage, saveAnswerLanguage } from '../answerLanguage';
 import {
   useTranslation,
@@ -148,6 +155,7 @@ type SettingsSectionKey =
   | 'memory'
   | 'permission'
   | 'appearance'
+  | 'startup'
   | 'login'
   | 'models'
   | 'agents'
@@ -182,6 +190,14 @@ const SETTINGS_SECTIONS: Array<{
     labelKey: 'settings.section.appearance',
     hintKey: 'settings.section.appearanceHint',
     Icon: Monitor,
+  },
+  {
+    // 启动期偏好不塞进「外观/高级」：它不是外观，也不是运行期窗口行为。
+    // 只新增导航项，现有分区顺序与面板内部一律不动。
+    key: 'startup',
+    labelKey: 'settings.section.startup',
+    hintKey: 'settings.section.startupHint',
+    Icon: Power,
   },
   { key: 'login', labelKey: 'settings.section.login', hintKey: 'settings.section.loginHint', Icon: KeyRound },
   { key: 'models', labelKey: 'settings.section.models', hintKey: 'settings.section.modelsHint', Icon: Layers },
@@ -869,6 +885,11 @@ export function SettingsPage({
           <McpExitSetting />
         </div>
         )}
+
+        {/* ── 启动与检测 ──────────────────────────────────────────
+            新增分区。这里只放启动期探测配置，不搬外观里任何既有面板 ——
+            用户要求「功能和 UI 不改」，所以外观/窗口行为/高级保持原样。 */}
+        {section === 'startup' && <StartupProbeSetting />}
 
         {/* ── 登录配置 ────────────────────────────────────────────
             T1-1：内容区大标题取消。T5-1（P0）：去掉「方式 N」编号，改两组
@@ -1716,6 +1737,191 @@ function McpExitSetting() {
           />
         </span>
       </div>
+    </div>
+  );
+}
+
+/**
+ * 启动探测（2026-12-19）。
+ *
+ * 三档语义固定：关闭 / 全部 / 自定义。默认值是「开启 + 全部」——
+ * 缺键用户的行为与加这个功能之前逐字节一致。手动重新探测与单 Agent
+ * 探测不读这个开关，界面文案必须说清，否则用户会以为关掉后什么都探不了。
+ */
+interface StartupProbeAgentOption {
+  id: string;
+  name: string;
+}
+
+function StartupProbeSetting() {
+  const { t } = useTranslation();
+  const [prefs, setPrefs] = useState<StartupProbePref>(readStartupProbePref);
+  const [agents, setAgents] = useState<StartupProbeAgentOption[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    void api
+      .get('/api/agents')
+      .then(r => r.json())
+      .then(payload => {
+        if (!alive) return;
+        const list: unknown = payload?.agents;
+        if (!Array.isArray(list)) return;
+        setAgents(
+          list
+            .filter((a: unknown): a is Record<string, unknown> => {
+              return !!a && typeof a === 'object' && typeof (a as Record<string, unknown>).id === 'string';
+            })
+            .map(a => ({
+              id: a.id as string,
+              name: typeof a.name === 'string' && a.name.trim() ? a.name : (a.id as string),
+            }))
+        );
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  /** selected + 空名单不落盘：服务端也会 400，先在这里把用户挡住 */
+  const apply = (patch: Partial<StartupProbePref>) => {
+    const next = { ...prefs, ...patch };
+    setPrefs(next);
+    if (next.mode === 'selected' && next.agentIds.length === 0) return;
+    saveStartupProbePref(next);
+  };
+
+  const toggleAgent = (id: string, checked: boolean) => {
+    const agentIds = checked
+      ? [...new Set([...prefs.agentIds, id])]
+      : prefs.agentIds.filter(existing => existing !== id);
+    apply({ agentIds });
+  };
+
+  const modeOptions: Array<EnumSelectOption<StartupProbeMode>> = [
+    {
+      value: 'all',
+      label: t('settings.startupProbe.modeAll'),
+      hint: t('settings.startupProbe.modeAllHint'),
+    },
+    {
+      value: 'selected',
+      label: t('settings.startupProbe.modeSelected'),
+      hint: t('settings.startupProbe.modeSelectedHint'),
+    },
+  ];
+
+  return (
+    <div className="opc-enum-setting" data-startup-probe-setting>
+      <div className="flex items-center gap-1.5">
+        <h3 className="tc-section-title">{t('settings.startupProbe.title')}</h3>
+        <InfoHint
+          label={t('settings.common.about', { label: t('settings.startupProbe.title') })}
+          text={t('settings.startupProbe.desc')}
+        />
+      </div>
+
+      <div className="opc-enum-setting__row mt-4">
+        <div className="opc-enum-setting__text">
+          <div className="opc-enum-setting__title">
+            <label className="opc-enum-setting__label" id="opc-startup-probe-enabled-label">
+              {t('settings.startupProbe.enabledLabel')}
+            </label>
+          </div>
+          <p className="tc-hint mt-1">{t('settings.startupProbe.enabledHint')}</p>
+        </div>
+        <span data-startup-probe-switch>
+          <Switch
+            value={prefs.enabled}
+            onChange={v => apply({ enabled: !!v })}
+            aria-label={t('settings.startupProbe.switch')}
+          />
+        </span>
+      </div>
+
+      <div className="opc-enum-setting__row mt-4">
+        <div className="opc-enum-setting__text">
+          <div className="opc-enum-setting__title">
+            <label className="opc-enum-setting__label" id="opc-startup-probe-mode-label">
+              {t('settings.startupProbe.modeLabel')}
+            </label>
+          </div>
+          <p className="tc-hint mt-1">{t('settings.startupProbe.modeHint')}</p>
+        </div>
+        <EnumSelect
+          id="opc-startup-probe-mode"
+          labelledBy="opc-startup-probe-mode-label"
+          triggerAttrs={{ 'data-startup-probe-mode-select': '' }}
+          optionAttrs={value => ({ 'data-startup-probe-mode': value })}
+          value={prefs.mode}
+          options={modeOptions}
+          onChange={next => apply({ mode: next })}
+        />
+      </div>
+
+      {prefs.enabled && prefs.mode === 'selected' && (
+        <div className="mt-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-body-lg" style={{ color: 'var(--td-text-color-primary)' }}>
+                {t('settings.startupProbe.agentTitle')}
+              </div>
+              <p className="tc-hint mt-1">{t('settings.startupProbe.agentHint')}</p>
+            </div>
+            <span
+              className="shrink-0 text-xs"
+              data-startup-probe-count
+              style={{ color: 'var(--td-text-color-secondary)' }}
+            >
+              {t('settings.startupProbe.selectedCount', { n: prefs.agentIds.length })}
+            </span>
+          </div>
+
+          {loading ? (
+            <div className="py-4 text-center"><Loading size="small" /></div>
+          ) : agents.length === 0 ? (
+            <p className="tc-hint mt-2">{t('settings.startupProbe.noAgents')}</p>
+          ) : (
+            <div
+              className="mt-2 flex max-h-60 flex-col gap-1 overflow-y-auto rounded p-2"
+              style={{ backgroundColor: 'var(--td-bg-color-container)' }}
+              data-startup-probe-agent-list
+            >
+              {agents.map(agent => (
+                <Checkbox
+                  key={agent.id}
+                  checked={prefs.agentIds.includes(agent.id)}
+                  onChange={checked => toggleAgent(agent.id, checked)}
+                  data-startup-probe-agent={agent.id}
+                >
+                  <span className="text-body-lg" style={{ color: 'var(--td-text-color-primary)' }}>
+                    {agent.name}
+                  </span>
+                </Checkbox>
+              ))}
+            </div>
+          )}
+
+          {prefs.agentIds.length === 0 && (
+            <p
+              className="tc-hint mt-2"
+              data-startup-probe-need-one
+              style={{ color: 'var(--td-warning-color)' }}
+            >
+              {t('settings.startupProbe.needOne')}
+            </p>
+          )}
+        </div>
+      )}
+
+      <p className="tc-hint mt-4" data-startup-probe-restart-note>
+        {t('settings.startupProbe.restartNote')}
+      </p>
     </div>
   );
 }
