@@ -16,7 +16,8 @@ interface ApiErrorBody {
   code?: string;
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+/** 通用 kb 接口请求封装；图谱模块（graphApi.ts）复用同一套错误体解析。 */
+export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const { method = 'GET', ...rest } = init ?? {};
   const send =
     method === 'POST' ? api.post :

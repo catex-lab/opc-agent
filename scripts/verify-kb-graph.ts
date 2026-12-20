@@ -1,9 +1,11 @@
 /**
  * 知识库关系图谱（P0）验证。
  *
- * 覆盖两层：
+ * 覆盖三层：
  *   [A] 纯函数层（不碰数据库）：质心、语义边阈值/Top-K、主题聚类与命名、
  *       引用边聚合/丢弃、孤立判定、截断、降级、确定性、无 content 字段；
+ *   [C] 前端纯函数：搜索 DSL（agent:/topic:/is:orphan、非法语法回退纯文本）、
+ *       可见性筛选与统计派生、高亮邻接与透明度、主题色槽/半径/标签模型；
  *   [B] 真服务端 e2e（独立 OPC_DATA_DIR + 随机端口）：范围 403 与检索同码、
  *       400/404 参数校验、响应无 content 全文、标题脱敏、禁用会话即时消失
  *       （缓存失效）、limit 截断、引用边 ×N。
@@ -316,6 +318,358 @@ async function runPureChecks(): Promise<void> {
     citations: [...input.citations, { citingSessionId: 's1', citationId: 'gone', snippet: '' }],
   });
   ok('缺失切片的引用计入 droppedCitations', withDropped.stats.droppedCitations === 1);
+}
+
+/* ══════════════ [C] 前端纯函数（筛选 / DSL / 高亮 / 模型） ══════════════ */
+
+async function runFrontendPureChecks(): Promise<void> {
+  const filterMod = await import('../src/components/kb/graph/graphFilter.js');
+  const modelMod = await import('../src/components/kb/graph/graphModel.js');
+
+  const topicNode = (id: string, name: string, colorIndex: number, sessionCount: number) => ({
+    id,
+    type: 'topic' as const,
+    name,
+    colorIndex,
+    sessionCount,
+  });
+  const sessionNode = (
+    id: string,
+    title: string,
+    agents: string[],
+    topics: Array<[string, number]>,
+    orphan = false
+  ) => ({
+    id: `s:${id}`,
+    type: 'session' as const,
+    sessionId: id,
+    title,
+    kind: 'direct' as const,
+    agents,
+    workspaceKey: 'ws',
+    projectId: null,
+    chunkCount: 5,
+    timeStart: '2026-12-20T00:00:00.000Z',
+    timeEnd: '2026-12-20T01:00:00.000Z',
+    topics: topics.map(([tid, weight]) => ({ id: tid, weight })),
+    citedBy: 0,
+    orphan,
+  });
+  const edge = (
+    id: string,
+    source: string,
+    target: string,
+    kind: 'topic' | 'semantic' | 'citation',
+    weight: number,
+    extra: Record<string, unknown> = {}
+  ) => ({ id, source, target, kind, weight, ...extra });
+
+  const t1 = topicNode('t:1', '流式与渲染', 0, 2);
+  const t2 = topicNode('t:2', '打包与发布', 1, 1);
+  const t3 = topicNode('t:3', '界面与设计', 2, 2);
+  const s1 = sessionNode('s1', '流式 首字延迟', ['codex', 'claude'], [['t:1', 1]]);
+  const s2 = sessionNode('s2', '打包三系统资产', ['claude'], [['t:2', 1]]);
+  const s3 = sessionNode('s3', '孤立的小实验', ['qoder'], [['t:3', 1]], true);
+  const s4 = sessionNode('s4', '跨主题界面流式', ['codex'], [
+    ['t:3', 1],
+    ['t:1', 0.6],
+  ]);
+  const nodes = [t1, t2, t3, s1, s2, s3, s4];
+  const edges = [
+    edge('e:topic:s:s1->t:1', 's:s1', 't:1', 'topic', 1),
+    edge('e:topic:s:s2->t:2', 's:s2', 't:2', 'topic', 1),
+    edge('e:topic:s:s3->t:3', 's:s3', 't:3', 'topic', 1),
+    edge('e:topic:s:s4->t:3', 's:s4', 't:3', 'topic', 1),
+    edge('e:topic:s:s4->t:1', 's:s4', 't:1', 'topic', 0.6),
+    edge('e:sem:s:s1|s:s4', 's:s1', 's:s4', 'semantic', 0.5),
+    edge('e:cit:s:s2->s:s1', 's:s2', 's:s1', 'citation', 1, { count: 2, reason: '片段' }),
+  ];
+  const graph = { nodes, edges };
+  const agentNames = { codex: 'Codex', claude: 'Claude', qoder: 'Qoder' };
+  const ids = (set: Set<string> | null) => (set ? [...set].sort() : null);
+
+  /* ── C1 DSL 解析 ── */
+  section('C1 搜索 DSL 解析');
+  const pAgent = filterMod.parseGraphQuery('agent:codex');
+  ok('agent:codex → agents=[codex]', pAgent.agents.join(',') === 'codex' && !pAgent.empty);
+  const pTopic = filterMod.parseGraphQuery('topic:流式');
+  ok('topic:流式 → topics=[流式]', pTopic.topics.join(',') === '流式');
+  const pOrphan = filterMod.parseGraphQuery('is:orphan');
+  ok('is:orphan → onlyOrphans=true', pOrphan.onlyOrphans && pOrphan.texts.length === 0);
+  const pCombo = filterMod.parseGraphQuery('agent:codex topic:流式 is:orphan');
+  ok(
+    '组合条件全部解析',
+    pCombo.agents.join(',') === 'codex' &&
+      pCombo.topics.join(',') === '流式' &&
+      pCombo.onlyOrphans === true &&
+      pCombo.texts.length === 0
+  );
+  const pBadIs = filterMod.parseGraphQuery('is:bogus');
+  ok(
+    'is:bogus 非法 → 整词回退纯文本并记入 fallback',
+    pBadIs.onlyOrphans === false &&
+      pBadIs.texts.join(',') === 'is:bogus' &&
+      pBadIs.fallback.join(',') === 'is:bogus'
+  );
+  const pBadAgent = filterMod.parseGraphQuery('agent:');
+  ok(
+    'agent: 缺值 → 回退纯文本',
+    pBadAgent.agents.length === 0 &&
+      pBadAgent.texts.join(',') === 'agent:' &&
+      pBadAgent.fallback.join(',') === 'agent:'
+  );
+  const pUnknown = filterMod.parseGraphQuery('foo:bar');
+  ok(
+    '未知键 foo:bar → 纯文本且不记 fallback',
+    pUnknown.texts.join(',') === 'foo:bar' && pUnknown.fallback.length === 0
+  );
+  const pQuoted = filterMod.parseGraphQuery('"流式 首字"');
+  ok('双引号保留空格 → texts=[流式 首字]', pQuoted.texts.join(',') === '流式 首字');
+  const pEmpty = filterMod.parseGraphQuery('   ');
+  ok('空白查询 → empty=true', pEmpty.empty === true);
+  const pUpper = filterMod.parseGraphQuery('AGENT:Codex');
+  ok('大小写不敏感 → agents=[codex]', pUpper.agents.join(',') === 'codex');
+
+  /* ── C2 搜索命中（只高亮不隐藏） ── */
+  section('C2 搜索命中集合');
+  const ctx = filterMod.buildQueryContext(nodes, agentNames);
+  const matchIds = (q: string) =>
+    ids(filterMod.computeSearchMatches(nodes, filterMod.parseGraphQuery(q), ctx));
+  ok('agent:codex → s1/s4', JSON.stringify(matchIds('agent:codex')) === JSON.stringify(['s:s1', 's:s4']));
+  ok(
+    'agent:Codex（显示名）→ s1/s4',
+    JSON.stringify(matchIds('agent:Codex')) === JSON.stringify(['s:s1', 's:s4'])
+  );
+  ok(
+    'topic:流式 → t1 + 主/次主题命中的 s1/s4',
+    JSON.stringify(matchIds('topic:流式')) === JSON.stringify(['s:s1', 's:s4', 't:1'])
+  );
+  ok('is:orphan → 仅 s3', JSON.stringify(matchIds('is:orphan')) === JSON.stringify(['s:s3']));
+  ok(
+    '组合 agent:codex topic:界面 → 仅 s4',
+    JSON.stringify(matchIds('agent:codex topic:界面')) === JSON.stringify(['s:s4'])
+  );
+  ok('组合 agent:codex is:orphan → 无命中', JSON.stringify(matchIds('agent:codex is:orphan')) === '[]');
+  ok(
+    '纯文本 流式 → 标题/主题名命中 s1/s4/t1',
+    JSON.stringify(matchIds('流式')) === JSON.stringify(['s:s1', 's:s4', 't:1'])
+  );
+  ok('引号纯文本 "流式 首字" → 仅 s1', JSON.stringify(matchIds('"流式 首字"')) === JSON.stringify(['s:s1']));
+  ok('is:bogus 回退纯文本 → 无命中', JSON.stringify(matchIds('is:bogus')) === '[]');
+  ok('空查询 → searchMatches=null', filterMod.computeSearchMatches(nodes, pEmpty, ctx) === null);
+
+  /* ── C3 可见性筛选与统计派生 ── */
+  section('C3 可见性筛选与 stats');
+  const full = filterMod.filterGraph(graph, { agentNames });
+  ok(
+    '默认全景：4 会话 / 3 主题 / 7 边（5 主题+1 语义+1 引用）/ 1 孤立',
+    full.stats.sessions === 4 &&
+      full.stats.topics === 3 &&
+      full.stats.edges === 7 &&
+      full.stats.topicEdges === 5 &&
+      full.stats.semanticEdges === 1 &&
+      full.stats.citationEdges === 1 &&
+      full.stats.orphans === 1,
+    JSON.stringify(full.stats)
+  );
+  ok('默认全景无搜索 → matched=0、searchMatches=null', full.stats.matched === 0 && full.searchMatches === null);
+
+  const noSem = filterMod.filterGraph(graph, { relations: { semantic: false }, agentNames });
+  ok(
+    '关语义关系：会话不变、语义边消失',
+    noSem.stats.sessions === 4 &&
+      noSem.stats.edges === 6 &&
+      noSem.stats.semanticEdges === 0 &&
+      !noSem.edges.some(e => e.kind === 'semantic')
+  );
+  const noTopic = filterMod.filterGraph(graph, { relations: { topic: false }, agentNames });
+  ok(
+    '关主题关系：主题节点与主题边一起隐藏，仅剩语义+引用',
+    noTopic.stats.topics === 0 &&
+      noTopic.stats.topicEdges === 0 &&
+      noTopic.stats.edges === 2 &&
+      !noTopic.nodes.some(n => n.type === 'topic')
+  );
+  const hideOrphan = filterMod.filterGraph(graph, { showOrphans: false, agentNames });
+  const t3After = hideOrphan.nodeById.get('t:3');
+  ok(
+    '隐藏孤立会话：s3 消失、t3 仍在且 sessionCount 重算为 1',
+    hideOrphan.stats.sessions === 3 &&
+      hideOrphan.stats.orphans === 0 &&
+      !hideOrphan.nodeById.has('s:s3') &&
+      !!t3After &&
+      t3After.type === 'topic' &&
+      t3After.sessionCount === 1,
+    JSON.stringify({ t3: t3After, stats: hideOrphan.stats })
+  );
+  ok('重算主题计数不修改输入节点（t3 原值仍为 2）', t3.sessionCount === 2);
+
+  const claudeOnly = filterMod.filterGraph(graph, { agentId: 'claude', agentNames });
+  const claudeTopics = claudeOnly.nodes
+    .filter((n: any) => n.type === 'topic')
+    .map((n: any) => `${n.id}:${n.sessionCount}`)
+    .join(',');
+  ok(
+    '参与者 claude：s1/s2 可见，t1/t2 各 1，t3 隐藏，语义边被裁掉',
+    claudeOnly.stats.sessions === 2 &&
+      claudeTopics === 't:1:1,t:2:1' &&
+      claudeOnly.stats.edges === 3 &&
+      claudeOnly.stats.topicEdges === 2 &&
+      claudeOnly.stats.citationEdges === 1 &&
+      claudeOnly.stats.semanticEdges === 0,
+    JSON.stringify({ claudeTopics, stats: claudeOnly.stats })
+  );
+
+  const topicOnly = filterMod.filterGraph(graph, { topicId: 't:1', agentNames });
+  const topicOnlyTopics = topicOnly.nodes
+    .filter((n: any) => n.type === 'topic')
+    .map((n: any) => `${n.id}:${n.sessionCount}`)
+    .join(',');
+  ok(
+    '主题 t:1：s1/s4 可见（含次主题），t3 随 s4 保留，t2 隐藏',
+    topicOnly.stats.sessions === 2 &&
+      topicOnlyTopics === 't:1:2,t:3:1' &&
+      topicOnly.stats.edges === 4 &&
+      topicOnly.stats.semanticEdges === 1 &&
+      topicOnly.stats.citationEdges === 0,
+    JSON.stringify({ topicOnlyTopics, stats: topicOnly.stats })
+  );
+
+  const comboFilter = filterMod.filterGraph(graph, {
+    agentId: 'codex',
+    showOrphans: false,
+    query: 'topic:流式',
+    agentNames,
+  });
+  ok(
+    '组合筛选 + 搜索：可见 s1/s4，matched=3（s1/s4/t1）',
+    comboFilter.stats.sessions === 2 &&
+      comboFilter.stats.topics === 2 &&
+      comboFilter.stats.matched === 3 &&
+      JSON.stringify(ids(comboFilter.searchMatches)) === JSON.stringify(['s:s1', 's:s4', 't:1']),
+    JSON.stringify({ stats: comboFilter.stats, matches: ids(comboFilter.searchMatches) })
+  );
+
+  /* ── C4 高亮邻接与透明度 ── */
+  section('C4 高亮邻接与透明度');
+  const hSel = filterMod.computeHighlight(full.nodes, full.edges, {
+    activeId: 's:s1',
+    strong: false,
+    searchMatches: full.searchMatches,
+  });
+  ok(
+    '选中 s1：邻居 = s1/t1/s4/s2（含引用入边），邻接边 3 条',
+    JSON.stringify(ids(hSel.neighborNodes)) === JSON.stringify(['s:s1', 's:s2', 's:s4', 't:1']) &&
+      hSel.neighborEdges?.size === 3,
+    JSON.stringify({ nodes: ids(hSel.neighborNodes), edges: hSel.neighborEdges?.size })
+  );
+  ok(
+    '选中态透明度：邻居 1 / 非邻居 0.42 / 邻接边保持 1 / 其他边 0.38',
+    filterMod.nodeOpacity('s:s1', hSel) === 1 &&
+      filterMod.nodeOpacity('s:s4', hSel) === 1 &&
+      filterMod.nodeOpacity('t:2', hSel) === filterMod.SELECTED_DIM_ALPHA &&
+      filterMod.edgeOpacity(edges[0]!, hSel) === 1 &&
+      filterMod.edgeOpacity(edges[1]!, hSel) === filterMod.SELECTED_EDGE_DIM_ALPHA
+  );
+  const hHover = filterMod.computeHighlight(full.nodes, full.edges, {
+    activeId: 's:s1',
+    strong: true,
+    searchMatches: null,
+  });
+  ok(
+    '悬停态透明度：非邻居 0.16 / 非邻接边 0.14',
+    filterMod.nodeOpacity('t:2', hHover) === filterMod.HOVER_DIM_ALPHA &&
+      filterMod.edgeOpacity(edges[1]!, hHover) === filterMod.HOVER_EDGE_DIM_ALPHA
+  );
+  const hSearch = filterMod.computeHighlight(full.nodes, full.edges, {
+    activeId: null,
+    searchMatches: new Set(['s:s1']),
+  });
+  ok(
+    '仅搜索：命中 1 / 未命中 0.16；边双端不中 0.14、单端命中 0.55',
+    filterMod.nodeOpacity('s:s1', hSearch) === 1 &&
+      filterMod.nodeOpacity('s:s2', hSearch) === filterMod.SEARCH_DIM_ALPHA &&
+      filterMod.edgeOpacity(edges[5]!, hSearch) === filterMod.SEARCH_EDGE_ONE_ALPHA &&
+      filterMod.edgeOpacity(edges[1]!, hSearch) === filterMod.SEARCH_EDGE_NONE_ALPHA
+  );
+  const hCombo = filterMod.computeHighlight(full.nodes, full.edges, {
+    activeId: 's:s1',
+    strong: false,
+    searchMatches: new Set(['s:s1']),
+  });
+  ok(
+    '搜索 + 选中叠加：邻接边取 max(0.55,0.96)=0.96；未命中邻居节点 0.16',
+    filterMod.edgeOpacity(edges[0]!, hCombo) === filterMod.FOCUS_EDGE_ALPHA &&
+      Math.abs(filterMod.nodeOpacity('s:s2', hCombo) - 0.16) < 1e-9
+  );
+  const hGhost = filterMod.computeHighlight(full.nodes, full.edges, { activeId: 's:nope' });
+  ok(
+    '不存在的 activeId 被忽略：无邻居集合',
+    hGhost.activeId === null && hGhost.neighborNodes === null && hGhost.neighborEdges === null
+  );
+
+  /* ── C5 展示模型 ── */
+  section('C5 展示模型（色槽 / 半径 / 标签）');
+  ok(
+    '主题色槽 6 档且只给 CSS 变量名',
+    modelMod.TOPIC_COLOR_VARS.length === 6 &&
+      modelMod.TOPIC_COLOR_VARS[0] === '--kb-graph-topic-0' &&
+      modelMod.TOPIC_COLOR_VARS[5] === '--kb-graph-topic-5'
+  );
+  ok(
+    'colorIndex 取模（含越界/负数/非法值）',
+    modelMod.topicColorVar(0) === '--kb-graph-topic-0' &&
+      modelMod.topicColorVar(5) === '--kb-graph-topic-5' &&
+      modelMod.topicColorVar(6) === '--kb-graph-topic-0' &&
+      modelMod.topicColorVar(-1) === '--kb-graph-topic-5' &&
+      modelMod.topicColorVar(Number.NaN) === '--kb-graph-topic-0' &&
+      modelMod.topicColorVar(2.9) === '--kb-graph-topic-2'
+  );
+  ok(
+    '会话半径：切片越多越大、被引有加成、加成封顶（≥5 次同值）、总半径封顶 26、不低于 8',
+    modelMod.sessionNodeRadius(12, 0) > modelMod.sessionNodeRadius(1, 0) &&
+      modelMod.sessionNodeRadius(12, 2) > modelMod.sessionNodeRadius(12, 0) &&
+      modelMod.sessionNodeRadius(12, 5) === modelMod.sessionNodeRadius(12, 100) &&
+      modelMod.sessionNodeRadius(200, 100) === modelMod.SESSION_RADIUS_MAX &&
+      modelMod.sessionNodeRadius(0, 0) === modelMod.SESSION_RADIUS_MIN
+  );
+  ok(
+    '主题胶囊宽度：44 + 名称宽 + 计数宽（向上取整）',
+    modelMod.topicPillWidth(60, 12) === 116 &&
+      modelMod.topicPillWidth(0, 0) === 44 &&
+      modelMod.topicPillWidth(-10, Number.NaN) === 44
+  );
+  const measure = (value: string) => Array.from(value).length * 10;
+  ok(
+    '标签截断：放得下原样、超宽补省略号且不超宽、空串返回空',
+    modelMod.truncateLabel('abcdef', 60, measure) === 'abcdef' &&
+      modelMod.truncateLabel('abcdef', 40, measure) === 'abc…' &&
+      modelMod.truncateLabel('abcdef', 5, measure) === '…' &&
+      modelMod.truncateLabel('', 60, measure) === ''
+  );
+  ok(
+    '节点标签：空标题回退占位文案',
+    modelMod.nodeLabel({ ...s1, title: '' }) === modelMod.UNNAMED_SESSION_LABEL &&
+      modelMod.nodeLabel({ ...t1, name: '' }) === modelMod.UNNAMED_TOPIC_LABEL &&
+      modelMod.nodeLabel(s1) === '流式 首字延迟'
+  );
+  ok(
+    '引用徽标只在 >1 时显示 ×N',
+    modelMod.citationCountBadge(2) === '×2' &&
+      modelMod.citationCountBadge(1) === '' &&
+      modelMod.citationCountBadge(undefined) === ''
+  );
+  const facets = filterMod.collectAgentFacets([s1, s2, s3, s4], agentNames);
+  ok(
+    '参与者清单按显示名排序并计数',
+    JSON.stringify(facets) ===
+      JSON.stringify([
+        { id: 'claude', count: 2 },
+        { id: 'codex', count: 2 },
+        { id: 'qoder', count: 1 },
+      ]),
+    JSON.stringify(facets)
+  );
 }
 
 /* ══════════════ [B] 真服务端 e2e ══════════════ */
@@ -713,6 +1067,7 @@ async function runE2e(): Promise<void> {
 
 async function main(): Promise<void> {
   await runPureChecks();
+  await runFrontendPureChecks();
   await runE2e();
   console.log(`\n──────── 结果 ────────`);
   console.log(`检查项: ${checks}  失败: ${failures.length}`);
