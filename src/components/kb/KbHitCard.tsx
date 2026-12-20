@@ -8,6 +8,7 @@ interface KbHitCardProps {
   agentName: string;
   sessionTitle: string;
   onOpenConversation: (sessionId: string, messageId: string) => void;
+  onViewInGraph: (sessionId: string) => void;
 }
 
 /**
@@ -22,6 +23,7 @@ export function KbHitCard({
   agentName,
   sessionTitle,
   onOpenConversation,
+  onViewInGraph,
 }: KbHitCardProps) {
   const [expanded, setExpanded] = useState(false);
   const messageId = hit.messageIds[0];
@@ -64,6 +66,14 @@ export function KbHitCard({
           onClick={() => messageId && onOpenConversation(hit.sessionId, messageId)}
         >
           回到原对话
+        </button>
+        <button
+          type="button"
+          className="kb-link"
+          data-kb-hit-graph
+          onClick={() => onViewInGraph(hit.sessionId)}
+        >
+          在图谱中查看
         </button>
       </div>
 

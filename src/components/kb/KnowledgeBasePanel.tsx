@@ -143,6 +143,10 @@ export function KnowledgeBasePanel({
 
   /* ── 视图切换（检索 / 关系图谱 / 索引管理） ── */
   const [view, setView] = useState<PanelView>('search');
+  /** 从检索/索引跳进图谱时记下来路，图谱里提供「返回」而不是让用户自己找 tab。 */
+  const [graphReturnView, setGraphReturnView] = useState<PanelView | null>(null);
+  /** 跳转目标在图谱数据到达后才生效，避免对尚未渲染的节点 centerOn。 */
+  const [graphPendingTarget, setGraphPendingTarget] = useState<string | null>(null);
 
   /* ── 关系图谱状态 ── */
   const [graphData, setGraphData] = useState<KbGraphResponse | null>(null);
@@ -240,6 +244,8 @@ export function KnowledgeBasePanel({
     setSettingsOpen(true);
     setToolFeedback('');
     setView('search');
+    setGraphReturnView(null);
+    setGraphPendingTarget(null);
     setGraphSettingsOpen(false);
     setGraphFocusActive(false);
     setGraphFocusDepth(1);
@@ -656,6 +662,45 @@ export function KnowledgeBasePanel({
     graphCanvasRef.current?.centerOn(nodeId);
   }, []);
 
+  /** 检索命中卡 → 图谱：记住来路，数据到达后选中并居中目标会话。 */
+  const viewInGraph = useCallback(
+    (targetSessionId: string) => {
+      setGraphReturnView(view === 'graph' ? null : view);
+      setGraphPendingTarget(targetSessionId);
+      setGraphSelectedId(`s:${targetSessionId}`);
+      setGraphFocusCenter(`s:${targetSessionId}`);
+      setView('graph');
+    },
+    [view]
+  );
+
+  useEffect(() => {
+    if (view !== 'graph' || !graphPendingTarget || !graphData) return;
+    const nodeId = `s:${graphPendingTarget}`;
+    if (!filteredGraph.nodeById.has(nodeId)) return;
+    let frame = 0;
+    let attempts = 0;
+    const place = () => {
+      // 布局首帧才建节点；等画布真的能定位到它再居中，否则 centerOn 是空操作。
+      if (graphCanvasRef.current?.getNodeScreenPoint(nodeId)) {
+        setGraphSelectedId(nodeId);
+        setGraphFocusCenter(nodeId);
+        graphCanvasRef.current.centerOn(nodeId);
+        setGraphPendingTarget(null);
+        return;
+      }
+      if (attempts++ < 60) frame = requestAnimationFrame(place);
+    };
+    frame = requestAnimationFrame(place);
+    return () => cancelAnimationFrame(frame);
+  }, [view, graphPendingTarget, graphData, filteredGraph]);
+
+  const leaveGraph = useCallback(() => {
+    setView(graphReturnView ?? 'search');
+    setGraphReturnView(null);
+    setGraphPendingTarget(null);
+  }, [graphReturnView]);
+
   const resetGraphSettings = useCallback(() => {
     setGraphParams(DEFAULT_LAYOUT_PARAMS);
     setGraphLabelFade(0.5);
@@ -725,6 +770,16 @@ export function KnowledgeBasePanel({
               ))}
             </div>
           </div>
+          {view === 'graph' && graphReturnView ? (
+            <button
+              type="button"
+              className="kb-link"
+              data-kb-graph-back
+              onClick={leaveGraph}
+            >
+              返回{PANEL_VIEW_TABS.find(tab => tab.id === graphReturnView)?.label}
+            </button>
+          ) : null}
           <button type="button" className="kb-icon-btn" onClick={onClose} aria-label="关闭知识库" data-dialog-close>
             <X size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
@@ -987,6 +1042,7 @@ export function KnowledgeBasePanel({
                             (sessions[hit.sessionId] ? '未命名会话' : `会话 ${hit.sessionId.slice(0, 8)}`)
                           }
                           onOpenConversation={openConversation}
+                          onViewInGraph={viewInGraph}
                         />
                       ))
                     )}

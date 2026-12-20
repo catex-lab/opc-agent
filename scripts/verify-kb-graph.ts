@@ -1277,6 +1277,15 @@ async function runE2e(): Promise<void> {
       !!cit && cit.count === 2 && String(cit.reason).includes('引用片段'),
       JSON.stringify(cit)
     );
+    // P1-4：逐条对账。夹具里 alpha 发了 2 条 kb_refs（同一 beta 切片两次），
+    // 要么聚合进引用边的 count，要么明确计入 droppedCitations，不许静默丢。
+    const citationEdgesAll = (ws.body.edges as any[]).filter(e => e.kind === 'citation');
+    const citationTotal = citationEdgesAll.reduce((sum, e) => sum + (e.count || 0), 0);
+    ok(
+      '引用逐条对账：2 条 kb_refs 全部成边、droppedCitations=0',
+      citationTotal === 2 && ws.body.stats.droppedCitations === 0,
+      `边计数合计=${citationTotal} dropped=${ws.body.stats.droppedCitations}`
+    );
     ok('beta.citedBy=2、非孤立', nodeOf(ws.body, 's-beta').citedBy === 2 && nodeOf(ws.body, 's-beta').orphan === false);
     ok('lone 为孤立会话（无质心、无引用）', nodeOf(ws.body, 's-lone').orphan === true);
     ok('alpha 有语义边 → 非孤立', nodeOf(ws.body, 's-alpha').orphan === false);

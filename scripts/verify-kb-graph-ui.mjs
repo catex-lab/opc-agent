@@ -18,10 +18,11 @@
  *   [9] 切回检索 / 索引管理：宽度恢复 680，再进图谱回到 1320×800
  *  [10] 打开会话 / 双击会话：切路由并关闭面板；重新打开回到检索视图
  *  [11] 聚焦深度 1/2/3、单击重定中心、片段时序链、溯源五拍回放与定位（P1）
- *  [12] 降级提示（向量关闭）、错误态与重试、空态、截断提示
- *  [13] 浅 / 深主题换肤（Canvas 像素随令牌变化）与截图
- *  [14] 窄屏 <1120：右栏浮层、关闭按钮、无横向溢出
- *  [15] 全程无 pageerror / console.error
+ *  [12] 检索命中卡 → 图谱定位 → 返回原视图（P1）
+ *  [13] 降级提示（向量关闭）、错误态与重试、空态、截断提示
+ *  [14] 浅 / 深主题换肤（Canvas 像素随令牌变化）与截图
+ *  [15] 窄屏 <1120：右栏浮层、关闭按钮、无横向溢出
+ *  [16] 全程无 pageerror / console.error
  *
  * 运行：node scripts/verify-kb-graph-ui.mjs
  */
@@ -312,8 +313,17 @@ window.fetch = async function (input, init) {
   if (url.indexOf('/api/kb/search') >= 0 && method === 'POST') {
     return json({
       query: body ? body.query : '', scope: body ? body.scope : 'session', mode: 'fts',
-      scopeApplied: body ? body.scope : 'session', hits: [], tokensUsed: 0, filteredOut: 0,
-      topK: 4, maxTokens: 900,
+      scopeApplied: body ? body.scope : 'session',
+      hits: [{
+        citationId: 'chunk-1', sessionId: 's3', agentId: 'codex', authorAgentId: 'codex',
+        workspaceKey: '/work/opc', projectId: 'p1', role: 'assistant', sourceType: 'direct',
+        visibility: 'normal', summary: '知识库索引的分片策略',
+        snippet: '按会话分片，切片内容脱敏后入库。', content: '脱敏正文',
+        messageIds: ['m1'], tokenCount: 12,
+        timeStart: '2026-10-30T03:10:00.000Z', timeEnd: '2026-10-30T03:11:00.000Z',
+        score: 0.91, redactedCount: 0,
+      }],
+      tokensUsed: 12, filteredOut: 0, topK: 4, maxTokens: 900,
     });
   }
   if (url.indexOf('/api/kb/backfill') >= 0 || url.indexOf('/api/kb/rebuild') >= 0) {
@@ -1239,8 +1249,60 @@ try {
     JSON.stringify(located)
   );
 
-  /* ══════════════ [12] 降级 / 错误重试 / 空态 / 截断 ══════════════ */
-  section('[12] 降级提示、错误态与重试、空态、截断提示');
+  /* ══════════════ [12] 检索命中卡 → 图谱定位 → 返回原视图（P1-3） ══════════════ */
+  section('[12] 检索命中卡跳转图谱、定位节点与返回原视图');
+  const jumpPage = await openPage('ready');
+  await enterGraph(jumpPage);
+  await jumpPage.locator('[data-kb-view-tab="search"]').click();
+  await jumpPage.waitForSelector('[data-kb-search-section]');
+  await jumpPage.locator('[data-kb-search-input]').fill('索引');
+  await jumpPage.locator('[data-kb-search-action]').click();
+  await jumpPage.waitForSelector('[data-kb-hit-graph]', { timeout: 5000 });
+  ok(
+    (await jumpPage.locator('[data-kb-hit-graph]').innerText()).trim() === '在图谱中查看',
+    '检索命中卡提供「在图谱中查看」入口'
+  );
+  const graphCallsBeforeJump = await graphCallCount(jumpPage);
+  await jumpPage.locator('[data-kb-hit-graph]').click();
+  await jumpPage.waitForFunction(
+    () => document.querySelector('[data-kb-panel]').getAttribute('data-kb-view') === 'graph'
+  );
+  await jumpPage.waitForSelector('[data-kb-graph-canvas][data-kb-graph-settled="1"]', { timeout: 10000 });
+  await frames(jumpPage, 3);
+  const jumped = await jumpPage.evaluate(() => {
+    const canvas = document.querySelector('[data-kb-graph-canvas-el]');
+    const marker = document.querySelector('[data-kb-graph-node="s:s3"]');
+    const cr = canvas.getBoundingClientRect();
+    const mr = marker.getBoundingClientRect();
+    return {
+      view: document.querySelector('[data-kb-panel]').getAttribute('data-kb-view'),
+      inspector: document.querySelector('[data-kb-graph-inspector]').getAttribute('data-inspector-node'),
+      dx: mr.left - (cr.left + cr.width / 2),
+      dy: mr.top - (cr.top + cr.height / 2),
+      backText: document.querySelector('[data-kb-graph-back]')?.innerText.trim() || '',
+      graphCalls: window.__graphCalls.length,
+    };
+  });
+  ok(jumped.view === 'graph', '点击命中卡后切到图谱视图');
+  ok(jumped.graphCalls === graphCallsBeforeJump + 1, '跳转后按当前 scope 取图谱数据', `${graphCallsBeforeJump} → ${jumped.graphCalls}`);
+  ok(jumped.inspector === 's:s3', '命中卡对应会话 s3 被选中', jumped.inspector);
+  ok(
+    Math.abs(jumped.dx) <= 2 && Math.abs(jumped.dy) <= 2,
+    '目标节点落在画布中心（±2px）',
+    `dx=${jumped.dx.toFixed(2)} dy=${jumped.dy.toFixed(2)}`
+  );
+  ok(jumped.backText === '返回检索', '图谱态显示「返回检索」', jumped.backText);
+  await jumpPage.locator('[data-kb-graph-back]').click();
+  await jumpPage.waitForSelector('[data-kb-search-section]');
+  ok(
+    (await jumpPage.locator('[data-kb-panel]').getAttribute('data-kb-view')) === 'search',
+    '返回后回到原视图（检索）'
+  );
+  ok((await jumpPage.locator('[data-kb-graph-back]').count()) === 0, '返回后「返回检索」按钮消失');
+  ok((await panelWidth(jumpPage)) === 680, '返回检索恢复 680 宽', `${await panelWidth(jumpPage)}px`);
+
+  /* ══════════════ [13] 降级 / 错误重试 / 空态 / 截断 ══════════════ */
+  section('[13] 降级提示、错误态与重试、空态、截断提示');
   const degraded = await openPage('degraded');
   await enterGraph(degraded);
   const degradedInfo = await degraded.evaluate(() => ({
@@ -1285,8 +1347,8 @@ try {
   ok(truncatedInfo.tip.includes('仅展示前 200 个会话'), '截断时显示提示', truncatedInfo.tip);
   ok(truncatedInfo.markers === 7, '截断时仍渲染已返回的节点', `${truncatedInfo.markers} 个`);
 
-  /* ══════════════ [13] 浅 / 深主题换肤 ══════════════ */
-  section('[13] 浅 / 深主题换肤与截图');
+  /* ══════════════ [14] 浅 / 深主题换肤 ══════════════ */
+  section('[14] 浅 / 深主题换肤与截图');
   const themePage = await openPage('ready');
   await enterGraph(themePage);
   const samplePixel = () =>
@@ -1320,8 +1382,8 @@ try {
   await frames(themePage, 3);
   ok(true, '浅 / 深截图', join(OUT, 'graph-light.png'));
 
-  /* ══════════════ [14] 窄屏 <1120：右栏浮层 ══════════════ */
-  section('[14] 窄屏 <1120：右栏浮层与关闭');
+  /* ══════════════ [15] 窄屏 <1120：右栏浮层 ══════════════ */
+  section('[15] 窄屏 <1120：右栏浮层与关闭');
   const narrow = await openPage('ready', { viewport: { width: 1000, height: 800 } });
   await enterGraph(narrow);
   const narrowBefore = await narrow.evaluate(() => {
@@ -1375,8 +1437,8 @@ try {
   }
   ok(true, '窄屏截图', join(OUT, 'graph-narrow-inspector.png'));
 
-  /* ══════════════ [15] 无 pageerror / console.error ══════════════ */
-  section('[15] 控制台与页面异常');
+  /* ══════════════ [16] 无 pageerror / console.error ══════════════ */
+  section('[16] 控制台与页面异常');
   const allErrors = tracked.flatMap(item => item.errors);
   ok(allErrors.length === 0, '全程无 pageerror / console.error', allErrors.length ? allErrors.slice(0, 3).join(' | ') : 'clean');
 } finally {
