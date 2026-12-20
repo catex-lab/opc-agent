@@ -12,6 +12,12 @@
  *   uiSmoothMs       = t4 - t3  平滑动画延迟，**单列，不并入 TTFT**
  */
 
+import {
+  DELIVERY_MODE_LABEL,
+  type DeliveryMode,
+  type DeliveryProfile,
+} from '../lib/deliveryProfile';
+
 export interface ServerTimingMarks {
   t0: number;
   t1: number;
@@ -37,6 +43,13 @@ export interface TimingSummary {
   /** 归因：哪条 Agent 通道 + 实际模型；缺失时为 null（旧样本兼容） */
   agentId: string | null;
   model: string | null;
+  /**
+   * 交付层画像（体验治理 P0/P1）：这一轮的正文是「增量 / 突发 / 整段 / 累计快照 /
+   * 整段修订 / 无正文」以及到达节拍（事件数、首个正文时刻、跨度、最大间隔）。
+   * 与首字分段并列单列，不混进 TTFT —— 它描述的是「怎么到的」，不是「多慢」。
+   * 未采集到时为 null（不编造形状）。
+   */
+  delivery: DeliveryProfile | null;
 }
 
 interface RevealSample {
@@ -59,7 +72,8 @@ export function buildTimingSummary(
   marks: ServerTimingMarks | null | undefined,
   t3: number | null,
   revealDelayMs: number | null,
-  attribution?: TimingAttribution | null
+  attribution?: TimingAttribution | null,
+  delivery?: DeliveryProfile | null
 ): TimingSummary | null {
   if (!marks || !isFiniteEpoch(marks.t0) || !isFiniteEpoch(marks.t1)) return null;
   const t2 = isFiniteEpoch(marks.t2) ? marks.t2 : null;
@@ -78,6 +92,7 @@ export function buildTimingSummary(
         : null,
     agentId: attribution?.agentId ?? null,
     model: attribution?.model ?? null,
+    delivery: delivery ?? null,
   };
 }
 
@@ -113,12 +128,13 @@ export function formatTimingTitle(summary: TimingSummary | null | undefined): st
   if (!summary) return undefined;
   const ms = (v: number | null) => (v === null ? '—' : `${Math.round(v)}ms`);
   const agent = summary.agentId ? ` [${summary.agentId}]` : '';
+  const delivery = summary.delivery ? ` · 交付 ${DELIVERY_MODE_LABEL[summary.delivery.mode]}` : '';
   return [
     `请求在途 ${ms(summary.serverPreMs)}`,
     `服务端首字 ${ms(summary.serverFirstTokenMs)}`,
     `端到端首字 ${ms(summary.ttftMs)}`,
     `UI 平滑 ${ms(summary.uiSmoothMs)}（单列）`,
-  ].join(' · ') + agent;
+  ].join(' · ') + agent + delivery;
 }
 
 // ── 分组统计出口 ────────────────────────────────────────────────────────
@@ -131,6 +147,8 @@ export interface TimingGroupStats {
   serverFirstTokenMs: { p50: number | null; p95: number | null };
   ttftMs: { p50: number | null; p95: number | null };
   uiSmoothMs: { p50: number | null; p95: number | null };
+  /** 这一组里各交付形态的样本数（增量 / 突发 / 整段 / 累计快照 / 整段修订 / 无正文） */
+  deliveryModes: Record<DeliveryMode, number>;
 }
 
 export interface TimingStatsReport {
@@ -158,6 +176,17 @@ function groupStats(key: string, group: TimingSummary[]): TimingGroupStats {
     .map(s => s.uiSmoothMs)
     .filter((v): v is number => v !== null)
     .sort((a, b) => a - b);
+  const deliveryModes: Record<DeliveryMode, number> = {
+    incremental: 0,
+    burst: 0,
+    snapshot: 0,
+    cumulative: 0,
+    revision: 0,
+    empty: 0,
+  };
+  for (const s of group) {
+    if (s.delivery) deliveryModes[s.delivery.mode] += 1;
+  }
   return {
     agentId,
     model: model || null,
@@ -166,6 +195,7 @@ function groupStats(key: string, group: TimingSummary[]): TimingGroupStats {
     serverFirstTokenMs: { p50: percentile(sft, 50), p95: percentile(sft, 95) },
     ttftMs: { p50: percentile(ttft, 50), p95: percentile(ttft, 95) },
     uiSmoothMs: { p50: percentile(smooth, 50), p95: percentile(smooth, 95) },
+    deliveryModes,
   };
 }
 

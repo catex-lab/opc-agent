@@ -10,6 +10,9 @@
  *   1. **到达登记**：每批新到文本记一条 `{ from, to, at }`（何时、从哪到哪）；
  *   2. **线性展开**：每个字在它那一批到达后的 `REVEAL_SPREAD_MS` 内匀速出现，
  *      到期时刻（deadline）是硬约束 —— 晚到的批次会自动追上，不会越积越慢；
+ *      推进取 `ceil`（2026-12-20 改）：到达后的第一帧就能露出这批的第一个字，
+ *      不再因为 `floor` 在 1–3 字的小批量上要等到进度走完一整字才可见
+ *      （旧实测首批首字延迟 128–176ms，高于「增量可见 <100ms」的目标）；
  *   3. **词边界对齐**：揭示游标不落在英文/数字词的中间（CJK 每字自成单位），
  *      词还没写完（后面仍在等 token）时先停在词首，避免「半个单词闪一下再补全」；
  *   4. **大块有限时长展开**：断线补帧 / 整段返回通道一次送来几百上千字时，
@@ -37,6 +40,19 @@ export const JUMP_TAIL = 120;
 export const REVEAL_SPREAD_MS = 340;
 
 /**
+ * 小批量快车道（2026-12-20 加入，体验治理 P1）。
+ *
+ * 增量通道逐 token 到达时一批只有 1–5 个字；按 340ms 展开意味着每个字要
+ * 0.34 秒才露头，实测首字延迟 128–176ms，稳态滞后 ~170ms。小批量本来就没有
+ * 「一次窜一截」的问题，用 60ms 短展开即可：首字下一帧可见（≤16ms），
+ * 整批 ≤64ms 展完；大批量（> {@link SMALL_BATCH_MAX_CHARS}）仍走 340ms–1200ms
+ * 的体量公式（`verify:smooth-text` 的 `spreadForBatch(10) === REVEAL_SPREAD_MS`
+ * 契约不变）。
+ */
+export const SMALL_BATCH_MAX_CHARS = 6;
+export const SMALL_BATCH_SPREAD_MS = 60;
+
+/**
  * 一次性大块到达时的展开参数（2026-12-19 加入）。
  *
  * 背景：只支持「整段完成才吐一次」的通道（ACP 的 deepseek-harness、Hermes 的收尾
@@ -54,6 +70,8 @@ export const MAX_SNAPSHOT_MS = 1200;
 /** 一批 len 字的到达应分摊的展开时长（ms） */
 export function spreadForBatch(len: number, base: number = REVEAL_SPREAD_MS): number {
   if (len <= 0) return base;
+  // 小批量走快车道：1–6 字的增量批 60ms 展完，不再被 340ms 基数拖慢
+  if (len <= SMALL_BATCH_MAX_CHARS) return Math.min(base, SMALL_BATCH_SPREAD_MS);
   return Math.min(MAX_SNAPSHOT_MS, Math.max(base, len * SNAPSHOT_MS_PER_CHAR));
 }
 
@@ -112,6 +130,19 @@ export function arriveText(prev: PacingState, text: string, at: number): PacingS
   }
   const from = prev.source.length;
   const to = text.length;
+  const last = prev.arrivals[prev.arrivals.length - 1];
+  // 同一拍到达的多条增量合并成一批（2026-12-20）：否则同 tick 连写 80 条 5 字 delta
+  // 会各自按小批量 60ms 展开 —— 合起来 400 字在 60ms 内倾泻（单帧上百字）。
+  // 合并后按总字数重新分摊时长（403 字 → 806ms），与「一帧收到一整批」同形。
+  if (last && last.at === at && last.to === from) {
+    const merged: TextArrival = {
+      from: last.from,
+      to,
+      at,
+      spread: spreadForBatch(to - last.from),
+    };
+    return { source: text, shown: prev.shown, arrivals: [...prev.arrivals.slice(0, -1), merged] };
+  }
   return {
     source: text,
     shown: prev.shown,
@@ -263,7 +294,11 @@ export function advancePacing(
     else pending = true;
   }
 
-  let next = Math.max(settled, Math.floor(cursor));
+  // 2026-12-20：floor → ceil —— 到达后第一帧就能露出这批的第一个字（1–3 字的小批量
+  // 用 floor 要等进度走完一整字才可见，实测首字延迟 128–176ms）。cursor 不会超过
+  // 末批 to（各批 progress ≤ 1 且区间连续），所以 ceil 也不会越界多吐字；
+  // 减 1e-6 防止浮点误差把整数值抬成下一个整数。
+  let next = Math.max(settled, Math.ceil(cursor - 1e-6));
 
   next = wordEdge(prev.source, next, pending);
   // 2026-12-19：切分点回退到字素簇边界 —— 不拆代理对 / 组合字符 / ZWJ 序列。

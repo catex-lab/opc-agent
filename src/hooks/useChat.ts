@@ -10,10 +10,13 @@ import { push as pushPermission, markSessionEnded } from '../permissions/permiss
 import { createRunStream, type RunStreamEngine, type RunStreamRun } from '../lib/run-stream';
 // 工作流脚本那条独立端点仍直接读 SSE，不走 run 引擎。
 import { readSseStream } from '../lib/sse-parse';
+// 体验治理 P0：正文交付画像（增量/突发/整段/累计快照），与首字分段并列单列。
+import { createDeliveryTracker, deliveryObservationOf } from '../lib/deliveryProfile';
 import { notifyRunsChanged } from './useBackgroundTasks';
 import {
   applyRunEvent,
   sealOpenBlocks,
+  textEventInfo,
   textOfBlocks,
   thinkingOfBlocks,
   toolCallsOfBlocks,
@@ -807,6 +810,8 @@ export function useChat(options: UseChatOptions) {
       /** A210：本轮首个正文增量到达前端的时刻（t3）。断线重放也走同一个
        *  handleEvent，所以这个变量按 send() 一轮一份，不放在 hook 级 state。 */
       let firstContentAt: number | null = null;
+      /** 体验治理 P0：本轮正文交付画像的累加器（block_open/delta/patch 逐条喂） */
+      const deliveryTracker = createDeliveryTracker();
       /** 重连可能重放 run_end，汇总只允许发布一次 */
       let timingPublished = false;
       /** A210 归因：run_start 事件携带的 agentId + modelEffective，run_end 汇总时带上 */
@@ -953,15 +958,18 @@ export function useChat(options: UseChatOptions) {
           case 'block_close':
           case 'snapshot':
             if (typeof data.seq === 'number' && runId) ctx.noteSeq(runId, data.seq);
-            // A210：t3 与服务端 t2 用同一判据 —— 正文增量（channel=text）或 text 型
-            // block_open 才算「首字」；思考（channel=thinking）与工具（input/output）不算。
-            // 判据两边写死同一条，否则分段相减会量到不同的东西。
-            if (
-              firstContentAt === null &&
-              ((data.type === 'block_delta' && data.channel === 'text') ||
-                (data.type === 'block_open' && data.block?.type === 'text'))
-            ) {
+            // A210 + 体验治理 P1：t3 与服务端 t2 用同一判据（shared/blocks.textEventInfo）——
+            // text 型 block_open（snapshot）/ channel=text 的 block_delta（append）/
+            // 带 text 的 block_patch（replace，空块后整段补发的通道以前 t3 永远是 null）。
+            // 思考（channel=thinking）与工具（input/output）不算。
+            if (firstContentAt === null && textEventInfo(data) !== null) {
               firstContentAt = Date.now();
+            }
+            // 体验治理 P0/P1：每条正文到达（open / delta / patch）记一次交付观察，
+            // 判据与首字同源；整段 patch 只计新增后缀（prevText = 应用前的正文全文）。
+            {
+              const deliveryObs = deliveryObservationOf(data, Date.now(), textOfBlocks(blocks));
+              if (deliveryObs) deliveryTracker.observe(deliveryObs);
             }
             if (applyRunEvent(blocks, data as RunEvent) && runId) ctx.schedule(runId);
             break;
@@ -1024,6 +1032,8 @@ export function useChat(options: UseChatOptions) {
               const reveal = takeReveal();
               timingSummary = buildTimingSummary(marks, firstContentAt, reveal?.delayMs ?? null, runAttribution);
               if (timingSummary) {
+                // 体验治理 P0：交付画像挂在同一份汇总上（单列，不并入 TTFT）
+                timingSummary.delivery = deliveryTracker.summary();
                 publishTiming(timingSummary);
                 timingPublished = true;
               }

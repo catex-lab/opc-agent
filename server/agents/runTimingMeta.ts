@@ -17,6 +17,8 @@
  * t4−t3 必须在前端单独算，不能并进 TTFT —— 那是动画延迟，不是 Agent 慢。
  */
 
+import { textEventInfo } from '../../shared/blocks';
+
 export interface RunTimingMarks {
   t0: number;
   t1: number;
@@ -77,16 +79,13 @@ export function peekRunTiming(runId: string): RunTimingMarks | null {
 /**
  * 判断一条 RunEvent 是否算「首个正文」。
  *
- * 只认 `channel === 'text'` 的增量（投影器给思考块发的是 `thinking`，给工具块发的是
- * `input`/`output`）。旧写法 `channel !== 'thinking'` 把工具输出也算成正文，且当时
- * 投影器把思考增量也标成 `text` ⇒ 思考首字被记成正文首字（2026-12-19 实测）。
+ * 判据统一收口到 `shared/blocks.ts` 的 {@link textEventInfo}（体验治理 P1）：
+ *   · text 型 `block_open`（首段随 open 下发，snapshot 语义）；
+ *   · `channel === 'text'` 的 `block_delta`（append 语义）；
+ *   · 带字符串 `text` 的 `block_patch`（replace 语义 —— 空块后整段补发的通道
+ *     以前 t2 会永远是 null，首字分段整段缺失）。
+ * 思考（channel=thinking）与工具（input/output）不算；`snapshot` 重放不算。
  */
-export function isFirstContentEvent(event: { type: string; channel?: string; block?: { type?: string } }): boolean {
-  if (event.type === 'block_delta') {
-    return event.channel === 'text';
-  }
-  if (event.type === 'block_open') {
-    return event.block?.type === 'text';
-  }
-  return false;
+export function isFirstContentEvent(event: unknown): boolean {
+  return textEventInfo(event) !== null;
 }

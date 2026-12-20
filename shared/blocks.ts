@@ -704,6 +704,73 @@ export function textOfBlocks(blocks: readonly Block[]): string {
 }
 
 /**
+ * 正文事件的显式到达语义（体验治理 P1，2026-12-20）。
+ *
+ *   append   —— 增量追加：`block_delta` 且 `channel === 'text'`，只把 `text` 追加到块尾；
+ *   replace  —— 整段替换：`block_patch` 带字符串 `text`，**替换**整块正文
+ *               （累计快照也走这条：调用方只应把前缀增长部分算作「新增」，
+ *                修订内容按整段替换处理，绝不再拼接到旧文本后面）；
+ *   snapshot —— 块打开自带首段文本：`block_open` 且 `block.type === 'text'`
+ *               （投影器契约：首段内容随 open 一起下发，不再补发 delta）。
+ *
+ * 为什么要有这一层：首字判据（server runTimingMeta / 前端 useChat）、交付画像
+ * （deliveryProfile）、回放器过去各自手写 `type === 'block_delta' && channel === 'text'`
+ * 之类的条件 —— 三处口径迟早漂移（曾经思考增量被当成正文首字就是例子）。
+ * 现在全仓只认这一份判据；`snapshot`（整轮全量重放）不携带单块正文，不在此列。
+ */
+export interface TextEventInfo {
+  /** 事件形态：open = text 块打开；delta = 正文增量；patch = 整段替换 */
+  origin: 'open' | 'delta' | 'patch';
+  /** 语义：append 只追加新后缀；replace 整段替换；snapshot 块打开自带首段 */
+  semantics: 'append' | 'replace' | 'snapshot';
+  /** 目标块 id（缺字段时为空串，不编造） */
+  blockId: string;
+  /** 事件载荷文本（增量串 / 整段文本 / open 首段；缺字段时为空串） */
+  text: string;
+}
+
+/** 把一条事件归类为「正文事件」并给出显式语义；不是正文事件返回 null */
+export function textEventInfo(ev: unknown): TextEventInfo | null {
+  if (!ev || typeof ev !== 'object') return null;
+  const e = ev as {
+    type?: unknown;
+    channel?: unknown;
+    blockId?: unknown;
+    delta?: unknown;
+    block?: { id?: unknown; type?: unknown; text?: unknown } | null;
+    patch?: unknown;
+  };
+  if (e.type === 'block_open' && e.block && e.block.type === 'text') {
+    return {
+      origin: 'open',
+      semantics: 'snapshot',
+      blockId: typeof e.block.id === 'string' ? e.block.id : '',
+      text: typeof e.block.text === 'string' ? e.block.text : '',
+    };
+  }
+  if (e.type === 'block_delta' && e.channel === 'text') {
+    return {
+      origin: 'delta',
+      semantics: 'append',
+      blockId: typeof e.blockId === 'string' ? e.blockId : '',
+      text: typeof e.delta === 'string' ? e.delta : '',
+    };
+  }
+  if (e.type === 'block_patch' && e.patch && typeof e.patch === 'object') {
+    const text = (e.patch as { text?: unknown }).text;
+    if (typeof text === 'string') {
+      return {
+        origin: 'patch',
+        semantics: 'replace',
+        blockId: typeof e.blockId === 'string' ? e.blockId : '',
+        text,
+      };
+    }
+  }
+  return null;
+}
+
+/**
  * 合并**相邻且完全相同**的正文块（界面最后一道重复兜底）。
  *
  * 只在相邻时合并：中间隔了工具/思考块的同文正文属于不同阶段，不该吞。
