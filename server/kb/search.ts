@@ -28,6 +28,14 @@ export const DEFAULT_SCOPE: KbScope = 'workspace';
 export const DEFAULT_TOP_K = 4;
 export const DEFAULT_MAX_TOKENS = 1600;
 
+/**
+ * 检索与图谱共用的可见性谓词：单聊 normal + 群聊 source_only 都是用户可见内容。
+ *
+ * 群聊切片（source_only）从「仅本群可见」放开到「用户可见的群聊内容」，
+ * 真正的越权边界仍由范围策略（project/all 需显式 allow）负责。
+ */
+export const KB_VISIBLE_SQL = `(c.visibility = 'normal' OR (c.source_kind = 'group' AND c.visibility = 'source_only'))`;
+
 export class KbSearchError extends Error {
   readonly code: string;
   constructor(code: string, message: string) {
@@ -400,7 +408,7 @@ export function searchKnowledge(options: KbSearchOptions): KbSearchResponse {
   //
   // 收紧方式：在该 WHERE 再加 `OR c.session_id = 当前会话` 之类的群成员判定，
   // 越权语义保持不变（仍由 buildScopeWhere 抛 knowledge_base_scope_denied）。
-  const visibilitySql = `(c.visibility = 'normal' OR (c.source_kind = 'group' AND c.visibility = 'source_only'))`;
+  const visibilitySql = KB_VISIBLE_SQL;
 
   const terms = termsOf(query);
   const useLike = Array.from(query).length < 3 || hasShortTerm(terms);

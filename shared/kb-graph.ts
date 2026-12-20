@@ -1,0 +1,114 @@
+/**
+ * 知识库关系图谱（P0）共享契约。
+ *
+ * 前后端共用这一份：节点/边/响应字段与错误码只在这里定义，服务端派生与
+ * 前端渲染都不许各自再抄一份 —— 字段名漂了不会报错，只会静默读不到。
+ *
+ * 隐私红线（与检索同口径）：响应里只有脱敏后的 title / summary / snippet，
+ * **没有 content 全文**；范围校验在服务端复用 `buildScopeWhere`。
+ */
+
+export type KbGraphScope = 'session' | 'workspace' | 'project' | 'all';
+
+/** 默认/最大返回会话数（按切片数、最近活跃排序后截断）。 */
+export const KB_GRAPH_DEFAULT_LIMIT = 200;
+export const KB_GRAPH_MAX_LIMIT = 200;
+
+/** 主题（星团锚点）上限与最小成员数：单个会话不成团。 */
+export const KB_GRAPH_MAX_TOPICS = 30;
+export const KB_GRAPH_TOPIC_MIN_SESSIONS = 2;
+
+/** 语义相近边：每个会话最多保留几条（按相似度降序贪心加边、每点度数上限）。 */
+export const KB_GRAPH_SEMANTIC_TOPK = 3;
+
+/** 主题色档数（6 个低饱和无蓝相主题色，具体色值由 UI 层令牌映射）。 */
+export const KB_GRAPH_COLOR_SLOTS = 6;
+
+/**
+ * 图谱接口错误码。
+ *
+ * 范围越权沿用检索的 `knowledge_base_scope_denied`（不另造一个码，前端与
+ * 闸门按同一码判断 403），这里只放图谱独有的三类。
+ */
+export const KB_GRAPH_ERROR_CODES = {
+  badParam: 'kb_graph_bad_param',
+  sessionNotFound: 'kb_graph_session_not_found',
+  failed: 'kb_graph_failed',
+} as const;
+
+export interface KbGraphTopicRef {
+  id: string;
+  weight: number;
+}
+
+export interface KbGraphSessionNode {
+  /** 节点 id：`s:<sessionId>` */
+  id: string;
+  type: 'session';
+  sessionId: string;
+  /** 已脱敏、截断的会话标题 */
+  title: string;
+  kind: 'direct' | 'group';
+  agents: string[];
+  workspaceKey: string | null;
+  projectId: string | null;
+  chunkCount: number;
+  timeStart: string;
+  timeEnd: string;
+  topics: KbGraphTopicRef[];
+  /** 被引用总次数（引用边入边的 count 之和） */
+  citedBy: number;
+  /** 无语义边、无引用进出 */
+  orphan: boolean;
+}
+
+export interface KbGraphTopicNode {
+  /** 节点 id：`t:<序号>` */
+  id: string;
+  type: 'topic';
+  name: string;
+  /** 0..KB_GRAPH_COLOR_SLOTS-1，映射到 UI 的主题色令牌 */
+  colorIndex: number;
+  sessionCount: number;
+}
+
+export type KbGraphNode = KbGraphSessionNode | KbGraphTopicNode;
+
+export type KbGraphEdgeKind = 'topic' | 'semantic' | 'citation';
+
+export interface KbGraphEdge {
+  id: string;
+  /** 节点 id（`s:...` 或 `t:...`） */
+  source: string;
+  target: string;
+  kind: KbGraphEdgeKind;
+  weight: number;
+  /** 仅引用边：同一对会话被引用的次数（>1 时 UI 标 ×N） */
+  count?: number;
+  /** 仅引用边：被引片段摘要（已脱敏，≤240 字） */
+  reason?: string;
+}
+
+export interface KbGraphStats {
+  sessions: number;
+  topics: number;
+  edges: number;
+  orphans: number;
+  /** 引用了但来源切片已不存在（被清理/重建）而丢弃的条数 */
+  droppedCitations: number;
+}
+
+export interface KbGraphDegraded {
+  /** true = 向量层关闭或无可用向量，语义边与主题聚类不可用 */
+  vectors: boolean;
+}
+
+export interface KbGraphResponse {
+  scopeApplied: KbGraphScope;
+  generatedAt: string;
+  degraded: KbGraphDegraded;
+  nodes: KbGraphNode[];
+  edges: KbGraphEdge[];
+  stats: KbGraphStats;
+  truncated: boolean;
+}
