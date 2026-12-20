@@ -97,6 +97,8 @@ export interface GraphSidebarProps {
   onToggleFocus: () => void;
   onFocusDepthChange: (depth: number) => void;
   onOpenTrace: () => void;
+  timelineActive: boolean;
+  onToggleTimeline: () => void;
 }
 
 export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
@@ -137,6 +139,8 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
     onToggleFocus,
     onFocusDepthChange,
     onOpenTrace,
+    timelineActive,
+    onToggleTimeline,
   } = props;
 
   const relationCount = (kind: keyof GraphRelations): number => {
@@ -286,6 +290,15 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
             ))}
           </div>
           <p className="kb-graph-hint-text">聚焦时单击节点即以它为中心重定图。</p>
+          <label className="kb-graph-set-toggle">
+            <input
+              type="checkbox"
+              checked={timelineActive}
+              data-kb-graph-timeline-toggle
+              onChange={onToggleTimeline}
+            />
+            按时间轴回放
+          </label>
           <button
             type="button"
             className="kb-graph-link-btn"

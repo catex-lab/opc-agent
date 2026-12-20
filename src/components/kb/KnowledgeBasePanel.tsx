@@ -67,6 +67,12 @@ import {
 } from './graph/graphFilter';
 import { DEFAULT_LAYOUT_PARAMS, type LayoutParams } from './graph/graphLayout';
 import { buildFocus, clampFocusDepth } from './graph/graphFocus';
+import {
+  TIMELINE_STEP_MS,
+  buildTimelineGraph,
+  buildTimelineStops,
+} from './graph/graphTimeline';
+import { TimelineBar } from './graph/TimelineBar';
 import { GraphTrace } from './graph/GraphTrace';
 
 export const KB_SCOPE_STORAGE_PREFIX = 'opc.kb.scope.';
@@ -172,7 +178,20 @@ export function KnowledgeBasePanel({
   const [graphTrace, setGraphTrace] = useState<KbGraphTraceResponse | null>(null);
   const [graphTraceLoading, setGraphTraceLoading] = useState(false);
   const [graphTraceError, setGraphTraceError] = useState('');
+  const [timelineActive, setTimelineActive] = useState(false);
+  const [timelineCursor, setTimelineCursor] = useState(0);
+  const [timelinePlaying, setTimelinePlaying] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(false);
   const graphCanvasRef = useRef<GraphCanvasHandle | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setReduceMotion(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
 
   // E1：弹层此前只有 role=dialog + aria-modal，键盘用户实际被困在背后 ——
   // 没有 Esc 关闭、没有 aria-labelledby、打开后焦点还在触发按钮上。
@@ -254,6 +273,9 @@ export function KnowledgeBasePanel({
     setGraphTraceOpen(false);
     setGraphTrace(null);
     setGraphTraceError('');
+    setTimelineActive(false);
+    setTimelineCursor(0);
+    setTimelinePlaying(false);
     setGraphQuery('');
     setGraphRelations(DEFAULT_GRAPH_RELATIONS);
     setGraphTopicId(null);
@@ -501,6 +523,33 @@ export function KnowledgeBasePanel({
     [graphData, graphRelations, graphTopicId, graphAgentId, graphShowOrphans, graphQuery, agents]
   );
 
+  // 时间轴切片：先按 time_end 过滤，再叠加聚焦；两层的输出形状一致。
+  const timelineStops = useMemo(() => buildTimelineStops(filteredGraph), [filteredGraph]);
+  const timelineGraph = useMemo(
+    () =>
+      timelineActive
+        ? buildTimelineGraph(filteredGraph, timelineStops, timelineCursor)
+        : filteredGraph,
+    [timelineActive, filteredGraph, timelineStops, timelineCursor]
+  );
+  useEffect(() => {
+    if (timelineCursor > timelineStops.length - 1) {
+      setTimelineCursor(Math.max(0, timelineStops.length - 1));
+    }
+  }, [timelineCursor, timelineStops.length]);
+  useEffect(() => {
+    if (!open || view !== 'graph' || !timelineActive || !timelinePlaying || reduceMotion) return;
+    if (timelineCursor >= timelineStops.length - 1) {
+      setTimelinePlaying(false);
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setTimelineCursor(current => Math.min(current + 1, timelineStops.length - 1)),
+      TIMELINE_STEP_MS
+    );
+    return () => window.clearTimeout(timer);
+  }, [open, view, timelineActive, timelinePlaying, reduceMotion, timelineCursor, timelineStops.length]);
+
   // 聚焦中心优先级：显式重定中心 > 当前选中 > 本会话 > 图上第一个可见节点。
   const focusCenter = useMemo(() => {
     if (!graphFocusActive) return null;
@@ -508,21 +557,21 @@ export function KnowledgeBasePanel({
       graphFocusCenter,
       graphSelectedId,
       `s:${sessionId}`,
-      filteredGraph.nodes[0]?.id,
+      timelineGraph.nodes[0]?.id,
     ];
-    return candidates.find(id => !!id && filteredGraph.nodeById.has(id)) ?? null;
-  }, [graphFocusActive, graphFocusCenter, graphSelectedId, sessionId, filteredGraph]);
+    return candidates.find(id => !!id && timelineGraph.nodeById.has(id)) ?? null;
+  }, [graphFocusActive, graphFocusCenter, graphSelectedId, sessionId, timelineGraph]);
 
   const focusedGraph = useMemo(
-    () => buildFocus(filteredGraph, focusCenter, graphFocusDepth),
-    [filteredGraph, focusCenter, graphFocusDepth]
+    () => buildFocus(timelineGraph, focusCenter, graphFocusDepth),
+    [timelineGraph, focusCenter, graphFocusDepth]
   );
 
   const selectedSessionId = useMemo(() => {
     if (!graphSelectedId) return null;
-    const node = filteredGraph.nodeById.get(graphSelectedId);
+    const node = timelineGraph.nodeById.get(graphSelectedId);
     return node?.type === 'session' ? node.sessionId : null;
-  }, [graphSelectedId, filteredGraph]);
+  }, [graphSelectedId, timelineGraph]);
 
   // 片段时序链只在「聚焦 + 选中会话」时读取，避免每次打开图谱都拉一串切片。
   useEffect(() => {
@@ -648,6 +697,24 @@ export function KnowledgeBasePanel({
       return !value;
     });
   }, [graphSelectedId, sessionId]);
+
+  const toggleTimeline = useCallback(() => {
+    setTimelineActive(active => {
+      if (active) {
+        setTimelinePlaying(false);
+        setTimelineCursor(0);
+      } else {
+        setTimelineCursor(0);
+        setTimelinePlaying(!reduceMotion);
+      }
+      return !active;
+    });
+  }, [reduceMotion]);
+
+  const seekTimeline = useCallback((cursor: number) => {
+    setTimelineCursor(cursor);
+    setTimelinePlaying(false);
+  }, []);
 
   const focusGraphChunk = useCallback((targetSessionId: string) => {
     const nodeId = `s:${targetSessionId}`;
@@ -831,6 +898,8 @@ export function KnowledgeBasePanel({
                 onToggleFocus={toggleGraphFocus}
                 onFocusDepthChange={depth => setGraphFocusDepth(clampFocusDepth(depth))}
                 onOpenTrace={() => setGraphTraceOpen(true)}
+                timelineActive={timelineActive}
+                onToggleTimeline={toggleTimeline}
               />
               <div className="kb-graph-center">
                 {graphData?.degraded.vectors && !graphError ? (
@@ -901,16 +970,35 @@ export function KnowledgeBasePanel({
                     </button>
                   </div>
                   <div className="kb-graph-stats" data-kb-graph-stats>
-                    {KB_SCOPE_LABEL[scope]} · {filteredGraph.stats.sessions} 个会话 ·{' '}
-                    {filteredGraph.stats.topics} 个主题 · {filteredGraph.stats.edges} 条关系
-                    {filteredGraph.stats.matched > 0
-                      ? ` · 命中 ${filteredGraph.stats.matched}`
+                    {KB_SCOPE_LABEL[scope]} · {focusedGraph.stats.sessions} 个会话 ·{' '}
+                    {focusedGraph.stats.topics} 个主题 · {focusedGraph.stats.edges} 条关系
+                    {focusedGraph.stats.matched > 0
+                      ? ` · 命中 ${focusedGraph.stats.matched}`
                       : ''}
                   </div>
                   <div className="kb-graph-canvas-hint">
                     拖动平移 · 滚轮缩放 · 点击选中 · 双击打开会话
                   </div>
                 </GraphCanvas>
+                {timelineActive ? (
+                  <TimelineBar
+                    stops={timelineStops}
+                    cursor={timelineCursor}
+                    playing={timelinePlaying}
+                    reduceMotion={reduceMotion}
+                    onSeek={seekTimeline}
+                    onTogglePlay={() => setTimelinePlaying(value => !value)}
+                    onReset={() => {
+                      setTimelineCursor(0);
+                      setTimelinePlaying(false);
+                    }}
+                    onClose={() => {
+                      setTimelineActive(false);
+                      setTimelinePlaying(false);
+                      setTimelineCursor(0);
+                    }}
+                  />
+                ) : null}
               </div>
               <GraphInspector
                 graph={graphData}

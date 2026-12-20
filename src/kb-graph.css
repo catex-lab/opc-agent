@@ -1253,6 +1253,94 @@
   -webkit-line-clamp: 2;
 }
 
+/* ========== P2 时间轴回放 ========== */
+.kb-graph-timeline {
+  position: absolute;
+  z-index: 18;
+  right: 16px;
+  bottom: 56px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--tc-hairline-strong);
+  border-radius: var(--tc-radius-panel);
+  background: var(--tc-surface-raised);
+  box-shadow: var(--td-shadow-2);
+}
+
+.kb-graph-timeline-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.kb-graph-timeline-head b {
+  font-size: var(--text-secondary);
+  color: var(--td-text-color-primary);
+}
+
+.kb-graph-timeline-head span {
+  margin-left: 8px;
+  font-size: var(--text-caption);
+  color: var(--td-text-color-secondary);
+}
+
+.kb-graph-timeline-range {
+  width: 100%;
+  accent-color: var(--td-brand-color);
+}
+
+.kb-graph-timeline-stops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kb-graph-timeline-stop {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--tc-hairline);
+  border-radius: var(--tc-radius-chip);
+  background: var(--tc-surface-content);
+  font-size: var(--text-caption);
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+}
+
+.kb-graph-timeline-stop.is-active {
+  border-color: var(--td-brand-color);
+  background: var(--tc-fill-selected);
+  color: var(--td-text-color-primary);
+}
+
+.kb-graph-timeline-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kb-graph-timeline-foot button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--tc-hairline);
+  border-radius: var(--tc-radius-chip);
+  background: var(--tc-surface-content);
+  font-size: var(--text-caption);
+  color: var(--td-text-color-primary);
+  cursor: pointer;
+}
+
+.kb-graph-timeline-foot button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* ========== P1 引用溯源回放 ========== */
 .kb-graph-trace {
   position: absolute;

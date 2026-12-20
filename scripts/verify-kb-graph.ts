@@ -382,6 +382,7 @@ async function runFrontendPureChecks(): Promise<void> {
   const layoutMod = await import('../src/components/kb/graph/graphLayout.js');
   const paletteMod = await import('../src/components/kb/graph/graphPalette.js');
   const focusMod = await import('../src/components/kb/graph/graphFocus.js');
+  const timelineMod = await import('../src/components/kb/graph/graphTimeline.js');
 
   const topicNode = (id: string, name: string, colorIndex: number, sessionCount: number) => ({
     id,
@@ -1007,6 +1008,85 @@ async function runFrontendPureChecks(): Promise<void> {
     focusSearched.searchMatches === searched.searchMatches &&
       focusSearched.stats.matched <= searched.stats.matched,
     `${focusSearched.stats.matched}/${searched.stats.matched}`
+  );
+
+  /* ── C9 时间轴切片 ── */
+  section('C9 时间轴回放切片');
+  const timeBySession: Record<string, string> = {
+    's:s1': '2026-12-20T01:00:00.000Z',
+    's:s2': '2026-12-20T02:00:00.000Z',
+    's:s3': '2026-12-20T03:00:00.000Z',
+    's:s4': '2026-12-20T04:00:00.000Z',
+  };
+  const timedNodes = nodes.map(node =>
+    node.type === 'session' ? { ...node, timeEnd: timeBySession[node.id] ?? node.timeEnd } : node
+  );
+  const timedFiltered = filterMod.filterGraph({ nodes: timedNodes, edges }, { agentNames });
+  const stops = timelineMod.buildTimelineStops(timedFiltered);
+  ok(
+    '按 time_end 生成 4 个切片，累计会话数递增',
+    stops.length === 4 &&
+      stops.map(stop => stop.sessionCount).join(',') === '1,2,3,4' &&
+      stops.every((stop, index) => index === 0 || stop.timeEnd > stops[index - 1]!.timeEnd),
+    stops.map(stop => `${stop.label}/${stop.sessionCount}`).join(' ')
+  );
+  const frame0 = timelineMod.buildTimelineGraph(timedFiltered, stops, 0);
+  ok(
+    '首帧只含最早会话与仍有成员的主题（2 节点 / 1 边）',
+    frame0.active &&
+      frame0.nodes.map(node => node.id).sort().join(',') === 's:s1,t:1' &&
+      frame0.edges.length === 1 &&
+      frame0.stats.sessions === 1 &&
+      frame0.stats.topics === 1,
+    `${frame0.nodes.map(node => node.id).join(',')} stats=${JSON.stringify(frame0.stats)}`
+  );
+  const frame1 = timelineMod.buildTimelineGraph(timedFiltered, stops, 1);
+  ok(
+    '第二帧加入 s2 与引用边（两端都可见才保留）',
+    frame1.stats.sessions === 2 &&
+      frame1.stats.topics === 2 &&
+      frame1.stats.edges === 3 &&
+      frame1.stats.citationEdges === 1,
+    JSON.stringify(frame1.stats)
+  );
+  const frameLast = timelineMod.buildTimelineGraph(timedFiltered, stops, stops.length - 1);
+  ok(
+    '末帧回到全图且统计与未切片一致',
+    frameLast.nodes.length === timedFiltered.nodes.length &&
+      frameLast.edges.length === timedFiltered.edges.length &&
+      JSON.stringify(frameLast.stats) === JSON.stringify(timedFiltered.stats)
+  );
+  const frameOut = timelineMod.buildTimelineGraph(timedFiltered, stops, 99);
+  ok(
+    'cursor 越界回退原图并标记 inactive',
+    !frameOut.active && frameOut.nodes.length === timedFiltered.nodes.length
+  );
+  const searchedTimeline = filterMod.filterGraph({ nodes: timedNodes, edges }, { agentNames, query: '流式' });
+  const searchedStops = timelineMod.buildTimelineStops(searchedTimeline);
+  const searchedFrame = timelineMod.buildTimelineGraph(
+    searchedTimeline,
+    searchedStops,
+    searchedStops.length - 1
+  );
+  ok(
+    '搜索态切片保留命中集合并重算命中数',
+    searchedFrame.searchMatches === searchedTimeline.searchMatches &&
+      searchedFrame.stats.matched === searchedTimeline.stats.matched,
+    `${searchedFrame.stats.matched}/${searchedTimeline.stats.matched}`
+  );
+  const manyNodes = Array.from({ length: 12 }, (_, index) => ({
+    ...sessionNode(`m${index}`, `会话 ${index}`, [], []),
+    id: `s:m${index}`,
+    timeEnd: `2026-12-20T${String(index + 1).padStart(2, '0')}:00:00.000Z`,
+  }));
+  const manyFiltered = filterMod.filterGraph({ nodes: manyNodes, edges: [] }, {});
+  const manyStops = timelineMod.buildTimelineStops(manyFiltered);
+  ok(
+    '超过 8 个时刻等距抽样且保留首末',
+    manyStops.length === timelineMod.TIMELINE_MAX_STOPS &&
+      manyStops[0]!.timeEnd === manyNodes[0]!.timeEnd &&
+      manyStops[manyStops.length - 1]!.timeEnd === manyNodes[manyNodes.length - 1]!.timeEnd,
+    manyStops.map(stop => stop.timeEnd).join(' → ')
   );
 }
 

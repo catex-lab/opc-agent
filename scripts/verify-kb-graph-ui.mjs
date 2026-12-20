@@ -19,10 +19,11 @@
  *  [10] 打开会话 / 双击会话：切路由并关闭面板；重新打开回到检索视图
  *  [11] 聚焦深度 1/2/3、单击重定中心、片段时序链、溯源五拍回放与定位（P1）
  *  [12] 检索命中卡 → 图谱定位 → 返回原视图（P1）
- *  [13] 降级提示（向量关闭）、错误态与重试、空态、截断提示
- *  [14] 浅 / 深主题换肤（Canvas 像素随令牌变化）与截图
- *  [15] 窄屏 <1120：右栏浮层、关闭按钮、无横向溢出
- *  [16] 全程无 pageerror / console.error
+ *  [13] 时间轴回放：按 time_end 切片、播放/暂停、reduce-motion、关闭（P2）
+ *  [14] 降级提示（向量关闭）、错误态与重试、空态、截断提示
+ *  [15] 浅 / 深主题换肤（Canvas 像素随令牌变化）与截图
+ *  [16] 窄屏 <1120：右栏浮层、关闭按钮、无横向溢出
+ *  [17] 全程无 pageerror / console.error
  *
  * 运行：node scripts/verify-kb-graph-ui.mjs
  */
@@ -1301,8 +1302,80 @@ try {
   ok((await jumpPage.locator('[data-kb-graph-back]').count()) === 0, '返回后「返回检索」按钮消失');
   ok((await panelWidth(jumpPage)) === 680, '返回检索恢复 680 宽', `${await panelWidth(jumpPage)}px`);
 
-  /* ══════════════ [13] 降级 / 错误重试 / 空态 / 截断 ══════════════ */
-  section('[13] 降级提示、错误态与重试、空态、截断提示');
+  /* ══════════════ [13] 时间轴回放（P2） ══════════════ */
+  section('[13] 时间轴切片、播放/暂停、reduce-motion 与关闭');
+  const timelinePage = await openPage('ready', { reduced: false });
+  await enterGraph(timelinePage);
+  ok((await timelinePage.locator('[data-kb-graph-timeline-toggle]').count()) === 1, '左栏有时间轴开关');
+  ok((await timelinePage.locator('[data-kb-graph-timeline]').count()) === 0, '默认不显示时间轴');
+  await timelinePage.locator('[data-kb-graph-timeline-toggle]').click();
+  await timelinePage.waitForSelector('[data-kb-graph-timeline]');
+  await timelinePage.waitForFunction(
+    () => document.querySelector('[data-kb-graph-timeline-range]').value === '0'
+  );
+  await waitMarkerIds(timelinePage, ['s:s5']);
+  const timelineInitial = await timelinePage.evaluate(() => ({
+    count: document.querySelector('[data-kb-graph-timeline-count]').innerText,
+    stats: document.querySelector('[data-kb-graph-stats]').innerText,
+    stops: document.querySelectorAll('[data-kb-graph-timeline-stop]').length,
+    playDisabled: document.querySelector('[data-kb-graph-timeline-play]').disabled,
+  }));
+  ok(timelineInitial.count.includes('第 1/5 帧') && timelineInitial.count.includes('累计 1 个会话'), '首帧文案含帧号与累计会话数', timelineInitial.count);
+  ok(timelineInitial.stops === 5, '按 5 个 time_end 生成时间轴刻度', `${timelineInitial.stops} 个`);
+  ok(timelineInitial.stats.includes('1 个会话') && timelineInitial.stats.includes('0 条关系'), '首帧统计按可见节点重算', timelineInitial.stats);
+  ok(!timelineInitial.playDisabled, '非 reduce-motion 下播放按钮可用');
+  await timelinePage.locator('[data-kb-graph-timeline-play]').click();
+  await timelinePage.waitForFunction(() =>
+    document.querySelector('[data-kb-graph-timeline-play]').innerText.includes('播放')
+  );
+  await timelinePage.locator('[data-kb-graph-timeline-stop="4"]').click();
+  await waitMarkerIds(timelinePage, ['s:s1', 's:s2', 's:s3', 's:s4', 's:s5', 't:0', 't:1']);
+  ok((await timelinePage.locator('[data-kb-graph-timeline-range]').inputValue()) === '4', '点末刻度跳到末帧');
+  ok(
+    (await statsText(timelinePage)).includes('5 个会话') &&
+      (await statsText(timelinePage)).includes('9 条关系'),
+    '末帧恢复全图统计',
+    await statsText(timelinePage)
+  );
+  await timelinePage.locator('[data-kb-graph-timeline-reset]').click();
+  await waitMarkerIds(timelinePage, ['s:s5']);
+  await timelinePage.locator('[data-kb-graph-timeline-play]').click();
+  await timelinePage.waitForFunction(
+    () => document.querySelector('[data-kb-graph-timeline-range]').value === '1',
+    null,
+    { timeout: 3000 }
+  );
+  ok(true, '播放会按固定间隔推进到下一帧');
+  await timelinePage.locator('[data-kb-graph-timeline-play]').click();
+  const pausedFrame = await timelinePage.locator('[data-kb-graph-timeline-range]').inputValue();
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  ok(
+    (await timelinePage.locator('[data-kb-graph-timeline-range]').inputValue()) === pausedFrame,
+    '暂停后不再推进',
+    `停在第 ${Number(pausedFrame) + 1} 帧`
+  );
+  await timelinePage.locator('[data-kb-graph-timeline-close]').click();
+  await timelinePage.waitForSelector('[data-kb-graph-timeline]', { state: 'detached' });
+  ok((await markerIds(timelinePage)).length === 7, '关闭时间轴后恢复全图');
+
+  const reducedPage = await openPage('ready');
+  await enterGraph(reducedPage);
+  await reducedPage.locator('[data-kb-graph-timeline-toggle]').click();
+  await reducedPage.waitForSelector('[data-kb-graph-timeline]');
+  ok(
+    await reducedPage.locator('[data-kb-graph-timeline-play]').isDisabled(),
+    'reduce-motion 下自动播放禁用'
+  );
+  ok(
+    (await reducedPage.locator('.kb-graph-timeline-foot').innerText()).includes('手动拖动'),
+    'reduce-motion 下提示可手动拖动'
+  );
+  await reducedPage.locator('[data-kb-graph-timeline-stop="2"]').click();
+  await waitMarkerIds(reducedPage, ['s:s3', 's:s4', 's:s5', 't:1']);
+  ok((await markerIds(reducedPage)).length === 4, 'reduce-motion 下仍可手动切帧');
+
+  /* ══════════════ [14] 降级 / 错误重试 / 空态 / 截断 ══════════════ */
+  section('[14] 降级提示、错误态与重试、空态、截断提示');
   const degraded = await openPage('degraded');
   await enterGraph(degraded);
   const degradedInfo = await degraded.evaluate(() => ({
@@ -1347,8 +1420,8 @@ try {
   ok(truncatedInfo.tip.includes('仅展示前 200 个会话'), '截断时显示提示', truncatedInfo.tip);
   ok(truncatedInfo.markers === 7, '截断时仍渲染已返回的节点', `${truncatedInfo.markers} 个`);
 
-  /* ══════════════ [14] 浅 / 深主题换肤 ══════════════ */
-  section('[14] 浅 / 深主题换肤与截图');
+  /* ══════════════ [15] 浅 / 深主题换肤 ══════════════ */
+  section('[15] 浅 / 深主题换肤与截图');
   const themePage = await openPage('ready');
   await enterGraph(themePage);
   const samplePixel = () =>
@@ -1382,8 +1455,8 @@ try {
   await frames(themePage, 3);
   ok(true, '浅 / 深截图', join(OUT, 'graph-light.png'));
 
-  /* ══════════════ [15] 窄屏 <1120：右栏浮层 ══════════════ */
-  section('[15] 窄屏 <1120：右栏浮层与关闭');
+  /* ══════════════ [16] 窄屏 <1120：右栏浮层 ══════════════ */
+  section('[16] 窄屏 <1120：右栏浮层与关闭');
   const narrow = await openPage('ready', { viewport: { width: 1000, height: 800 } });
   await enterGraph(narrow);
   const narrowBefore = await narrow.evaluate(() => {
@@ -1437,8 +1510,8 @@ try {
   }
   ok(true, '窄屏截图', join(OUT, 'graph-narrow-inspector.png'));
 
-  /* ══════════════ [16] 无 pageerror / console.error ══════════════ */
-  section('[16] 控制台与页面异常');
+  /* ══════════════ [17] 无 pageerror / console.error ══════════════ */
+  section('[17] 控制台与页面异常');
   const allErrors = tracked.flatMap(item => item.errors);
   ok(allErrors.length === 0, '全程无 pageerror / console.error', allErrors.length ? allErrors.slice(0, 3).join(' | ') : 'clean');
 } finally {
