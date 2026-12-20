@@ -1177,3 +1177,78 @@
     transition: none;
   }
 }
+
+/* ========== P1 聚焦深度与片段时序链 ========== */
+.kb-graph-focus-depths {
+  display: flex;
+  gap: 4px;
+}
+
+.kb-graph-focus-depth {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--tc-hairline);
+  border-radius: var(--tc-radius-chip);
+  background: var(--tc-surface-raised);
+  font-size: var(--text-caption);
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+}
+
+.kb-graph-focus-depth:hover:not(:disabled) {
+  color: var(--td-text-color-primary);
+}
+
+.kb-graph-focus-depth.is-active {
+  border-color: var(--tc-hairline-strong);
+  background: var(--tc-fill-selected);
+  color: var(--td-text-color-primary);
+  font-weight: 600;
+}
+
+.kb-graph-focus-depth:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.kb-graph-chunk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 168px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.kb-graph-chunk {
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--tc-hairline);
+  border-radius: var(--tc-radius-chip);
+  background: var(--tc-surface-raised);
+  text-align: left;
+  cursor: pointer;
+}
+
+.kb-graph-chunk:hover {
+  border-color: var(--tc-hairline-strong);
+  background: var(--tc-fill-hover);
+}
+
+.kb-graph-chunk-time {
+  flex: none;
+  font-size: var(--text-caption);
+  color: var(--td-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-graph-chunk-summary {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--text-secondary);
+  line-height: 1.5;
+  color: var(--td-text-color-primary);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}

@@ -12,8 +12,12 @@ import {
   searchKnowledge,
   type KbScope,
 } from './search.js';
-import { getKnowledgeGraph } from './graph-store.js';
-import { KB_GRAPH_ERROR_CODES, KB_GRAPH_MAX_LIMIT } from '../../shared/kb-graph.js';
+import { getGraphChunks, getKnowledgeGraph } from './graph-store.js';
+import {
+  KB_GRAPH_CHUNK_LIMIT,
+  KB_GRAPH_ERROR_CODES,
+  KB_GRAPH_MAX_LIMIT,
+} from '../../shared/kb-graph.js';
 import {
   backfillAll,
   backfillRecent,
@@ -81,6 +85,60 @@ export function registerKbRoutes(app: Express): void {
         return;
       }
       res.status(500).json({ error: '检索失败', detail: String(err) });
+    }
+  });
+
+  /**
+   * 聚焦视图的切片时序链（P1）：只返回脱敏 summary，不返回 content。
+   * 范围口径与 /api/kb/graph 一致；target 只是范围内的二次过滤。
+   */
+  app.get('/api/kb/graph/chunks', (req, res) => {
+    const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : '';
+    if (!sessionId) {
+      res.status(400).json({ error: 'sessionId 必填', code: KB_GRAPH_ERROR_CODES.badParam });
+      return;
+    }
+    const scope = asScope(req.query.scope);
+    if (req.query.scope !== undefined && scope === undefined) {
+      res.status(400).json({
+        error: 'scope 必须是 session/workspace/project/all',
+        code: KB_GRAPH_ERROR_CODES.badParam,
+      });
+      return;
+    }
+    const target = typeof req.query.target === 'string' ? req.query.target : undefined;
+    if (req.query.target !== undefined && (!target || !target.trim())) {
+      res.status(400).json({ error: 'target 不能为空', code: KB_GRAPH_ERROR_CODES.badParam });
+      return;
+    }
+    let limit: number | undefined;
+    if (req.query.limit !== undefined) {
+      const parsed = Number(req.query.limit);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > KB_GRAPH_CHUNK_LIMIT) {
+        res.status(400).json({
+          error: `limit 必须是 1-${KB_GRAPH_CHUNK_LIMIT} 的整数`,
+          code: KB_GRAPH_ERROR_CODES.badParam,
+        });
+        return;
+      }
+      limit = parsed;
+    }
+    try {
+      res.json(getGraphChunks({ sessionId, scope, target, limit }));
+    } catch (err) {
+      if (err instanceof KbScopeDeniedError) {
+        res.status(403).json({ error: err.message, code: err.code });
+        return;
+      }
+      if (err instanceof KbSearchError && err.code === 'unknown_session') {
+        res.status(404).json({ error: '会话不存在', code: KB_GRAPH_ERROR_CODES.sessionNotFound });
+        return;
+      }
+      if (err instanceof KbSearchError) {
+        res.status(400).json({ error: err.message, code: KB_GRAPH_ERROR_CODES.badParam });
+        return;
+      }
+      res.status(500).json({ error: '切片链读取失败', code: KB_GRAPH_ERROR_CODES.failed });
     }
   });
 

@@ -14,6 +14,9 @@ export type KbGraphScope = 'session' | 'workspace' | 'project' | 'all';
 export const KB_GRAPH_DEFAULT_LIMIT = 200;
 export const KB_GRAPH_MAX_LIMIT = 200;
 
+/** 聚焦视图一次最多取多少个切片（时序链，避免把整段对话铺满右栏）。 */
+export const KB_GRAPH_CHUNK_LIMIT = 40;
+
 /** 主题（星团锚点）上限与最小成员数：单个会话不成团。 */
 export const KB_GRAPH_MAX_TOPICS = 30;
 export const KB_GRAPH_TOPIC_MIN_SESSIONS = 2;
@@ -110,5 +113,27 @@ export interface KbGraphResponse {
   nodes: KbGraphNode[];
   edges: KbGraphEdge[];
   stats: KbGraphStats;
+  truncated: boolean;
+}
+
+/**
+ * 聚焦视图的切片时序链条目（P1）。
+ *
+ * 只有脱敏后的 summary 与时间，**没有 content 全文**；
+ * citationId 与 kb_chunks.id 一致，可用来跟 kb_refs 事件逐条对账。
+ */
+export interface KbGraphChunk {
+  id: string;
+  sessionId: string;
+  summary: string;
+  timeStart: string;
+  timeEnd: string;
+}
+
+/** `GET /api/kb/graph/chunks` 响应；target 不在当前范围时 chunks 为空（不报 404）。 */
+export interface KbGraphChunksResponse {
+  scopeApplied: KbGraphScope;
+  sessionId: string;
+  chunks: KbGraphChunk[];
   truncated: boolean;
 }

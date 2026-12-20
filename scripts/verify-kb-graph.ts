@@ -327,6 +327,7 @@ async function runFrontendPureChecks(): Promise<void> {
   const modelMod = await import('../src/components/kb/graph/graphModel.js');
   const layoutMod = await import('../src/components/kb/graph/graphLayout.js');
   const paletteMod = await import('../src/components/kb/graph/graphPalette.js');
+  const focusMod = await import('../src/components/kb/graph/graphFocus.js');
 
   const topicNode = (id: string, name: string, colorIndex: number, sessionCount: number) => ({
     id,
@@ -892,6 +893,67 @@ async function runFrontendPureChecks(): Promise<void> {
       paletteMod.parseCssColor('not-a-color') === null &&
       paletteMod.parseCssColor('#12') === null
   );
+
+  /* ── C8 聚焦 BFS（P1） ── */
+  section('C8 聚焦 BFS 深度与重定中心');
+  ok(
+    '深度夹在 1–3 且非法值回落到 1',
+    focusMod.clampFocusDepth(0) === 1 &&
+      focusMod.clampFocusDepth(2.9) === 2 &&
+      focusMod.clampFocusDepth(99) === 3 &&
+      focusMod.clampFocusDepth(Number.NaN) === 1
+  );
+  const baseFiltered = filterMod.filterGraph(graph, { agentNames });
+  const focus1 = focusMod.buildFocus(baseFiltered, 's:s1', 1);
+  const focus1Ids = focus1.nodes.map(node => node.id).sort();
+  ok(
+    '1 跳只含中心与一跳邻居（4 节点）',
+    focus1.active &&
+      JSON.stringify(focus1Ids) ===
+        JSON.stringify(['s:s1', 's:s2', 's:s4', 't:1'].sort()),
+    focus1Ids.join(',')
+  );
+  ok(
+    '两端都可见的边才保留（4 条）',
+    focus1.edges.length === 4 &&
+      focus1.edges.every(edge => focus1.nodeById.has(edge.source) && focus1.nodeById.has(edge.target)),
+    focus1.edges.map(edge => edge.id).join(',')
+  );
+  ok(
+    '聚焦统计按可见节点重算（3 会话 / 1 主题）',
+    focus1.stats.sessions === 3 && focus1.stats.topics === 1 && focus1.stats.edges === 4,
+    JSON.stringify(focus1.stats)
+  );
+  const focus2 = focusMod.buildFocus(baseFiltered, 's:s1', 2);
+  ok('2 跳再扩一层（6 节点，s3 尚在 3 跳）', focus2.active && focus2.nodes.length === 6, `${focus2.nodes.length} 节点`);
+  const focus3 = focusMod.buildFocus(baseFiltered, 's:s1', 3);
+  ok(
+    '3 跳覆盖全图（7 节点）',
+    focus3.nodes.length === 7 && focus3.nodes.length > focus2.nodes.length,
+    `${focus3.nodes.length} 节点`
+  );
+  const refocused = focusMod.buildFocus(baseFiltered, 's:s2', 1);
+  ok(
+    '重定中心后邻居集合随中心变化',
+    refocused.active &&
+      JSON.stringify(refocused.nodes.map(node => node.id).sort()) ===
+        JSON.stringify(['s:s1', 's:s2', 't:2'].sort()),
+    refocused.nodes.map(node => node.id).join(',')
+  );
+  const missingCenter = focusMod.buildFocus(baseFiltered, 's:missing', 2);
+  ok(
+    '中心不在图上时回退全图并标记 inactive',
+    !missingCenter.active && missingCenter.nodes.length === 7,
+    `${missingCenter.nodes.length} 节点`
+  );
+  const searched = filterMod.filterGraph(graph, { agentNames, query: '流式' });
+  const focusSearched = focusMod.buildFocus(searched, 's:s1', 2);
+  ok(
+    '搜索命中集合在聚焦后保留（只重算计数）',
+    focusSearched.searchMatches === searched.searchMatches &&
+      focusSearched.stats.matched <= searched.stats.matched,
+    `${focusSearched.stats.matched}/${searched.stats.matched}`
+  );
 }
 
 /* ══════════════ [B] 真服务端 e2e ══════════════ */
@@ -1202,6 +1264,71 @@ async function runE2e(): Promise<void> {
       '会话不存在 → 404 kb_graph_session_not_found',
       missing.status === 404 && missing.body?.code === 'kb_graph_session_not_found',
       JSON.stringify({ s: missing.status, b: missing.body })
+    );
+
+    /* ── 4b. 聚焦切片时序链（P1） ── */
+    section('B4b 切片时序链 GET /api/kb/graph/chunks');
+    const chunksBase = '/api/kb/graph/chunks?sessionId=s-alpha&scope=workspace';
+    const chunk2 = await getJson(`${chunksBase}&target=s-alpha&limit=2`);
+    ok('200 且最多取 limit 条', chunk2.status === 200 && chunk2.body.chunks.length === 2);
+    const chunkTimes = chunk2.body.chunks.map((c: any) => c.timeEnd);
+    ok(
+      '按 time_end 升序（时序链）',
+      JSON.stringify(chunkTimes) === JSON.stringify([...chunkTimes].sort()),
+      JSON.stringify(chunkTimes)
+    );
+    ok(
+      '字段契约固定且无 content 全文',
+      chunk2.body.chunks.every(
+        (c: any) =>
+          typeof c.id === 'string' &&
+          c.sessionId === 's-alpha' &&
+          typeof c.summary === 'string' &&
+          typeof c.timeStart === 'string' &&
+          typeof c.timeEnd === 'string' &&
+          !('content' in c)
+      ) && !JSON.stringify(chunk2.body).includes('CONTENT_ONLY_MARKER_END'),
+      JSON.stringify(chunk2.body.chunks[0])
+    );
+    ok('limit=2 时 truncated=true', chunk2.body.truncated === true);
+    const chunksAll = await getJson(chunksBase);
+    const chunksExplicit = await getJson(`${chunksBase}&target=s-alpha`);
+    ok(
+      '缺省 target 就是本会话，缺省 limit 为 40',
+      chunksAll.body.sessionId === 's-alpha' &&
+        chunksAll.body.chunks.length <= 40 &&
+        JSON.stringify(chunksAll.body.chunks) === JSON.stringify(chunksExplicit.body.chunks),
+      `${chunksAll.body.chunks.length} 条`
+    );
+    const chunksBeta = await getJson(`${chunksBase}&target=s-beta`);
+    ok(
+      'target 只取目标会话的切片',
+      chunksBeta.body.chunks.length > 0 &&
+        chunksBeta.body.chunks.every((c: any) => c.sessionId === 's-beta'),
+      `${chunksBeta.body.chunks.length} 条`
+    );
+    const chunksGamma = await getJson(`${chunksBase}&target=s-gamma`);
+    ok(
+      '范围外 target 返回空列表（不越权）',
+      chunksGamma.body.chunks.length === 0 && chunksGamma.body.truncated === false,
+      JSON.stringify(chunksGamma.body)
+    );
+    const chunkDenied = await getJson('/api/kb/graph/chunks?sessionId=s-alpha&scope=project');
+    ok(
+      '未开启 project → 403 且与图谱同码',
+      chunkDenied.status === 403 && chunkDenied.body.code === 'knowledge_base_scope_denied',
+      JSON.stringify(chunkDenied.body)
+    );
+    await bad('chunks 缺 sessionId → 400', '/api/kb/graph/chunks', 'kb_graph_bad_param');
+    await bad('chunks scope 非法 → 400', '/api/kb/graph/chunks?sessionId=s-alpha&scope=bogus', 'kb_graph_bad_param');
+    await bad('chunks limit=0 → 400', '/api/kb/graph/chunks?sessionId=s-alpha&limit=0', 'kb_graph_bad_param');
+    await bad('chunks limit=41 → 400', '/api/kb/graph/chunks?sessionId=s-alpha&limit=41', 'kb_graph_bad_param');
+    await bad('chunks target 空白 → 400', '/api/kb/graph/chunks?sessionId=s-alpha&target=%20', 'kb_graph_bad_param');
+    const chunkMissing = await getJson('/api/kb/graph/chunks?sessionId=no-such-session&scope=session');
+    ok(
+      'chunks 会话不存在 → 404',
+      chunkMissing.status === 404 && chunkMissing.body?.code === 'kb_graph_session_not_found',
+      JSON.stringify({ s: chunkMissing.status, b: chunkMissing.body })
     );
 
     /* ── 5. 开启 project / all 后的范围 ── */

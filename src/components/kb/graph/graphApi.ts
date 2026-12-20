@@ -5,7 +5,11 @@
  * `KbApiError`），这里只负责拼查询参数、把错误码翻成用户能看懂的话。
  */
 
-import type { KbGraphResponse, KbGraphScope } from '../../../../shared/kb-graph';
+import type {
+  KbGraphChunksResponse,
+  KbGraphResponse,
+  KbGraphScope,
+} from '../../../../shared/kb-graph';
 import { KB_GRAPH_ERROR_CODES } from '../../../../shared/kb-graph';
 import { KbApiError, request } from '../kbApi';
 
@@ -35,6 +39,26 @@ export function fetchKbGraph(options: FetchKbGraphOptions): Promise<KbGraphRespo
     params.set('limit', String(Math.trunc(options.limit)));
   }
   return request<KbGraphResponse>(`/api/kb/graph?${params.toString()}`, {
+    signal: options.signal,
+  });
+}
+
+/** 聚焦视图的切片时序链；target 缺省为本会话，范围口径与图谱一致。 */
+export function fetchKbGraphChunks(options: {
+  sessionId: string;
+  scope: KbGraphScope;
+  target?: string;
+  limit?: number;
+  signal?: AbortSignal;
+}): Promise<KbGraphChunksResponse> {
+  const params = new URLSearchParams();
+  params.set('sessionId', options.sessionId);
+  params.set('scope', options.scope);
+  if (options.target) params.set('target', options.target);
+  if (typeof options.limit === 'number' && Number.isFinite(options.limit)) {
+    params.set('limit', String(Math.trunc(options.limit)));
+  }
+  return request<KbGraphChunksResponse>(`/api/kb/graph/chunks?${params.toString()}`, {
     signal: options.signal,
   });
 }

@@ -29,8 +29,10 @@ import {
   type GraphSessionSeed,
 } from './graph.js';
 import {
+  KB_GRAPH_CHUNK_LIMIT,
   KB_GRAPH_DEFAULT_LIMIT,
   KB_GRAPH_MAX_LIMIT,
+  type KbGraphChunksResponse,
   type KbGraphResponse,
 } from '../../shared/kb-graph.js';
 
@@ -119,6 +121,11 @@ function indexVersion(): string {
 export function clampGraphLimit(value: number | undefined): number {
   if (value === undefined || !Number.isFinite(value)) return KB_GRAPH_DEFAULT_LIMIT;
   return Math.min(KB_GRAPH_MAX_LIMIT, Math.max(1, Math.floor(value)));
+}
+
+function clampChunkLimit(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return KB_GRAPH_CHUNK_LIMIT;
+  return Math.min(KB_GRAPH_CHUNK_LIMIT, Math.max(1, Math.floor(value)));
 }
 
 /* ══════════════ 脱敏小闸门 ══════════════ */
@@ -311,4 +318,38 @@ export function getKnowledgeGraph(options: GraphQueryOptions): KbGraphResponse {
   };
   cachePut(cacheKey, response);
   return response;
+}
+
+/**
+ * 聚焦视图的切片时序链（P1）。
+ *
+ * 范围口径与图谱完全一致：复用 `buildScopeWhere`，target 只是范围内的二次过滤，
+ * 不能把视图“指”到范围外的会话。摘要二次脱敏，命中脱敏的整条丢掉（fail closed）。
+ */
+export function getGraphChunks(options: GraphQueryOptions & { target?: string }): KbGraphChunksResponse {
+  const scope = options.scope ?? DEFAULT_SCOPE;
+  const limit = clampChunkLimit(options.limit);
+  const policy = getScopePolicy();
+  const context = resolveScopeContext(options.sessionId);
+  const where = buildScopeWhere(scope, context, policy);
+  const target = options.target?.trim() || options.sessionId;
+
+  const rows = loadChunkRows(`${where.sql} AND c.session_id = ?`, [...where.params, target]);
+  rows.sort((a, b) => a.time_end.localeCompare(b.time_end) || a.id.localeCompare(b.id));
+  const chunks = rows
+    .map(row => ({
+      id: row.id,
+      sessionId: row.session_id,
+      summary: safeText(row.summary),
+      timeStart: row.time_start,
+      timeEnd: row.time_end,
+    }))
+    .filter(chunk => chunk.summary.length > 0);
+  const kept = chunks.slice(0, limit);
+  return {
+    scopeApplied: where.applied,
+    sessionId: target,
+    chunks: kept,
+    truncated: chunks.length > kept.length,
+  };
 }

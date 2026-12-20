@@ -23,6 +23,7 @@ import type {
   KbToolPolicy,
 } from './types';
 import type {
+  KbGraphChunk,
   KbGraphResponse,
   KbGraphSessionNode,
   KbGraphTopicNode,
@@ -50,7 +51,12 @@ import {
 import { KbHitCard } from './KbHitCard';
 import { GraphCanvas, type GraphCanvasHandle } from './graph/GraphCanvas';
 import { GraphInspector, GraphSidebar } from './GraphSidebar';
-import { describeGraphError, fetchKbGraph, isAbortError } from './graph/graphApi';
+import {
+  describeGraphError,
+  fetchKbGraph,
+  fetchKbGraphChunks,
+  isAbortError,
+} from './graph/graphApi';
 import {
   DEFAULT_GRAPH_RELATIONS,
   collectAgentFacets,
@@ -58,6 +64,7 @@ import {
   type GraphRelations,
 } from './graph/graphFilter';
 import { DEFAULT_LAYOUT_PARAMS, type LayoutParams } from './graph/graphLayout';
+import { buildFocus, clampFocusDepth } from './graph/graphFocus';
 
 export const KB_SCOPE_STORAGE_PREFIX = 'opc.kb.scope.';
 
@@ -149,6 +156,11 @@ export function KnowledgeBasePanel({
   const [graphLabelFade, setGraphLabelFade] = useState(0.5);
   const [graphArrows, setGraphArrows] = useState(true);
   const [graphSettingsOpen, setGraphSettingsOpen] = useState(false);
+  const [graphFocusActive, setGraphFocusActive] = useState(false);
+  const [graphFocusDepth, setGraphFocusDepth] = useState(1);
+  const [graphFocusCenter, setGraphFocusCenter] = useState<string | null>(null);
+  const [graphChunks, setGraphChunks] = useState<KbGraphChunk[] | null>(null);
+  const [graphChunksLoading, setGraphChunksLoading] = useState(false);
   const graphCanvasRef = useRef<GraphCanvasHandle | null>(null);
 
   // E1：弹层此前只有 role=dialog + aria-modal，键盘用户实际被困在背后 ——
@@ -222,6 +234,10 @@ export function KnowledgeBasePanel({
     setToolFeedback('');
     setView('search');
     setGraphSettingsOpen(false);
+    setGraphFocusActive(false);
+    setGraphFocusDepth(1);
+    setGraphFocusCenter(null);
+    setGraphChunks(null);
     setGraphQuery('');
     setGraphRelations(DEFAULT_GRAPH_RELATIONS);
     setGraphTopicId(null);
@@ -269,6 +285,7 @@ export function KnowledgeBasePanel({
     setSearchResult(null);
     setSearchError('');
     setGraphSelectedId(null);
+    setGraphFocusCenter(null);
   }, [scope]);
 
   const applyScope = useCallback(
@@ -468,6 +485,53 @@ export function KnowledgeBasePanel({
     [graphData, graphRelations, graphTopicId, graphAgentId, graphShowOrphans, graphQuery, agents]
   );
 
+  // 聚焦中心优先级：显式重定中心 > 当前选中 > 本会话 > 图上第一个可见节点。
+  const focusCenter = useMemo(() => {
+    if (!graphFocusActive) return null;
+    const candidates = [
+      graphFocusCenter,
+      graphSelectedId,
+      `s:${sessionId}`,
+      filteredGraph.nodes[0]?.id,
+    ];
+    return candidates.find(id => !!id && filteredGraph.nodeById.has(id)) ?? null;
+  }, [graphFocusActive, graphFocusCenter, graphSelectedId, sessionId, filteredGraph]);
+
+  const focusedGraph = useMemo(
+    () => buildFocus(filteredGraph, focusCenter, graphFocusDepth),
+    [filteredGraph, focusCenter, graphFocusDepth]
+  );
+
+  const selectedSessionId = useMemo(() => {
+    if (!graphSelectedId) return null;
+    const node = filteredGraph.nodeById.get(graphSelectedId);
+    return node?.type === 'session' ? node.sessionId : null;
+  }, [graphSelectedId, filteredGraph]);
+
+  // 片段时序链只在「聚焦 + 选中会话」时读取，避免每次打开图谱都拉一串切片。
+  useEffect(() => {
+    if (!open || view !== 'graph' || !graphFocusActive || !selectedSessionId) {
+      setGraphChunks(null);
+      return;
+    }
+    const controller = new AbortController();
+    setGraphChunksLoading(true);
+    fetchKbGraphChunks({
+      sessionId,
+      scope,
+      target: selectedSessionId,
+      signal: controller.signal,
+    })
+      .then(data => setGraphChunks(data.chunks))
+      .catch(err => {
+        if (!isAbortError(err)) setGraphChunks([]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setGraphChunksLoading(false);
+      });
+    return () => controller.abort();
+  }, [open, view, graphFocusActive, selectedSessionId, sessionId, scope, graphReloadKey]);
+
   const graphSidebarTopics = useMemo<KbGraphTopicNode[]>(() => {
     if (!graphData) return [];
     const sessions = graphData.nodes.filter(
@@ -534,6 +598,28 @@ export function KnowledgeBasePanel({
     },
     []
   );
+
+  // 聚焦态下单击节点即重定中心；非聚焦态只选中。
+  const selectGraphNode = useCallback(
+    (nodeId: string | null) => {
+      setGraphSelectedId(nodeId);
+      if (graphFocusActive && nodeId) setGraphFocusCenter(nodeId);
+    },
+    [graphFocusActive]
+  );
+
+  const toggleGraphFocus = useCallback(() => {
+    setGraphFocusActive(value => {
+      if (!value) setGraphFocusCenter(graphSelectedId ?? `s:${sessionId}`);
+      return !value;
+    });
+  }, [graphSelectedId, sessionId]);
+
+  const focusGraphChunk = useCallback((targetSessionId: string) => {
+    const nodeId = `s:${targetSessionId}`;
+    setGraphFocusCenter(nodeId);
+    graphCanvasRef.current?.centerOn(nodeId);
+  }, []);
 
   const resetGraphSettings = useCallback(() => {
     setGraphParams(DEFAULT_LAYOUT_PARAMS);
@@ -615,6 +701,8 @@ export function KnowledgeBasePanel({
               className={`kb-graph-view${graphSelectedId ? ' is-inspector-open' : ''}`}
               data-kb-graph-view
               data-inspector-open={graphSelectedId ? 'true' : 'false'}
+              data-focus-center={focusedGraph.active ? focusCenter : ''}
+              data-focus-depth={focusedGraph.active ? graphFocusDepth : 0}
             >
               <GraphSidebar
                 scope={scope}
@@ -648,6 +736,10 @@ export function KnowledgeBasePanel({
                 labelFade={graphLabelFade}
                 onLabelFadeChange={setGraphLabelFade}
                 onResetSettings={resetGraphSettings}
+                focusActive={graphFocusActive}
+                focusDepth={graphFocusDepth}
+                onToggleFocus={toggleGraphFocus}
+                onFocusDepthChange={depth => setGraphFocusDepth(clampFocusDepth(depth))}
               />
               <div className="kb-graph-center">
                 {graphData?.degraded.vectors && !graphError ? (
@@ -658,9 +750,10 @@ export function KnowledgeBasePanel({
                 ) : null}
                 <GraphCanvas
                   ref={graphCanvasRef}
-                  graph={filteredGraph}
+                  graph={focusedGraph}
                   selectedId={graphSelectedId}
-                  onSelect={setGraphSelectedId}
+                  onSelect={selectGraphNode}
+                  focusActive={focusedGraph.active}
                   onOpenSession={openGraphSession}
                   onOpenTopic={topicId => setGraphTopicId(topicId)}
                   agentNames={agents}
@@ -730,13 +823,16 @@ export function KnowledgeBasePanel({
               </div>
               <GraphInspector
                 graph={graphData}
-                filtered={filteredGraph}
+                filtered={focusedGraph}
                 selectedId={graphSelectedId}
-                onSelect={setGraphSelectedId}
+                onSelect={selectGraphNode}
                 onOpenSession={openGraphSession}
                 onCenter={centerGraphNode}
                 onClose={() => setGraphSelectedId(null)}
                 agentNames={agents}
+                chunks={graphChunks}
+                chunksLoading={graphChunksLoading}
+                onFocusChunk={focusGraphChunk}
               />
             </div>
           ) : (

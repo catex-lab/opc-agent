@@ -88,6 +88,8 @@ export interface GraphCanvasProps {
   labelFade?: number;
   /** 引用边是否显示箭头（默认 true） */
   showArrows?: boolean;
+  /** 聚焦态：选中节点不再淡化其他节点（避免把 BFS 的 2/3 跳误显示为失效） */
+  focusActive?: boolean;
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
@@ -469,6 +471,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     params,
     labelFade,
     showArrows,
+    focusActive,
     loading,
     error,
     onRetry,
@@ -486,6 +489,8 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
 
   const activeParams = params ?? DEFAULT_LAYOUT_PARAMS;
   const activeAgentNames = agentNames ?? {};
+  const focusActiveRef = useRef(false);
+  focusActiveRef.current = Boolean(focusActive);
 
   const nodeDataById = useMemo(
     () => new Map<string, KbGraphNode>(graph.nodes.map(node => [node.id, node])),
@@ -645,7 +650,8 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     }
 
     const hoverId = hoverRef.current;
-    const activeId = hoverId ?? selectedRef.current ?? null;
+    // 聚焦态下只有悬停才淡化，选中只加描边：否则 2/3 跳节点会被选中态压暗。
+    const activeId = hoverId ?? (focusActiveRef.current ? null : selectedRef.current ?? null);
     const highlight = computeHighlight(current.nodes, current.edges, {
       activeId,
       strong: hoverId !== null,

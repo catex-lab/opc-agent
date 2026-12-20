@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  KbGraphChunk,
   KbGraphEdge,
   KbGraphNode,
   KbGraphResponse,
@@ -91,6 +92,10 @@ export interface GraphSidebarProps {
   labelFade: number;
   onLabelFadeChange: (value: number) => void;
   onResetSettings: () => void;
+  focusActive: boolean;
+  focusDepth: number;
+  onToggleFocus: () => void;
+  onFocusDepthChange: (depth: number) => void;
 }
 
 export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
@@ -126,6 +131,10 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
     labelFade,
     onLabelFadeChange,
     onResetSettings,
+    focusActive,
+    focusDepth,
+    onToggleFocus,
+    onFocusDepthChange,
   } = props;
 
   const relationCount = (kind: keyof GraphRelations): number => {
@@ -245,6 +254,36 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
               <em>{relationCount(row.kind)}</em>
             </label>
           ))}
+        </section>
+
+        <section className="kb-graph-block" data-kb-graph-focus-block>
+          <div className="kb-graph-label">聚焦</div>
+          <label className="kb-graph-set-toggle">
+            <input
+              type="checkbox"
+              checked={focusActive}
+              data-kb-graph-focus-toggle
+              onChange={onToggleFocus}
+            />
+            只看选中节点周围
+          </label>
+          <div className="kb-graph-focus-depths" role="radiogroup" aria-label="聚焦深度">
+            {[1, 2, 3].map(depth => (
+              <button
+                key={depth}
+                type="button"
+                role="radio"
+                aria-checked={focusDepth === depth}
+                className={`kb-graph-focus-depth${focusDepth === depth ? ' is-active' : ''}`}
+                data-kb-graph-focus-depth={depth}
+                disabled={!focusActive}
+                onClick={() => onFocusDepthChange(depth)}
+              >
+                {depth} 跳
+              </button>
+            ))}
+          </div>
+          <p className="kb-graph-hint-text">聚焦时单击节点即以它为中心重定图。</p>
         </section>
 
         <section className="kb-graph-block">
@@ -429,6 +468,9 @@ export interface GraphInspectorProps {
   onCenter: (nodeId: string) => void;
   onClose: () => void;
   agentNames: Record<string, string>;
+  chunks: KbGraphChunk[] | null;
+  chunksLoading: boolean;
+  onFocusChunk: (sessionId: string) => void;
 }
 
 function otherEndpoint(edge: KbGraphEdge, nodeId: string): string {
@@ -436,8 +478,19 @@ function otherEndpoint(edge: KbGraphEdge, nodeId: string): string {
 }
 
 export function GraphInspector(props: GraphInspectorProps): JSX.Element {
-  const { graph, filtered, selectedId, onSelect, onOpenSession, onCenter, onClose, agentNames } =
-    props;
+  const {
+    graph,
+    filtered,
+    selectedId,
+    onSelect,
+    onOpenSession,
+    onCenter,
+    onClose,
+    agentNames,
+    chunks,
+    chunksLoading,
+    onFocusChunk,
+  } = props;
   const allNodes = graph?.nodes ?? [];
   const nodeById = new Map<string, KbGraphNode>(allNodes.map(node => [node.id, node]));
   const topicNameById = new Map<string, string>();
@@ -860,6 +913,32 @@ export function GraphInspector(props: GraphInspectorProps): JSX.Element {
                 </div>
               );
             })}
+          </div>
+        )}
+      </section>
+
+      <section className="kb-graph-insp-section" data-kb-graph-chunks-section>
+        <div className="kb-graph-insp-label">
+          片段时序 <span>{chunks?.length ?? 0}</span>
+        </div>
+        {chunksLoading ? (
+          <p className="kb-graph-insp-empty">正在读取切片…</p>
+        ) : !chunks || chunks.length === 0 ? (
+          <p className="kb-graph-insp-empty">暂无可展示的切片。</p>
+        ) : (
+          <div className="kb-graph-chunk-list" data-kb-graph-chunks>
+            {chunks.map(chunk => (
+              <button
+                key={chunk.id}
+                type="button"
+                className="kb-graph-chunk"
+                data-kb-graph-chunk={chunk.id}
+                onClick={() => onFocusChunk(session.sessionId)}
+              >
+                <span className="kb-graph-chunk-time">{formatShortTime(chunk.timeStart)}</span>
+                <span className="kb-graph-chunk-summary">{chunk.summary}</span>
+              </button>
+            ))}
           </div>
         )}
       </section>
