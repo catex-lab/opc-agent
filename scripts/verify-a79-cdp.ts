@@ -495,6 +495,21 @@ async function runSmoke() {
     );
 
     // Agent 动手：点页面里的按钮
+    /* 真窗口在无显示/最小化环境里，预览 WebContentsView 可能是 0×0：
+       附着上的 page 报 innerWidth/innerHeight=0，Playwright 的真实点击会
+       被 actionability 判成「element is outside of the viewport」。
+       这里只给附着目标设置渲染视口度量并置前（不改页面内容、不派发合成
+       事件），保证下面的 page.click 仍是真实鼠标坐标点击。 */
+    const zeroViewport = await targetPage.evaluate(() => window.innerWidth <= 0 || window.innerHeight <= 0);
+    if (zeroViewport) {
+      await cdpSession.send('Emulation.setDeviceMetricsOverride' as any, {
+        width: 400, height: 300, deviceScaleFactor: 1, mobile: false,
+      });
+      await cdpSession.send('Page.bringToFront' as any);
+    }
+    const viewport = await targetPage.evaluate(() => [window.innerWidth, window.innerHeight]);
+    ok(viewport[0] > 0 && viewport[1] > 0, '冒烟：探针页有可点击的视口', `${viewport[0]}×${viewport[1]}${zeroViewport ? '（原 0×0，已设度量）' : ''}`);
+
     const before = await targetPage.textContent('#n');
     await targetPage.click('#b');
     await targetPage.waitForFunction(

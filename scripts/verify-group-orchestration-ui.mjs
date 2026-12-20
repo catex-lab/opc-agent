@@ -573,6 +573,25 @@ ok(baseCount === NARROW.length, '宽窗口：五个动作位都在', `${baseCoun
 for (const width of [900, 700]) {
   await page.setViewportSize({ width, height: 900 });
   await page.waitForTimeout(300);
+  // 2026-12-18 定版：头部动作按 **.chat-row 容器宽度** 降级，不是按视口宽度。
+  // 分栏/工作区展开时 900px 视口里的 chat-row 可能只有 400 多 px，次要动作
+  // 会按 kb-ui.css 的 @container 收进「···」；单栏 700px 反而放得下整排。
+  const rowInfo = await page.evaluate(() => {
+    // 页面里可能有多个 .chat-row（分栏左/右），必须量「动作位所在的那一行的容器」
+    const row = document.querySelector('[data-chat-tasks]')?.closest('.chat-row') ??
+      document.querySelector('.chat-row');
+    const cs = row ? getComputedStyle(row) : null;
+    const rect = row?.getBoundingClientRect();
+    return {
+      border: Math.round(rect?.width ?? 0),
+      content: Math.round((rect?.width ?? 0) - parseFloat(cs?.paddingLeft ?? '0') - parseFloat(cs?.paddingRight ?? '0')
+        - parseFloat(cs?.borderLeftWidth ?? '0') - parseFloat(cs?.borderRightWidth ?? '0')),
+      actionDisplay: getComputedStyle(document.querySelector('[data-chat-tasks]') ?? document.body).display,
+      overflowDisplay: getComputedStyle(document.querySelector('[data-chat-overflow]') ?? document.body).display,
+    };
+  });
+  const rowWidth = rowInfo.content;
+  ok(rowWidth > 0, `${width}px：量到 chat-row 容器宽度`, `border=${rowInfo.border} content=${rowInfo.content} action=${rowInfo.actionDisplay} overflow=${rowInfo.overflowDisplay}`);
   const geo = await page.evaluate(sels => sels.map(sel => {
     const el = document.querySelector(sel);
     if (!el) return { sel, missing: true };
@@ -580,10 +599,41 @@ for (const width of [900, 700]) {
     return { sel, w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top) };
   }), NARROW);
   const present = geo.filter(g => !g.missing && g.w > 0);
-  ok(present.length === baseCount, `${width}px：动作位一个不少（窄窗口不藏入口）`, `${present.length}/${baseCount}`);
-  ok(present.every(g => g.w >= 31 && g.w <= 33 && g.h >= 31 && g.h <= 33),
-    `${width}px：仍是 32×32（形态不随宽度变）`, present.map(g => `${g.w}×${g.h}`).join(' '));
-  ok(new Set(present.map(g => g.top)).size <= 1, `${width}px：没有折行`, present.map(g => g.top).join(','));
+
+  if (rowWidth <= 520) {
+    // 容器放不下：不能要求图标还在行上，但入口必须收进「···」且真的能点开
+    ok(present.length === 1 && present[0].sel === '[data-chat-run-trigger]',
+      `${width}px：容器≤520 时只留核心动作，次要动作收进溢出菜单`,
+      `${present.map(g => g.sel).join(' ')}`);
+    const overflow = await page.locator('[data-chat-overflow-button]').boundingBox();
+    ok(!!overflow && overflow.width >= 31 && overflow.width <= 33 && overflow.height >= 31 && overflow.height <= 33,
+      `${width}px：溢出按钮仍是 32×32 纯图标位`, overflow ? `${Math.round(overflow.width)}×${Math.round(overflow.height)}` : '没有几何');
+    const hit = await page.evaluate(() => {
+      const el = document.querySelector('[data-chat-overflow-button]');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const at = document.elementFromPoint(cx, cy);
+      return { cx, cy, ok: !!at && (at === el || el.contains(at)) };
+    });
+    ok(!!hit?.ok, `${width}px：溢出按钮真实坐标命中（不是被浮层盖住）`, JSON.stringify(hit));
+    if (hit?.ok) await page.mouse.click(hit.cx, hit.cy);
+    await page.waitForSelector('[data-chat-overflow-menu]', { timeout: 5000 });
+    const items = await page.locator('[data-chat-overflow-menu] button').allInnerTexts();
+    ok(items.length >= 4, `${width}px：溢出菜单里四项次要动作都在`, `${items.length} 项：${items.join(' / ')}`);
+    ok(items.some(x => x.includes('任务')) && items.some(x => x.includes('编排')) &&
+      items.some(x => x.includes('隔离')) && items.some(x => x.includes('执行')),
+      `${width}px：任务/执行/编排/隔离入口都没有丢`, items.join(' / '));
+    await page.mouse.click(hit.cx, hit.cy);
+    await page.waitForTimeout(150);
+  } else {
+    ok(present.length === baseCount, `${width}px：容器够宽时动作位一个不少`,
+      `${present.length}/${baseCount} · ${geo.map(g => `${g.sel}=${g.missing ? 'missing' : g.w}`).join(' ')}`);
+    ok(present.every(g => g.w >= 31 && g.w <= 33 && g.h >= 31 && g.h <= 33),
+      `${width}px：仍是 32×32（形态不随宽度变）`, present.map(g => `${g.w}×${g.h}`).join(' '));
+    ok(new Set(present.map(g => g.top)).size <= 1, `${width}px：没有折行`, present.map(g => g.top).join(','));
+  }
 }
 
 console.log('\n[6] 保存过配置后：模式下拉让位给「自定义编排」徽标');
