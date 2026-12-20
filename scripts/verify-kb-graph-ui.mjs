@@ -1,5 +1,5 @@
 /**
- * 知识库关系图谱（P0）浏览器闸门。
+ * 知识库关系图谱（P0 + P1）浏览器闸门。
  *
  * 不依赖 dist/：用 esbuild 把真实组件（KnowledgeBasePanel + GraphCanvas +
  * GraphSidebar + 令牌样式）打成临时夹具页，Playwright 拦住 /api/** 喂固定数据，
@@ -15,11 +15,13 @@
  *   [6] 搜索 DSL：agent:/topic:/is:orphan/非法回退/清空（只高亮不隐藏）
  *   [7] 关系开关 / 主题筛选 / 参与者筛选 / 设置面板 5 旋钮与恢复默认
  *   [8] 范围确认弹窗：锁 → 提示 → 开启并切换 → 写策略 → 重新取数
- *   [9] 打开会话 / 双击会话：切路由并关闭面板；重新打开回到检索视图
- *  [10] 降级提示（向量关闭）、错误态与重试、空态、截断提示
- *  [11] 浅 / 深主题换肤（Canvas 像素随令牌变化）与截图
- *  [12] 窄屏 <1120：右栏浮层、关闭按钮、无横向溢出
- *  [13] 全程无 pageerror / console.error
+ *   [9] 切回检索 / 索引管理：宽度恢复 680，再进图谱回到 1320×800
+ *  [10] 打开会话 / 双击会话：切路由并关闭面板；重新打开回到检索视图
+ *  [11] 聚焦深度 1/2/3、单击重定中心、片段时序链、溯源五拍回放与定位（P1）
+ *  [12] 降级提示（向量关闭）、错误态与重试、空态、截断提示
+ *  [13] 浅 / 深主题换肤（Canvas 像素随令牌变化）与截图
+ *  [14] 窄屏 <1120：右栏浮层、关闭按钮、无横向溢出
+ *  [15] 全程无 pageerror / console.error
  *
  * 运行：node scripts/verify-kb-graph-ui.mjs
  */
@@ -95,8 +97,12 @@ let graphFailOnce = scenario === 'error';
 
 const calls = [];
 const graphCalls = [];
+const chunkCalls = [];
+const traceCalls = [];
 window.__kbCalls = calls;
 window.__graphCalls = graphCalls;
+window.__chunkCalls = chunkCalls;
+window.__traceCalls = traceCalls;
 window.__kbOpened = null;
 window.__kbPath = null;
 
@@ -207,6 +213,32 @@ function statusPayload() {
   };
 }
 
+const CHUNKS = [
+  {
+    id: 'chunk-1', sessionId: 's1', summary: '把 token 注入逻辑收回到权限中间件',
+    timeStart: '2026-11-02T09:12:00.000Z', timeEnd: '2026-11-02T09:13:00.000Z',
+  },
+  {
+    id: 'chunk-2', sessionId: 's1', summary: '权限中间件的失败路径统一 fail closed',
+    timeStart: '2026-11-02T09:31:00.000Z', timeEnd: '2026-11-02T09:32:00.000Z',
+  },
+  {
+    id: 'chunk-4', sessionId: 's4', summary: '旧版权限排查的临时绕过方案',
+    timeStart: '2026-10-28T02:12:00.000Z', timeEnd: '2026-10-28T02:13:00.000Z',
+  },
+];
+
+const TRACE_STEPS = [
+  { kind: 'question', label: '本轮提问', detail: '图谱里哪些会话讲过引用溯源？' },
+  { kind: 'search', label: '首轮注入 · kb.search', detail: 'workspace · 引用溯源' },
+  {
+    kind: 'hit', label: '命中片段', detail: '把 token 注入逻辑收回到权限中间件',
+    citationId: 'chunk-1',
+  },
+  { kind: 'score', label: '命中相似度', detail: '余弦相似度 0.912', score: 0.912 },
+  { kind: 'source', label: '来源会话', detail: '回填范围确认', nodeId: 's:s2' },
+];
+
 function json(data, statusCode) {
   return new Response(JSON.stringify(data), {
     status: statusCode || 200,
@@ -223,6 +255,29 @@ window.fetch = async function (input, init) {
   }
   calls.push({ method: method, url: url, body: body });
 
+  // 子路径必须先于通用 /api/kb/graph 分支，否则会被当成主图谱请求吞掉。
+  if (url.indexOf('/api/kb/graph/chunks') >= 0) {
+    const query = new URL(url, window.location.href).searchParams;
+    const target = query.get('target') || '';
+    chunkCalls.push({
+      url: url,
+      scope: query.get('scope'),
+      sessionId: query.get('sessionId'),
+      target: target,
+      limit: query.get('limit'),
+    });
+    return json({
+      scopeApplied: query.get('scope') || 'session',
+      sessionId: target,
+      chunks: CHUNKS.filter(item => !target || item.sessionId === target),
+      truncated: false,
+    });
+  }
+  if (url.indexOf('/api/kb/graph/trace') >= 0) {
+    const query = new URL(url, window.location.href).searchParams;
+    traceCalls.push({ url: url, scope: query.get('scope'), sessionId: query.get('sessionId') });
+    return json({ sessionId: query.get('sessionId') || 's1', steps: TRACE_STEPS, complete: true });
+  }
   if (url.indexOf('/api/kb/graph') >= 0) {
     const query = new URL(url, window.location.href).searchParams;
     const scope = query.get('scope');
@@ -464,6 +519,56 @@ async function nodePoint(page, id) {
       isCanvas: !!top && top.hasAttribute('data-kb-graph-canvas-el'),
     };
   }, id);
+}
+
+/** 取节点中心像素的 alpha，用来证明聚焦态选中没有把远处节点压暗。 */
+async function nodeAlpha(page, id) {
+  return page.evaluate(nodeId => {
+    const canvas = document.querySelector('[data-kb-graph-canvas-el]');
+    const marker = document.querySelector(`[data-kb-graph-node="${nodeId}"]`);
+    if (!canvas || !marker) return -1;
+    const cr = canvas.getBoundingClientRect();
+    const mr = marker.getBoundingClientRect();
+    const dpr = canvas.width / cr.width;
+    const x = Math.round((mr.left - cr.left) * dpr);
+    const y = Math.round((mr.top - cr.top) * dpr);
+    return canvas.getContext('2d').getImageData(x, y, 1, 1).data[3];
+  }, id);
+}
+
+async function waitMarkerIds(page, expected) {
+  await page.waitForFunction(
+    ids => {
+      const actual = Array.from(document.querySelectorAll('[data-kb-graph-node]'))
+        .map(el => el.getAttribute('data-kb-graph-node'))
+        .sort();
+      return actual.join(',') === ids.slice().sort().join(',');
+    },
+    expected,
+    { timeout: 5000 }
+  );
+}
+
+/** 找一个离所有节点都远、且最上层就是画布的空白点。 */
+async function blankCanvasPoint(page) {
+  return page.evaluate(() => {
+    const canvas = document.querySelector('[data-kb-graph-canvas-el]');
+    const rect = canvas.getBoundingClientRect();
+    const markers = Array.from(document.querySelectorAll('[data-kb-graph-node]')).map(el => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left, y: r.top };
+    });
+    for (let gy = 1; gy <= 9; gy++) {
+      for (let gx = 1; gx <= 9; gx++) {
+        const x = rect.left + (rect.width * gx) / 10;
+        const y = rect.top + (rect.height * gy) / 10;
+        const top = document.elementFromPoint(x, y);
+        if (!top || !top.hasAttribute('data-kb-graph-canvas-el')) continue;
+        if (markers.every(m => Math.hypot(m.x - x, m.y - y) > 40)) return { x, y };
+      }
+    }
+    return null;
+  });
 }
 
 async function clickNode(page, id) {
@@ -905,8 +1010,237 @@ try {
     }
   }
 
-  /* ══════════════ [11] 降级 / 错误重试 / 空态 / 截断 ══════════════ */
-  section('[11] 降级提示、错误态与重试、空态、截断提示');
+  /* ══════════════ [11] 聚焦视图与引用溯源回放（P1） ══════════════ */
+  section('[11] 聚焦深度、单击重定中心、片段时序链与溯源五拍回放');
+  const focusPage = await openPage('ready');
+  await enterGraph(focusPage);
+  const focusInitial = await focusPage.evaluate(() => ({
+    block: !!document.querySelector('[data-kb-graph-focus-block]'),
+    toggle: document.querySelector('[data-kb-graph-focus-toggle]').checked,
+    depths: Array.from(document.querySelectorAll('[data-kb-graph-focus-depth]')).map(el => ({
+      depth: el.getAttribute('data-kb-graph-focus-depth'),
+      disabled: el.disabled,
+    })),
+    viewDepth: document.querySelector('[data-kb-graph-view]').getAttribute('data-focus-depth'),
+    traceCalls: window.__traceCalls.length,
+  }));
+  ok(focusInitial.block, '左栏有聚焦区块');
+  ok(focusInitial.toggle === false, '默认不开启聚焦');
+  ok(
+    focusInitial.depths.length === 3 && focusInitial.depths.every(item => item.disabled),
+    '未聚焦时 1/2/3 跳按钮全部禁用',
+    JSON.stringify(focusInitial.depths)
+  );
+  ok(focusInitial.viewDepth === '0', '未聚焦时 data-focus-depth=0', focusInitial.viewDepth);
+  ok(focusInitial.traceCalls === 0, '未打开溯源时不请求 /api/kb/graph/trace');
+
+  await focusPage.locator('[data-kb-graph-focus-toggle]').click();
+  await focusPage.waitForFunction(
+    () => document.querySelector('[data-kb-graph-view]').getAttribute('data-focus-depth') === '1'
+  );
+  await waitMarkerIds(focusPage, ['s:s1', 's:s2', 's:s3', 't:0']);
+  await focusPage.waitForSelector('[data-kb-graph-canvas][data-kb-graph-settled="1"]');
+  await frames(focusPage, 2);
+  const focusOn = await focusPage.evaluate(() => ({
+    center: document.querySelector('[data-kb-graph-view]').getAttribute('data-focus-center'),
+    depth: document.querySelector('[data-kb-graph-view]').getAttribute('data-focus-depth'),
+    toggle: document.querySelector('[data-kb-graph-focus-toggle]').checked,
+    depth1Checked: document.querySelector('[data-kb-graph-focus-depth="1"]').getAttribute('aria-checked'),
+    disabled: Array.from(document.querySelectorAll('[data-kb-graph-focus-depth]')).some(el => el.disabled),
+  }));
+  ok(focusOn.toggle && !focusOn.disabled, '开启聚焦后深度按钮可用');
+  ok(
+    focusOn.center === 's:s1' && focusOn.depth === '1',
+    '默认中心是本会话 s1、深度 1 跳',
+    `${focusOn.center}/${focusOn.depth}`
+  );
+  ok(focusOn.depth1Checked === 'true', '深度 1 跳处于选中态');
+  ok(
+    (await markerIds(focusPage)).sort().join(',') === ['s:s1', 's:s2', 's:s3', 't:0'].sort().join(','),
+    '1 跳只保留中心与一跳邻居（4 节点）',
+    (await markerIds(focusPage)).join(',')
+  );
+
+  await focusPage.locator('[data-kb-graph-focus-depth="2"]').click();
+  await waitMarkerIds(focusPage, ['s:s1', 's:s2', 's:s3', 't:0', 't:1']);
+  ok(
+    (await markerIds(focusPage)).length === 5,
+    '切到 2 跳扩到 5 节点',
+    (await markerIds(focusPage)).join(',')
+  );
+  ok(
+    (await focusPage.locator('[data-kb-graph-view]').getAttribute('data-focus-depth')) === '2',
+    'data-focus-depth 同步为 2'
+  );
+  await focusPage.locator('[data-kb-graph-focus-depth="3"]').click();
+  await waitMarkerIds(focusPage, ['s:s1', 's:s2', 's:s3', 's:s4', 't:0', 't:1']);
+  ok(
+    (await markerIds(focusPage)).length === 6 && !(await markerIds(focusPage)).includes('s:s5'),
+    '切到 3 跳扩到 6 节点，孤立 s5 仍不在图',
+    (await markerIds(focusPage)).join(',')
+  );
+
+  const s4Click = await clickNode(focusPage, 's:s4');
+  ok(s4Click.ok, '聚焦态可真实点到 3 跳节点 s4', s4Click.ok ? `(${s4Click.x.toFixed(1)}, ${s4Click.y.toFixed(1)})` : s4Click.reason);
+  if (s4Click.ok) {
+    await focusPage.waitForFunction(
+      () => document.querySelector('[data-kb-graph-view]').getAttribute('data-focus-center') === 's:s4'
+    );
+    ok(true, '单击 s4 即以 s4 重定中心（而非仅选中）');
+  }
+  const s1Click = await clickNode(focusPage, 's:s1');
+  ok(s1Click.ok, '可再把中心改回 s1', s1Click.ok ? `(${s1Click.x.toFixed(1)}, ${s1Click.y.toFixed(1)})` : s1Click.reason);
+  await focusPage.waitForFunction(() => window.__chunkCalls.length >= 2, null, { timeout: 5000 });
+  await focusPage.waitForFunction(
+    () => document.querySelectorAll('[data-kb-graph-chunk]').length === 2,
+    null,
+    { timeout: 5000 }
+  );
+  const chunkInfo = await focusPage.evaluate(() => ({
+    calls: window.__chunkCalls,
+    items: Array.from(document.querySelectorAll('[data-kb-graph-chunk]')).map(el => ({
+      id: el.getAttribute('data-kb-graph-chunk'),
+      time: el.querySelector('.kb-graph-chunk-time').innerText.trim(),
+      summary: el.querySelector('.kb-graph-chunk-summary').innerText.trim(),
+    })),
+    label: document.querySelector('[data-kb-graph-chunks-section]').innerText,
+  }));
+  ok(
+    chunkInfo.calls.every(call => call.scope === 'session' && call.sessionId === 's1'),
+    '片段链沿用图谱的 scope/sessionId 口径',
+    JSON.stringify(chunkInfo.calls)
+  );
+  ok(
+    chunkInfo.calls.some(call => call.target === 's4') && chunkInfo.calls.some(call => call.target === 's1'),
+    '片段链按选中的会话做二次过滤（target 变化会重取）',
+    chunkInfo.calls.map(call => call.target).join('→')
+  );
+  ok(
+    chunkInfo.items.length === 2 && chunkInfo.items.map(item => item.id).join(',') === 'chunk-1,chunk-2',
+    '右栏按时间列出选中会话的 2 个片段',
+    chunkInfo.items.map(item => item.id).join(',')
+  );
+  ok(
+    chunkInfo.items[0].summary.includes('token 注入') && !!chunkInfo.items[0].time,
+    '片段卡显示摘要与短时间',
+    `${chunkInfo.items[0].time} ${chunkInfo.items[0].summary}`
+  );
+  ok(chunkInfo.label.includes('片段时序'), '片段时序区块标题可见');
+
+  // 聚焦态选中不能把 BFS 远处节点压暗：与普通态选中做像素差分。
+  await focusPage.waitForSelector('[data-kb-graph-canvas][data-kb-graph-settled="1"]');
+  const blankForFocus = await blankCanvasPoint(focusPage);
+  if (blankForFocus) await focusPage.mouse.move(blankForFocus.x, blankForFocus.y);
+  await frames(focusPage, 2);
+  const focusAlpha = await nodeAlpha(focusPage, 's:s4');
+  const dimPage = await openPage('ready');
+  await enterGraph(dimPage);
+  const dimClick = await clickNode(dimPage, 's:s1');
+  ok(dimClick.ok, '普通态点到 s1 用于对比淡化', dimClick.ok ? 'ok' : dimClick.reason);
+  const blankForDim = await blankCanvasPoint(dimPage);
+  if (blankForDim) await dimPage.mouse.move(blankForDim.x, blankForDim.y);
+  await frames(dimPage, 2);
+  const dimAlpha = await nodeAlpha(dimPage, 's:s4');
+  ok(focusAlpha > 200, '聚焦态选中 s1 后，3 跳节点 s4 未被压暗', `alpha=${focusAlpha}`);
+  ok(dimAlpha < 200, '普通态选中 s1 会压暗非邻居 s4（反向探针）', `alpha=${dimAlpha}`);
+  ok(focusAlpha - dimAlpha > 40, '聚焦态与普通态的淡化行为可区分', `${dimAlpha} → ${focusAlpha}`);
+
+  await focusPage.locator('[data-kb-graph-trace-open]').click();
+  await focusPage.waitForSelector('[data-kb-graph-trace]');
+  await focusPage.waitForFunction(() => window.__traceCalls.length === 1, null, { timeout: 5000 });
+  const traceCall = await focusPage.evaluate(() => window.__traceCalls[0]);
+  ok(
+    traceCall.scope === 'session' && traceCall.sessionId === 's1',
+    '溯源请求带 sessionId=s1&scope=session',
+    JSON.stringify(traceCall)
+  );
+  await focusPage.waitForSelector('[data-kb-graph-trace-step="question"]', { timeout: 5000 });
+  await focusPage.locator('[data-kb-graph-trace-reset]').click();
+  await frames(focusPage, 2);
+  ok(
+    (await focusPage.locator('[data-kb-graph-trace-step]').count()) === 0,
+    '重播后未到步的节点一个都不渲染（不提前泄漏来源）'
+  );
+  const footTop0 = await focusPage.evaluate(
+    () => document.querySelector('.kb-graph-trace-foot').getBoundingClientRect().top
+  );
+  const traceKinds = ['question', 'search', 'hit', 'score', 'source'];
+  for (let index = 0; index < traceKinds.length; index++) {
+    await focusPage.locator('[data-kb-graph-trace-next]').click();
+    const rendered = await focusPage.evaluate(() =>
+      Array.from(document.querySelectorAll('[data-kb-graph-trace-step]')).map(el =>
+        el.getAttribute('data-kb-graph-trace-step')
+      )
+    );
+    ok(
+      rendered.length === index + 1 && rendered.join(',') === traceKinds.slice(0, index + 1).join(','),
+      `点第 ${index + 1} 次「下一步」只多渲染第 ${index + 1} 拍`,
+      rendered.join(',')
+    );
+  }
+  const sourceStep = await focusPage.evaluate(() => {
+    const el = document.querySelector('[data-kb-graph-trace-step="source"]');
+    return {
+      index: el.getAttribute('data-trace-step-index'),
+      text: el.innerText,
+      locate: !!el.querySelector('[data-kb-graph-trace-locate]'),
+    };
+  });
+  ok(
+    sourceStep.index === '4' && sourceStep.text.includes('回填范围确认') && sourceStep.locate,
+    '末拍是来源会话并提供「在图谱中定位」',
+    sourceStep.text.replace(/\n/g, ' ').slice(0, 80)
+  );
+  await focusPage.screenshot({ path: join(OUT, 'graph-focus-trace.png') });
+  const footTop5 = await focusPage.evaluate(
+    () => document.querySelector('.kb-graph-trace-foot').getBoundingClientRect().top
+  );
+  ok(
+    Math.abs(footTop5 - footTop0) <= 1,
+    '回放五拍过程中底部控制栏不位移',
+    `${footTop0.toFixed(1)} → ${footTop5.toFixed(1)}`
+  );
+
+  await focusPage.locator('[data-kb-graph-trace-reset]').click();
+  await focusPage.waitForFunction(
+    () => document.querySelectorAll('[data-kb-graph-trace-step]').length === 0
+  );
+  await focusPage.locator('[data-kb-graph-trace-play]').click();
+  await focusPage.waitForFunction(
+    () => document.querySelectorAll('[data-kb-graph-trace-step]').length >= 1,
+    null,
+    { timeout: 3000 }
+  );
+  ok(true, '播放会在一个拍间隔内推进第一拍');
+  await focusPage.locator('[data-kb-graph-trace-play]').click();
+  await focusPage.waitForFunction(() =>
+    document.querySelector('[data-kb-graph-trace-play]').innerText.includes('播放')
+  );
+  const pausedCount = await focusPage.locator('[data-kb-graph-trace-step]').count();
+  ok(pausedCount >= 1 && pausedCount < traceKinds.length, '播放中可暂停在末拍之前', `${pausedCount} 拍`);
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  ok(
+    (await focusPage.locator('[data-kb-graph-trace-step]').count()) === pausedCount,
+    '暂停后不再继续推进',
+    `${pausedCount} 拍保持`
+  );
+  for (let index = pausedCount; index < traceKinds.length; index++) {
+    await focusPage.locator('[data-kb-graph-trace-next]').click();
+  }
+  await focusPage.locator('[data-kb-graph-trace-locate]').click();
+  await focusPage.waitForSelector('[data-kb-graph-trace]', { state: 'detached', timeout: 3000 });
+  const located = await focusPage.evaluate(() => ({
+    center: document.querySelector('[data-kb-graph-view]').getAttribute('data-focus-center'),
+    inspector: document.querySelector('[data-kb-graph-inspector]').getAttribute('data-inspector-node'),
+  }));
+  ok(
+    located.center === 's:s2' && located.inspector === 's:s2',
+    '来源步「在图谱中定位」把 s2 设为聚焦中心并选中',
+    JSON.stringify(located)
+  );
+
+  /* ══════════════ [12] 降级 / 错误重试 / 空态 / 截断 ══════════════ */
+  section('[12] 降级提示、错误态与重试、空态、截断提示');
   const degraded = await openPage('degraded');
   await enterGraph(degraded);
   const degradedInfo = await degraded.evaluate(() => ({
@@ -951,8 +1285,8 @@ try {
   ok(truncatedInfo.tip.includes('仅展示前 200 个会话'), '截断时显示提示', truncatedInfo.tip);
   ok(truncatedInfo.markers === 7, '截断时仍渲染已返回的节点', `${truncatedInfo.markers} 个`);
 
-  /* ══════════════ [12] 浅 / 深主题换肤 ══════════════ */
-  section('[12] 浅 / 深主题换肤与截图');
+  /* ══════════════ [13] 浅 / 深主题换肤 ══════════════ */
+  section('[13] 浅 / 深主题换肤与截图');
   const themePage = await openPage('ready');
   await enterGraph(themePage);
   const samplePixel = () =>
@@ -986,8 +1320,8 @@ try {
   await frames(themePage, 3);
   ok(true, '浅 / 深截图', join(OUT, 'graph-light.png'));
 
-  /* ══════════════ [13] 窄屏 <1120：右栏浮层 ══════════════ */
-  section('[13] 窄屏 <1120：右栏浮层与关闭');
+  /* ══════════════ [14] 窄屏 <1120：右栏浮层 ══════════════ */
+  section('[14] 窄屏 <1120：右栏浮层与关闭');
   const narrow = await openPage('ready', { viewport: { width: 1000, height: 800 } });
   await enterGraph(narrow);
   const narrowBefore = await narrow.evaluate(() => {
@@ -1041,8 +1375,8 @@ try {
   }
   ok(true, '窄屏截图', join(OUT, 'graph-narrow-inspector.png'));
 
-  /* ══════════════ [14] 无 pageerror / console.error ══════════════ */
-  section('[14] 控制台与页面异常');
+  /* ══════════════ [15] 无 pageerror / console.error ══════════════ */
+  section('[15] 控制台与页面异常');
   const allErrors = tracked.flatMap(item => item.errors);
   ok(allErrors.length === 0, '全程无 pageerror / console.error', allErrors.length ? allErrors.slice(0, 3).join(' | ') : 'clean');
 } finally {

@@ -137,3 +137,30 @@ export interface KbGraphChunksResponse {
   chunks: KbGraphChunk[];
   truncated: boolean;
 }
+
+/** 溯源回放固定五拍：提问 → 检索 → 命中 → 相似度 → 来源会话。 */
+export const KB_GRAPH_TRACE_STEPS = [
+  'question',
+  'search',
+  'hit',
+  'score',
+  'source',
+] as const;
+export type KbTraceStepKind = (typeof KB_GRAPH_TRACE_STEPS)[number];
+
+export interface KbTraceStep {
+  kind: KbTraceStepKind;
+  label: string;
+  detail: string;
+  /** 来源会话节点 id（仅 source 步） */
+  nodeId?: string;
+  citationId?: string;
+  score?: number;
+}
+
+/** `GET /api/kb/graph/trace` 响应；complete=false 表示本轮没有可追溯的引用事件。 */
+export interface KbGraphTraceResponse {
+  sessionId: string;
+  steps: KbTraceStep[];
+  complete: boolean;
+}

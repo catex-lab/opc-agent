@@ -27,6 +27,7 @@ import type {
   KbGraphResponse,
   KbGraphSessionNode,
   KbGraphTopicNode,
+  KbGraphTraceResponse,
 } from '../../../shared/kb-graph';
 import {
   KbApiError,
@@ -55,6 +56,7 @@ import {
   describeGraphError,
   fetchKbGraph,
   fetchKbGraphChunks,
+  fetchKbGraphTrace,
   isAbortError,
 } from './graph/graphApi';
 import {
@@ -65,6 +67,7 @@ import {
 } from './graph/graphFilter';
 import { DEFAULT_LAYOUT_PARAMS, type LayoutParams } from './graph/graphLayout';
 import { buildFocus, clampFocusDepth } from './graph/graphFocus';
+import { GraphTrace } from './graph/GraphTrace';
 
 export const KB_SCOPE_STORAGE_PREFIX = 'opc.kb.scope.';
 
@@ -161,6 +164,10 @@ export function KnowledgeBasePanel({
   const [graphFocusCenter, setGraphFocusCenter] = useState<string | null>(null);
   const [graphChunks, setGraphChunks] = useState<KbGraphChunk[] | null>(null);
   const [graphChunksLoading, setGraphChunksLoading] = useState(false);
+  const [graphTraceOpen, setGraphTraceOpen] = useState(false);
+  const [graphTrace, setGraphTrace] = useState<KbGraphTraceResponse | null>(null);
+  const [graphTraceLoading, setGraphTraceLoading] = useState(false);
+  const [graphTraceError, setGraphTraceError] = useState('');
   const graphCanvasRef = useRef<GraphCanvasHandle | null>(null);
 
   // E1：弹层此前只有 role=dialog + aria-modal，键盘用户实际被困在背后 ——
@@ -238,6 +245,9 @@ export function KnowledgeBasePanel({
     setGraphFocusDepth(1);
     setGraphFocusCenter(null);
     setGraphChunks(null);
+    setGraphTraceOpen(false);
+    setGraphTrace(null);
+    setGraphTraceError('');
     setGraphQuery('');
     setGraphRelations(DEFAULT_GRAPH_RELATIONS);
     setGraphTopicId(null);
@@ -532,6 +542,24 @@ export function KnowledgeBasePanel({
     return () => controller.abort();
   }, [open, view, graphFocusActive, selectedSessionId, sessionId, scope, graphReloadKey]);
 
+  useEffect(() => {
+    if (!open || view !== 'graph' || !graphTraceOpen) return;
+    const controller = new AbortController();
+    setGraphTraceLoading(true);
+    setGraphTraceError('');
+    fetchKbGraphTrace({ sessionId, scope, signal: controller.signal })
+      .then(setGraphTrace)
+      .catch(error => {
+        if (!isAbortError(error)) {
+          setGraphTraceError(describeGraphError(error));
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setGraphTraceLoading(false);
+      });
+    return () => controller.abort();
+  }, [open, view, graphTraceOpen, sessionId, scope, graphReloadKey]);
+
   const graphSidebarTopics = useMemo<KbGraphTopicNode[]>(() => {
     if (!graphData) return [];
     const sessions = graphData.nodes.filter(
@@ -618,6 +646,13 @@ export function KnowledgeBasePanel({
   const focusGraphChunk = useCallback((targetSessionId: string) => {
     const nodeId = `s:${targetSessionId}`;
     setGraphFocusCenter(nodeId);
+    graphCanvasRef.current?.centerOn(nodeId);
+  }, []);
+
+  const locateTraceNode = useCallback((nodeId: string) => {
+    setGraphSelectedId(nodeId);
+    setGraphFocusCenter(nodeId);
+    setGraphTraceOpen(false);
     graphCanvasRef.current?.centerOn(nodeId);
   }, []);
 
@@ -740,6 +775,7 @@ export function KnowledgeBasePanel({
                 focusDepth={graphFocusDepth}
                 onToggleFocus={toggleGraphFocus}
                 onFocusDepthChange={depth => setGraphFocusDepth(clampFocusDepth(depth))}
+                onOpenTrace={() => setGraphTraceOpen(true)}
               />
               <div className="kb-graph-center">
                 {graphData?.degraded.vectors && !graphError ? (
@@ -834,6 +870,15 @@ export function KnowledgeBasePanel({
                 chunksLoading={graphChunksLoading}
                 onFocusChunk={focusGraphChunk}
               />
+              {graphTraceOpen ? (
+                <GraphTrace
+                  trace={graphTrace}
+                  loading={graphTraceLoading}
+                  error={graphTraceError}
+                  onClose={() => setGraphTraceOpen(false)}
+                  onSelectNode={locateTraceNode}
+                />
+              ) : null}
             </div>
           ) : (
             <>

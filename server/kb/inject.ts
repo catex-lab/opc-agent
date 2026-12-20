@@ -50,6 +50,7 @@ function citationOf(hit: KbSearchHit, titleCache: Map<string, string | undefined
     agentId: hit.authorAgentId ?? hit.agentId,
     timeEnd: hit.timeEnd,
     snippet: clip(hit.snippet || hit.summary, 240),
+    score: hit.score,
     messageIds: hit.messageIds,
   };
 }

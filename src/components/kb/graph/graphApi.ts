@@ -9,6 +9,7 @@ import type {
   KbGraphChunksResponse,
   KbGraphResponse,
   KbGraphScope,
+  KbGraphTraceResponse,
 } from '../../../../shared/kb-graph';
 import { KB_GRAPH_ERROR_CODES } from '../../../../shared/kb-graph';
 import { KbApiError, request } from '../kbApi';
@@ -59,6 +60,20 @@ export function fetchKbGraphChunks(options: {
     params.set('limit', String(Math.trunc(options.limit)));
   }
   return request<KbGraphChunksResponse>(`/api/kb/graph/chunks?${params.toString()}`, {
+    signal: options.signal,
+  });
+}
+
+/** 引用溯源回放的固定五拍链。 */
+export function fetchKbGraphTrace(options: {
+  sessionId: string;
+  scope: KbGraphScope;
+  signal?: AbortSignal;
+}): Promise<KbGraphTraceResponse> {
+  const params = new URLSearchParams();
+  params.set('sessionId', options.sessionId);
+  params.set('scope', options.scope);
+  return request<KbGraphTraceResponse>(`/api/kb/graph/trace?${params.toString()}`, {
     signal: options.signal,
   });
 }

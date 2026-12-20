@@ -96,6 +96,7 @@ export interface GraphSidebarProps {
   focusDepth: number;
   onToggleFocus: () => void;
   onFocusDepthChange: (depth: number) => void;
+  onOpenTrace: () => void;
 }
 
 export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
@@ -135,6 +136,7 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
     focusDepth,
     onToggleFocus,
     onFocusDepthChange,
+    onOpenTrace,
   } = props;
 
   const relationCount = (kind: keyof GraphRelations): number => {
@@ -284,6 +286,14 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
             ))}
           </div>
           <p className="kb-graph-hint-text">聚焦时单击节点即以它为中心重定图。</p>
+          <button
+            type="button"
+            className="kb-graph-link-btn"
+            data-kb-graph-trace-open
+            onClick={onOpenTrace}
+          >
+            查看引用溯源
+          </button>
         </section>
 
         <section className="kb-graph-block">

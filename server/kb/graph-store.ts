@@ -21,6 +21,9 @@ import {
   type KbScope,
 } from './search.js';
 import { safeSessionTitle } from './titles.js';
+import { KB_MCP_ALLOWED_TOOL_IDS } from './tool.js';
+import { buildTrace, type TraceCitationSeed } from './trace.js';
+import type { KbGraphTraceResponse } from '../../shared/kb-graph.js';
 import { redactForStorage } from './redact.js';
 import {
   buildGraph,
@@ -352,4 +355,106 @@ export function getGraphChunks(options: GraphQueryOptions & { target?: string })
     chunks: kept,
     truncated: chunks.length > kept.length,
   };
+}
+
+/* ══════════════ 引用溯源（P1） ══════════════ */
+
+function parseBlocks(raw: string | null): unknown[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function citationFromObject(item: unknown): TraceCitationSeed[] {
+  if (!item || typeof item !== 'object') return [];
+  const ref = item as {
+    citationId?: unknown;
+    sessionId?: unknown;
+    sessionTitle?: unknown;
+    snippet?: unknown;
+    score?: unknown;
+  };
+  if (typeof ref.citationId !== 'string' || typeof ref.sessionId !== 'string') return [];
+  return [{
+    citationId: ref.citationId,
+    sessionId: ref.sessionId,
+    sessionTitle: typeof ref.sessionTitle === 'string' ? ref.sessionTitle : undefined,
+    snippet: typeof ref.snippet === 'string' ? safeText(ref.snippet) : '',
+    score: typeof ref.score === 'number' && Number.isFinite(ref.score) ? ref.score : undefined,
+  }];
+}
+
+function citationsFromBlock(block: unknown): TraceCitationSeed[] {
+  if (!block || typeof block !== 'object') return [];
+  const candidate = block as { type?: unknown; citations?: unknown };
+  if (candidate.type !== 'kb_refs' || !Array.isArray(candidate.citations)) return [];
+  return candidate.citations.flatMap(citationFromObject);
+}
+
+function searchCallFromBlock(block: unknown): { query: string; citations: TraceCitationSeed[] } | null {
+  if (!block || typeof block !== 'object') return null;
+  const candidate = block as {
+    type?: unknown;
+    name?: unknown;
+    input?: unknown;
+    output?: unknown;
+  };
+  if (candidate.type !== 'tool' || typeof candidate.name !== 'string') return null;
+  if (!(KB_MCP_ALLOWED_TOOL_IDS as readonly string[]).includes(candidate.name)) return null;
+  const input = (candidate.input ?? {}) as { query?: unknown };
+  const query = typeof input.query === 'string' ? safeText(input.query) : '';
+  try {
+    const output = JSON.parse(String(candidate.output ?? '')) as { hits?: unknown };
+    if (!Array.isArray(output.hits)) return { query, citations: [] };
+    return { query, citations: output.hits.flatMap(citationFromObject) };
+  } catch {
+    return { query, citations: [] };
+  }
+}
+
+/**
+ * 一轮对话的溯源链：优先取 Agent 主动调用的 kb.search 工具事件，
+ * 没有则回落到首轮注入的 kb_refs 事件。两者都只是脱敏后的元数据。
+ */
+export function getGraphTrace(options: GraphQueryOptions): KbGraphTraceResponse {
+  const scope = options.scope ?? DEFAULT_SCOPE;
+  const policy = getScopePolicy();
+  const context = resolveScopeContext(options.sessionId);
+  const where = buildScopeWhere(scope, context, policy);
+
+  const db = chatDb.getDb();
+  const questionRow = db
+    .prepare(
+      `SELECT content FROM messages
+       WHERE session_id = ? AND role = 'user'
+       ORDER BY created_at DESC, id DESC LIMIT 1`
+    )
+    .get(options.sessionId) as { content: string } | undefined;
+  const blockRows = db
+    .prepare(
+      `SELECT blocks FROM messages
+       WHERE session_id = ? ORDER BY created_at ASC, id ASC`
+    )
+    .all(options.sessionId) as unknown as Array<{ blocks: string | null }>;
+  const blocks = blockRows.flatMap(row => parseBlocks(row.blocks));
+  const call = blocks.map(searchCallFromBlock).find(item => item !== null);
+  const citations = call?.citations.length
+    ? call.citations
+    : blocks.flatMap(citationsFromBlock);
+  const titleCache = new Map<string, string | undefined>();
+  const withTitles = citations.map(citation => ({
+    ...citation,
+    sessionTitle: safeSessionTitle(citation.sessionId, titleCache) ?? citation.sessionTitle,
+  }));
+
+  return buildTrace(options.sessionId, {
+    question: safeText(questionRow?.content ?? ''),
+    query: call?.query ?? '',
+    scopeApplied: where.applied,
+    citations: withTitles,
+  });
 }

@@ -77,6 +77,7 @@ function unitAt(deg: number): Float32Array {
 async function runPureChecks(): Promise<void> {
   const graph = await import('../server/kb/graph.js');
   const embedding = await import('../server/kb/embedding.js');
+  const trace = await import('../server/kb/trace.js');
 
   const seed = (
     id: string,
@@ -318,6 +319,59 @@ async function runPureChecks(): Promise<void> {
     citations: [...input.citations, { citingSessionId: 's1', citationId: 'gone', snippet: '' }],
   });
   ok('缺失切片的引用计入 droppedCitations', withDropped.stats.droppedCitations === 1);
+
+  /* ── A8 溯源五拍（P1） ── */
+  section('A8 引用溯源固定链路');
+  const traced = trace.buildTrace('s-alpha', {
+    question: '图谱里哪些会话讲过语义边？',
+    query: '语义边',
+    scopeApplied: 'workspace',
+    citations: [
+      {
+        citationId: 'c1',
+        sessionId: 's-beta',
+        sessionTitle: '图谱语义边与引用溯源',
+        snippet: '按余弦阈值过滤语义边',
+        score: 0.812345,
+      },
+    ],
+  });
+  ok(
+    '固定五拍且顺序不漂',
+    traced.steps.map(step => step.kind).join(',') ===
+      'question,search,hit,score,source',
+    traced.steps.map(step => step.kind).join(',')
+  );
+  ok(
+    '提问 / 检索 / 命中 / 相似度 / 来源各拍都有可读 detail',
+    traced.steps[0]!.detail.includes('语义边') &&
+      traced.steps[1]!.detail.includes('workspace') &&
+      traced.steps[2]!.detail.includes('余弦阈值') &&
+      traced.steps[3]!.detail.includes('0.812') &&
+      traced.steps[4]!.detail.includes('图谱语义边'),
+    traced.steps.map(step => step.detail).join(' | ')
+  );
+  ok(
+    '来源拍带可定位的 nodeId，完整链路标记 complete',
+    traced.steps[4]!.nodeId === 's:s-beta' && traced.complete === true
+  );
+  ok(
+    '相似度拍把分数原样带出（UI 不必再解析文案）',
+    traced.steps[3]!.score === 0.812345
+  );
+  const emptyTrace = trace.buildTrace('s-alpha', {
+    question: '',
+    query: '',
+    scopeApplied: 'session',
+    citations: [],
+  });
+  ok(
+    '没有引用事件时仍是五拍占位但 complete=false',
+    emptyTrace.steps.length === 5 &&
+      emptyTrace.complete === false &&
+      emptyTrace.steps.every(step => step.detail.length > 0),
+    JSON.stringify(emptyTrace.steps.map(step => step.detail))
+  );
 }
 
 /* ══════════════ [C] 前端纯函数（筛选 / DSL / 高亮 / 模型） ══════════════ */
@@ -1098,6 +1152,26 @@ async function runE2e(): Promise<void> {
       { type: 'kb_refs', count: 2, citations: [citationRef, citationRef] },
     ]),
   });
+  // Agent 主动检索工具事件：输出里的命中带 score，供 P1 溯源回放展示。
+  msg('a-tool', sAlpha.id, 'assistant', '本轮主动检索了知识库。', {
+    createdAt: minutesAgo(34),
+    blocks: JSON.stringify([
+      {
+        type: 'tool',
+        id: 'tool-kb-1',
+        toolId: 'call-kb-1',
+        name: 'mcp__kb__kb.search',
+        input: { query: '语义边', scope: 'workspace', topK: 4 },
+        output: JSON.stringify({
+          count: 1,
+          hits: [{ ...citationRef, score: 0.9123 }],
+        }),
+        status: 'success',
+        startedAt: Date.now(),
+        endedAt: Date.now(),
+      },
+    ]),
+  });
   kb.indexSession(sAlpha.id);
   store.closeKbDb();
 
@@ -1329,6 +1403,57 @@ async function runE2e(): Promise<void> {
       'chunks 会话不存在 → 404',
       chunkMissing.status === 404 && chunkMissing.body?.code === 'kb_graph_session_not_found',
       JSON.stringify({ s: chunkMissing.status, b: chunkMissing.body })
+    );
+
+    /* ── 4c. 引用溯源回放（P1） ── */
+    section('B4c 溯源链 GET /api/kb/graph/trace');
+    const traceRes = await getJson('/api/kb/graph/trace?sessionId=s-alpha&scope=workspace');
+    ok(
+      '200 且固定五拍',
+      traceRes.status === 200 &&
+        traceRes.body.steps.map((step: any) => step.kind).join(',') ===
+          'question,search,hit,score,source',
+      JSON.stringify(traceRes.body.steps?.map((step: any) => step.kind))
+    );
+    ok(
+      '提问来自本轮用户消息',
+      traceRes.body.steps[0].detail.includes('全景视图里会话节点按切片数量加权'),
+      traceRes.body.steps[0].detail
+    );
+    ok(
+      '检索拍读到 kb.search 工具事件',
+      traceRes.body.steps[1].detail.includes('语义边') &&
+        traceRes.body.steps[1].detail.includes('workspace'),
+      traceRes.body.steps[1].detail
+    );
+    ok(
+      '命中片段拍带脱敏摘要，相似度拍带分数',
+      traceRes.body.steps[2].detail.includes('引用片段') &&
+        traceRes.body.steps[3].score === 0.9123,
+      JSON.stringify({ hit: traceRes.body.steps[2].detail, score: traceRes.body.steps[3].score })
+    );
+    ok(
+      '来源拍指向可定位的会话节点，complete=true',
+      traceRes.body.steps[4].nodeId === 's:s-beta' && traceRes.body.complete === true,
+      JSON.stringify(traceRes.body.steps[4])
+    );
+    ok(
+      '溯源响应不含 content 全文标记',
+      !JSON.stringify(traceRes.body).includes('CONTENT_ONLY_MARKER_END')
+    );
+    const traceDenied = await getJson('/api/kb/graph/trace?sessionId=s-alpha&scope=project');
+    ok(
+      '未开启 project → 403 同码',
+      traceDenied.status === 403 && traceDenied.body.code === 'knowledge_base_scope_denied',
+      JSON.stringify(traceDenied.body)
+    );
+    await bad('trace 缺 sessionId → 400', '/api/kb/graph/trace', 'kb_graph_bad_param');
+    await bad('trace scope 非法 → 400', '/api/kb/graph/trace?sessionId=s-alpha&scope=bogus', 'kb_graph_bad_param');
+    const traceMissing = await getJson('/api/kb/graph/trace?sessionId=no-such-session&scope=session');
+    ok(
+      'trace 会话不存在 → 404',
+      traceMissing.status === 404 && traceMissing.body?.code === 'kb_graph_session_not_found',
+      JSON.stringify({ s: traceMissing.status, b: traceMissing.body })
     );
 
     /* ── 5. 开启 project / all 后的范围 ── */

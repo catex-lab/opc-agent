@@ -12,7 +12,7 @@ import {
   searchKnowledge,
   type KbScope,
 } from './search.js';
-import { getGraphChunks, getKnowledgeGraph } from './graph-store.js';
+import { getGraphChunks, getGraphTrace, getKnowledgeGraph } from './graph-store.js';
 import {
   KB_GRAPH_CHUNK_LIMIT,
   KB_GRAPH_ERROR_CODES,
@@ -85,6 +85,42 @@ export function registerKbRoutes(app: Express): void {
         return;
       }
       res.status(500).json({ error: '检索失败', detail: String(err) });
+    }
+  });
+
+  /**
+   * 引用溯源回放（P1）：固定五拍，只返回脱敏元数据，不返回正文。
+   */
+  app.get('/api/kb/graph/trace', (req, res) => {
+    const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : '';
+    if (!sessionId) {
+      res.status(400).json({ error: 'sessionId 必填', code: KB_GRAPH_ERROR_CODES.badParam });
+      return;
+    }
+    const scope = asScope(req.query.scope);
+    if (req.query.scope !== undefined && scope === undefined) {
+      res.status(400).json({
+        error: 'scope 必须是 session/workspace/project/all',
+        code: KB_GRAPH_ERROR_CODES.badParam,
+      });
+      return;
+    }
+    try {
+      res.json(getGraphTrace({ sessionId, scope }));
+    } catch (err) {
+      if (err instanceof KbScopeDeniedError) {
+        res.status(403).json({ error: err.message, code: err.code });
+        return;
+      }
+      if (err instanceof KbSearchError && err.code === 'unknown_session') {
+        res.status(404).json({ error: '会话不存在', code: KB_GRAPH_ERROR_CODES.sessionNotFound });
+        return;
+      }
+      if (err instanceof KbSearchError) {
+        res.status(400).json({ error: err.message, code: KB_GRAPH_ERROR_CODES.badParam });
+        return;
+      }
+      res.status(500).json({ error: '溯源链读取失败', code: KB_GRAPH_ERROR_CODES.failed });
     }
   });
 
