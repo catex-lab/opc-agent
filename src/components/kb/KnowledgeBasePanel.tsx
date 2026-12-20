@@ -1,6 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Database, Lock, RotateCcw, Search, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Database,
+  Lock,
+  Maximize2,
+  Minus,
+  Plus,
+  RotateCcw,
+  Search,
+  X,
+} from 'lucide-react';
 import type {
   KbBackfillResult,
   KbScope,
@@ -9,6 +22,11 @@ import type {
   KbStatus,
   KbToolPolicy,
 } from './types';
+import type {
+  KbGraphResponse,
+  KbGraphSessionNode,
+  KbGraphTopicNode,
+} from '../../../shared/kb-graph';
 import {
   KbApiError,
   backfillKb,
@@ -30,6 +48,16 @@ import {
   formatTime,
 } from './format';
 import { KbHitCard } from './KbHitCard';
+import { GraphCanvas, type GraphCanvasHandle } from './graph/GraphCanvas';
+import { GraphInspector, GraphSidebar } from './GraphSidebar';
+import { describeGraphError, fetchKbGraph, isAbortError } from './graph/graphApi';
+import {
+  DEFAULT_GRAPH_RELATIONS,
+  collectAgentFacets,
+  filterGraph,
+  type GraphRelations,
+} from './graph/graphFilter';
+import { DEFAULT_LAYOUT_PARAMS, type LayoutParams } from './graph/graphLayout';
 
 export const KB_SCOPE_STORAGE_PREFIX = 'opc.kb.scope.';
 
@@ -64,6 +92,14 @@ interface KnowledgeBasePanelProps {
 
 type BusyKind = '' | 'session' | 'recent' | 'full' | 'rebuild';
 
+type PanelView = 'search' | 'graph' | 'index';
+
+const PANEL_VIEW_TABS: Array<{ id: PanelView; label: string }> = [
+  { id: 'search', label: '检索' },
+  { id: 'graph', label: '关系图谱' },
+  { id: 'index', label: '索引管理' },
+];
+
 export function KnowledgeBasePanel({
   open,
   sessionId,
@@ -94,6 +130,26 @@ export function KnowledgeBasePanel({
   const [toolFeedback, setToolFeedback] = useState('');
   const seqRef = useRef(0);
   const panelRef = useRef<HTMLElement | null>(null);
+
+  /* ── 视图切换（检索 / 关系图谱 / 索引管理） ── */
+  const [view, setView] = useState<PanelView>('search');
+
+  /* ── 关系图谱状态 ── */
+  const [graphData, setGraphData] = useState<KbGraphResponse | null>(null);
+  const [graphLoading, setGraphLoading] = useState(false);
+  const [graphError, setGraphError] = useState('');
+  const [graphReloadKey, setGraphReloadKey] = useState(0);
+  const [graphQuery, setGraphQuery] = useState('');
+  const [graphRelations, setGraphRelations] = useState<GraphRelations>(DEFAULT_GRAPH_RELATIONS);
+  const [graphTopicId, setGraphTopicId] = useState<string | null>(null);
+  const [graphAgentId, setGraphAgentId] = useState<string | null>(null);
+  const [graphShowOrphans, setGraphShowOrphans] = useState(true);
+  const [graphSelectedId, setGraphSelectedId] = useState<string | null>(null);
+  const [graphParams, setGraphParams] = useState<LayoutParams>(DEFAULT_LAYOUT_PARAMS);
+  const [graphLabelFade, setGraphLabelFade] = useState(0.5);
+  const [graphArrows, setGraphArrows] = useState(true);
+  const [graphSettingsOpen, setGraphSettingsOpen] = useState(false);
+  const graphCanvasRef = useRef<GraphCanvasHandle | null>(null);
 
   // E1：弹层此前只有 role=dialog + aria-modal，键盘用户实际被困在背后 ——
   // 没有 Esc 关闭、没有 aria-labelledby、打开后焦点还在触发按钮上。
@@ -164,6 +220,16 @@ export function KnowledgeBasePanel({
     setConfirmRebuild(false);
     setSettingsOpen(true);
     setToolFeedback('');
+    setView('search');
+    setGraphSettingsOpen(false);
+    setGraphQuery('');
+    setGraphRelations(DEFAULT_GRAPH_RELATIONS);
+    setGraphTopicId(null);
+    setGraphAgentId(null);
+    setGraphShowOrphans(true);
+    setGraphSelectedId(null);
+    setGraphError('');
+    setGraphData(null);
     (async () => {
       try {
         const [nextStatus, sessionList, agentMap, toolPolicyNext] = await Promise.all([
@@ -202,6 +268,7 @@ export function KnowledgeBasePanel({
   useEffect(() => {
     setSearchResult(null);
     setSearchError('');
+    setGraphSelectedId(null);
   }, [scope]);
 
   const applyScope = useCallback(
@@ -362,6 +429,137 @@ export function KnowledgeBasePanel({
     [navigate, onClose, onOpenConversation]
   );
 
+  /* ══════════════ 关系图谱：取数、派生与交互 ══════════════ */
+
+  useEffect(() => {
+    if (!open || view !== 'graph' || !sessionId) return;
+    const controller = new AbortController();
+    let cancelled = false;
+    setGraphLoading(true);
+    setGraphError('');
+    fetchKbGraph({ sessionId, scope, signal: controller.signal })
+      .then(data => {
+        if (cancelled) return;
+        setGraphData(data);
+      })
+      .catch(err => {
+        if (cancelled || isAbortError(err)) return;
+        setGraphError(describeGraphError(err));
+      })
+      .finally(() => {
+        if (!cancelled) setGraphLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [open, view, sessionId, scope, graphReloadKey]);
+
+  const filteredGraph = useMemo(
+    () =>
+      filterGraph(graphData ?? { nodes: [], edges: [] }, {
+        relations: graphRelations,
+        topicId: graphTopicId,
+        agentId: graphAgentId,
+        showOrphans: graphShowOrphans,
+        query: graphQuery,
+        agentNames: agents,
+      }),
+    [graphData, graphRelations, graphTopicId, graphAgentId, graphShowOrphans, graphQuery, agents]
+  );
+
+  const graphSidebarTopics = useMemo<KbGraphTopicNode[]>(() => {
+    if (!graphData) return [];
+    const sessions = graphData.nodes.filter(
+      (node): node is KbGraphSessionNode => node.type === 'session'
+    );
+    const allowed = sessions.filter(
+      session =>
+        (graphShowOrphans || !session.orphan) &&
+        (!graphAgentId ||
+          session.agents.some(agent => agent.toLowerCase() === graphAgentId.toLowerCase()))
+    );
+    const counts = new Map<string, number>();
+    for (const session of allowed) {
+      for (const ref of session.topics) counts.set(ref.id, (counts.get(ref.id) ?? 0) + 1);
+    }
+    return graphData.nodes
+      .filter((node): node is KbGraphTopicNode => node.type === 'topic')
+      .map(topic => ({ ...topic, sessionCount: counts.get(topic.id) ?? 0 }))
+      .filter(topic => topic.sessionCount > 0);
+  }, [graphData, graphShowOrphans, graphAgentId]);
+
+  const graphAgents = useMemo(() => {
+    if (!graphData) return [];
+    const sessions = graphData.nodes.filter(
+      (node): node is KbGraphSessionNode => node.type === 'session'
+    );
+    return collectAgentFacets(sessions, agents);
+  }, [graphData, agents]);
+
+  // 数据变化后，指向已不存在节点的筛选/选中要清掉，避免「筛选写 A、画布空」。
+  useEffect(() => {
+    if (!graphData) return;
+    if (graphSelectedId && !graphData.nodes.some(node => node.id === graphSelectedId)) {
+      setGraphSelectedId(null);
+    }
+    if (
+      graphTopicId &&
+      !graphData.nodes.some(node => node.type === 'topic' && node.id === graphTopicId)
+    ) {
+      setGraphTopicId(null);
+    }
+    if (
+      graphAgentId &&
+      !graphData.nodes.some(
+        node =>
+          node.type === 'session' &&
+          node.agents.some(agent => agent.toLowerCase() === graphAgentId.toLowerCase())
+      )
+    ) {
+      setGraphAgentId(null);
+    }
+  }, [graphData, graphSelectedId, graphTopicId, graphAgentId]);
+
+  // 被可见性筛选隐藏的选中节点不再保留（否则右栏显示一个画布上看不到的节点）。
+  useEffect(() => {
+    if (graphSelectedId && !filteredGraph.nodeById.has(graphSelectedId)) {
+      setGraphSelectedId(null);
+    }
+  }, [filteredGraph, graphSelectedId]);
+
+  const toggleGraphRelation = useCallback(
+    (kind: keyof GraphRelations, next: boolean) => {
+      setGraphRelations(prev => ({ ...prev, [kind]: next }));
+    },
+    []
+  );
+
+  const resetGraphSettings = useCallback(() => {
+    setGraphParams(DEFAULT_LAYOUT_PARAMS);
+    setGraphLabelFade(0.5);
+    setGraphShowOrphans(true);
+    setGraphArrows(true);
+  }, []);
+
+  const openGraphSession = useCallback(
+    (targetSessionId: string) => {
+      if (!targetSessionId) return;
+      if (targetSessionId === sessionId) {
+        onClose();
+        return;
+      }
+      navigate(`/chat/${targetSessionId}`);
+      onClose();
+    },
+    [navigate, onClose, sessionId]
+  );
+
+  const centerGraphNode = useCallback((nodeId: string) => {
+    setGraphSelectedId(nodeId);
+    graphCanvasRef.current?.centerOn(nodeId);
+  }, []);
+
   if (!open) return null;
 
   const notIndexed = !!status && status.chunkCount === 0;
@@ -373,11 +571,12 @@ export function KnowledgeBasePanel({
       <section
         ref={panelRef}
         tabIndex={-1}
-        className="kb-panel"
+        className={`kb-panel${view === 'graph' ? ' kb-panel-graph' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby="kb-panel-title"
         data-kb-panel
+        data-kb-view={view}
         onClick={event => event.stopPropagation()}
       >
         <header className="kb-head">
@@ -389,13 +588,159 @@ export function KnowledgeBasePanel({
             <h2 className="kb-title" id="kb-panel-title">
               知识库 · {sessionTitle || (sessionId ? `会话 ${sessionId.slice(0, 8)}` : '当前会话')}
             </h2>
+            <div className="kb-view-tabs" role="tablist" aria-label="知识库视图">
+              {PANEL_VIEW_TABS.map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === tab.id}
+                  className={`kb-view-tab${view === tab.id ? ' is-active' : ''}`}
+                  data-kb-view-tab={tab.id}
+                  onClick={() => setView(tab.id)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
           <button type="button" className="kb-icon-btn" onClick={onClose} aria-label="关闭知识库" data-dialog-close>
             <X size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </header>
 
-        <div className="kb-body">
+        <div className={`kb-body${view === 'graph' ? ' kb-body-graph' : ''}`}>
+          {view === 'graph' ? (
+            <div
+              className={`kb-graph-view${graphSelectedId ? ' is-inspector-open' : ''}`}
+              data-kb-graph-view
+              data-inspector-open={graphSelectedId ? 'true' : 'false'}
+            >
+              <GraphSidebar
+                scope={scope}
+                scopePolicy={status?.policy ?? { allowProject: false, allowAll: false }}
+                onSelectScope={selectScope}
+                pendingScope={pendingScope}
+                onCancelPendingScope={() => setPendingScope(null)}
+                onConfirmPendingScope={() => void confirmPendingScope()}
+                scopeBusy={busy === 'session'}
+                query={graphQuery}
+                onQueryChange={setGraphQuery}
+                parsedQuery={filteredGraph.parsedQuery}
+                stats={filteredGraph.stats}
+                relations={graphRelations}
+                onToggleRelation={toggleGraphRelation}
+                topics={graphSidebarTopics}
+                topicId={graphTopicId}
+                onSelectTopic={setGraphTopicId}
+                agents={graphAgents}
+                agentNames={agents}
+                agentId={graphAgentId}
+                onSelectAgent={setGraphAgentId}
+                settingsOpen={graphSettingsOpen}
+                onToggleSettings={() => setGraphSettingsOpen(value => !value)}
+                showOrphans={graphShowOrphans}
+                onShowOrphansChange={setGraphShowOrphans}
+                showArrows={graphArrows}
+                onShowArrowsChange={setGraphArrows}
+                params={graphParams}
+                onParamsChange={setGraphParams}
+                labelFade={graphLabelFade}
+                onLabelFadeChange={setGraphLabelFade}
+                onResetSettings={resetGraphSettings}
+              />
+              <div className="kb-graph-center">
+                {graphData?.degraded.vectors && !graphError ? (
+                  <div className="kb-graph-degraded" data-kb-graph-degraded role="status">
+                    <AlertTriangle size={13} strokeWidth={1.6} aria-hidden="true" />
+                    向量层未启用：当前只展示引用关系，语义相近与主题聚类暂不可用。
+                  </div>
+                ) : null}
+                <GraphCanvas
+                  ref={graphCanvasRef}
+                  graph={filteredGraph}
+                  selectedId={graphSelectedId}
+                  onSelect={setGraphSelectedId}
+                  onOpenSession={openGraphSession}
+                  onOpenTopic={topicId => setGraphTopicId(topicId)}
+                  agentNames={agents}
+                  resetKey={`${sessionId}|${scope}`}
+                  params={graphParams}
+                  labelFade={graphLabelFade}
+                  showArrows={graphArrows}
+                  loading={graphLoading}
+                  error={graphError || null}
+                  onRetry={() => setGraphReloadKey(key => key + 1)}
+                  truncated={!!graphData?.truncated}
+                  emptyHint={
+                    graphQuery.trim() || graphTopicId || graphAgentId
+                      ? '没有符合筛选条件的会话，试试放宽筛选。'
+                      : '当前范围内还没有可展示的会话'
+                  }
+                >
+                  <div className="kb-graph-zoom" aria-label="画布缩放">
+                    <button
+                      type="button"
+                      title="放大"
+                      aria-label="放大"
+                      data-kb-graph-zoom="in"
+                      onClick={() => graphCanvasRef.current?.zoomBy(1.2)}
+                    >
+                      <Plus size={14} strokeWidth={1.7} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      title="缩小"
+                      aria-label="缩小"
+                      data-kb-graph-zoom="out"
+                      onClick={() => graphCanvasRef.current?.zoomBy(1 / 1.2)}
+                    >
+                      <Minus size={14} strokeWidth={1.7} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      title="适应画布"
+                      aria-label="适应画布"
+                      data-kb-graph-zoom="fit"
+                      onClick={() => graphCanvasRef.current?.fit()}
+                    >
+                      <Maximize2 size={14} strokeWidth={1.6} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      title="重新布局"
+                      aria-label="重新布局"
+                      data-kb-graph-zoom="relayout"
+                      onClick={() => graphCanvasRef.current?.relayout()}
+                    >
+                      <RotateCcw size={14} strokeWidth={1.6} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <div className="kb-graph-stats" data-kb-graph-stats>
+                    {KB_SCOPE_LABEL[scope]} · {filteredGraph.stats.sessions} 个会话 ·{' '}
+                    {filteredGraph.stats.topics} 个主题 · {filteredGraph.stats.edges} 条关系
+                    {filteredGraph.stats.matched > 0
+                      ? ` · 命中 ${filteredGraph.stats.matched}`
+                      : ''}
+                  </div>
+                  <div className="kb-graph-canvas-hint">
+                    拖动平移 · 滚轮缩放 · 点击选中 · 双击打开会话
+                  </div>
+                </GraphCanvas>
+              </div>
+              <GraphInspector
+                graph={graphData}
+                filtered={filteredGraph}
+                selectedId={graphSelectedId}
+                onSelect={setGraphSelectedId}
+                onOpenSession={openGraphSession}
+                onCenter={centerGraphNode}
+                onClose={() => setGraphSelectedId(null)}
+                agentNames={agents}
+              />
+            </div>
+          ) : (
+            <>
           {loading ? (
             /* D3：原先只有一行「正在读取索引状态…」，冷启时看起来像加载失败后的残留。
                骨架按加载完成后的首屏两块铺：检索区（标题 / 说明 / 输入 + 按钮）与
@@ -440,6 +785,7 @@ export function KnowledgeBasePanel({
           ) : null}
 
           {status ? (
+            view === 'search' ? (
             <>
               {/* A1：检索是这一页的主功能，原先排在四个设置分区之后，
                   首屏折叠线以下看不到（实测检索框 y=843，面板高 852）。
@@ -841,7 +1187,199 @@ export function KnowledgeBasePanel({
                 ) : null}
               </section>
             </>
+            ) : (
+              <div className="kb-index-view" data-kb-index-view>
+                <section className="kb-section" data-kb-index-overview>
+                  <div className="kb-section-head">
+                    <h3 className="kb-section-title">索引管理</h3>
+                    <p className="kb-section-desc">
+                      查看切片与索引状态，回填历史或重建索引；不影响聊天记录。
+                    </p>
+                  </div>
+                  {!notIndexed ? (
+                    <div className="kb-stats" data-kb-index-stats>
+                      <div className="kb-stat" data-kb-index-stat="chunks">
+                        <span className="kb-stat-label">已索引切片</span>
+                        <span className="kb-stat-value">
+                          {status.chunkCount.toLocaleString('zh-CN')}
+                        </span>
+                      </div>
+                      <div className="kb-stat" data-kb-index-stat="size">
+                        <span className="kb-stat-label">索引体积</span>
+                        <span className="kb-stat-value">{formatBytes(status.sizeBytes)}</span>
+                      </div>
+                      <div className="kb-stat" data-kb-index-stat="last">
+                        <span className="kb-stat-label">最近索引</span>
+                        <span className="kb-stat-value" title={formatTime(status.lastBackfillAt)}>
+                          {formatShortTime(status.lastBackfillAt)}
+                        </span>
+                      </div>
+                      <div className="kb-stat" data-kb-index-stat="scope">
+                        <span className="kb-stat-label">范围策略</span>
+                        <span className="kb-stat-value">{KB_SCOPE_LABEL[scope]}</span>
+                      </div>
+                      <div className="kb-stat" data-kb-index-stat="enabled">
+                        <span className="kb-stat-label">运行状态</span>
+                        <span className="kb-stat-value">
+                          {sessionDisabled ? '本会话已停' : status.initialized ? '已启用' : '未建索引'}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="kb-empty" data-kb-index-empty>
+                      <Database size={20} strokeWidth={1.5} aria-hidden="true" />
+                      <div>
+                        <h3 className="kb-empty-title">还没有建立索引</h3>
+                        <p className="kb-empty-text">
+                          先回填近 90 天的对话生成第一批切片，再回到关系图谱查看会话之间的关联。
+                        </p>
+                        <button
+                          type="button"
+                          className="kb-btn kb-btn-primary"
+                          data-kb-index-empty-action
+                          disabled={!!busy}
+                          onClick={() => void runBackfill('recent')}
+                        >
+                          {busy === 'recent' ? '正在建索引…' : '先建索引'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+
+                {feedback ? (
+                  <p
+                    className={`kb-feedback${feedback.kind === 'err' ? ' is-error' : ''}`}
+                    data-kb-index-feedback
+                    role={feedback.kind === 'err' ? 'alert' : 'status'}
+                  >
+                    {feedback.kind === 'ok' ? (
+                      <Check size={13} strokeWidth={1.5} aria-hidden="true" />
+                    ) : (
+                      <AlertTriangle size={13} strokeWidth={1.5} aria-hidden="true" />
+                    )}
+                    {feedback.text}
+                  </p>
+                ) : null}
+
+                <section className="kb-section" data-kb-index-maintenance>
+                  <div className="kb-section-head">
+                    <h3 className="kb-section-title">回填与重建</h3>
+                    <p className="kb-section-desc">
+                      回填只补历史切片；重建会清空索引后重新生成，均不影响聊天记录。
+                    </p>
+                  </div>
+                  <div className="kb-row-actions">
+                    <button
+                      type="button"
+                      className="kb-btn"
+                      data-kb-index-backfill="recent"
+                      disabled={!!busy}
+                      onClick={() => void runBackfill('recent')}
+                    >
+                      <RotateCcw size={14} strokeWidth={1.5} aria-hidden="true" />
+                      {busy === 'recent' ? '正在回填…' : '近 90 天回填'}
+                    </button>
+                    <button
+                      type="button"
+                      className="kb-btn"
+                      data-kb-index-backfill="full"
+                      disabled={!!busy}
+                      onClick={() => void runBackfill('full')}
+                    >
+                      {busy === 'full' ? '正在全量回填…' : '全量回填'}
+                    </button>
+                    <button
+                      type="button"
+                      className="kb-btn kb-btn-danger"
+                      data-kb-index-rebuild
+                      disabled={!!busy}
+                      onClick={() => setConfirmRebuild(true)}
+                    >
+                      {busy === 'rebuild' ? '正在重建…' : '重建索引'}
+                    </button>
+                  </div>
+                  {confirmRebuild ? (
+                    <div className="kb-notice kb-notice-danger" data-kb-index-rebuild-confirm>
+                      <p>
+                        重建会清空 {status.chunkCount.toLocaleString('zh-CN')} 个切片并重新生成；
+                        不影响聊天记录，检索约 40s 不可用。
+                      </p>
+                      <div className="kb-inline-actions">
+                        <button
+                          type="button"
+                          className="kb-btn"
+                          onClick={() => setConfirmRebuild(false)}
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          className="kb-btn kb-btn-danger"
+                          onClick={() => void runRebuild()}
+                        >
+                          确认重建
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </section>
+
+                <section className="kb-section" data-kb-index-session>
+                  <div className="kb-section-head">
+                    <h3 className="kb-section-title">当前会话索引</h3>
+                    <p className="kb-section-desc">
+                      关闭后不再写入新切片，已有切片会被删除，聊天记录不受影响。
+                    </p>
+                  </div>
+                  <div className="kb-session-row">
+                    <div className="kb-session-main">
+                      <span
+                        className={`kb-badge${
+                          sessionDisabled && autoStopped
+                            ? ' kb-badge-warn'
+                            : sessionDisabled
+                              ? ' kb-badge-quiet'
+                              : ''
+                        }`}
+                        data-kb-index-session-state={
+                          sessionDisabled ? (autoStopped ? 'auto' : 'user') : 'on'
+                        }
+                      >
+                        {sessionDisabled
+                          ? autoStopped
+                            ? '自动停'
+                            : '你手动关'
+                          : notIndexed
+                            ? '待建索引'
+                            : '索引中'}
+                      </span>
+                      <p className="kb-session-text">
+                        {sessionDisabled
+                          ? autoStopped
+                            ? `连续失败 ${disabledInfo?.consecutiveFailures ?? 3} 次，系统已自动停止索引。`
+                            : '你手动关闭了这条会话的索引。'
+                          : notIndexed
+                            ? '建立索引后，新消息才会持续写入切片。'
+                            : '新消息会持续写入切片，可在下方随时关闭。'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="kb-btn"
+                      data-kb-index-session-action
+                      disabled={busy === 'session'}
+                      onClick={() => void toggleSession(sessionDisabled)}
+                    >
+                      {busy === 'session' ? '保存中…' : sessionDisabled ? '恢复索引' : '不索引此会话'}
+                    </button>
+                  </div>
+                </section>
+              </div>
+            )
           ) : null}
+            </>
+          )}
         </div>
       </section>
     </div>

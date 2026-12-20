@@ -325,6 +325,8 @@ async function runPureChecks(): Promise<void> {
 async function runFrontendPureChecks(): Promise<void> {
   const filterMod = await import('../src/components/kb/graph/graphFilter.js');
   const modelMod = await import('../src/components/kb/graph/graphModel.js');
+  const layoutMod = await import('../src/components/kb/graph/graphLayout.js');
+  const paletteMod = await import('../src/components/kb/graph/graphPalette.js');
 
   const topicNode = (id: string, name: string, colorIndex: number, sessionCount: number) => ({
     id,
@@ -669,6 +671,226 @@ async function runFrontendPureChecks(): Promise<void> {
         { id: 'qoder', count: 1 },
       ]),
     JSON.stringify(facets)
+  );
+
+  /* ── C6 布局 / 视图 / 命中 ── */
+  section('C6 布局 / 视图 / 命中');
+  const seeds = [
+    { id: 't:1', type: 'topic' as const, r: 50, w: 100, h: 26, cr: 52 },
+    { id: 't:2', type: 'topic' as const, r: 40, w: 80, h: 26, cr: 42 },
+    { id: 's:a', type: 'session' as const, r: 10, cr: 31, primaryTopicId: 't:1' },
+    { id: 's:b', type: 'session' as const, r: 10, cr: 31, primaryTopicId: 't:1' },
+    { id: 's:c', type: 'session' as const, r: 10, cr: 31, primaryTopicId: null },
+  ];
+  const seeded = layoutMod.seedLayout(seeds);
+  const seededAgain = layoutMod.seedLayout(seeds);
+  ok(
+    'seedLayout 确定性（同输入两次同坐标）',
+    JSON.stringify(seeded.map(n => [n.x, n.y])) === JSON.stringify(seededAgain.map(n => [n.x, n.y]))
+  );
+  const seededById = new Map(seeded.map(n => [n.id, n]));
+  const seedT1 = seededById.get('t:1')!;
+  const seedT2 = seededById.get('t:2')!;
+  const seedA = seededById.get('s:a')!;
+  ok(
+    '主题沿椭圆环均布（t:1 正上、t:2 正下）',
+    Math.abs(seedT1.x) < 1e-6 && seedT1.y < -150 && Math.abs(seedT2.x) < 1e-6 && seedT2.y > 150,
+    JSON.stringify({ t1: [seedT1.x, seedT1.y], t2: [seedT2.x, seedT2.y] })
+  );
+  const distToTopic = Math.hypot(seedA.x - seedT1.x, seedA.y - seedT1.y);
+  ok(
+    '会话围绕主主题播种（半径 66–111）',
+    distToTopic >= 66 && distToTopic <= 111,
+    String(distToTopic)
+  );
+  const cachedSeeds = layoutMod.seedLayout(
+    seeds,
+    new Map([
+      ['t:1', { x: 12, y: 34 }],
+      ['s:a', { x: -5, y: 6 }],
+    ])
+  );
+  const cachedById = new Map(cachedSeeds.map(n => [n.id, n]));
+  ok(
+    '位置缓存复用旧坐标',
+    cachedById.get('t:1')!.x === 12 &&
+      cachedById.get('t:1')!.y === 34 &&
+      cachedById.get('s:a')!.x === -5 &&
+      cachedById.get('s:a')!.y === 6
+  );
+
+  const layoutEdges = [
+    { id: 'e1', source: 's:a', target: 't:1', kind: 'topic' as const, weight: 1 },
+    { id: 'e2', source: 's:b', target: 't:1', kind: 'topic' as const, weight: 0.6 },
+    { id: 'e3', source: 's:a', target: 's:b', kind: 'semantic' as const, weight: 0.5 },
+    { id: 'e4', source: 's:a', target: 's:c', kind: 'citation' as const, weight: 1, count: 2 },
+    { id: 'e5', source: 's:a', target: 'missing', kind: 'semantic' as const, weight: 0.9 },
+  ];
+  const seedNodeMap = new Map(seeded.map(n => [n.id, n]));
+  const layoutLinks = layoutMod.buildLayoutLinks(layoutEdges, seedNodeMap);
+  ok(
+    '连线参数：主题主/次 106/88、语义 70+(1-w)*58、引用 128；缺端点跳过',
+    layoutLinks.length === 4 &&
+      layoutLinks[0]!.dist === 106 &&
+      layoutLinks[1]!.dist === 88 &&
+      Math.abs(layoutLinks[2]!.dist - (70 + 0.5 * 58)) < 1e-9 &&
+      layoutLinks[3]!.dist === 128 &&
+      layoutLinks[3]!.count === 2
+  );
+  const farLinks = layoutMod.buildLayoutLinks(layoutEdges, seedNodeMap, {
+    repel: 140,
+    linkDist: 164,
+  });
+  ok('linkDist 按 82 基准缩放（164 → 2 倍）', Math.abs(farLinks[0]!.dist - 212) < 1e-9);
+
+  const forceNodes = layoutMod.seedLayout([
+    { id: 's:x', type: 'session', r: 10, cr: 20, primaryTopicId: null },
+    { id: 's:y', type: 'session', r: 10, cr: 20, primaryTopicId: null },
+  ]);
+  forceNodes[0]!.x = 0;
+  forceNodes[0]!.y = 0;
+  forceNodes[1]!.x = 30;
+  forceNodes[1]!.y = 0;
+  layoutMod.stepForce(forceNodes, [], 1, layoutMod.DEFAULT_LAYOUT_PARAMS);
+  const forcedDistance = Math.hypot(
+    forceNodes[1]!.x - forceNodes[0]!.x,
+    forceNodes[1]!.y - forceNodes[0]!.y
+  );
+  ok('斥力+碰撞把过近节点推开（30 → 更大）', forcedDistance > 30, String(forcedDistance));
+  forceNodes[0]!.pinned = true;
+  const pinnedX = forceNodes[0]!.x;
+  const pinnedY = forceNodes[0]!.y;
+  layoutMod.stepForce(forceNodes, [], 1, layoutMod.DEFAULT_LAYOUT_PARAMS);
+  ok(
+    'pinned 节点不动（速度归零）',
+    forceNodes[0]!.x === pinnedX && forceNodes[0]!.y === pinnedY && forceNodes[0]!.vx === 0
+  );
+  ok(
+    'nextAlpha 衰减并在阈值归零（衰减后 <0.004）',
+    layoutMod.nextAlpha(1) < 1 && layoutMod.nextAlpha(0.004) === 0 && layoutMod.nextAlpha(0) === 0
+  );
+  const settleNodes = layoutMod.seedLayout(seeds);
+  const settleLinks = layoutMod.buildLayoutLinks(
+    layoutEdges.slice(0, 4),
+    new Map(settleNodes.map(n => [n.id, n]))
+  );
+  const settleSteps = layoutMod.settleLayout(settleNodes, settleLinks);
+  ok(
+    'settleLayout 收敛（步数在 10–260 且坐标有限）',
+    settleSteps > 10 &&
+      settleSteps <= 260 &&
+      settleNodes.every(n => Number.isFinite(n.x) && Number.isFinite(n.y))
+  );
+
+  const fitNodes = layoutMod.seedLayout([
+    { id: 's:1', type: 'session', r: 10, cr: 31 },
+    { id: 's:2', type: 'session', r: 10, cr: 31 },
+  ]);
+  fitNodes[0]!.x = -300;
+  fitNodes[0]!.y = -200;
+  fitNodes[1]!.x = 300;
+  fitNodes[1]!.y = 200;
+  const fitted = layoutMod.fitView(fitNodes, 800, 600);
+  const screen1 = layoutMod.worldToScreen(fitted, 800, 600, -300, -200);
+  const screen2 = layoutMod.worldToScreen(fitted, 800, 600, 300, 200);
+  ok(
+    'fitView：缩放 0.42–1.35 且节点落在安全边距内',
+    fitted.k >= 0.42 &&
+      fitted.k <= 1.35 &&
+      screen1.x >= 63 &&
+      screen1.x <= 736 &&
+      screen2.x >= 64 &&
+      screen2.x <= 737 &&
+      screen1.y >= 77 &&
+      screen2.y <= 547,
+    JSON.stringify({ fitted, screen1, screen2 })
+  );
+  const singleFit = layoutMod.fitView(
+    layoutMod.seedLayout([{ id: 's:only', type: 'session', r: 10, cr: 31 }]),
+    800,
+    600
+  );
+  ok('fitView 单节点封顶 1.35', singleFit.k === 1.35);
+
+  const hitNodes = layoutMod.seedLayout([
+    { id: 't:1', type: 'topic', r: 50, w: 100, h: 26, cr: 52 },
+    { id: 's:a', type: 'session', r: 12, cr: 31 },
+  ]);
+  hitNodes[0]!.x = 0;
+  hitNodes[0]!.y = 0;
+  hitNodes[1]!.x = 20;
+  hitNodes[1]!.y = 0;
+  ok(
+    'hitTest：会话优先于主题；空白返回 null',
+    layoutMod.hitTest(hitNodes, 20, 0)?.id === 's:a' &&
+      layoutMod.hitTest(hitNodes, -40, 8)?.id === 't:1' &&
+      layoutMod.hitTest(hitNodes, -200, 0) === null
+  );
+
+  const baseView = { k: 1, px: 0, py: 0 };
+  const anchorWorld = layoutMod.screenToWorld(baseView, 800, 600, 200, 150);
+  const zoomed = layoutMod.zoomAt(baseView, 800, 600, 200, 150, 2);
+  const anchorAfter = layoutMod.screenToWorld(zoomed, 800, 600, 200, 150);
+  ok(
+    'zoomAt：锚点世界坐标不变',
+    Math.abs(anchorWorld.x - anchorAfter.x) < 1e-9 &&
+      Math.abs(anchorWorld.y - anchorAfter.y) < 1e-9 &&
+      zoomed.k === 2
+  );
+  ok(
+    '缩放夹在 0.35–2.8',
+    layoutMod.zoomAt(baseView, 800, 600, 0, 0, 100).k === 2.8 &&
+      layoutMod.zoomAt(baseView, 800, 600, 0, 0, 0.001).k === 0.35
+  );
+  const panned = layoutMod.panView(baseView, 15, -20);
+  const screenPoint = layoutMod.worldToScreen(panned, 800, 600, 12, -34);
+  const backToWorld = layoutMod.screenToWorld(
+    panned,
+    800,
+    600,
+    screenPoint.x,
+    screenPoint.y
+  );
+  ok(
+    'panView 平移与屏幕/世界坐标互逆',
+    panned.px === 15 &&
+      panned.py === -20 &&
+      Math.abs(backToWorld.x - 12) < 1e-9 &&
+      Math.abs(backToWorld.y + 34) < 1e-9
+  );
+
+  /* ── C7 颜色解析（Canvas 取令牌） ── */
+  section('C7 颜色解析（Canvas 取令牌）');
+  const hexColor = paletteMod.parseCssColor('#5b8a72');
+  ok(
+    '解析 #rrggbb 与 #rgb',
+    hexColor !== null &&
+      hexColor.r === 91 &&
+      hexColor.g === 138 &&
+      hexColor.b === 114 &&
+      hexColor.a === 1 &&
+      JSON.stringify(paletteMod.parseCssColor('#abc')) ===
+        JSON.stringify({ r: 170, g: 187, b: 204, a: 1 })
+  );
+  const slashColor = paletteMod.parseCssColor('rgb(255 255 255 / 0.878)');
+  ok(
+    '解析 rgb(r g b / a) 与 rgba(...)',
+    slashColor !== null &&
+      slashColor.a > 0.87 &&
+      slashColor.a < 0.88 &&
+      paletteMod.parseCssColor('rgba(15, 17, 21, 0.5)')?.a === 0.5
+  );
+  ok(
+    'rgba 叠加透明度并保留原 alpha；解析失败原样返回',
+    paletteMod.rgba('#5b8a72', 0.5) === 'rgba(91, 138, 114, 0.5)' &&
+      paletteMod.rgba('rgb(0 0 0 / 0.5)', 0.5) === 'rgba(0, 0, 0, 0.25)' &&
+      paletteMod.rgba('CanvasText', 0.5) === 'CanvasText'
+  );
+  ok(
+    '非法颜色返回 null',
+    paletteMod.parseCssColor('') === null &&
+      paletteMod.parseCssColor('not-a-color') === null &&
+      paletteMod.parseCssColor('#12') === null
   );
 }
 
