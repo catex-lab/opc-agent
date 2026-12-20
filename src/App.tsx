@@ -537,8 +537,10 @@ function AppContent({
                 comingSoon={registry.comingSoon}
                 loading={registry.loading}
                 probing={registry.probing}
+                probeRound={registry.probeRound}
                 error={registry.error}
                 onProbe={registry.probe}
+                onCancelProbe={registry.cancelAllProbes}
                 onHideAgent={handleHideBuiltinAgent}
                 onShowAgent={handleShowBuiltinAgent}
                 onCanary={registry.canaryAll}
@@ -650,6 +652,8 @@ function AppContent({
                     onReprobe={handleProbeAgent}
                     probing={registry.probingIds.has(detailAgent.id)}
                     probeFeedback={registry.probeFeedback[detailAgent.id]}
+                    onCancelProbe={registry.cancelProbe}
+                    probeRound={registry.probeRound}
                     onCheckUpdate={handleCheckUpdate}
                     checkingUpdate={registry.checkingIds.has(detailAgent.id)}
                     onOpenCredential={handleOpenCredential}

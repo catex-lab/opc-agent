@@ -610,13 +610,16 @@ export interface AgentStatus {
  * - `session-invalid`（A222）：本地登录态文件存在、但 CLI 仍要求重新登录
  *   —— 令牌过期 / 被另一个账号顶掉，**不是**「从未登录」。界面必须说
  *   「登录态失效」，否则用户会反复去登录一个本来就在的账号。
+ * - `cancelled`（体验治理 P1）：用户主动取消探测。终态、可手动重新探测；
+ *   底层探测的迟到回包按探测代次丢弃，不会把「已取消」覆盖回旧结论。
  */
 export type AgentProbeState =
   | 'probing'
   | 'timeout'
   | 'credential-invalid'
   | 'probe-failed'
-  | 'session-invalid';
+  | 'session-invalid'
+  | 'cancelled';
 
 /**
  * 权限模式与强制能力矩阵的类型，收敛在 `shared/types.ts`。

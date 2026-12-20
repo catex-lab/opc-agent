@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComingSoonAgent, RegisteredAgent } from '../types';
 import {
+  createProbeCanceller,
   createSingleProbeRunner,
   probeFeedbackFromResult,
   type AgentProbeFeedback,
+  type ProbeRoundSnapshot,
 } from '../agentProbe';
 import { api } from '../api';
 import { httpErrorText } from '../lib/http-error';
@@ -41,6 +43,11 @@ export function useAgentRegistry() {
   /** 每个 Agent 最近一次单探测的反馈（时间戳 / 耗时 / 失败原因） */
   const [probeFeedback, setProbeFeedback] = useState<Record<string, AgentProbeFeedback>>({});
   /**
+   * 当前探测轮次进度（P1）：服务端 `probeRound` 原样保存。
+   * 用于显示「已确认 x/y · 等待重试 n」与单项重试状态；null = 还没拿到快照。
+   */
+  const [probeRound, setProbeRound] = useState<ProbeRoundSnapshot | null>(null);
+  /**
    * A210「即将接入」占位清单。**与 agents 完全隔离的独立 state**：
    * 它不参与 grouped / readyCount / getAgent / 轮询判定，因此不可能被
    * 当成可选 Agent，也不可能被画出一个装不上的安装按钮。
@@ -59,6 +66,7 @@ export function useAgentRegistry() {
       setAgents(Array.isArray(data.agents) ? data.agents : []);
       setHiddenAgents(Array.isArray(data.hiddenAgents) ? data.hiddenAgents : []);
       setComingSoon(Array.isArray(data.comingSoon) ? data.comingSoon : []);
+      setProbeRound(data.probeRound ?? null);
     } catch (err) {
       setError((err as Error).message || '获取 Agent 列表失败');
     } finally {
@@ -114,6 +122,39 @@ export function useAgentRegistry() {
     [singleProbeRunner]
   );
 
+  /** 取消探测的请求器（P1）：单项取消 / 整轮取消 */
+  const probeCanceller = useMemo(() => createProbeCanceller(), []);
+
+  /**
+   * 取消单个 Agent 的探测（P1）。服务端会把对应探测以 cancelled 收口，
+   * 原始探测请求随之返回；这里同时把本地 loading 清掉并重拉名册。
+   */
+  const cancelProbe = useCallback(
+    async (agentId: string): Promise<boolean> => {
+      const ok = await probeCanceller.cancelOne(agentId);
+      if (!ok) return false;
+      setProbingIds(prev => {
+        if (!prev.has(agentId)) return prev;
+        const next = new Set(prev);
+        next.delete(agentId);
+        return next;
+      });
+      await load();
+      return true;
+    },
+    [probeCanceller, load]
+  );
+
+  /** 取消当前轮次全部探测（P1） */
+  const cancelAllProbes = useCallback(async (): Promise<boolean> => {
+    const ok = await probeCanceller.cancelAll();
+    if (!ok) return false;
+    setProbing(false);
+    setProbingIds(new Set());
+    await load();
+    return true;
+  }, [probeCanceller, load]);
+
   /**
    * 版本更新「重查」（2026-11-29）：POST /api/agents/:id/version-check，
    * 服务端强制绕过 TTL 真查 npm registry。成功后只改**这一条**的 update
@@ -158,6 +199,7 @@ export function useAgentRegistry() {
       setAgents(Array.isArray(data.agents) ? data.agents : []);
       setHiddenAgents(Array.isArray(data.hiddenAgents) ? data.hiddenAgents : []);
       setComingSoon(Array.isArray(data.comingSoon) ? data.comingSoon : []);
+      setProbeRound(data.probeRound ?? null);
       setProbeFeedback({});
     } catch (err) {
       setError((err as Error).message || '探测失败');
@@ -183,20 +225,24 @@ export function useAgentRegistry() {
     const hasUnknown = agents.some(a => a.status.availability === 'unknown');
     // P1：canary「检测中」同样驱动轮询——SDK 冷启动预算 120s，给足 50 拍（约 2.5 分钟）
     const hasChecking = agents.some(a => a.status.lastCanary?.state === 'checking');
-    if (!hasUnknown && !hasChecking) {
+    // P1：探测轮次仍在跑（含退避重试等待）也要继续轮询，直到每项落终态
+    const roundRunning = probeRound?.running === true;
+    if (!hasUnknown && !hasChecking && !roundRunning) {
       pollCount.current = 0;
       return;
     }
     // 2026-12-19：本机实测冷启动整轮探测最长 ~52s（最慢 ACP 握手），旧上限 20 拍
     // （60s）贴着边缘；慢机 / 多个慢 Agent 时轮询会先停、界面停在「未探测」直到
     // 下一次 60s 重拉。放宽到 40 拍（2 分钟），仍在有 unknown 时 3s 一次。
-    if (pollCount.current >= (hasUnknown ? 40 : 50)) return;
+    // 体验治理 P1：带有限重试的轮次可能超过 2 分钟，轮次仍在跑时放宽到 60 拍。
+    const limit = roundRunning ? 60 : hasUnknown ? 40 : 50;
+    if (pollCount.current >= limit) return;
     const timer = setTimeout(() => {
       pollCount.current += 1;
       void load();
     }, 3000);
     return () => clearTimeout(timer);
-  }, [agents, load]);
+  }, [agents, load, probeRound]);
 
   /**
    * P1：手动「真实检测」。force = 服务端不受 TTL 频控。
@@ -320,6 +366,9 @@ export function useAgentRegistry() {
     showAgent,
     probingIds,
     probeFeedback,
+    probeRound,
+    cancelProbe,
+    cancelAllProbes,
     getAgent,
   };
 }

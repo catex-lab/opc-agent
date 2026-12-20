@@ -24,6 +24,19 @@ import { checkAgentUpdate, updateForAgent } from './versionCheck.js';
 import { toAgentInfo, unknownStatus } from './types.js';
 import { normalizeSessionCapabilities } from '../../shared/agent-capabilities.js';
 import type { StartupProbeMode } from '../../shared/startup-probe.js';
+// 体验治理 P1：探测轮次状态契约（单项阶段机 / 退避重试 / 轮次快照）与前端共用一份
+import {
+  PROBE_MAX_ATTEMPTS,
+  PROBE_RETRY_BACKOFF_MS,
+  emptyProbeRound,
+  isAutoRetryableProbeState,
+  isTerminalProbePhase,
+  probeRetryDelayMs,
+  summarizeProbeRound,
+  type ProbeFailureReason,
+  type ProbeItemSnapshot,
+  type ProbeRoundSnapshot,
+} from '../../shared/probe-status.js';
 // A160：Agent 自定义 Logo（用户上传）。映射在 data/agent-appearance.json，
 // 不改定义表 —— 恢复默认 = 删映射。
 import { getAgentLogoUrl } from '../avatar-store.js';
@@ -97,8 +110,8 @@ const ENSURE_PROBED_BUDGET_MS = 3_000;
 /** 前端可显式指定预算，但不允许无限等 */
 export const MAX_SINGLE_PROBE_TIMEOUT_MS = 180_000;
 
-/** 单 Agent 探测的失败分类。只有这四类，前端不需要猜。 */
-export type ProbeFailureReason = 'timeout' | 'not-found' | 'permission' | 'unknown';
+/** 单 Agent 探测的失败分类。只有这四类，前端不需要猜。定义收敛在 shared/probe-status。 */
+export type { ProbeFailureReason };
 
 export interface SingleProbeResult {
   agentId: string;
@@ -107,7 +120,8 @@ export interface SingleProbeResult {
   status: AgentStatus;
   durationMs: number;
   probedAt: string;
-  reason?: ProbeFailureReason;
+  /** 失败分类；`cancelled` = 用户取消（单独一档，不参与自动重试） */
+  reason?: ProbeFailureReason | 'cancelled';
   error?: string;
 }
 
@@ -138,6 +152,28 @@ export function classifyProbeFailure(status: AgentStatus): ProbeFailureReason | 
   if (/Request timeout|timed out|timeout|超时/i.test(message)) return 'timeout';
   if (status.availability === 'unknown') return 'unknown';
   return undefined;
+}
+
+/**
+ * 轮次条目的终态判定（体验治理 P1）。
+ *
+ * - `done`：拿到了明确结论（ready / needs-auth / credential-invalid /
+ *   session-invalid / unsupported / not-installed 等），重试没有意义；
+ * - `failed`：探测动作本身失败（timeout / probe-failed / 权限 / 未知），
+ *   带 `reason` 且 `retryable=true`，可手动重试（timeout/probe-failed 在
+ *   后台轮次还会退避自动重试）。
+ *
+ * 「没装」是探测**完成**后的既定结论（classifyProbeFailure 会给 not-found），
+ * 不能当失败去重试 —— 否则每个未安装的 Agent 都会白跑三次进程。
+ */
+function classifyProbeItemOutcome(
+  status: AgentStatus | undefined
+): { phase: 'done' | 'failed'; reason?: ProbeFailureReason } {
+  if (!status) return { phase: 'failed', reason: 'unknown' };
+  const reason = classifyProbeFailure(status);
+  if (!reason) return { phase: 'done' };
+  if (reason === 'not-found' && status.availability === 'not-installed') return { phase: 'done' };
+  return { phase: 'failed', reason };
 }
 
 /**
@@ -205,6 +241,31 @@ class AgentRegistry {
    * 用户明明只勾了 A、B，名册上却像整轮都在跑。
    */
   private probingIds = new Set<string>();
+  /**
+   * 探测轮次进度（体验治理 P1，2026-12-20）。
+   *
+   * 以前「一轮探测跑到哪了」只有 `probeAllRunning` 一个比特；现在按轮次记录
+   * 每个条目的阶段机（契约见 shared/probe-status.ts），`GET /api/agents`
+   * 以 `probeRound` 下发，前端能显示排队 / 探测中 / 等待重试 / 失败可重试。
+   * 单探测（probeSingle）不另开轮次；若目标在既有轮次里，取消会同步更新条目。
+   */
+  private probeRoundNumber = 0;
+  private probeRoundRunning = false;
+  private probeRoundStartedAt: number | null = null;
+  private probeRoundFinishedAt: number | null = null;
+  private probeRoundItems = new Map<string, ProbeItemSnapshot>();
+  /** 轮次代次：取消整轮 / 新一轮启动时自增，旧 worker 与启动延迟据此提前退出 */
+  private probeRoundToken = 0;
+  /** 可被取消提前唤醒的等待（启动 5s 延迟、退避重试） */
+  private probeDelayCancels = new Set<() => void>();
+  private probeItemDelayCancels = new Map<string, () => void>();
+  /** 正在等待取消信号的探测任务（startProbe 注册；取消时立刻以 cancelled 收口） */
+  private probeCancelListeners = new Map<string, Set<() => void>>();
+  /**
+   * 自动重试退避表（ms）。默认 PROBE_RETRY_BACKOFF_MS；做成实例字段只为
+   * 闸门能注入极短退避（否则每个重试用例都要真等 1s + 3s）。
+   */
+  private probeRetryDelays: readonly number[] = PROBE_RETRY_BACKOFF_MS;
   /**
    * 启动探测策略（2026-12-19）。
    *
@@ -636,8 +697,19 @@ class AgentRegistry {
         }, budget);
       });
 
-      const status = await Promise.race([live, timeout]);
+      // 取消信号（P1）：取消后立刻以 cancelled 状态结束本次任务，让 await 它的
+      // 探测队列 / 单探测请求马上收口；迟到回包仍由 isCurrent() 代次守卫丢弃。
+      let cancelResolve: ((status: AgentStatus) => void) | undefined;
+      const cancelled = new Promise<AgentStatus>(resolve => {
+        cancelResolve = resolve;
+      });
+      const offCancel = this.onProbeCancel(id, () => {
+        cancelResolve?.(this.cancelledStatusFor(id));
+      });
+
+      const status = await Promise.race([live, timeout, cancelled]);
       if (timer) clearTimeout(timer);
+      offCancel();
 
       if (status.probeState === 'timeout') {
         // 超时标记不写 probedAt：下一轮仍应重试，不能被 5 分钟 TTL 冻住
@@ -657,13 +729,16 @@ class AgentRegistry {
       this.probedAt.set(id, Date.now());
       this.scheduleUpdateCheck(id, status);
       return status;
-    })().finally(() => {
-      // 只清自己这一条；不同 agentId 的 inflight 互不影响
-      this.inflight.delete(id);
+    })();
+    // P1：只清自己这一条 —— 旧任务迟到收尾若按 id 直接删，会把新一代刚登记的
+    // inflight 一起删掉，后续并发探测就会重复起进程。
+    let tracked: Promise<AgentStatus>;
+    tracked = task.finally(() => {
+      if (this.inflight.get(id) === tracked) this.inflight.delete(id);
     });
 
-    this.inflight.set(id, task);
-    return task;
+    this.inflight.set(id, tracked);
+    return tracked;
   }
 
   /**
@@ -699,6 +774,155 @@ class AgentRegistry {
   /** 复用进行中的探测（同一 Agent 并发点击只起一次进程） */
   private probeTask(id: string, provider: AgentProvider): Promise<AgentStatus> {
     return this.inflight.get(id) ?? this.startProbe(id, provider);
+  }
+
+  /** 注册「该 Agent 的探测被取消」回调；返回注销函数（startProbe 用） */
+  private onProbeCancel(id: string, fn: () => void): () => void {
+    let set = this.probeCancelListeners.get(id);
+    if (!set) {
+      set = new Set();
+      this.probeCancelListeners.set(id, set);
+    }
+    set.add(fn);
+    return () => {
+      const current = this.probeCancelListeners.get(id);
+      if (!current) return;
+      current.delete(fn);
+      if (current.size === 0) this.probeCancelListeners.delete(id);
+    };
+  }
+
+  /** 可被 cancelProbe / cancelAllProbes 提前唤醒的等待（首轮启动延迟、退避重试） */
+  private waitProbeDelay(ms: number, id?: string): Promise<void> {
+    return new Promise(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        this.probeDelayCancels.delete(finish);
+        if (id && this.probeItemDelayCancels.get(id) === finish) {
+          this.probeItemDelayCancels.delete(id);
+        }
+        resolve();
+      };
+      const timer = setTimeout(finish, ms);
+      this.probeDelayCancels.add(finish);
+      if (id) this.probeItemDelayCancels.set(id, finish);
+    });
+  }
+
+  /**
+   * 取消后的状态：明确「已取消」+ 可手动重新探测。
+   *
+   * 不写 probedAt（取消不是真实探测结果）；保留上一份 availability 让
+   * 「上次已知可用性」不丢，但状态词由 probeState='cancelled' 接管。
+   */
+  private cancelledStatusFor(id: string): AgentStatus {
+    const prev = this.statuses.get(id) ?? unknownStatus();
+    const message = '探测已取消，可手动重新探测';
+    return withProbeOutcome({
+      ...prev,
+      message,
+      statusSummary: '探测已取消',
+      statusDetail: '可手动重新探测',
+      probeState: 'cancelled',
+      probedAt: new Date().toISOString(),
+    } as AgentStatus);
+  }
+
+  /**
+   * 当前轮次快照（体验治理 P1）。尚未跑过任何一轮时返回空快照，不编造时间戳。
+   * `GET /api/agents` 以 `probeRound` 下发；前端据此显示轮次进度与单项重试状态。
+   */
+  getProbeRound(): ProbeRoundSnapshot {
+    if (this.probeRoundNumber === 0) return emptyProbeRound();
+    return summarizeProbeRound({
+      round: this.probeRoundNumber,
+      running: this.probeRoundRunning,
+      startedAt: this.probeRoundStartedAt,
+      finishedAt: this.probeRoundFinishedAt,
+      items: [...this.probeRoundItems.values()],
+    });
+  }
+
+  /**
+   * 取消单个 Agent 的探测（单探测或轮次里的条目）。
+   *
+   * 取消 = 代次失效：递增 probeGen，底层 provider.probe() 的迟到回包
+   * 会被 isCurrent() 守卫丢弃，不会把「已取消」覆盖回旧结论；同时唤醒
+   * 正在等待该任务的队列 worker / 单探测请求，让它们立刻收口。
+   * @returns 是否真的有进行中的探测被取消
+   */
+  cancelProbe(id: string): boolean {
+    const item = this.probeRoundItems.get(id);
+    const itemActive = !!item && !isTerminalProbePhase(item.phase);
+    const hadInflight = this.inflight.has(id);
+    const hasListeners = (this.probeCancelListeners.get(id)?.size ?? 0) > 0;
+    if (!itemActive && !hadInflight && !hasListeners) return false;
+
+    // 代次失效：旧任务的迟到回包不再写 statuses / probedAt
+    this.probeGen.set(id, (this.probeGen.get(id) ?? 0) + 1);
+    this.inflight.delete(id);
+    this.probedAt.delete(id);
+    this.probeItemDelayCancels.get(id)?.();
+    this.probeItemDelayCancels.delete(id);
+
+    this.statuses.set(id, this.cancelledStatusFor(id));
+
+    if (item && !isTerminalProbePhase(item.phase)) {
+      this.probeRoundItems.set(id, {
+        ...item,
+        phase: 'cancelled',
+        finishedAt: Date.now(),
+        nextRetryAt: null,
+        retryable: true,
+      });
+    }
+
+    // 通知等待中的任务：以 cancelled 状态立刻收口
+    const listeners = this.probeCancelListeners.get(id);
+    if (listeners) for (const fn of [...listeners]) fn();
+
+    // 取消后本轮已无未终结条目：提前唤醒启动延迟 / 退避等待，让轮次立即收口
+    if (
+      this.probeRoundRunning &&
+      [...this.probeRoundItems.values()].every(item => isTerminalProbePhase(item.phase))
+    ) {
+      for (const finish of [...this.probeDelayCancels]) finish();
+    }
+    return true;
+  }
+
+  /**
+   * 取消当前轮次里所有未终结的条目 + 所有进行中的单探测。
+   *
+   * 轮次 token 自增让队列 worker 与启动延迟提前退出；条目统一落 cancelled
+   * 终态（retryable=true），之后用户可手动重新探测。
+   * @returns 被取消的 Agent 数量
+   */
+  cancelAllProbes(): number {
+    const targets = new Set<string>();
+    for (const [id, item] of this.probeRoundItems) {
+      if (!isTerminalProbePhase(item.phase)) targets.add(id);
+    }
+    for (const id of this.inflight.keys()) targets.add(id);
+    for (const [id, listeners] of this.probeCancelListeners) {
+      if (listeners.size > 0) targets.add(id);
+    }
+
+    // 先让队列停手：token 自增 + 唤醒启动延迟 / 退避等待
+    this.probeRoundToken += 1;
+    for (const finish of [...this.probeDelayCancels]) finish();
+    this.probeDelayCancels.clear();
+
+    let cancelled = 0;
+    for (const id of targets) {
+      if (this.cancelProbe(id)) cancelled += 1;
+    }
+    if (this.probeRoundRunning) {
+      this.probeRoundRunning = false;
+      this.probeRoundFinishedAt = Date.now();
+      this.probedOnce = true;
+    }
+    return cancelled;
   }
 
   /**
@@ -808,6 +1032,18 @@ class AgentRegistry {
     }
 
     const status = winner.status;
+    // P1：被用户取消 —— 不能把旧任务回包当成「本次成功/失败原因」
+    if (status.probeState === 'cancelled') {
+      return {
+        agentId: id,
+        ok: false,
+        status,
+        durationMs,
+        probedAt: status.probedAt,
+        reason: 'cancelled',
+        error: status.message,
+      };
+    }
     const reason = classifyProbeFailure(status);
     return {
       agentId: id,
@@ -857,24 +1093,61 @@ class AgentRegistry {
    */
   private async probeQueue(ids: string[], force: boolean): Promise<void> {
     if (!ids.length) return;
+    // P1：每轮探测建立一份条目状态机快照（queued → running → done / failed /
+    // cancelled；可重试失败先进入 retry-wait，退避后自动重试）。
+    // 用户显式 force 的阻塞轮次只跑一次（verify:a177 依赖同步抛错立即落到
+    // probe-failed）；后台轮次才按 PROBE_MAX_ATTEMPTS 有限重试。
+    const token = ++this.probeRoundToken;
+    const autoRetry = !force;
+    const maxAttempts = autoRetry
+      ? Math.max(1, Math.min(PROBE_MAX_ATTEMPTS, this.probeRetryDelays.length + 1))
+      : 1;
+    this.probeRoundNumber += 1;
+    this.probeRoundRunning = true;
+    this.probeRoundStartedAt = Date.now();
+    this.probeRoundFinishedAt = null;
+    this.probeRoundItems = new Map(
+      ids.map(id => [
+        id,
+        {
+          agentId: id,
+          phase: 'queued' as const,
+          attempt: 0,
+          maxAttempts,
+          startedAt: null,
+          finishedAt: null,
+          nextRetryAt: null,
+          retryable: false,
+        },
+      ])
+    );
+
     // 首轮探测让窗口先 idle 5 秒，别和首帧/首批消息抢进程资源。
     // 显式 force（用户点「重新探测」）不等。
     if (!force && !this.probedOnce) {
       // 不能 unref：这个延迟是「本轮探测的前半段」，不是可丢弃的装饰。
       // unref 之后如果进程里暂时没有别的句柄，Node 会直接退出，
       // 首轮探测就再也不会发生（闸门脚本里实测 exit 13）。
-      await new Promise<void>(resolve => setTimeout(resolve, PROBE_START_DELAY_MS));
+      // 但必须可被取消提前唤醒：用户点取消不该还要等满 5 秒。
+      await this.waitProbeDelay(PROBE_START_DELAY_MS);
+      if (token !== this.probeRoundToken) {
+        this.finishProbeRound(token);
+        return;
+      }
     }
     const queue = [...ids];
     const workers = Array.from(
       { length: Math.min(PROBE_CONCURRENCY, queue.length) },
       async () => {
         while (queue.length) {
+          if (token !== this.probeRoundToken) break;
           const id = queue.shift()!;
+          const item = this.probeRoundItems.get(id);
+          if (!item || isTerminalProbePhase(item.phase)) continue;
           // 单个 Agent 探测抛错不能中断整个 worker（否则队列里后面的 Agent
           // 永远轮不到、状态永久停在未探测）
           try {
-            await this.probeOne(id, force);
+            await this.runProbeRoundItem(id, force, token);
           } catch (err) {
             console.error(`[Registry] 探测 ${id} 失败:`, (err as Error)?.message || err);
           }
@@ -884,6 +1157,112 @@ class AgentRegistry {
     await Promise.all(workers);
     // A71：顺手刷新安装环境（60s 缓存，多数时候是空操作）
     this.installEnvCache = installEnv();
+    this.finishProbeRound(token);
+  }
+
+  /**
+   * 轮次里单个条目的尝试循环：queued → running → done / failed，
+   * 或 running → retry-wait（退避后）→ running。退避期间不占并发槽以外的
+   * 资源（并发上限仍是 2，退避 1s / 3s，代价可忽略，换来状态机足够简单）。
+   */
+  private async runProbeRoundItem(id: string, force: boolean, token: number): Promise<void> {
+    for (;;) {
+      if (token !== this.probeRoundToken) return;
+      const item = this.probeRoundItems.get(id);
+      if (!item || isTerminalProbePhase(item.phase)) return;
+
+      const attempt = item.attempt + 1;
+      this.probeRoundItems.set(id, {
+        ...item,
+        phase: 'running',
+        attempt,
+        startedAt: Date.now(),
+        finishedAt: null,
+        nextRetryAt: null,
+      });
+
+      let status: AgentStatus | undefined;
+      try {
+        // 重试必须绕过 TTL：第一次 probe-failed 会写入 probedAt（isFresh=true），
+        // 不 force 的话 probeOne 会直接返回缓存、重试变成空转。
+        await this.probeOne(id, force || attempt > 1);
+        status = this.statuses.get(id);
+      } catch (err) {
+        console.error(`[Registry] 探测 ${id} 失败:`, (err as Error)?.message || err);
+      }
+
+      // 探测期间被取消 / 被新一轮取代：条目已由取消路径写好，不再改
+      if (token !== this.probeRoundToken) return;
+      const current = this.probeRoundItems.get(id);
+      if (!current || current.phase === 'cancelled' || isTerminalProbePhase(current.phase)) return;
+
+      const outcome = classifyProbeItemOutcome(status);
+      if (outcome.phase === 'done') {
+        this.probeRoundItems.set(id, {
+          ...current,
+          phase: 'done',
+          finishedAt: Date.now(),
+          nextRetryAt: null,
+          retryable: false,
+        });
+        return;
+      }
+
+      const autoRetryable = isAutoRetryableProbeState(status?.probeState);
+      const delay =
+        autoRetryable && attempt < current.maxAttempts
+          ? probeRetryDelayMs(attempt, this.probeRetryDelays)
+          : null;
+      if (delay !== null) {
+        this.probeRoundItems.set(id, {
+          ...current,
+          phase: 'retry-wait',
+          finishedAt: Date.now(),
+          nextRetryAt: Date.now() + delay,
+          reason: outcome.reason,
+          retryable: true,
+        });
+        await this.waitProbeDelay(delay, id);
+        if (token !== this.probeRoundToken) return;
+        const waiting = this.probeRoundItems.get(id);
+        if (!waiting || waiting.phase === 'cancelled') return;
+        continue;
+      }
+
+      this.probeRoundItems.set(id, {
+        ...current,
+        phase: 'failed',
+        finishedAt: Date.now(),
+        nextRetryAt: null,
+        reason: outcome.reason,
+        retryable: true,
+      });
+      return;
+    }
+  }
+
+  /**
+   * 轮次收口：验收不变量 —— 轮次结束时每个条目都必须落在终态
+   * （done / failed / cancelled），不允许停在 queued / running / retry-wait。
+   * 非当前代次（被取消或被新一轮取代）直接返回，不能动新轮次的条目。
+   */
+  private finishProbeRound(token: number): void {
+    if (token !== this.probeRoundToken) return;
+    for (const [id, item] of this.probeRoundItems) {
+      if (isTerminalProbePhase(item.phase)) continue;
+      this.probeRoundItems.set(id, {
+        ...item,
+        phase: 'failed',
+        finishedAt: Date.now(),
+        nextRetryAt: null,
+        reason: item.reason ?? 'unknown',
+        retryable: true,
+      });
+    }
+    if (this.probeRoundRunning) {
+      this.probeRoundRunning = false;
+      this.probeRoundFinishedAt = Date.now();
+    }
     this.probedOnce = true;
   }
 

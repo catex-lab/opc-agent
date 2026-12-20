@@ -33,6 +33,8 @@ const STATUS_KEY: Record<string, MessageKey> = {
   'probe-failed': 'status.probe-failed',
   'needs-key': 'status.needs-key',
   'session-invalid': 'status.session-invalid',
+  'probe-probing': 'status.probe-probing',
+  'probe-cancelled': 'status.cancelled',
 };
 
 interface ChatHeaderProps {

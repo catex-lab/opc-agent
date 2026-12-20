@@ -248,6 +248,7 @@ export const en: Record<MessageKey, string> = {
   'contacts.tabGroups': 'Groups',
   'contacts.loadFailed': 'Failed to load: {error}',
   'contacts.probing': 'Probing local agents. This takes about 20 seconds…',
+  'contacts.cancelProbe': 'Cancel probe',
   'contacts.notReadyOne': '{n} agent is not ready yet',
   'contacts.notReadyMany': '{n} agents are not ready yet',
   'contacts.noneReady': 'No agents are ready yet',
@@ -441,6 +442,9 @@ export const en: Record<MessageKey, string> = {
   'status.needs-key': 'No API key',
   // A222: a cached session was rejected, which is not "never signed in"
   'status.session-invalid': 'Session expired',
+  // Experience P1: probing in progress / cancelled by the user
+  'status.probe-probing': 'Probing…',
+  'status.cancelled': 'Cancelled',
 
   // P0 diagnostic taxonomy (shared/diagnostics): single vocabulary for last-failure + next action
   'diag.ok.label': 'Online',

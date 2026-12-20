@@ -5,7 +5,13 @@ import { InstallCard } from './InstallCard';
 import { VendorComponentRow } from './VendorComponentCard';
 import { AgentCredentialEditor } from './AgentCredentialEditor';
 import { InfoHint } from './InfoHint';
-import { describeProbeFeedback, type AgentProbeFeedback } from '../agentProbe';
+import {
+  describeProbeFeedback,
+  describeProbeRoundItem,
+  probeRoundItemOf,
+  type AgentProbeFeedback,
+  type ProbeRoundSnapshot,
+} from '../agentProbe';
 import { describeProvenance, asProvenance } from '../../shared/provenance';
 import {
   SESSION_CAPABILITIES,
@@ -64,6 +70,8 @@ export function AgentDetailSections({
   onReprobe,
   probing,
   probeFeedback,
+  onCancelProbe,
+  probeRound,
   onCheckUpdate,
   checkingUpdate,
   onUpgrade,
@@ -80,6 +88,10 @@ export function AgentDetailSections({
   probing?: boolean;
   /** 当前 Agent 最近一次单探测的反馈（时间戳 / 耗时 / 失败原因） */
   probeFeedback?: AgentProbeFeedback;
+  /** 取消当前 Agent 正在进行的探测（P1）。不传则探测中不画取消按钮 */
+  onCancelProbe?: (agentId: string) => void;
+  /** 当前探测轮次进度（P1）：用于展示该条目的排队 / 重试 / 失败可重试状态 */
+  probeRound?: ProbeRoundSnapshot | null;
   /** 版本更新「重查」（2026-11-29）。不传则失败态不画重查按钮（弹窗版只读） */
   onCheckUpdate?: (agentId: string) => void;
   /** 当前 Agent 是否正在重查版本更新（按钮 loading + 禁用重复点击） */
@@ -157,6 +169,8 @@ export function AgentDetailSections({
   /** 其他版本卡的「展开说明」（2026-11-29 证据收纳）：默认只给两行 */
   const [showSiblingDetails, setShowSiblingDetails] = useState(false);
   const [showSkillDetail, setShowSkillDetail] = useState(false);
+  /** P1：该 Agent 在当前探测轮次里的条目（没有则 undefined） */
+  const roundItem = probeRoundItemOf(probeRound, agent.id);
   // 同族跳转会换 agent prop 而不重挂组件：上一个 Agent 的展开选择不该带过去
   useEffect(() => {
     setShowUnsupportedCaps(false);
@@ -284,21 +298,33 @@ export function AgentDetailSections({
         <div className="mb-2 flex items-center justify-between gap-3">
           <h3 className="tc-section-title">{t('agentDetail.section.basic')}</h3>
           {onReprobe && (
-            <TcButton
-              className="shrink-0"
-              onClick={() => onReprobe(agent.id)}
-              disabled={probing}
-              aria-busy={probing}
-              data-agent-reprobe
-              title="只探测当前条目，其他 Agent 的状态与时间戳保持不变"
-            >
-              {probing ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <RefreshCw size={14} />
+            <div className="flex shrink-0 items-center gap-2">
+              {probing && onCancelProbe && (
+                <TcButton
+                  className="shrink-0"
+                  onClick={() => onCancelProbe(agent.id)}
+                  data-agent-probe-cancel
+                  title="取消这次探测（已完成的其它条目不受影响）"
+                >
+                  取消
+                </TcButton>
               )}
-              {probing ? '探测中…' : '重新探测'}
-            </TcButton>
+              <TcButton
+                className="shrink-0"
+                onClick={() => onReprobe(agent.id)}
+                disabled={probing}
+                aria-busy={probing}
+                data-agent-reprobe
+                title="只探测当前条目，其他 Agent 的状态与时间戳保持不变"
+              >
+                {probing ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <RefreshCw size={14} />
+                )}
+                {probing ? '探测中…' : '重新探测'}
+              </TcButton>
+            </div>
           )}
         </div>
         <div className={`tc-detail-rows overflow-hidden ${CARD}`} style={{ backgroundColor: 'var(--td-bg-color-container)' }}>
@@ -332,8 +358,11 @@ export function AgentDetailSections({
             <DetailRow label="怎么恢复" value={agent.recoveryHint} />
           )}
           {/* A177 探测反馈：按钮已上移到卡头，反馈结果仍贴在卡下方 ——
-              只在「正在探测 / 有反馈」时出现，空闲时不占一行。 */}
-          {onReprobe && (probing || probeFeedback) && (
+              只在「正在探测 / 有反馈 / 轮次里有待重试或失败条目」时出现，空闲时不占一行。 */}
+          {onReprobe &&
+            (probing ||
+              probeFeedback ||
+              (roundItem && roundItem.phase !== 'done')) && (
             <div
               className={`${ROW_X} ${ROW_Y} border-t`}
               style={{ borderColor: 'var(--tc-edge)' }}
@@ -351,6 +380,20 @@ export function AgentDetailSections({
                   ? describeProbeFeedback({ state: 'probing' })
                   : describeProbeFeedback(probeFeedback) || ''}
               </div>
+              {/* P1：轮次条目状态（排队 / 第 N 次重试 / 失败可重试 / 已取消）。
+                  与上面的单探测反馈分开：反馈说「上一次点了之后发生了什么」，
+                  这里说「后台轮次现在跑到哪了」。 */}
+              {roundItem && roundItem.phase !== 'done' && (
+                <div
+                  className="mt-0.5 text-secondary break-words"
+                  style={{ color: 'var(--td-text-color-placeholder)' }}
+                  data-agent-probe-round-item={roundItem.phase}
+                  data-agent-probe-attempt={roundItem.attempt}
+                  data-agent-probe-retryable={roundItem.retryable ? '1' : '0'}
+                >
+                  {describeProbeRoundItem(roundItem)}
+                </div>
+              )}
             </div>
           )}
           {/* 需要登录时给一个一键入口。

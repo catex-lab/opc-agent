@@ -39,6 +39,7 @@ import { GroupAvatar, groupAvatarMembersOf } from './UserAvatar';
 import { useGroupAvatar, useGroupAvatarImage } from '../sessionFlags';
 import { MENU_ITEM_CLASS } from './menuItem';
 import { agentStatusViewOf, diagnosticActionOf, type ComingSoonAgent, type RegisteredAgent, type Session } from '../types';
+import { formatProbeRoundProgress, type ProbeRoundSnapshot } from '../agentProbe';
 import { useTranslation, type MessageKey } from '../i18n';
 import { api } from '../api';
 
@@ -53,8 +54,12 @@ interface ContactsPanelProps {
   comingSoon?: ComingSoonAgent[];
   loading: boolean;
   probing: boolean;
+  /** 当前探测轮次进度（P1）：显示已确认 / 等待重试与失败可重试数量 */
+  probeRound?: ProbeRoundSnapshot | null;
   error: string | null;
   onProbe: () => void;
+  /** 取消当前轮次的全部探测（P1） */
+  onCancelProbe?: () => void;
   /** 把内置 Agent 从列表移除（可恢复） */
   onHideAgent?: (agentId: string) => void;
   /** 把已移除的内置 Agent 放回列表 */
@@ -168,8 +173,10 @@ export function ContactsPanel({
   comingSoon = [],
   loading,
   probing,
+  probeRound = null,
   error,
   onProbe,
+  onCancelProbe,
   onHideAgent,
   onShowAgent,
   onCreateGroup,
@@ -600,12 +607,35 @@ export function ContactsPanel({
         </div>
       )}
 
-      {probing && (
+      {/* P1：探测轮次进度。以前只有「手动全量重探」的 probing 布尔；现在后台
+          启动轮次 / 自定义名单轮次也显示进度与取消入口（每项都有终态或明确
+          重试状态，轮次跑完前可随时取消）。 */}
+      {(probing || probeRound?.running) && (
         <div
           className="mx-3 mt-2 rounded-lg px-2.5 py-1.5 text-secondary"
           style={{ backgroundColor: 'var(--td-brand-color-light)', color: 'var(--td-brand-color)' }}
+          data-contacts-probe-round
+          data-probe-round-state={probeRound?.running ? 'running' : 'starting'}
         >
-          {t('contacts.probing')}
+          <div className="flex items-center justify-between gap-2">
+            <span className="min-w-0 flex-1">{t('contacts.probing')}</span>
+            {onCancelProbe && (
+              <button
+                type="button"
+                onClick={onCancelProbe}
+                data-contacts-probe-cancel
+                className="shrink-0 underline decoration-dotted underline-offset-2"
+                style={{ color: 'var(--td-brand-color)' }}
+              >
+                {t('contacts.cancelProbe')}
+              </button>
+            )}
+          </div>
+          {formatProbeRoundProgress(probeRound) && (
+            <div className="mt-0.5" data-contacts-probe-progress>
+              {formatProbeRoundProgress(probeRound)}
+            </div>
+          )}
         </div>
       )}
 

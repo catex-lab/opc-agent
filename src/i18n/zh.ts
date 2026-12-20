@@ -246,6 +246,7 @@ export const zh = {
   'contacts.tabGroups': '群聊',
   'contacts.loadFailed': '加载失败：{error}',
   'contacts.probing': '正在逐个探测本机 Agent，约需 20 秒…',
+  'contacts.cancelProbe': '取消探测',
   'contacts.notReadyOne': '{n} 个 Agent 还没就绪',
   'contacts.notReadyMany': '{n} 个 Agent 还没就绪',
   'contacts.noneReady': 'Agent 都还没就绪',
@@ -436,6 +437,9 @@ export const zh = {
   'status.needs-key': '缺 Key',
   // A222：本地有登录态却被拒，与「从没登录过」不是一回事
   'status.session-invalid': '登录态失效',
+  // 体验治理 P1：探测动作进行中 / 用户取消
+  'status.probe-probing': '探测中…',
+  'status.cancelled': '已取消',
 
   // P0 诊断分类学契约（shared/diagnostics）：名册「上次失败/下一步动作」的唯一口径
   'diag.ok.label': '在线',

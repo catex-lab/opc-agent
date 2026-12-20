@@ -97,12 +97,14 @@ function splitHidden<T extends { id: string }>(
   return { agents, hiddenAgents };
 }
 
-/** 统一的名册响应体：可见条目 + 已移除条目（都带观测能力） */
+/** 统一的名册响应体：可见条目 + 已移除条目（都带观测能力）+ 当前探测轮次进度 */
 function rosterPayload(all: Array<{ id: string }>) {
   const { agents, hiddenAgents } = splitHidden(all);
   return {
     agents: withObservedCapabilities(agents),
     hiddenAgents: withObservedCapabilities(hiddenAgents),
+    // P1：轮次进度（单项阶段 / 重试时刻 / 失败原因）。未跑过探测时为空快照。
+    probeRound: registry.getProbeRound(),
   };
 }
 
@@ -278,6 +280,36 @@ export function registerAgentRosterRoutes(app: Express): void {
     } catch (error: any) {
       console.error("[Agents] Error:", error);
       res.status(500).json({ error: error?.message || "获取 Agent 列表失败" });
+    }
+  });
+
+  // P1：取消探测（整轮 / 单项）。取消 = 代次失效：底层探测的迟到回包会被
+  // 丢弃，条目落终态 cancelled（retryable），之后可手动重新探测。
+  // 必须注册在 custom-agents 的 `/api/agents/:agentId` 参数路由之前。
+  app.post("/api/agents/probe/cancel", (_req, res) => {
+    try {
+      const cancelled = registry.cancelAllProbes();
+      res.json({ ok: true, cancelled, probeRound: registry.getProbeRound() });
+    } catch (error: any) {
+      console.error("[Agents] Cancel probes error:", error);
+      res.status(500).json({ error: error?.message || "取消探测失败" });
+    }
+  });
+
+  app.post("/api/agents/:agentId/probe/cancel", (req, res) => {
+    try {
+      const agentId = String(req.params.agentId ?? '');
+      if (!isValidAgentId(agentId)) {
+        return res.status(400).json({ error: 'agentId 非法' });
+      }
+      if (!registry.hasAgent(agentId)) {
+        return res.status(404).json({ error: 'Agent 不存在' });
+      }
+      const cancelled = registry.cancelProbe(agentId);
+      res.json({ ok: true, cancelled, probeRound: registry.getProbeRound() });
+    } catch (error: any) {
+      console.error("[Agents] Cancel probe error:", error);
+      res.status(500).json({ error: error?.message || "取消探测失败" });
     }
   });
 

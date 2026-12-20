@@ -670,7 +670,13 @@ export interface AgentStatus {
    * probeState 是 `timeout` —— 界面必须显示「探测超时」，
    * 不能让用户去重登一个其实已经登录好的账号。
    */
-  probeState?: 'probing' | 'timeout' | 'credential-invalid' | 'probe-failed' | 'session-invalid';
+  probeState?:
+    | 'probing'
+    | 'timeout'
+    | 'credential-invalid'
+    | 'probe-failed'
+    | 'session-invalid'
+    | 'cancelled';
   /**
    * P1：最近一次真实健康度检测（canary）。checking → ok | failed。
    * 结论（failed 时）已并入 RegisteredAgent.diagnostic（服务端按 at 取最新）；
@@ -1114,8 +1120,12 @@ export function agentStatusViewOf(agent: {
   // P1：诊断非 ok → 状态词与动作都以它为准（这是比探测更新的事实）。
   // 配色沿用既有档位语义：auth/quota/network/degraded/unknown 走 warn（needs-auth），
   // binary_broken 走「需修复」（needs-setup），not_installed 走灰（not-installed）。
+  // 例外：来源是 probe 的 diagnostic 只是 availability 的机械映射，而 probeState
+  // 是对这次探测动作更具体的描述（超时 / 凭据无效 / 已取消 / 探测中）——
+  // 同一次探测里必须让 probeState 说话，否则真实名册上的「探测超时」会被
+  // 派生出来的「未验证」盖掉；运行期 / canary 的新事实仍优先。
   const diag = agent.diagnostic;
-  if (diag && diag.class !== 'ok') {
+  if (diag && diag.class !== 'ok' && !(diag.source === 'probe' && probeState)) {
     const toneMap: Record<string, 'needs-auth' | 'needs-setup' | 'not-installed' | 'unknown'> = {
       auth_missing: 'needs-auth',
       auth_expired: 'needs-auth',
@@ -1159,6 +1169,15 @@ export function agentStatusViewOf(agent: {
       ...AVAILABILITY_META['needs-auth'],
       key: 'session-invalid',
       label: '登录态失效',
+    };
+  }
+  // 体验治理 P1：用户取消探测 —— 不是可用性结论，是「这次动作被中止」的终态；
+  // 灰点 + 中性配色，提示可手动重新探测。
+  if (probeState === 'cancelled') {
+    return {
+      ...AVAILABILITY_META['unknown'],
+      key: 'probe-cancelled',
+      label: '已取消',
     };
   }
 

@@ -9,7 +9,7 @@ import { removeAgentLogo, uploadAgentLogo } from '../avatarApi';
 import { LoginTerminalDialog } from './LoginTerminalDialog';
 import { AgentUpgradeDialog } from './AgentUpgradeDialog';
 import { agentStatusViewOf, availabilityLabelOf, type RegisteredAgent } from '../types';
-import type { AgentProbeFeedback } from '../agentProbe';
+import type { AgentProbeFeedback, ProbeRoundSnapshot } from '../agentProbe';
 import { useTranslation } from '../i18n';
 import { api } from '../api';
 import { TcButton } from './TcButton';
@@ -26,6 +26,10 @@ interface AgentDetailPanelProps {
   probing?: boolean;
   /** 当前 Agent 最近一次单探测的结果反馈 */
   probeFeedback?: AgentProbeFeedback;
+  /** 取消当前 Agent 正在进行的探测（P1）。不传则探测中不画取消按钮 */
+  onCancelProbe?: (agentId: string) => void;
+  /** 当前探测轮次进度（P1）：条目级的排队 / 重试 / 失败可重试状态 */
+  probeRound?: ProbeRoundSnapshot | null;
   /** 版本更新「重查」（2026-11-29）。不传则不画重查按钮（弹窗版只读） */
   onCheckUpdate?: (agentId: string) => void;
   /** 当前 Agent 是否正在重查版本更新（按钮 loading + 禁用重复点击） */
@@ -74,6 +78,8 @@ export function AgentDetailPanel({
   onReprobe,
   probing,
   probeFeedback,
+  onCancelProbe,
+  probeRound,
   onCheckUpdate,
   checkingUpdate,
   onOpenCredential,
@@ -374,6 +380,8 @@ export function AgentDetailPanel({
             onReprobe={onReprobe}
             probing={probing}
             probeFeedback={probeFeedback}
+            onCancelProbe={onCancelProbe}
+            probeRound={probeRound}
             onCheckUpdate={onCheckUpdate}
             checkingUpdate={checkingUpdate}
             onUpgrade={() => setUpgradeOpen(true)}
