@@ -69,6 +69,7 @@ import {
 } from './graphModel';
 import { readGraphPalette, rgba, type GraphPalette } from './graphPalette';
 import { readLayoutMemory, writeLayoutMemory } from './graphLayoutMemory';
+import { lodVisibleIds } from './graphLod';
 
 const CANVAS_FONT_FAMILY =
   '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
@@ -627,7 +628,8 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
         drawOrder,
         nodeById,
         links,
-        alpha: options.alpha,
+        // 大图起步低 alpha：500 节点级别用 1.0 会拖到 3 秒以上才收敛。
+        alpha: nodes.length > 200 ? Math.min(options.alpha, 0.25) : options.alpha,
         pendingFit: options.fit,
       };
       layoutRef.current = state;
@@ -673,6 +675,9 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       searchMatches: current.searchMatches,
     });
     const colorIndexById = topicColorIndexRef.current;
+    // LOD（P2）：低缩放只画主题 + 高分会话；社区折叠避免一团墨点。
+    const lod = lodVisibleIds(current, view.k);
+    if (wrap) wrap.dataset.kbLod = lod ? 'on' : 'off';
 
     ctx.setTransform(
       DPR * view.k,
@@ -684,6 +689,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     );
 
     for (const link of state.links) {
+      if (lod && (!lod.has(link.source) || !lod.has(link.target))) continue;
       drawLink(
         ctx,
         link,
@@ -695,6 +701,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     }
 
     for (const node of state.drawOrder) {
+      if (lod && !lod.has(node.id)) continue;
       const data = nodeDataRef.current.get(node.id);
       if (!data) continue;
       const alpha = nodeOpacity(node.id, highlight);
@@ -727,6 +734,8 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       if (!marker) continue;
       const screen = worldToScreen(view, W, H, node.x, node.y);
       marker.style.transform = `translate(${screen.x}px, ${screen.y}px)`;
+      if (lod && !lod.has(node.id)) marker.dataset.kbLodHidden = '1';
+      else delete marker.dataset.kbLodHidden;
     }
 
     if (wrap) {
@@ -861,7 +870,8 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       const { width, height } = sizeRef.current;
       let active = false;
       if (!reducedRef.current && state.alpha > 0 && state.nodes.length > 0) {
-        const steps = state.alpha > 0.05 ? 2 : 1;
+        // 大图全程每帧跑两步力：alpha 尾段收敛太慢会把 500 节点拖到 3 秒。
+        const steps = state.nodes.length > 200 || state.alpha > 0.05 ? 2 : 1;
         for (let s = 0; s < steps && state.alpha > 0; s += 1) {
           stepForce(state.nodes, state.links, state.alpha, paramsRef.current);
           state.alpha = nextAlpha(state.alpha);

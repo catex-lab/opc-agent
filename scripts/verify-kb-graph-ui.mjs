@@ -21,10 +21,12 @@
  *  [12] 检索命中卡 → 图谱定位 → 返回原视图（P1）
  *  [13] 时间轴回放：按 time_end 切片、播放/暂停、reduce-motion、关闭（P2）
  *  [14] 主题重命名（保存/取消/恢复默认）与布局记忆（P2）
- *  [15] 降级提示（向量关闭）、错误态与重试、空态、截断提示
- *  [16] 浅 / 深主题换肤（Canvas 像素随令牌变化）与截图
- *  [17] 窄屏 <1120：右栏浮层、关闭按钮、无横向溢出
- *  [18] 全程无 pageerror / console.error
+ *  [15] 低缩放 LOD 只画主题与高分会话（P2）
+ *  [16] 500 会话压测：首次收敛 ≤2.5s、帧率 ≥30fps、无内存增长（P2）
+ *  [17] 降级提示（向量关闭）、错误态与重试、空态、截断提示
+ *  [18] 浅 / 深主题换肤（Canvas 像素随令牌变化）与截图
+ *  [19] 窄屏 <1120：右栏浮层、关闭按钮、无横向溢出
+ *  [20] 全程无 pageerror / console.error
  *
  * 运行：node scripts/verify-kb-graph-ui.mjs
  */
@@ -194,6 +196,32 @@ function graphPayload() {
       scopeApplied: 'session', layoutKey: 'session|test-v1', generatedAt: '2026-12-20T10:00:00.000Z',
       degraded: { vectors: true }, nodes: nodes, edges: edges,
       stats: { sessions: 3, topics: 0, edges: 1, orphans: 1, droppedCitations: 0 },
+      truncated: false,
+    };
+  }
+  if (scenario === 'stress') {
+    const nodes = Array.from({ length: 500 }, (_, index) => ({
+      id: 's:stress-' + index,
+      type: 'session',
+      sessionId: 'stress-' + index,
+      title: '压测会话 ' + (index + 1),
+      kind: index % 3 === 0 ? 'group' : 'direct',
+      agents: index % 2 === 0 ? ['codex'] : ['claude'],
+      workspaceKey: 'ws',
+      projectId: null,
+      chunkCount: 5,
+      timeStart: '2026-10-01T00:00:00.000Z',
+      timeEnd: '2026-10-0' + (1 + (index % 9)) + 'T0' + (index % 10) + ':00:00.000Z',
+      topics: [],
+      citedBy: 0,
+      orphan: true,
+    }));
+    return {
+      scopeApplied: 'session', layoutKey: 'stress|test-v1', generatedAt: '2026-12-20T10:00:00.000Z',
+      degraded: { vectors: false },
+      nodes: nodes,
+      edges: [],
+      stats: { sessions: 500, topics: 0, edges: 0, orphans: 500, droppedCitations: 0 },
       truncated: false,
     };
   }
@@ -1454,8 +1482,104 @@ try {
   );
   ok(true, '恢复默认主题名后重取图谱');
 
-  /* ══════════════ [15] 降级 / 错误重试 / 空态 / 截断 ══════════════ */
-  section('[15] 降级提示、错误态与重试、空态、截断提示');
+  /* ══════════════ [15] LOD / 社区折叠（P2） ══════════════ */
+  section('[15] 低缩放 LOD 只画主题与高分会话');
+  const lodPage = await openPage('ready', { reduced: false });
+  await enterGraph(lodPage);
+  ok(
+    (await lodPage.locator('[data-kb-graph-canvas]').getAttribute('data-kb-lod')) === 'off',
+    '默认缩放下 LOD 关闭'
+  );
+  for (let index = 0; index < 3; index++) {
+    await lodPage.locator('[data-kb-graph-zoom="out"]').click();
+  }
+  await lodPage.waitForFunction(
+    () => document.querySelector('[data-kb-graph-canvas]').dataset.kbLod === 'on',
+    null,
+    { timeout: 3000 }
+  );
+  ok(true, '缩到阈值以下进入 LOD');
+  const lodVisible = await lodPage.evaluate(() =>
+    Array.from(document.querySelectorAll('[data-kb-graph-node]:not([data-kb-lod-hidden])')).map(
+      el => el.getAttribute('data-kb-graph-node')
+    )
+  );
+  ok(
+    lodVisible.length === 4 && lodVisible.includes('s:s1') && lodVisible.includes('s:s2') &&
+      lodVisible.includes('t:0') && lodVisible.includes('t:1'),
+    '低缩放保留主题 + 切片数高/被引用会话（4 节点）',
+    lodVisible.join(',')
+  );
+  ok(
+    (await lodPage.locator('[data-kb-graph-node][data-kb-lod-hidden="1"]').count()) === 3,
+    '低分会话在低缩放被折叠（3 个隐藏标记）'
+  );
+  await lodPage.locator('[data-kb-graph-zoom="in"]').click();
+  await lodPage.waitForFunction(
+    () => document.querySelector('[data-kb-graph-canvas]').dataset.kbLod === 'off',
+    null,
+    { timeout: 3000 }
+  );
+  ok((await lodPage.locator('[data-kb-lod-hidden]').count()) === 0, '放大退出 LOD 后全部可见');
+
+  /* ══════════════ [16] 500 会话压测（P2） ══════════════ */
+  section('[16] 500 会话压测：首次收敛、交互帧率、无内存持续增长');
+  const stressPage = await openPage('stress', { reduced: false });
+  await stressPage.evaluate(() => {
+    window.__t0 = 0;
+  });
+  const stressCallsBefore = await graphCallCount(stressPage);
+  await stressPage.evaluate(() => {
+    window.__t0 = performance.now();
+  });
+  await stressPage.locator('[data-kb-view-tab="graph"]').click();
+  await stressPage.waitForSelector('[data-kb-graph-view]');
+  await stressPage.waitForFunction(
+    count => window.__graphCalls.length >= count,
+    stressCallsBefore + 1,
+    { timeout: 10000 }
+  );
+  await stressPage.waitForSelector('[data-kb-graph-canvas][data-kb-graph-settled="1"]', { timeout: 15000 });
+  const settleMs = await stressPage.evaluate(() => performance.now() - window.__t0);
+  ok(settleMs <= 2500, '500 会话首次收敛 ≤2.5s', `${settleMs.toFixed(0)}ms`);
+  const stressMarkerCount = await stressPage.locator('[data-kb-graph-node]').count();
+  ok(stressMarkerCount === 500, '渲染 500 个节点标记', `${stressMarkerCount} 个`);
+  const stressFrames = await stressPage.evaluate(
+    () =>
+      new Promise(resolve => {
+        const button = document.querySelector('[data-kb-graph-zoom="in"]');
+        let count = 0;
+        const started = performance.now();
+        const tick = () => {
+          count++;
+          button.click();
+          if (performance.now() - started >= 500) resolve(count);
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      })
+  );
+  const fps = stressFrames / 0.5;
+  ok(fps >= 30, '连续缩放交互帧率 ≥30fps', `${fps.toFixed(1)}fps（${stressFrames} 帧/500ms）`);
+  const heapDelta = await stressPage.evaluate(
+    () =>
+      new Promise(resolve => {
+        if (!window.performance.memory) {
+          resolve(null);
+          return;
+        }
+        const before = window.performance.memory.usedJSHeapSize;
+        setTimeout(() => resolve(window.performance.memory.usedJSHeapSize - before), 500);
+      })
+  );
+  ok(
+    heapDelta === null || heapDelta < 20 * 1024 * 1024,
+    '单次交互窗口无内存持续增长（<20MB）',
+    heapDelta === null ? '环境不支持 performance.memory，跳过' : `${(heapDelta / 1024 / 1024).toFixed(1)}MB`
+  );
+
+  /* ══════════════ [17] 降级 / 错误重试 / 空态 / 截断 ══════════════ */
+  section('[17] 降级提示、错误态与重试、空态、截断提示');
   const degraded = await openPage('degraded');
   await enterGraph(degraded);
   const degradedInfo = await degraded.evaluate(() => ({
@@ -1500,8 +1624,8 @@ try {
   ok(truncatedInfo.tip.includes('仅展示前 200 个会话'), '截断时显示提示', truncatedInfo.tip);
   ok(truncatedInfo.markers === 7, '截断时仍渲染已返回的节点', `${truncatedInfo.markers} 个`);
 
-  /* ══════════════ [16] 浅 / 深主题换肤 ══════════════ */
-  section('[16] 浅 / 深主题换肤与截图');
+  /* ══════════════ [18] 浅 / 深主题换肤 ══════════════ */
+  section('[18] 浅 / 深主题换肤与截图');
   const themePage = await openPage('ready');
   await enterGraph(themePage);
   const samplePixel = () =>
@@ -1535,8 +1659,8 @@ try {
   await frames(themePage, 3);
   ok(true, '浅 / 深截图', join(OUT, 'graph-light.png'));
 
-  /* ══════════════ [17] 窄屏 <1120：右栏浮层 ══════════════ */
-  section('[17] 窄屏 <1120：右栏浮层与关闭');
+  /* ══════════════ [19] 窄屏 <1120：右栏浮层 ══════════════ */
+  section('[19] 窄屏 <1120：右栏浮层与关闭');
   const narrow = await openPage('ready', { viewport: { width: 1000, height: 800 } });
   await enterGraph(narrow);
   const narrowBefore = await narrow.evaluate(() => {
@@ -1590,8 +1714,8 @@ try {
   }
   ok(true, '窄屏截图', join(OUT, 'graph-narrow-inspector.png'));
 
-  /* ══════════════ [18] 无 pageerror / console.error ══════════════ */
-  section('[18] 控制台与页面异常');
+  /* ══════════════ [20] 无 pageerror / console.error ══════════════ */
+  section('[20] 控制台与页面异常');
   const allErrors = tracked.flatMap(item => item.errors);
   ok(allErrors.length === 0, '全程无 pageerror / console.error', allErrors.length ? allErrors.slice(0, 3).join(' | ') : 'clean');
 } finally {
