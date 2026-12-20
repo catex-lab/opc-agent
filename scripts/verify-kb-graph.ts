@@ -383,6 +383,7 @@ async function runFrontendPureChecks(): Promise<void> {
   const paletteMod = await import('../src/components/kb/graph/graphPalette.js');
   const focusMod = await import('../src/components/kb/graph/graphFocus.js');
   const timelineMod = await import('../src/components/kb/graph/graphTimeline.js');
+  const layoutMemMod = await import('../src/components/kb/graph/graphLayoutMemory.js');
 
   const topicNode = (id: string, name: string, colorIndex: number, sessionCount: number) => ({
     id,
@@ -1088,6 +1089,41 @@ async function runFrontendPureChecks(): Promise<void> {
       manyStops[manyStops.length - 1]!.timeEnd === manyNodes[manyNodes.length - 1]!.timeEnd,
     manyStops.map(stop => stop.timeEnd).join(' → ')
   );
+
+  /* ── C10 布局记忆 ── */
+  section('C10 布局记忆（范围 + 索引版本）');
+  const map = new Map<string, string>();
+  const fakeStorage = {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => void map.set(key, String(value)),
+    removeItem: (key: string) => void map.delete(key),
+  } as unknown as Storage;
+  const emptyMemory = layoutMemMod.readLayoutMemory('session|v1', fakeStorage);
+  ok('没有缓存时返回空记忆', Object.keys(emptyMemory.positions).length === 0 && emptyMemory.pinned.length === 0);
+  layoutMemMod.writeLayoutMemory(
+    'session|v1',
+    { positions: { 's:a': { x: 12, y: -8 }, 's:b': { x: 0, y: 0 } }, pinned: ['s:a', 'ghost'] },
+    fakeStorage
+  );
+  const loaded = layoutMemMod.readLayoutMemory('session|v1', fakeStorage);
+  ok(
+    '读写往返保留位置与固定节点，丢弃不存在的固定项',
+    loaded.positions['s:a']?.x === 12 &&
+      loaded.positions['s:b']?.y === 0 &&
+      loaded.pinned.join(',') === 's:a',
+    JSON.stringify(loaded)
+  );
+  ok(
+    '不同版本键互不干扰',
+    Object.keys(layoutMemMod.readLayoutMemory('session|v2', fakeStorage).positions).length === 0
+  );
+  map.set('session|v3', '{bad json');
+  ok(
+    '损坏缓存回退空记忆而不是抛错',
+    Object.keys(layoutMemMod.readLayoutMemory('session|v3', fakeStorage).positions).length === 0
+  );
+  layoutMemMod.clearLayoutMemory('session|v1', fakeStorage);
+  ok('清理后回到空记忆', Object.keys(layoutMemMod.readLayoutMemory('session|v1', fakeStorage).positions).length === 0);
 }
 
 /* ══════════════ [B] 真服务端 e2e ══════════════ */
@@ -1544,6 +1580,32 @@ async function runE2e(): Promise<void> {
       traceMissing.status === 404 && traceMissing.body?.code === 'kb_graph_session_not_found',
       JSON.stringify({ s: traceMissing.status, b: traceMissing.body })
     );
+
+    /* ── 4d. 主题重命名与布局键（P2） ── */
+    section('B4d 主题重命名 kb_meta 与布局键');
+    const autoTopic = (ws.body.nodes as any[]).find(node => node.type === 'topic');
+    const autoName = autoTopic?.name as string;
+    ok('图谱响应带 layoutKey（范围 + 索引版本）', typeof ws.body.layoutKey === 'string' && ws.body.layoutKey.startsWith('workspace|'), String(ws.body.layoutKey));
+    const namesBefore = await getJson('/api/kb/graph/topic-names');
+    ok('GET topic-names 200', namesBefore.status === 200 && typeof namesBefore.body.names === 'object');
+    const renamed = await sendJson('PUT', '/api/kb/graph/topic-names', { name: autoName, value: '自定义主题' });
+    ok('PUT 主题重命名 200', renamed.status === 200 && renamed.body.names[autoName] === '自定义主题', JSON.stringify(renamed.body));
+    const renamedGraph = await getJson('/api/kb/graph?sessionId=s-alpha&scope=workspace');
+    const renamedTopic = (renamedGraph.body.nodes as any[]).find(node => node.type === 'topic');
+    ok(
+      '图谱里主题改名且保留 sourceName',
+      renamedTopic?.name === '自定义主题' && renamedTopic?.sourceName === autoName,
+      JSON.stringify(renamedTopic)
+    );
+    const restored = await sendJson('PUT', '/api/kb/graph/topic-names', { name: autoName, value: '' });
+    ok('空值恢复单项默认名', restored.status === 200 && !restored.body.names[autoName]);
+    const restoredGraph = await getJson('/api/kb/graph?sessionId=s-alpha&scope=workspace');
+    const restoredTopic = (restoredGraph.body.nodes as any[]).find(node => node.type === 'topic');
+    ok('清空映射后图谱回到自动名', restoredTopic?.name === autoName, JSON.stringify(restoredTopic));
+    const badName = await sendJson('PUT', '/api/kb/graph/topic-names', { name: '', value: 'x' });
+    ok('空自动名 → 400', badName.status === 400 && badName.body.code === 'kb_graph_bad_param');
+    const resetNames = await sendJson('POST', '/api/kb/graph/topic-names/reset', {});
+    ok('POST reset 200 且映射清空', resetNames.status === 200 && Object.keys(resetNames.body.names).length === 0);
 
     /* ── 5. 开启 project / all 后的范围 ── */
     section('B5 开启范围后的 project / all');

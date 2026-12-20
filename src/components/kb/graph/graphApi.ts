@@ -10,6 +10,7 @@ import type {
   KbGraphResponse,
   KbGraphScope,
   KbGraphTraceResponse,
+  KbTopicNamesResponse,
 } from '../../../../shared/kb-graph';
 import { KB_GRAPH_ERROR_CODES } from '../../../../shared/kb-graph';
 import { KbApiError, request } from '../kbApi';
@@ -42,6 +43,22 @@ export function fetchKbGraph(options: FetchKbGraphOptions): Promise<KbGraphRespo
   return request<KbGraphResponse>(`/api/kb/graph?${params.toString()}`, {
     signal: options.signal,
   });
+}
+
+/** 主题重命名：key 是自动名，value 为空表示恢复该主题默认名。 */
+export function fetchTopicNames(signal?: AbortSignal): Promise<KbTopicNamesResponse> {
+  return request<KbTopicNamesResponse>('/api/kb/graph/topic-names', { signal });
+}
+
+export function putTopicName(name: string, value: string): Promise<KbTopicNamesResponse> {
+  return request<KbTopicNamesResponse>('/api/kb/graph/topic-names', {
+    method: 'PUT',
+    body: JSON.stringify({ name, value }),
+  });
+}
+
+export function resetKbTopicNames(): Promise<KbTopicNamesResponse> {
+  return request<KbTopicNamesResponse>('/api/kb/graph/topic-names/reset', { method: 'POST' });
 }
 
 /** 聚焦视图的切片时序链；target 缺省为本会话，范围口径与图谱一致。 */

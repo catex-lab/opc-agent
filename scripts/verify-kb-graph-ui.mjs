@@ -20,10 +20,11 @@
  *  [11] 聚焦深度 1/2/3、单击重定中心、片段时序链、溯源五拍回放与定位（P1）
  *  [12] 检索命中卡 → 图谱定位 → 返回原视图（P1）
  *  [13] 时间轴回放：按 time_end 切片、播放/暂停、reduce-motion、关闭（P2）
- *  [14] 降级提示（向量关闭）、错误态与重试、空态、截断提示
- *  [15] 浅 / 深主题换肤（Canvas 像素随令牌变化）与截图
- *  [16] 窄屏 <1120：右栏浮层、关闭按钮、无横向溢出
- *  [17] 全程无 pageerror / console.error
+ *  [14] 主题重命名（保存/取消/恢复默认）与布局记忆（P2）
+ *  [15] 降级提示（向量关闭）、错误态与重试、空态、截断提示
+ *  [16] 浅 / 深主题换肤（Canvas 像素随令牌变化）与截图
+ *  [17] 窄屏 <1120：右栏浮层、关闭按钮、无横向溢出
+ *  [18] 全程无 pageerror / console.error
  *
  * 运行：node scripts/verify-kb-graph-ui.mjs
  */
@@ -101,10 +102,12 @@ const calls = [];
 const graphCalls = [];
 const chunkCalls = [];
 const traceCalls = [];
+const topicNames = {};
 window.__kbCalls = calls;
 window.__graphCalls = graphCalls;
 window.__chunkCalls = chunkCalls;
 window.__traceCalls = traceCalls;
+window.__topicNames = topicNames;
 window.__kbOpened = null;
 window.__kbPath = null;
 
@@ -171,9 +174,14 @@ const EDGES = [
 ];
 
 function graphPayload() {
+  const namedTopics = TOPICS.map(topic =>
+    topicNames[topic.name]
+      ? { ...topic, name: topicNames[topic.name], sourceName: topic.name }
+      : topic
+  );
   if (scenario === 'empty') {
     return {
-      scopeApplied: 'session', generatedAt: '2026-12-20T10:00:00.000Z',
+      scopeApplied: 'session', layoutKey: 'session|test-v1', generatedAt: '2026-12-20T10:00:00.000Z',
       degraded: { vectors: false }, nodes: [], edges: [],
       stats: { sessions: 0, topics: 0, edges: 0, orphans: 0, droppedCitations: 0 },
       truncated: false,
@@ -183,16 +191,16 @@ function graphPayload() {
     const nodes = [SESSIONS[0], SESSIONS[2], SESSIONS[4]].map(item => ({ ...item, topics: [] }));
     const edges = [EDGES[7]];
     return {
-      scopeApplied: 'session', generatedAt: '2026-12-20T10:00:00.000Z',
+      scopeApplied: 'session', layoutKey: 'session|test-v1', generatedAt: '2026-12-20T10:00:00.000Z',
       degraded: { vectors: true }, nodes: nodes, edges: edges,
       stats: { sessions: 3, topics: 0, edges: 1, orphans: 1, droppedCitations: 0 },
       truncated: false,
     };
   }
   return {
-    scopeApplied: 'session', generatedAt: '2026-12-20T10:00:00.000Z',
+    scopeApplied: 'session', layoutKey: 'session|test-v1', generatedAt: '2026-12-20T10:00:00.000Z',
     degraded: { vectors: false },
-    nodes: [...SESSIONS, ...TOPICS],
+    nodes: [...SESSIONS, ...namedTopics],
     edges: EDGES,
     stats: { sessions: 5, topics: 2, edges: 9, orphans: 1, droppedCitations: 1 },
     truncated: scenario === 'truncated',
@@ -258,6 +266,20 @@ window.fetch = async function (input, init) {
   calls.push({ method: method, url: url, body: body });
 
   // 子路径必须先于通用 /api/kb/graph 分支，否则会被当成主图谱请求吞掉。
+  if (url.indexOf('/api/kb/graph/topic-names/reset') >= 0 && method === 'POST') {
+    Object.keys(topicNames).forEach(key => delete topicNames[key]);
+    return json({ names: topicNames });
+  }
+  if (url.indexOf('/api/kb/graph/topic-names') >= 0) {
+    if (method === 'PUT') {
+      const name = body && typeof body.name === 'string' ? body.name : '';
+      const value = body && typeof body.value === 'string' ? body.value.trim() : '';
+      if (!name) return json({ error: '主题名不合法', code: 'kb_graph_bad_param' }, 400);
+      if (value) topicNames[name] = value;
+      else delete topicNames[name];
+    }
+    return json({ names: topicNames });
+  }
   if (url.indexOf('/api/kb/graph/chunks') >= 0) {
     const query = new URL(url, window.location.href).searchParams;
     const target = query.get('target') || '';
@@ -1374,8 +1396,66 @@ try {
   await waitMarkerIds(reducedPage, ['s:s3', 's:s4', 's:s5', 't:1']);
   ok((await markerIds(reducedPage)).length === 4, 'reduce-motion 下仍可手动切帧');
 
-  /* ══════════════ [14] 降级 / 错误重试 / 空态 / 截断 ══════════════ */
-  section('[14] 降级提示、错误态与重试、空态、截断提示');
+  /* ══════════════ [14] 主题重命名与布局记忆（P2） ══════════════ */
+  section('[14] 主题重命名（保存/取消/恢复默认）与布局记忆');
+  const renamePage = await openPage('ready', { reduced: false });
+  await renamePage.evaluate(() => localStorage.clear());
+  await enterGraph(renamePage);
+  await renamePage.waitForSelector('[data-kb-graph-canvas][data-kb-graph-settled="1"]');
+  await frames(renamePage, 2);
+  const memoryKey = await renamePage.evaluate(() =>
+    Object.keys(localStorage).find(key => key.startsWith('opc.kb.graph.layout.'))
+  );
+  ok(memoryKey === 'opc.kb.graph.layout.session|test-v1', '布局按 scope+索引版本 存 localStorage', memoryKey ?? '(无)');
+  const savedMemory = await renamePage.evaluate(() =>
+    JSON.parse(localStorage.getItem('opc.kb.graph.layout.session|test-v1') || '{}')
+  );
+  ok(
+    Object.keys(savedMemory.positions || {}).length >= 5 && Array.isArray(savedMemory.pinned),
+    '收敛后写入节点位置',
+    `${Object.keys(savedMemory.positions || {}).length} 个节点`
+  );
+  const graphCallsBeforeRename = await graphCallCount(renamePage);
+  await renamePage.locator('[data-kb-graph-topic-rename="权限中间件"]').click();
+  await renamePage.waitForSelector('[data-kb-graph-topic-rename-input]');
+  await renamePage.locator('[data-kb-graph-topic-rename-input]').fill('权限管控');
+  await renamePage.locator('[data-kb-graph-topic-rename-save]').click();
+  await renamePage.waitForFunction(
+    expected => window.__graphCalls.length === expected,
+    graphCallsBeforeRename + 1
+  );
+  await renamePage.waitForFunction(
+    () => document.querySelector('[data-kb-graph-topic]')?.innerText.includes('权限管控')
+  );
+  ok(true, '保存后按新名重取图谱并显示新主题名');
+  ok(
+    Object.keys(await renamePage.evaluate(() => window.__topicNames)).join(',') === '权限中间件',
+    '重命名映射按自动名作 key',
+    JSON.stringify(await renamePage.evaluate(() => window.__topicNames))
+  );
+  const renamedGraphPayload = await renamePage.evaluate(
+    () => document.querySelector('[data-kb-graph-topic]').innerText
+  );
+  ok(renamedGraphPayload.includes('权限管控') && renamedGraphPayload.includes('2'), '主题行显示新名与会话数', renamedGraphPayload.replace(/\n/g, ' '));
+  await renamePage.locator('[data-kb-graph-topic-rename="权限中间件"]').click();
+  await renamePage.waitForSelector('[data-kb-graph-topic-rename-input]');
+  await renamePage.locator('[data-kb-graph-topic-rename-cancel]').click();
+  ok((await renamePage.locator('[data-kb-graph-topic-rename-input]').count()) === 0, '取消不提交');
+  ok(
+    Object.keys(await renamePage.evaluate(() => window.__topicNames)).length === 1,
+    '取消后映射不变'
+  );
+  await renamePage.locator('[data-kb-graph-topic-names-reset]').click();
+  await renamePage.waitForFunction(
+    () => Object.keys(window.__topicNames).length === 0
+  );
+  await renamePage.waitForFunction(
+    () => document.querySelector('[data-kb-graph-topic]')?.innerText.includes('权限中间件')
+  );
+  ok(true, '恢复默认主题名后重取图谱');
+
+  /* ══════════════ [15] 降级 / 错误重试 / 空态 / 截断 ══════════════ */
+  section('[15] 降级提示、错误态与重试、空态、截断提示');
   const degraded = await openPage('degraded');
   await enterGraph(degraded);
   const degradedInfo = await degraded.evaluate(() => ({
@@ -1420,8 +1500,8 @@ try {
   ok(truncatedInfo.tip.includes('仅展示前 200 个会话'), '截断时显示提示', truncatedInfo.tip);
   ok(truncatedInfo.markers === 7, '截断时仍渲染已返回的节点', `${truncatedInfo.markers} 个`);
 
-  /* ══════════════ [15] 浅 / 深主题换肤 ══════════════ */
-  section('[15] 浅 / 深主题换肤与截图');
+  /* ══════════════ [16] 浅 / 深主题换肤 ══════════════ */
+  section('[16] 浅 / 深主题换肤与截图');
   const themePage = await openPage('ready');
   await enterGraph(themePage);
   const samplePixel = () =>
@@ -1455,8 +1535,8 @@ try {
   await frames(themePage, 3);
   ok(true, '浅 / 深截图', join(OUT, 'graph-light.png'));
 
-  /* ══════════════ [16] 窄屏 <1120：右栏浮层 ══════════════ */
-  section('[16] 窄屏 <1120：右栏浮层与关闭');
+  /* ══════════════ [17] 窄屏 <1120：右栏浮层 ══════════════ */
+  section('[17] 窄屏 <1120：右栏浮层与关闭');
   const narrow = await openPage('ready', { viewport: { width: 1000, height: 800 } });
   await enterGraph(narrow);
   const narrowBefore = await narrow.evaluate(() => {
@@ -1510,8 +1590,8 @@ try {
   }
   ok(true, '窄屏截图', join(OUT, 'graph-narrow-inspector.png'));
 
-  /* ══════════════ [17] 无 pageerror / console.error ══════════════ */
-  section('[17] 控制台与页面异常');
+  /* ══════════════ [18] 无 pageerror / console.error ══════════════ */
+  section('[18] 控制台与页面异常');
   const allErrors = tracked.flatMap(item => item.errors);
   ok(allErrors.length === 0, '全程无 pageerror / console.error', allErrors.length ? allErrors.slice(0, 3).join(' | ') : 'clean');
 } finally {

@@ -68,6 +68,7 @@ import {
   truncateLabel,
 } from './graphModel';
 import { readGraphPalette, rgba, type GraphPalette } from './graphPalette';
+import { readLayoutMemory, writeLayoutMemory } from './graphLayoutMemory';
 
 const CANVAS_FONT_FAMILY =
   '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
@@ -82,6 +83,8 @@ export interface GraphCanvasProps {
   agentNames?: Record<string, string>;
   /** 变化时清空位置缓存、重置视图并重新适应画布（切换会话/范围） */
   resetKey?: string;
+  /** 布局持久化键：范围 + 索引版本；同键内复用节点位置与固定状态 */
+  layoutKey?: string;
   /** 力导向参数（斥力/连线长度） */
   params?: LayoutParams;
   /** 标签淡出阈值（0.2–1.4，默认 0.5） */
@@ -468,6 +471,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     onOpenTopic,
     agentNames,
     resetKey,
+    layoutKey,
     params,
     labelFade,
     showArrows,
@@ -532,6 +536,8 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
   const sizeRef = useRef({ width: 0, height: 0, dpr: 1 });
   const posCacheRef = useRef<Map<string, LayoutPoint>>(new Map());
   const pinnedRef = useRef<Set<string>>(new Set());
+  const layoutKeyRef = useRef<string | null>(null);
+  const savedLayoutRef = useRef(false);
   const paletteRef = useRef<GraphPalette | null>(null);
   const hoverRef = useRef<string | null>(null);
   const pointerRef = useRef<LayoutPoint>({ x: 0, y: 0 });
@@ -586,6 +592,15 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
         pinnedRef.current.clear();
         viewRef.current = { k: 1, px: 0, py: 0 };
       }
+      if (options.reset || layoutKeyRef.current !== (layoutKey ?? null)) {
+        layoutKeyRef.current = layoutKey ?? null;
+        const memory = readLayoutMemory(layoutKey ?? '');
+        for (const [id, point] of Object.entries(memory.positions)) {
+          posCacheRef.current.set(id, point);
+        }
+        for (const id of memory.pinned) pinnedRef.current.add(id);
+        savedLayoutRef.current = false;
+      }
       const current = graphRef.current;
       const seeds: LayoutSeed[] = current.nodes.map(node => {
         if (node.type === 'topic') return measureTopicSeed(ctx, node);
@@ -624,7 +639,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       }
       dirtyRef.current = true;
     },
-    [applyFit, measureTopicSeed]
+    [applyFit, measureTopicSeed, layoutKey]
   );
 
   const draw = useCallback(() => {
@@ -717,6 +732,18 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     if (wrap) {
       const settled = state.alpha === 0 && !state.pendingFit ? '1' : '0';
       if (wrap.dataset.kbGraphSettled !== settled) wrap.dataset.kbGraphSettled = settled;
+      if (settled === '1' && layoutKeyRef.current && !savedLayoutRef.current) {
+        const positions: Record<string, LayoutPoint> = {};
+        for (const node of state.nodes) {
+          positions[node.id] = { x: node.x, y: node.y };
+          posCacheRef.current.set(node.id, { x: node.x, y: node.y });
+        }
+        writeLayoutMemory(layoutKeyRef.current, {
+          positions,
+          pinned: [...pinnedRef.current],
+        });
+        savedLayoutRef.current = true;
+      }
     }
   }, []);
 
@@ -938,6 +965,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
             pinnedRef.current.add(drag.node.id);
             layoutRef.current.alpha = Math.max(layoutRef.current.alpha, 0.22);
             posCacheRef.current.set(drag.node.id, { x: drag.node.x, y: drag.node.y });
+            savedLayoutRef.current = false;
           } else {
             viewRef.current = {
               k: viewRef.current.k,

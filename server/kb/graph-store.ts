@@ -23,6 +23,7 @@ import {
 import { safeSessionTitle } from './titles.js';
 import { KB_MCP_ALLOWED_TOOL_IDS } from './tool.js';
 import { buildTrace, type TraceCitationSeed } from './trace.js';
+import { applyTopicNames, readTopicNames } from './topic-names.js';
 import type { KbGraphTraceResponse } from '../../shared/kb-graph.js';
 import { redactForStorage } from './redact.js';
 import {
@@ -312,9 +313,10 @@ export function getKnowledgeGraph(options: GraphQueryOptions): KbGraphResponse {
 
   const response: KbGraphResponse = {
     scopeApplied: where.applied,
+    layoutKey: `${where.applied}|${indexVersion()}`,
     generatedAt: new Date().toISOString(),
     degraded: derivation.degraded,
-    nodes: derivation.nodes,
+    nodes: applyTopicNames(derivation.nodes, readTopicNames()),
     edges: derivation.edges,
     stats: derivation.stats,
     truncated: derivation.truncated,

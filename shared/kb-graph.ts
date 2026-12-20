@@ -70,6 +70,8 @@ export interface KbGraphTopicNode {
   id: string;
   type: 'topic';
   name: string;
+  /** 重命名前的自动名；未重命名时缺省 */
+  sourceName?: string;
   /** 0..KB_GRAPH_COLOR_SLOTS-1，映射到 UI 的主题色令牌 */
   colorIndex: number;
   sessionCount: number;
@@ -108,12 +110,19 @@ export interface KbGraphDegraded {
 
 export interface KbGraphResponse {
   scopeApplied: KbGraphScope;
+  /** 布局缓存键：`scope|索引版本`；只有同一版本内才复用节点位置。 */
+  layoutKey: string;
   generatedAt: string;
   degraded: KbGraphDegraded;
   nodes: KbGraphNode[];
   edges: KbGraphEdge[];
   stats: KbGraphStats;
   truncated: boolean;
+}
+
+/** 主题重命名映射：key 是自动生成的主题名，value 是用户给定名称。 */
+export interface KbTopicNamesResponse {
+  names: Record<string, string>;
 }
 
 /**

@@ -28,6 +28,7 @@ import type {
   KbGraphSessionNode,
   KbGraphTopicNode,
   KbGraphTraceResponse,
+  KbTopicNamesResponse,
 } from '../../../shared/kb-graph';
 import {
   KbApiError,
@@ -57,6 +58,9 @@ import {
   fetchKbGraph,
   fetchKbGraphChunks,
   fetchKbGraphTrace,
+  fetchTopicNames,
+  putTopicName,
+  resetKbTopicNames,
   isAbortError,
 } from './graph/graphApi';
 import {
@@ -178,6 +182,7 @@ export function KnowledgeBasePanel({
   const [graphTrace, setGraphTrace] = useState<KbGraphTraceResponse | null>(null);
   const [graphTraceLoading, setGraphTraceLoading] = useState(false);
   const [graphTraceError, setGraphTraceError] = useState('');
+  const [topicNames, setTopicNames] = useState<Record<string, string>>({});
   const [timelineActive, setTimelineActive] = useState(false);
   const [timelineCursor, setTimelineCursor] = useState(0);
   const [timelinePlaying, setTimelinePlaying] = useState(false);
@@ -615,6 +620,17 @@ export function KnowledgeBasePanel({
     return () => controller.abort();
   }, [open, view, graphTraceOpen, sessionId, scope, graphReloadKey]);
 
+  useEffect(() => {
+    if (!open || view !== 'graph') return;
+    const controller = new AbortController();
+    fetchTopicNames(controller.signal)
+      .then((data: KbTopicNamesResponse) => setTopicNames(data.names))
+      .catch(() => {
+        /* 重命名表读不到时仍用图谱自带的名字，不阻断图谱 */
+      });
+    return () => controller.abort();
+  }, [open, view, graphReloadKey]);
+
   const graphSidebarTopics = useMemo<KbGraphTopicNode[]>(() => {
     if (!graphData) return [];
     const sessions = graphData.nodes.filter(
@@ -697,6 +713,28 @@ export function KnowledgeBasePanel({
       return !value;
     });
   }, [graphSelectedId, sessionId]);
+
+  const renameTopic = useCallback((sourceName: string, value: string) => {
+    void putTopicName(sourceName, value)
+      .then(data => {
+        setTopicNames(data.names);
+        setGraphReloadKey(key => key + 1);
+      })
+      .catch(() => {
+        /* 保存失败保留当前名称，下次进图谱再拉一次 */
+      });
+  }, []);
+
+  const resetTopicNameOverrides = useCallback(() => {
+    void resetKbTopicNames()
+      .then(data => {
+        setTopicNames(data.names);
+        setGraphReloadKey(key => key + 1);
+      })
+      .catch(() => {
+        /* 同上 */
+      });
+  }, []);
 
   const toggleTimeline = useCallback(() => {
     setTimelineActive(active => {
@@ -900,6 +938,9 @@ export function KnowledgeBasePanel({
                 onOpenTrace={() => setGraphTraceOpen(true)}
                 timelineActive={timelineActive}
                 onToggleTimeline={toggleTimeline}
+                topicNames={topicNames}
+                onRenameTopic={renameTopic}
+                onResetTopicNames={resetTopicNameOverrides}
               />
               <div className="kb-graph-center">
                 {graphData?.degraded.vectors && !graphError ? (
@@ -918,6 +959,7 @@ export function KnowledgeBasePanel({
                   onOpenTopic={topicId => setGraphTopicId(topicId)}
                   agentNames={agents}
                   resetKey={`${sessionId}|${scope}`}
+                  layoutKey={graphData?.layoutKey}
                   params={graphParams}
                   labelFade={graphLabelFade}
                   showArrows={graphArrows}

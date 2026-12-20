@@ -507,6 +507,64 @@
   font-weight: 600;
 }
 
+.kb-graph-topic-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kb-graph-topic-item .kb-graph-topic-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kb-graph-topic-edit {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: var(--tc-radius-chip);
+  background: transparent;
+  font-size: var(--text-caption);
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+}
+
+.kb-graph-topic-edit:hover {
+  border-color: var(--tc-hairline);
+  color: var(--td-text-color-primary);
+}
+
+.kb-graph-topic-rename {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0;
+}
+
+.kb-graph-topic-rename input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--tc-hairline-strong);
+  border-radius: var(--tc-radius-chip);
+  background: var(--tc-surface-content);
+  font-size: var(--text-caption);
+  color: var(--td-text-color-primary);
+}
+
+.kb-graph-topic-rename button {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--tc-hairline);
+  border-radius: var(--tc-radius-chip);
+  background: var(--tc-surface-content);
+  font-size: var(--text-caption);
+  color: var(--td-text-color-primary);
+  cursor: pointer;
+}
+
 .kb-graph-topic-dot {
   flex: none;
   width: 8px;

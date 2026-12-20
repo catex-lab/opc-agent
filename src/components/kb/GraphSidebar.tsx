@@ -5,6 +5,7 @@
  * 不直接发请求。样式在 `src/kb-graph.css`，颜色/字号全部走令牌。
  */
 
+import { useState } from 'react';
 import {
   AlertTriangle,
   ChevronRight,
@@ -99,6 +100,9 @@ export interface GraphSidebarProps {
   onOpenTrace: () => void;
   timelineActive: boolean;
   onToggleTimeline: () => void;
+  topicNames: Record<string, string>;
+  onRenameTopic: (sourceName: string, value: string) => void;
+  onResetTopicNames: () => void;
 }
 
 export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
@@ -141,7 +145,13 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
     onOpenTrace,
     timelineActive,
     onToggleTimeline,
+    topicNames,
+    onRenameTopic,
+    onResetTopicNames,
   } = props;
+
+  const [renameTopic, setRenameTopic] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
 
   const relationCount = (kind: keyof GraphRelations): number => {
     if (kind === 'topic') return stats.topicEdges;
@@ -315,29 +325,90 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
             <span className="kb-graph-count">{topics.length} 个</span>
           </div>
           <div className="kb-graph-topic-list">
-            {topics.map(topic => (
-              <button
-                key={topic.id}
-                type="button"
-                className={`kb-graph-topic-row${topicId === topic.id ? ' is-active' : ''}`}
-                data-kb-graph-topic={topic.id}
-                onClick={() => onSelectTopic(topicId === topic.id ? null : topic.id)}
-              >
-                <span
-                  className="kb-graph-topic-dot"
-                  style={{ background: `var(${topicColorVar(topic.colorIndex)})` }}
-                  aria-hidden="true"
-                />
-                <span className="kb-graph-topic-name">{topic.name || '未命名主题'}</span>
-                <span className="kb-graph-topic-n">{topic.sessionCount}</span>
-              </button>
-            ))}
+            {topics.map(topic => {
+              const sourceName = topic.sourceName ?? topic.name;
+              return (
+                <div className="kb-graph-topic-item" key={topic.id}>
+                  <button
+                    type="button"
+                    className={`kb-graph-topic-row${topicId === topic.id ? ' is-active' : ''}`}
+                    data-kb-graph-topic={topic.id}
+                    onClick={() => onSelectTopic(topicId === topic.id ? null : topic.id)}
+                  >
+                    <span
+                      className="kb-graph-topic-dot"
+                      style={{ background: `var(${topicColorVar(topic.colorIndex)})` }}
+                      aria-hidden="true"
+                    />
+                    <span className="kb-graph-topic-name">{topic.name || '未命名主题'}</span>
+                    <span className="kb-graph-topic-n">{topic.sessionCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="kb-graph-topic-edit"
+                    aria-label={`重命名主题 ${topic.name}`}
+                    title={topicNames[sourceName] ? '已重命名，可继续修改' : '重命名主题'}
+                    data-kb-graph-topic-rename={sourceName}
+                    onClick={() => {
+                      setRenameTopic(sourceName);
+                      setRenameDraft(topic.name);
+                    }}
+                  >
+                    改
+                  </button>
+                  {renameTopic === sourceName ? (
+                    <div className="kb-graph-topic-rename">
+                      <input
+                        data-kb-graph-topic-rename-input
+                        value={renameDraft}
+                        maxLength={40}
+                        aria-label="新主题名"
+                        onChange={event => setRenameDraft(event.target.value)}
+                        onKeyDown={event => {
+                          if (event.key === 'Enter') {
+                            onRenameTopic(sourceName, renameDraft.trim());
+                            setRenameTopic(null);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        data-kb-graph-topic-rename-save
+                        onClick={() => {
+                          onRenameTopic(sourceName, renameDraft.trim());
+                          setRenameTopic(null);
+                        }}
+                      >
+                        保存
+                      </button>
+                      <button
+                        type="button"
+                        data-kb-graph-topic-rename-cancel
+                        onClick={() => setRenameTopic(null)}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
             {topics.length === 0 ? (
               <p className="kb-graph-hint-text">
                 当前范围还没有形成主题（至少两个语义相近的会话才会聚成主题）。
               </p>
             ) : null}
           </div>
+          {topics.length > 0 ? (
+            <button
+              type="button"
+              className="kb-graph-link-btn"
+              data-kb-graph-topic-names-reset
+              onClick={onResetTopicNames}
+            >
+              恢复默认主题名
+            </button>
+          ) : null}
           {topicId ? (
             <button
               type="button"

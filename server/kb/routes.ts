@@ -12,7 +12,18 @@ import {
   searchKnowledge,
   type KbScope,
 } from './search.js';
-import { getGraphChunks, getGraphTrace, getKnowledgeGraph } from './graph-store.js';
+import {
+  clearGraphCache,
+  getGraphChunks,
+  getGraphTrace,
+  getKnowledgeGraph,
+} from './graph-store.js';
+import {
+  KB_TOPIC_NAME_MAX,
+  readTopicNames,
+  resetTopicNames,
+  writeTopicNames,
+} from './topic-names.js';
 import {
   KB_GRAPH_CHUNK_LIMIT,
   KB_GRAPH_ERROR_CODES,
@@ -85,6 +96,44 @@ export function registerKbRoutes(app: Express): void {
         return;
       }
       res.status(500).json({ error: '检索失败', detail: String(err) });
+    }
+  });
+
+  /** 主题重命名（P2）：只存「自动名 → 自定义名」，空值表示恢复该项默认。 */
+  app.get('/api/kb/graph/topic-names', (_req, res) => {
+    try {
+      res.json({ names: readTopicNames() });
+    } catch (err) {
+      res.status(500).json({ error: '读取主题名称失败', detail: String(err) });
+    }
+  });
+
+  app.put('/api/kb/graph/topic-names', (req, res) => {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const value = typeof req.body?.value === 'string' ? req.body.value.trim() : '';
+    if (!name || name.length > KB_TOPIC_NAME_MAX || value.length > KB_TOPIC_NAME_MAX) {
+      res.status(400).json({ error: '主题名不合法', code: KB_GRAPH_ERROR_CODES.badParam });
+      return;
+    }
+    try {
+      const next = readTopicNames();
+      if (value) next[name] = value;
+      else delete next[name];
+      const names = writeTopicNames(next);
+      clearGraphCache();
+      res.json({ names });
+    } catch (err) {
+      res.status(500).json({ error: '保存主题名称失败', detail: String(err) });
+    }
+  });
+
+  app.post('/api/kb/graph/topic-names/reset', (_req, res) => {
+    try {
+      resetTopicNames();
+      clearGraphCache();
+      res.json({ names: {} });
+    } catch (err) {
+      res.status(500).json({ error: '恢复默认主题名失败', detail: String(err) });
     }
   });
 
