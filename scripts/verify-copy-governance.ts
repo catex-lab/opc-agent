@@ -73,6 +73,11 @@ export function findBanned(text: string, banned: string[] = BANNED_WORDS): strin
  * ——它要在用户打开远程调试时把「本机任何程序都能操控这个应用」讲清楚，
  * 缩到 60 字会丢掉限定条件。同样属于「存量漂移」：批次 0–4 期间没跑整链，
  * 本闸门没被覆盖到。此后仍只减不增。
+ *
+ * 2026-12-20 存量漂移收口（104→99，不改基线）：整链复跑时实测 104 条，本次把
+ * 5 条刚过线（61 字）的英文提示各压缩 1–6 字回到 ≤60 字（appearanceHint /
+ * answerLanguage.info / remote.securityHint / wbProfile.hint / wbProfile.badResponse），
+ * 其余存量不动；基线维持 99。
  */
 const LONG_VALUE_BASELINE = 99;
 /** 长度豁免前缀：关于页法务文案是特例 */

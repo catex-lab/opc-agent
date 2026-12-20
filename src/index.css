@@ -6870,3 +6870,32 @@ html[data-opc-glass='1'] [data-composer-send] {
   .tc-split-pane-body [data-workspace-scrim],
   .tc-split-pane-body [data-tc-column='workspace'] { display: none; }
 }
+
+/* ==========================================================================
+   减少动态效果：剩余入场 / 状态动画的统一守卫（审计 2026-12-19 第三节）
+   ==========================================================================
+
+   此前只有消息入场、逐字显现、呼吸灯、轨迹折叠、旋转与骨架这几组有守卫；
+   弹层/菜单（tc-pop-in）、复制回显、权限卡入场、步骤点脉冲、分栏入场、
+   拖拽 ghost、链接提示这 8 处漏了。统一在这里关掉，避免「开了减少动态效果
+   后这些地方还在动」。动画关闭后元素停在自身基础样式（终态），不会消失：
+     · tc-copy-flash 的基础样式没有 opacity:0，气泡静态显示到 1.6s 计时器移除；
+     · tc-step.is-running 的圆点保留品牌色，只是不再脉冲；
+     · tc-chat-secondary 的窄容器分支（animation-name: tc-split-in-vertical）
+       特异性更高，必须用同一条选择器覆盖，否则 shorthand 会被它顶掉。 */
+@media (prefers-reduced-motion: reduce) {
+  .tc-pop-in,
+  .animate-fade-in,
+  .tc-copy-flash,
+  .tc-step.is-running .tc-step-dot,
+  .tc-chat-secondary,
+  .tc-split-empty-drop,
+  .tc-session-drag-ghost,
+  .tc-answer-linktip {
+    animation: none;
+  }
+
+  .tc-chat-stage[data-stage-narrow='1'] .tc-chat-secondary {
+    animation-name: none;
+  }
+}

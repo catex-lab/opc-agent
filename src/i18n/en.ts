@@ -71,7 +71,7 @@ export const en: Record<MessageKey, string> = {
   'settings.section.permission': 'Permissions',
   'settings.section.permissionHint': 'Dangerous command categories and custom rules',
   'settings.section.appearance': 'Appearance',
-  'settings.section.appearanceHint': 'Theme, transparency, glow, close behavior, interface language',
+  'settings.section.appearanceHint': 'Theme, transparency, glow, close behavior, UI language',
   'settings.section.startup': 'Startup & detection',
   'settings.section.startupHint': 'Whether to probe on launch, and which agents',
   'settings.section.login': 'Sign-in',
@@ -186,7 +186,7 @@ export const en: Record<MessageKey, string> = {
   'settings.interfaceLanguage.optionEn': 'English',
 
   'settings.answerLanguage.label': 'Answer language',
-  'settings.answerLanguage.info': 'Affects the answer body language only; “auto” injects nothing',
+  'settings.answerLanguage.info': 'Only affects answer body language; “auto” injects nothing',
   'settings.answerLanguage.hintShort': 'Agent reply language only',
   'settings.answerLanguage.hintAuto': 'Inject no instruction; follow the language you write in (default)',
   'settings.answerLanguage.hintZh': 'Always reply in Simplified Chinese, even if you ask in another language',
@@ -425,7 +425,7 @@ export const en: Record<MessageKey, string> = {
   'settings.remote.testSent': 'Sent: check the chat window for arrival',
   'settings.remote.testFailed': 'Test send failed',
   'settings.remote.saveFailed': 'Save failed',
-  'settings.remote.securityHint': 'Cards carry a redacted summary; approval links are single-use',
+  'settings.remote.securityHint': 'Cards show a redacted summary; approval links are single-use',
 
   'status.ready': 'Online',
   // 状态词是通讯录行尾的固定席位（栏宽约 264px），英文取最短的准确说法；
@@ -1282,11 +1282,11 @@ export const en: Record<MessageKey, string> = {
   // T5-4: orange warning becomes an action guide; empty-account placeholder
   'settings.wbProfile.fallback': 'Sign in once in the desktop app, then click “Re-detect”',
   'settings.wbProfile.noAccount': 'No account detected',
-  'settings.wbProfile.hint': 'CN/Global share the SDK; sign-in and endpoint are independent',
+  'settings.wbProfile.hint': 'CN/Global share the SDK; sign-in and endpoint are separate',
   'settings.wbProfile.hintLabel': 'Product version help',
   'settings.wbProfile.keyblobAt': 'Sign-in state updated {time}',
   'settings.wbProfile.loadFailed': 'Could not read product versions: {error}',
-  'settings.wbProfile.badResponse': 'Incomplete product version data from server; try Detect again',
+  'settings.wbProfile.badResponse': 'Incomplete version data from server; try Detect again',
   'settings.wbProfile.loading': 'Detecting local WorkBuddy versions…',
   'settings.wbProfile.noKeyblob': 'No sign-in state file found',
   'settings.wbProfile.notDetected': 'Folder detected but no official product declaration read',

@@ -166,7 +166,9 @@ async function main() {
       probeState: 'timeout',
       probedAt: '',
     }));
-    assert.match(html, /探测超时 · 鉴权检查失败: Request timeout: initialize/);
+    // 状态词 + 摘要进主行，原始消息由 agentStatusCopy 拆到明细行（不再拼成一整串）
+    assert.match(html, /探测超时 · 鉴权检查失败/);
+    assert.match(html, /data-agent-status-detail="true">Request timeout: initialize</);
     assert.ok(!/>未登录</.test(html), '超时态不得出现「未登录」状态词');
   });
 
@@ -178,7 +180,8 @@ async function main() {
     const card = readFileSync(path.join(root, 'src/components/InstallCard.tsx'), 'utf8');
     const hook = readFileSync(path.join(root, 'src/hooks/useAgentRegistry.ts'), 'utf8');
     const client = readFileSync(path.join(root, 'src/agentProbe.ts'), 'utf8');
-    const server = readFileSync(path.join(root, 'server/index.ts'), 'utf8');
+    const index = readFileSync(path.join(root, 'server/index.ts'), 'utf8');
+    const routes = readFileSync(path.join(root, 'server/routes/custom-agents.ts'), 'utf8');
 
     assert.match(sections, /onReprobe\(agent\.id\)/, '详情页重新探测必须带当前 agentId');
     assert.match(card, /onReprobe\?\.\(agent\.id\)/, '安装卡重新检测必须带当前 agentId');
@@ -189,7 +192,9 @@ async function main() {
       !/const probeOne[\s\S]{0,200}\/api\/agents\/probe/.test(hook),
       'probeOne 不得走全量探测接口'
     );
-    assert.match(server, /app\.post\("\/api\/agents\/:agentId\/probe"/);
+    // 单探测路由已随 F0-02② 迁到 routes/custom-agents.ts，由 index.ts 注册
+    assert.match(routes, /app\.post\("\/api\/agents\/:agentId\/probe"/);
+    assert.match(index, /registerCustomAgentRoutes\(app\b/);
     assert.ok(!sections.includes('onClick={onReprobe}'), '不得再出现无参的全量探测按钮');
   });
 
@@ -200,7 +205,8 @@ async function main() {
     assert.ok(def, '找不到 workbuddy 定义');
     assert.deepEqual(def!.credential?.keyEnv, ['CODEBUDDY_API_KEY']);
     const sdk = readFileSync(path.join(process.cwd(), 'server/agents/adapters/sdk.ts'), 'utf8');
-    assert.match(sdk, /process\.env\.CODEBUDDY_API_KEY/, '探测与凭据必须是同一个环境变量');
+    // 探测与凭据走同一个环境变量（探测侧经 credentialLookupEnv 读取，含应用内保存的 Key）
+    assert.match(sdk, /credentialLookupEnv\([^)]*\)\.CODEBUDDY_API_KEY/, '探测与凭据必须是同一个环境变量');
     assert.ok(credentialSpecOf('workbuddy'), '凭据规格必须可被服务端查到');
     assert.ok(
       listCredentials().some(v => v.agentId === 'workbuddy'),
@@ -213,20 +219,22 @@ async function main() {
     const def = findDef('workbuddy');
     const hint = def!.descriptor.installHint ?? '';
     const note = def!.descriptor.install?.note ?? '';
-    assert.match(hint, /~\/\.workbuddy/);
+    // A222 后真实登录路径是应用内「去登录」（CLI 随应用分发，不再要求另装/桌面端登录态）
+    assert.match(hint, /去登录/, '「接入说明」必须写明真实登录入口');
     assert.match(hint, /CODEBUDDY_API_KEY/);
-    assert.match(note, /~\/\.workbuddy/, '「获取」区（install.note）必须写明真实登录态路径');
+    assert.match(note, /去登录/, '「获取」区必须写明真实登录入口');
     assert.match(note, /CODEBUDDY_API_KEY/, '「获取」区必须写明 Key 的真实字段名');
+    assert.match(note, /随应用分发|内置 SDK/, '「获取」区必须说明 CLI 已随应用分发');
     assert.ok(!/在应用内登录/.test(hint + note), '不得再写「在应用内登录」这种空话');
     assert.equal(typeof hint, 'string');
     const descriptors = readFileSync(path.join(process.cwd(), 'server/agents/definitions.ts'), 'utf8');
     assert.ok(!descriptors.includes('在应用内登录 WorkBuddy 账号即可'), '旧文案必须删除');
-    assert.match(descriptors, /先在 WorkBuddy 桌面客户端登录/);
+    assert.ok(!descriptors.includes('先在 WorkBuddy 桌面客户端登录'), '旧文案（桌面端登录路径）必须删除');
   });
 
   await check('凭据编辑器入口与能力位使用同一份服务端数据', () => {
     const editor = readFileSync(path.join(process.cwd(), 'src/components/AgentCredentialEditor.tsx'), 'utf8');
-    assert.match(editor, /fetch\('\/api\/agent-credentials'\)/);
+    assert.match(editor, /api\.get\('\/api\/agent-credentials'\)/);
     /* 文案已经迁进 i18n（A28 之后设置页统一走 t()），源码里不再有中文字面量。
        钉「组件真的引用这个键」+「键在中文资源里真的有这句」两件事，而不是
        钉实现字面量：只钉前者时把整个键删掉也能绿，只钉后者时组件不引用也绿。 */

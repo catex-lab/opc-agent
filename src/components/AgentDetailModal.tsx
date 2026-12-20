@@ -74,11 +74,22 @@ export function AgentDetailModal({
 }: AgentDetailModalProps) {
   const { t } = useTranslation();
   const closeRef = useRef<HTMLButtonElement>(null);
+  /** 打开前聚焦的元素：关闭后把焦点还回去（键盘用户不会掉到 body） */
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
-
+    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeRef.current?.focus();
+    return () => {
+      const back = restoreFocusRef.current;
+      restoreFocusRef.current = null;
+      if (back && back.isConnected) back.focus();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {

@@ -122,13 +122,25 @@ export function GetAgentsDialog({
   onRestore,
 }: GetAgentsDialogProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
+  /** 打开前聚焦的元素：关闭后把焦点还回去（键盘用户不会掉到 body） */
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
   // A134：内容装不下时底边渐隐 —— Windows 的 overlay 滚动条静止时不画，
   // 没有这个信号，第 4 组的分组标题就是被硬切在字中间（实测 16.73/34px）。
   const { ref: scrollRef, overflowing } = useOverflowY<HTMLDivElement>();
 
   useEffect(() => {
     if (!open) return;
+    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeRef.current?.focus();
+    return () => {
+      const back = restoreFocusRef.current;
+      restoreFocusRef.current = null;
+      if (back && back.isConnected) back.focus();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
