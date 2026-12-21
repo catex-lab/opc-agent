@@ -35,6 +35,7 @@ import {
   type StartupProbePref,
 } from '../startupProbePref';
 import { type StartupProbeMode } from '../../shared/startup-probe';
+import { agentReadyOf, sortAgents } from '../agentSort';
 import { type AnswerLanguage, readAnswerLanguage, saveAnswerLanguage } from '../answerLanguage';
 import {
   useTranslation,
@@ -53,7 +54,7 @@ import { LoginTerminalDialog } from './LoginTerminalDialog';
 import AboutPanel from './AboutPanel';
 import { TrashPanel } from './TrashPanel';
 import { DataSafetyPanel } from './DataSafetyPanel';
-import { CustomAgent, PermissionMode, ThemePreference, RegisteredAgent } from '../types';
+import { AVAILABILITY_META, CustomAgent, PermissionMode, ThemePreference, RegisteredAgent } from '../types';
 import {
   TRANSPARENCY_DEFAULT,
   TRANSPARENCY_MAX,
@@ -1751,6 +1752,8 @@ function McpExitSetting() {
 interface StartupProbeAgentOption {
   id: string;
   name: string;
+  /** 状态词是否为「在线」—— 排序键，与通讯录 / 模型清单同一口径 */
+  ready: boolean;
 }
 
 function StartupProbeSetting() {
@@ -1768,15 +1771,33 @@ function StartupProbeSetting() {
         if (!alive) return;
         const list: unknown = payload?.agents;
         if (!Array.isArray(list)) return;
-        setAgents(
-          list
-            .filter((a: unknown): a is Record<string, unknown> => {
-              return !!a && typeof a === 'object' && typeof (a as Record<string, unknown>).id === 'string';
-            })
-            .map(a => ({
+        const options: StartupProbeAgentOption[] = list
+          .filter((a: unknown): a is Record<string, unknown> => {
+            return !!a && typeof a === 'object' && typeof (a as Record<string, unknown>).id === 'string';
+          })
+          .map(a => {
+            const raw = a as unknown as Partial<RegisteredAgent>;
+            const availability = raw.status?.availability;
+            const ready =
+              !!raw.status &&
+              typeof raw.kind === 'string' &&
+              typeof availability === 'string' &&
+              availability in AVAILABILITY_META
+                ? agentReadyOf(raw as RegisteredAgent)
+                : false;
+            return {
               id: a.id as string,
               name: typeof a.name === 'string' && a.name.trim() ? a.name : (a.id as string),
-            }))
+              ready,
+            };
+          });
+        // 2026-12-21（设计走查 P1）：与通讯录 / 模型清单共用同一排序（就绪优先 → 名称 A–Z）。
+        setAgents(
+          sortAgents(options, {
+            nameOf: o => o.name,
+            readyOf: o => o.ready,
+            idOf: o => o.id,
+          })
         );
       })
       .catch(() => undefined)

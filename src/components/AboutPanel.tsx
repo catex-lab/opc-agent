@@ -256,7 +256,8 @@ export default function AboutPanel() {
             <img src={appIcon} alt="" />
           </div>
           <div className="tc-about-name">
-            {info?.name || 'OPC Agent'}
+            {/* 品牌名固定写「OPC Agent」（桥返回的 app.getName() 是包名 opc-agent）。 */}
+            OPC Agent
             <span className="tc-about-ver">
               {info?.version ? `v${info.version}` : t('settings.about.devBadge')}
             </span>

@@ -228,15 +228,8 @@ export function UpdateCard() {
 
       <div className="tc-update-head">
         <div className="tc-update-version">
-          <span className="tc-update-label">{t('settings.update.currentVersion')}</span>
-          {/* T8-3（UI 优化 2026-11-18）：版本号缺失（浏览器开发态拿不到
-              getVersion 桥，占位「—」）时如实显示「开发版」，不再露出「v—」；
-              打包态照旧显示 v{版本}。 */}
-          <span className="tc-about-ver">
-            {state.currentVersion && state.currentVersion !== '—'
-              ? `v${state.currentVersion}`
-              : t('settings.about.devBadge')}
-          </span>
+          {/* 2026-12-21（设计走查 P1）：当前版本只在关于页身份区显示一次，
+              这里不再重复版本号，只保留「上次检查」的时间线索。 */}
           {state.checkedAt && phase !== 'checking' ? (
             <span className="tc-update-checked">{t('settings.update.lastChecked', { time: formatTime(state.checkedAt) })}</span>
           ) : null}

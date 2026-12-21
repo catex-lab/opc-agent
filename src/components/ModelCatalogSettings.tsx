@@ -5,6 +5,7 @@ import { ChevronDown, RefreshCw } from 'lucide-react';
 import { useTranslation, type MessageKey, type Translate } from '../i18n';
 import { api } from '../api';
 import { httpErrorText } from '../lib/http-error';
+import { sortAgents } from '../agentSort';
 
 /**
  * 「模型清单」设置分区。
@@ -243,26 +244,36 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
     return { ...a, count, issue, needsLogin };
   });
 
-  const rows = [
-    ...CATALOG_AGENTS.map(a => ({
-      ...a,
-      count: data?.counts?.[a.id],
-      issue: data?.issues?.[a.id],
-      needsLogin: false,
-    })),
-    // WorkBuddy 不走 CLI 枚举，走 SDK（官方接口）；0 = 还没取过，不是「没有模型」
+  /* 2026-12-21（设计走查 P1）：行顺序不再沿用硬编码表序，与通讯录 / 启动探测
+     共用同一套排序口径（就绪优先 → 名称 A–Z）。这里没有可用性字段，
+     全部落在同一档，实际按显示名 A–Z 排。 */
+  const rows = sortAgents(
+    [
+      ...CATALOG_AGENTS.map(a => ({
+        ...a,
+        count: data?.counts?.[a.id],
+        issue: data?.issues?.[a.id],
+        needsLogin: false,
+      })),
+      // WorkBuddy 不走 CLI 枚举，走 SDK（官方接口）；0 = 还没取过，不是「没有模型」
+      {
+        id: 'workbuddy',
+        label: 'WorkBuddy',
+        source: 'SDK getAvailableModelsRaw()',
+        sourceKey: 'settings.models.sourceSdk' as MessageKey,
+        count: workbuddyCount,
+        // WorkBuddy 走 SDK，不参与 CLI 枚举；它的失败另走 workbuddy.error。
+        issue: undefined,
+        needsLogin: false,
+      },
+      ...acpRows,
+    ],
     {
-      id: 'workbuddy',
-      label: 'WorkBuddy',
-      source: 'SDK getAvailableModelsRaw()',
-      sourceKey: 'settings.models.sourceSdk' as MessageKey,
-      count: workbuddyCount,
-      // WorkBuddy 走 SDK，不参与 CLI 枚举；它的失败另走 workbuddy.error。
-      issue: undefined,
-      needsLogin: false,
-    },
-    ...acpRows,
-  ];
+      nameOf: row => row.label,
+      readyOf: () => false,
+      idOf: row => row.id,
+    }
+  );
 
   const loadDetail = useCallback((agentId: string) => {
     const epoch = detailEpoch.current;

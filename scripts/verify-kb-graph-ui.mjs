@@ -777,11 +777,7 @@ try {
     stats0
   );
   const sidebarInfo = await main.evaluate(() => ({
-    scope: Array.from(document.querySelectorAll('[data-kb-graph-scope]')).map(el => ({
-      id: el.getAttribute('data-kb-graph-scope'),
-      checked: el.getAttribute('aria-checked'),
-      locked: el.getAttribute('data-kb-scope-locked'),
-    })),
+    picker: document.querySelector('[data-kb-scope-picker]')?.innerText || '',
     relations: Array.from(document.querySelectorAll('[data-kb-graph-relation]')).map(el => ({
       kind: el.getAttribute('data-kb-graph-relation'),
       checked: el.checked,
@@ -791,8 +787,19 @@ try {
     overview: !!document.querySelector('[data-kb-graph-inspector-overview]'),
     dropped: document.querySelector('[data-kb-graph-dropped]')?.innerText || '',
   }));
-  ok(sidebarInfo.scope.find(item => item.id === 'session')?.checked === 'true', '左栏默认选中本会话');
-  ok(sidebarInfo.scope.find(item => item.id === 'project')?.locked === 'true', '「本项目」默认上锁');
+  ok(sidebarInfo.picker.includes('本会话'), '页头范围下拉默认选中本会话', sidebarInfo.picker);
+  ok((await main.locator('[data-kb-graph-scope]').count()) === 0, '左栏不再重复范围按钮组');
+  await main.locator('[data-kb-scope-picker]').click();
+  await main.waitForSelector('[data-kb-scope-menu]');
+  const scopeOpts = await main.evaluate(() => Array.from(document.querySelectorAll('[data-kb-scope-option]')).map(el => ({
+    id: el.getAttribute('data-kb-scope-option'),
+    selected: el.getAttribute('aria-selected'),
+    locked: el.getAttribute('data-kb-scope-locked'),
+  })));
+  ok(scopeOpts.find(item => item.id === 'session')?.selected === 'true', '范围下拉默认选中本会话');
+  ok(scopeOpts.find(item => item.id === 'project')?.locked === 'true', '「本项目」默认上锁');
+  await main.locator('[data-kb-scope-picker]').click();
+  await main.waitForSelector('[data-kb-scope-menu]', { state: 'detached' });
   ok(sidebarInfo.relations.length === 3 && sidebarInfo.relations.every(item => item.checked), '三种关系默认全开');
   ok(sidebarInfo.topics.join(',') === 't:0,t:1', '左栏列出两个主题', sidebarInfo.topics.join(','));
   ok(sidebarInfo.agents.length === 3, '左栏列出三个参与者', sidebarInfo.agents.join(','));
@@ -1019,7 +1026,9 @@ try {
   const patchesBefore = await main.evaluate(() =>
     window.__kbCalls.filter(call => call.url.indexOf('/api/kb/policy') >= 0 && call.method === 'PATCH').length
   );
-  await main.locator('[data-kb-graph-scope="project"]').click();
+  await main.locator('[data-kb-scope-picker]').click();
+  await main.waitForSelector('[data-kb-scope-menu]');
+  await main.locator('[data-kb-scope-option="project"]').click();
   await main.waitForSelector('[data-kb-scope-notice]');
   const noticeText = await main.locator('[data-kb-scope-notice]').innerText();
   ok(noticeText.includes('其他会话内容可被检索与展示'), '范围提示写明其他会话内容可被检索与展示', noticeText.replace(/\n/g, ' ').slice(0, 60));
@@ -1030,21 +1039,25 @@ try {
   ok((await graphCallCount(main)) === callsBeforeScope, '确认前不会按新范围取数');
   await main.getByRole('button', { name: '开启并切换' }).click();
   await main.waitForFunction(() =>
-    document.querySelector('[data-kb-graph-scope="project"]').getAttribute('aria-checked') === 'true'
+    (document.querySelector('[data-kb-scope-picker]')?.innerText || '').includes('本项目')
   );
   const scopeState = await main.evaluate(() => ({
-    locked: document.querySelector('[data-kb-graph-scope="project"]').getAttribute('data-kb-scope-locked'),
+    picker: document.querySelector('[data-kb-scope-picker]')?.innerText || '',
     notice: document.querySelectorAll('[data-kb-scope-notice]').length,
     patch: window.__kbCalls.find(call => call.url.indexOf('/api/kb/policy') >= 0 && call.method === 'PATCH'),
     lastCall: window.__graphCalls[window.__graphCalls.length - 1],
     graphCalls: window.__graphCalls.length,
   }));
   ok(!!scopeState.patch && scopeState.patch.body && scopeState.patch.body.allowProject === true, '确认后 PATCH allowProject=true', JSON.stringify(scopeState.patch?.body));
-  ok(scopeState.locked === 'false', '开启后本项目不再上锁');
+  ok(scopeState.picker.includes('本项目'), '开启后页头范围切到本项目', scopeState.picker);
   ok(scopeState.notice === 0, '确认后提示收起');
   ok(scopeState.graphCalls === callsBeforeScope + 1 && scopeState.lastCall.scope === 'project', '切到本项目后按 scope=project 重新取数', JSON.stringify(scopeState.lastCall));
   await main.waitForSelector('[data-kb-graph-canvas][data-kb-graph-settled="1"]', { timeout: 10000 });
-  await main.locator('[data-kb-graph-scope="session"]').click();
+  await main.locator('[data-kb-scope-picker]').click();
+  await main.waitForSelector('[data-kb-scope-menu]');
+  const projectLocked = await main.locator('[data-kb-scope-option="project"]').getAttribute('data-kb-scope-locked');
+  ok(projectLocked === 'false', '开启后本项目不再上锁', String(projectLocked));
+  await main.locator('[data-kb-scope-option="session"]').click();
   await main.waitForFunction(
     count => window.__graphCalls.length > count && window.__graphCalls[window.__graphCalls.length - 1].scope === 'session',
     scopeState.graphCalls,

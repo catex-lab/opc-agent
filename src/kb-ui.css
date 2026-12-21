@@ -186,6 +186,38 @@
   min-width: 0;
 }
 
+/* 2026-12-21（设计走查 P1）：索引管理主内容加宽度上限，宽屏下不再整屏拉满。 */
+.kb-index-view {
+  width: 100%;
+  max-width: 920px;
+}
+
+/* 检索空闲态：未检索时给出指引，不再留一片空白。 */
+.kb-search-idle {
+  min-height: 180px;
+  padding: 20px 16px;
+}
+
+.kb-search-idle > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.kb-search-idle-tips {
+  margin: 0;
+  padding-left: 18px;
+  font-size: var(--text-body);
+  line-height: 1.8;
+  color: var(--td-text-color-secondary);
+}
+
+/* 运行状态值：状态点 + 文案同排居中对齐。 */
+.kb-run-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .kb-search-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;

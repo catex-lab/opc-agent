@@ -50,6 +50,7 @@ import {
   formatTime,
 } from './format';
 import { KbHitCard } from './KbHitCard';
+import { StatusDot } from '../StatusDot';
 import { GraphCanvas, type GraphCanvasHandle } from './graph/GraphCanvas';
 import { GraphInspector, GraphSidebar } from './GraphSidebar';
 import {
@@ -855,12 +856,12 @@ export function KnowledgeBasePanel({
     (item === 'project' && !status?.policy.allowProject) ||
     (item === 'all' && !status?.policy.allowAll);
 
-  /** 同一时刻只有一个视图在渲染，因此这段提示在图谱页由 GraphSidebar 出、其余页在这里出。 */
+  /** 范围确认提示：检索 / 索引 / 图谱三视图共用同一份（图谱页由画布上方渲染）。 */
   const scopeNotice = pendingScope ? (
     <div className="kb-notice" data-kb-scope-notice>
       <p>
-        开启「{KB_SCOPE_LABEL[pendingScope]}」后，其他会话内容也可被检索到。
-        确认会写入范围策略，之后仍可回到这里关闭。
+        开启「{KB_SCOPE_LABEL[pendingScope]}」后，其他会话内容可被检索与展示。
+        确认会写入范围策略，之后仍可随时关闭。
       </p>
       <div className="kb-inline-actions">
         <button type="button" className="kb-btn" onClick={() => setPendingScope(null)}>
@@ -877,6 +878,13 @@ export function KnowledgeBasePanel({
       </div>
     </div>
   ) : null;
+
+  /** 运行状态：与状态点同源（启用 = 绿实心，未启用 / 已停 = 灰空心）。 */
+  const runState = sessionDisabled
+    ? { label: '本会话已停', color: 'var(--tc-status-muted)', shape: 'hollow' as const }
+    : status?.initialized
+      ? { label: '已启用', color: 'var(--tc-status-dot-ok)', shape: 'solid' as const }
+      : { label: '未建索引', color: 'var(--tc-status-muted)', shape: 'hollow' as const };
 
   const hits = searchResult?.hits ?? [];
   const visibleHits = hits.filter(hit => {
@@ -996,13 +1004,6 @@ export function KnowledgeBasePanel({
               data-focus-depth={focusedGraph.active ? graphFocusDepth : 0}
             >
               <GraphSidebar
-                scope={scope}
-                scopePolicy={status?.policy ?? { allowProject: false, allowAll: false }}
-                onSelectScope={selectScope}
-                pendingScope={pendingScope}
-                onCancelPendingScope={() => setPendingScope(null)}
-                onConfirmPendingScope={() => void confirmPendingScope()}
-                scopeBusy={busy === 'session'}
                 query={graphQuery}
                 onQueryChange={setGraphQuery}
                 parsedQuery={filteredGraph.parsedQuery}
@@ -1039,6 +1040,7 @@ export function KnowledgeBasePanel({
                 onResetTopicNames={resetTopicNameOverrides}
               />
               <div className="kb-graph-center">
+                {scopeNotice ? <div className="kb-graph-scope-notice">{scopeNotice}</div> : null}
                 {graphData?.degraded.vectors && !graphError ? (
                   <div className="kb-graph-degraded" data-kb-graph-degraded role="status">
                     <AlertTriangle size={13} strokeWidth={1.6} aria-hidden="true" />
@@ -1271,6 +1273,24 @@ export function KnowledgeBasePanel({
                 </div>
                 {searchError ? <p className="kb-inline-error">{searchError}</p> : null}
                 {scopeNotice}
+                {/* 2026-12-21（设计走查 P1）：未检索时不再留一片空白，给出检索指引；
+                    快捷操作卡已删（视图切换交给顶部 tab），范围说明卡已删（下拉选项自带副标题）。 */}
+                {!searchResult && !notIndexed ? (
+                  <div className="kb-empty kb-search-idle" data-kb-search-idle>
+                    <Search size={20} strokeWidth={1.5} aria-hidden="true" />
+                    <div>
+                      <h3 className="kb-empty-title">输入关键词开始检索</h3>
+                      <p className="kb-empty-text">
+                        在「{KB_SCOPE_LABEL[scope]}」范围内搜索已索引的对话片段，结果只展示脱敏摘要，不会改动聊天记录。
+                      </p>
+                      <ul className="kb-search-idle-tips">
+                        <li>直接输入中文或英文关键词，回车即可检索。</li>
+                        <li>检索只覆盖已建立的索引；索引状态见右侧「索引状态」卡。</li>
+                        <li>要跨会话检索，先在右上角「范围」里切换并确认。</li>
+                      </ul>
+                    </div>
+                  </div>
+                ) : null}
                 {searchResult ? (
                   <div className="kb-results" data-kb-results>
                     <p className="kb-results-meta">
@@ -1373,30 +1393,17 @@ export function KnowledgeBasePanel({
                         </div>
                         <div className="kb-status-row" data-kb-stat="enabled">
                           <span className="kb-stat-label">运行状态</span>
-                          <span className="kb-stat-value">
-                            {sessionDisabled ? '本会话已停' : status.initialized ? '已启用' : '未建索引'}
+                          <span className="kb-stat-value kb-run-state">
+                            <StatusDot
+                              color={runState.color}
+                              shape={runState.shape}
+                              statusLabel={runState.label}
+                            />
+                            {runState.label}
                           </span>
                         </div>
                       </div>
                     )}
-                  </section>
-                  <section className="kb-side-card">
-                    <h3 className="kb-side-title">范围说明</h3>
-                    <p className="kb-side-note">
-                      本会话只检索当前对话；本工作区取同一工作目录下的会话；
-                      本项目包含当前项目及其子目录；全部覆盖所有已索引会话。
-                    </p>
-                  </section>
-                  <section className="kb-side-card">
-                    <h3 className="kb-side-title">快捷操作</h3>
-                    <div className="kb-side-actions">
-                      <button type="button" className="kb-btn" data-kb-jump="graph" onClick={() => setView('graph')}>
-                        查看关系图谱
-                      </button>
-                      <button type="button" className="kb-btn" data-kb-jump="index" onClick={() => setView('index')}>
-                        管理索引
-                      </button>
-                    </div>
                   </section>
                 </aside>
               </div>
@@ -1434,8 +1441,13 @@ export function KnowledgeBasePanel({
                       </div>
                       <div className="kb-stat" data-kb-index-stat="enabled">
                         <span className="kb-stat-label">运行状态</span>
-                        <span className="kb-stat-value">
-                          {sessionDisabled ? '本会话已停' : status.initialized ? '已启用' : '未建索引'}
+                        <span className="kb-stat-value kb-run-state">
+                          <StatusDot
+                            color={runState.color}
+                            shape={runState.shape}
+                            statusLabel={runState.label}
+                          />
+                          {runState.label}
                         </span>
                       </div>
                     </div>
@@ -1561,7 +1573,7 @@ export function KnowledgeBasePanel({
                         <span className="kb-badge" data-kb-stop-reason="none">
                           索引中
                         </span>
-                        <p className="kb-session-text">新消息会持续写入切片，可在下方随时关闭。</p>
+                        <p className="kb-session-text">新消息会持续写入切片，可随时关闭。</p>
                       </>
                     )}
                   </div>
@@ -1581,11 +1593,13 @@ export function KnowledgeBasePanel({
               {toolPolicy ? (
                 <section className="kb-section" data-kb-tool-section>
                   <div className="kb-section-head">
-                    <h3 className="kb-section-title">Agent 主动检索</h3>
-                    <p className="kb-section-desc">
-                      工具默认关闭。开启后该 Agent 可在回答中主动检索并引用历史会话；
-                      每个 Agent 每轮最多 {toolPolicy.maxPerTurn} 次，首轮自动注入不受开关影响。
-                    </p>
+                    <div className="kb-view-head-text">
+                      <h3 className="kb-section-title">Agent 主动检索</h3>
+                      <p className="kb-section-desc">
+                        工具默认关闭。开启后该 Agent 可在回答中主动检索并引用历史会话；
+                        每个 Agent 每轮最多 {toolPolicy.maxPerTurn} 次，首轮自动注入不受开关影响。
+                      </p>
+                    </div>
                   </div>
                   <div className="kb-agent-list" data-kb-tool-agents>
                     {toolPolicy.agents.map(agent => (

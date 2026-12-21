@@ -10,7 +10,7 @@ import {
   AlertTriangle,
   ChevronRight,
   LocateFixed,
-  Lock,
+  Pencil,
   Search,
   SlidersHorizontal,
   X,
@@ -23,8 +23,7 @@ import type {
   KbGraphSessionNode,
   KbGraphTopicNode,
 } from '../../../shared/kb-graph';
-import type { KbScope, KbScopePolicy } from './types';
-import { KB_SCOPE_LABEL, KB_SCOPE_ORDER, formatShortTime } from './format';
+import { formatShortTime } from './format';
 import {
   DEFAULT_LAYOUT_PARAMS,
   type LayoutParams,
@@ -48,13 +47,6 @@ import {
 
 /* ══════════════ 左栏 ══════════════ */
 
-const GRAPH_SCOPE_HINT: Record<KbScope, string> = {
-  session: '只看当前这条会话',
-  workspace: '同一工作目录下的会话',
-  project: '当前项目及其子目录下的会话',
-  all: '所有项目的全部会话',
-};
-
 const RELATION_ROWS: Array<{ kind: keyof GraphRelations; label: string }> = [
   { kind: 'topic', label: '主题归属' },
   { kind: 'semantic', label: '语义相近' },
@@ -62,13 +54,6 @@ const RELATION_ROWS: Array<{ kind: keyof GraphRelations; label: string }> = [
 ];
 
 export interface GraphSidebarProps {
-  scope: KbScope;
-  scopePolicy: KbScopePolicy;
-  onSelectScope: (scope: KbScope) => void;
-  pendingScope: KbScope | null;
-  onCancelPendingScope: () => void;
-  onConfirmPendingScope: () => void;
-  scopeBusy: boolean;
   query: string;
   onQueryChange: (query: string) => void;
   parsedQuery: ParsedGraphQuery;
@@ -107,13 +92,6 @@ export interface GraphSidebarProps {
 
 export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
   const {
-    scope,
-    scopePolicy,
-    onSelectScope,
-    pendingScope,
-    onCancelPendingScope,
-    onConfirmPendingScope,
-    scopeBusy,
     query,
     onQueryChange,
     parsedQuery,
@@ -162,54 +140,8 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
   return (
     <aside className="kb-graph-left" data-kb-graph-sidebar>
       <div className="kb-graph-left-scroll">
-        <section className="kb-graph-block" data-kb-graph-scope-block>
-          <div className="kb-graph-label">范围</div>
-          <div className="kb-graph-scope-grid" role="radiogroup" aria-label="图谱范围">
-            {KB_SCOPE_ORDER.map(item => {
-              const locked =
-                (item === 'project' && !scopePolicy.allowProject) ||
-                (item === 'all' && !scopePolicy.allowAll);
-              return (
-                <button
-                  key={item}
-                  type="button"
-                  role="radio"
-                  aria-checked={scope === item}
-                  className={`kb-graph-scope-btn${scope === item ? ' is-active' : ''}`}
-                  data-kb-graph-scope={item}
-                  data-kb-scope-locked={locked ? 'true' : 'false'}
-                  onClick={() => onSelectScope(item)}
-                >
-                  {KB_SCOPE_LABEL[item]}
-                  {locked ? <Lock size={10} strokeWidth={1.8} aria-hidden="true" /> : null}
-                </button>
-              );
-            })}
-          </div>
-          <p className="kb-graph-hint-text">{GRAPH_SCOPE_HINT[scope]}</p>
-          {pendingScope ? (
-            <div className="kb-notice" data-kb-scope-notice>
-              <p>
-                打开「{KB_SCOPE_LABEL[pendingScope]}」后，其他会话内容可被检索与展示。本操作会写入范围策略，
-                之后仍可在同一位置关闭。
-              </p>
-              <div className="kb-inline-actions">
-                <button type="button" className="kb-btn" onClick={onCancelPendingScope}>
-                  取消
-                </button>
-                <button
-                  type="button"
-                  className="kb-btn kb-btn-primary"
-                  disabled={scopeBusy}
-                  onClick={onConfirmPendingScope}
-                >
-                  {scopeBusy ? '正在开启…' : '开启并切换'}
-                </button>
-              </div>
-            </div>
-          ) : null}
-        </section>
-
+        {/* 2026-12-21（设计走查 P1）：范围控件统一收在页头下拉（`data-kb-scope-picker`），
+            左栏不再放第二套 2×2 范围按钮；待确认提示改由页面在画布上方渲染。 */}
         <section className="kb-graph-block">
           <div className="kb-graph-label">
             筛选
@@ -354,7 +286,7 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
                       setRenameDraft(topic.name);
                     }}
                   >
-                    改
+                    <Pencil size={12} strokeWidth={1.6} aria-hidden="true" />
                   </button>
                   {renameTopic === sourceName ? (
                     <div className="kb-graph-topic-rename">

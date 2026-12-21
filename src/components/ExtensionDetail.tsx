@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft, ChevronRight, Sparkles, Plug, Save, RotateCw, Trash2, Copy, ShieldAlert,
-  Info, Pencil, FolderOpen, Check, Undo2,
+  Info, Pencil, Check, Undo2,
 } from 'lucide-react';
 import { MessagePlugin } from 'tdesign-react';
 import type {
@@ -18,8 +18,8 @@ import { EXT_MOUNT_LABEL, EXT_NORMALIZE_RULE_LABEL, agentStatusViewOf } from '..
 import { useExtensionNormalize } from '../hooks/useExtensions';
 import { ConfirmDialog } from './ConfirmDialog';
 import { InfoHint } from './InfoHint';
+import { PathRow } from './PathRow';
 import { copyText } from '../clipboard';
-import { revealInFolder, hasNativeDialogs } from '../workspace';
 import { api } from '../api';
 
 interface ExtensionDetailProps {
@@ -1146,12 +1146,12 @@ function Banner({
 /**
  * 一条来源路径。
  *
- * 带「在文件夹中显示」—— 但只在真有原生对话框时才给按钮。浏览器开发态与
- * 验证脚本里没有 `window.opc`，留一颗点了没反应的按钮就是假控件
- * （ProjectPanel 里踩过同一条）。
+ * 2026-12-21（设计走查 P1）：路径本体改用公共 `PathRow`（等宽 + 复制 +
+ * 在文件夹中显示），与数据与备份页的备份目录同一套交互。复制与打开按钮
+ * 仍只在真有原生能力时给出（`PathRow` 内部判断 `hasNativeDialogs()`），
+ * 保留原来的 `data-ext-reveal` 锚点。
  */
 function SourceRow({ source }: { source: ExtensionSourceRef }) {
-  const native = hasNativeDialogs();
   return (
     <li
       className="flex items-center gap-2 rounded-lg px-2 py-1.5"
@@ -1167,26 +1167,11 @@ function SourceRow({ source }: { source: ExtensionSourceRef }) {
       >
         {source.agentId}
       </span>
-      <span
-        className="min-w-0 flex-1 truncate font-mono text-caption"
-        style={{ color: 'var(--td-text-color-secondary)' }}
-        title={source.path}
-      >
-        {source.path}
-      </span>
-      {native && (
-        <button
-          type="button"
-          onClick={() => revealInFolder(source.path)}
-          title="在文件夹中显示"
-          aria-label="在文件夹中显示"
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--tc-hover-chrome)]"
-          style={{ color: 'var(--td-text-color-secondary)' }}
-          data-ext-reveal
-        >
-          <FolderOpen size={12} />
-        </button>
-      )}
+      <PathRow
+        className="min-w-0 flex-1"
+        path={source.path}
+        revealData={{ 'data-ext-reveal': '' }}
+      />
     </li>
   );
 }

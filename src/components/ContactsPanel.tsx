@@ -39,6 +39,7 @@ import { GroupAvatar, groupAvatarMembersOf } from './UserAvatar';
 import { useGroupAvatar, useGroupAvatarImage } from '../sessionFlags';
 import { MENU_ITEM_CLASS } from './menuItem';
 import { agentStatusViewOf, diagnosticActionOf, type ComingSoonAgent, type RegisteredAgent, type Session } from '../types';
+import { agentReadyOf, sortAgents } from '../agentSort';
 import { formatProbeRoundProgress, type ProbeRoundSnapshot } from '../agentProbe';
 import { useTranslation, type MessageKey } from '../i18n';
 import { api } from '../api';
@@ -265,15 +266,12 @@ export function ContactsPanel({
    */
   const visibleAgents = useMemo(() => {
     const filtered = filter(agents);
-    const nameOf = (a: RegisteredAgent) => remarks[a.id] || a.name;
-    const rankOf = (a: RegisteredAgent) => (agentStatusViewOf(a).key === 'ready' ? 0 : 1);
-    return [...filtered].sort((a, b) => {
-      const ra = rankOf(a);
-      const rb = rankOf(b);
-      if (ra !== rb) return ra - rb;
-      const byName = nameOf(a).localeCompare(nameOf(b), 'zh-Hans-CN', { sensitivity: 'base' });
-      if (byName !== 0) return byName;
-      return a.id.localeCompare(b.id);
+    // 排序口径统一在 `agentSort.ts`（就绪优先 → 显示名 A–Z → id 兜底），
+    // 模型清单与启动探测共用同一份实现。
+    return sortAgents(filtered, {
+      nameOf: a => remarks[a.id] || a.name,
+      readyOf: agentReadyOf,
+      idOf: a => a.id,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agents, keyword, remarks]);

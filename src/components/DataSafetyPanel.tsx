@@ -17,6 +17,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { useTranslation } from '../i18n';
 import { TcButton } from './TcButton';
+import { PathRow } from './PathRow';
 import { RefreshCw, Database, ShieldAlert } from 'lucide-react';
 
 interface BackupRecord {
@@ -164,10 +165,12 @@ export function DataSafetyPanel() {
               {backup.lastBackupAt ? fmtTime(backup.lastBackupAt) : t('settings.data.neverBackedUp')}
             </span>
           </div>
-          <div className="tc-about-row" data-datasafety-backup-dir>
-            <span className="tc-about-row-label">{t('settings.data.backupDir')}</span>
-            <span className="tc-about-row-meta">{backup.dir}</span>
-          </div>
+          <PathRow
+            className="tc-about-row"
+            data-datasafety-backup-dir=""
+            label={t('settings.data.backupDir')}
+            path={backup.dir}
+          />
           {backup.lastError && (
             <div className="tc-about-row" data-datasafety-backup-error>
               <span className="tc-about-row-label" style={{ color: 'var(--td-error-color)' }}>
@@ -186,12 +189,31 @@ export function DataSafetyPanel() {
             <p className="tc-about-quiet">{t('settings.data.noBackups')}</p>
           ) : (
             backup.backups.map(b => (
+              /* 2026-12-21（设计走查 P1）：主次翻转 —— 时间与文件名是主信息，
+                 触发原因降级成一枚徽标，大小固定右对齐、等宽数字。 */
               <div className="tc-about-row" key={b.name} data-backup-item={b.name}>
-                <span className="tc-about-row-label">
+                <span className="tc-about-row-label shrink-0 tabular-nums">{fmtTime(b.at)}</span>
+                <span
+                  className="min-w-0 flex-1 truncate font-mono text-caption"
+                  style={{ color: 'var(--tc-text-caption)' }}
+                  title={b.name}
+                >
+                  {b.name}
+                </span>
+                <span
+                  className="shrink-0 rounded px-1.5 py-0.5 text-caption"
+                  style={{
+                    color: 'var(--td-text-color-secondary)',
+                    backgroundColor: 'var(--tc-fill-selected)',
+                  }}
+                >
                   {t(`settings.data.reason.${b.reason}` as Parameters<typeof t>[0])}
                 </span>
-                <span className="tc-about-row-meta">
-                  {fmtTime(b.at)} · {fmtSize(b.size)} · {b.name}
+                <span
+                  className="w-16 shrink-0 text-right text-caption tabular-nums"
+                  style={{ color: 'var(--tc-text-caption)' }}
+                >
+                  {fmtSize(b.size)}
                 </span>
               </div>
             ))

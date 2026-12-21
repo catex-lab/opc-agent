@@ -329,37 +329,12 @@
   color: var(--td-text-color-secondary);
 }
 
-.kb-graph-scope-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.kb-graph-scope-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 30px;
-  padding: 0 6px;
-  border: 1px solid var(--tc-hairline);
-  border-radius: var(--tc-radius-chip);
-  background: var(--tc-surface-raised);
-  color: var(--td-text-color-primary);
-  font-size: var(--text-secondary);
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.kb-graph-scope-btn:hover {
-  background: var(--tc-fill-hover);
-}
-
-.kb-graph-scope-btn.is-active {
-  background: var(--td-brand-color);
-  border-color: var(--td-brand-color);
-  color: var(--tc-on-brand);
-  font-weight: 600;
+/* 范围确认提示：范围控件统一在页头下拉，待确认提示显示在画布上方。 */
+.kb-graph-scope-notice {
+  flex: none;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--tc-hairline);
+  background: var(--tc-surface-content);
 }
 
 .kb-graph-search {
@@ -528,12 +503,15 @@
 
 .kb-graph-topic-edit {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 24px;
   height: 24px;
+  padding: 0;
   border: 1px solid transparent;
   border-radius: var(--tc-radius-chip);
   background: transparent;
-  font-size: var(--text-caption);
   color: var(--td-text-color-secondary);
   cursor: pointer;
 }
@@ -594,19 +572,27 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 2026-12-21（设计走查 P1）：裸下划线文字链接改成文字档幽灵按钮
+   （圆角 + hover 填底），不再靠 underline 表达可点性。 */
 .kb-graph-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   align-self: flex-start;
-  padding: 0;
+  min-height: 24px;
+  margin-left: -6px;
+  padding: 0 6px;
   border: 0;
-  background: none;
+  border-radius: var(--tc-radius-chip);
+  background: transparent;
   font-size: var(--text-caption);
   color: var(--td-text-color-secondary);
-  text-decoration: underline;
-  text-underline-offset: 2px;
   cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .kb-graph-link-btn:hover {
+  background: var(--tc-fill-hover);
   color: var(--td-text-color-primary);
 }
 

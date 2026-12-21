@@ -208,10 +208,10 @@ export function ProfilePanel() {
                 {uploadingAvatar ? t('settings.profile.uploading') : t('settings.profile.uploadImage')}
               </TcButton>
               {profile.avatarImage && (
-                <button
-                  type="button"
-                  className="text-caption underline"
-                  style={{ color: 'var(--td-text-color-placeholder)' }}
+                /* 2026-12-21（设计走查 P1）：裸下划线文字链接改成文字档按钮
+                   （TcButton intent="text"），保留 data-user-avatar-remove 锚点。 */
+                <TcButton
+                  intent="text"
                   data-user-avatar-remove
                   onClick={() => {
                     void removeUserAvatar().catch(err =>
@@ -224,7 +224,7 @@ export function ProfilePanel() {
                   }}
                 >
                   {t('settings.profile.removeImage')}
-                </button>
+                </TcButton>
               )}
             </div>
             <input
