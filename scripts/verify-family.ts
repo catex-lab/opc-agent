@@ -83,6 +83,9 @@ const FROZEN_IDS = [
   // 两条都是新接入的**独立** family，不与既有条目共享 authScope。
   'qwen',
   'grok',
+  // 2026-12-21：Devin CLI（Cognition），走 `devin acp`。独立 family + 独立账号体系
+  // （credentials.toml 里的 windsurf_api_key），不与既有条目共享 authScope。
+  'devin-cli',
 ];
 
 /** kind（我们怎么接）→ 允许的 surface（产品形态）。

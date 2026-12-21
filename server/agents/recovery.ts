@@ -41,6 +41,8 @@ const RECOVERY_HINTS: Record<string, string> = {
     '点「打开登录」在登录终端里完成 Google 登录（回车选 Google OAuth，粘贴浏览器给的授权码；登录态在系统钥匙串，磁盘上没有凭据文件）',
   kimicli:
     '在终端运行 `kimi login`（凭据写入 ~/.kimi-code/credentials/kimi-code.json）',
+  'devin-cli':
+    '在终端运行 `devin auth login`（凭据写入 %APPDATA%\\devin\\credentials.toml），然后点「重新探测」',
   trae: '在终端运行 `trae` 完成登录后重试',
 };
 

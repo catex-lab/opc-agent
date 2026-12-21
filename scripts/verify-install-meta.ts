@@ -79,6 +79,8 @@ const EXPECTED_HOST: Record<string, string> = {
   trae: 'www.trae.com.cn',
   // 2026-12-13：DevEco Code 的官方仓库在华为 OpenHarmony SIG 的 GitCode 托管点。
   deveco: 'gitcode.com',
+  // 2026-12-21：Devin CLI 的官方安装脚本在 static.devin.ai（Cognition 自有域）。
+  'devin-cli': 'static.devin.ai',
 };
 
 // ============= [1] 字段齐全 + method 合法 =============
@@ -240,8 +242,8 @@ for (const d of defs) {
 // ============= [10] 分布计数冻结 =============
 section('[10] 分布计数（改一条要有人知道）');
 const count = (m: InstallMethod) => defs.filter(d => d.install?.method === m).length;
-eq(count('npm'), 6, 'npm 类条数（2026-12-01 加 qwen：@qwen-code/qwen-code）');
-eq(count('script'), 4, 'script 类条数');
+eq(count('npm'), 7, 'npm 类条数（2026-12-01 加 qwen；2026-12-13 加 deveco）');
+eq(count('script'), 5, 'script 类条数（2026-12-21 加 devin-cli：static.devin.ai 官方 PowerShell 脚本）');
 // 这里数的是**定义总数**（含下架保留项），不是可选名册；下架名单由 a150 单独钉。
 eq(count('installer'), 3, 'installer 类条数（deepseek-harness / zcode / trae）');
 eq(count('key'), 3, 'key 类条数');
@@ -252,8 +254,8 @@ eq(
 );
 eq(
   defs.length,
-  19,
-  '内置定义总数（含下架保留项；A76 qoder-cn + A210 deepseek-harness + 2026-12-01 qwen/grok）'
+  21,
+  '内置定义总数（含下架保留项；A76 qoder-cn + A210 deepseek-harness + 2026-12-01 qwen/grok + 2026-12-13 deveco + 2026-12-21 devin-cli）'
 );
 
 // ============= 结果 =============

@@ -1170,6 +1170,10 @@ function honestEmptySummary(catalogSrc: string): boolean {
     // 未验证的模型也铺进选择器，等于把失败甩给用户。要接时按 opencode 的
     // provider-model 形态加一条 CATALOG_SOURCES 即可。
     deveco: 'deveco 有 models 子命令（2026-12-13 实测两条），但契约要求只列实测的两个免费通道模型 ⇒ 不接动态目录，静态白名单 + 手动填',
+    // 2026-12-21 接入 Devin CLI（ACP）。模型由 session/new 的 configOptions 现发现
+    // （实测 Free 档只给 swe-2-flash-medium / swe-1-6-slow），切换走 set_config_option，
+    // 不走 CLI --model 静态目录 ⇒ 不接 CATALOG_SOURCES，按 session-config 来源处理。
+    'devin-cli': 'devin 走 ACP，无 CLI --model、无枚举命令；模型由 session/new 的 configOptions 给出并在会话内 set_config_option 切换（2026-12-21 实测）',
   };
 
   const declared = [...defsSrc.matchAll(/^ {6}id: '([a-z][a-z0-9-]*)',$/gm)].map(m => m[1] as string);
