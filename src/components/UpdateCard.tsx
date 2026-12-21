@@ -254,8 +254,15 @@ export function UpdateCard() {
                 disabled={checking || downloading}
                 data-update-check
               >
-                <RefreshCw size={14} className={checking ? 'tc-update-spin' : undefined} />
-                {checking ? t('settings.update.checking') : t('settings.update.check')}
+                {/* 2026-12-22（设计走查·设置页）：图标与文字用 inline-flex + gap-1.5
+                    包一层，修「检查更新」图标贴字。不用 TDesign 的 `icon` prop ——
+                    它渲染出的裸 svg 会同时吃到 .tc-btn-brand 的 gap:6px 和组件库
+                    `svg + .t-button__text { margin-left:8px }`，叠加成 14px。
+                    这里统一走设计令牌 gap-1.5（6px），文案与锚点保持不变。 */}
+                <span className="inline-flex items-center gap-1.5">
+                  <RefreshCw size={14} className={checking ? 'tc-update-spin' : undefined} />
+                  {checking ? t('settings.update.checking') : t('settings.update.check')}
+                </span>
               </TcButton>
             )}
           </div>

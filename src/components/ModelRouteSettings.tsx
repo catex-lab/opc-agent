@@ -275,7 +275,11 @@ export function ModelRouteSettings() {
         <p className="tc-hint mt-1">{t('settings.modelRoute.hint')}</p>
       </div>
 
-      {/* Agent 筛选：列表按它过滤，新增也默认归到它 */}
+      {/* Agent 筛选：列表按它过滤，新增也默认归到它。
+          2026-12-22（设计走查·设置页）：把「+ 添加路由」收进同一行 ——
+          「选归属」和「为这个归属新增」是同一个动作，原先按钮落在表格下方，
+          用户得先上下扫一遍才知道加到谁身上。编辑器展开时按钮收起，避免
+          草稿归属和上方筛选不一致。 */}
       <div className="flex items-center gap-2">
         <span
           id="model-route-agent-label"
@@ -294,6 +298,14 @@ export function ModelRouteSettings() {
             onChange={v => setSelectedAgent(String(v ?? ''))}
           />
         </div>
+        {!draft && (
+          <TcButton className="shrink-0" onClick={openCreate} data-model-route-add>
+            <span className="inline-flex items-center gap-1.5">
+              <Plus size={14} />
+              {t('settings.modelRoute.add')}
+            </span>
+          </TcButton>
+        )}
       </div>
 
       {loading ? (
@@ -376,16 +388,6 @@ export function ModelRouteSettings() {
             </div>
           ))}
         </div>
-      )}
-
-      {!draft && (
-        <TcButton
-          icon={<Plus size={14} />}
-          onClick={openCreate}
-          data-model-route-add
-        >
-          {t('settings.modelRoute.add')}
-        </TcButton>
       )}
 
       {draft && (

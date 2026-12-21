@@ -17,6 +17,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { useTranslation } from '../i18n';
 import { TcButton } from './TcButton';
+import { Button as UiButton } from './ui';
 import { PathRow } from './PathRow';
 import { RefreshCw, Database, ShieldAlert } from 'lucide-react';
 
@@ -130,14 +131,13 @@ export function DataSafetyPanel() {
     <div className="tc-about-v3" data-datasafety-root>
       <div className="flex items-center justify-between">
         <h2 className="tc-section-title">{t('settings.section.data')}</h2>
-        <TcButton
-          intent="text"
-          icon={<RefreshCw size={14} />}
-          disabled={busy}
-          onClick={() => void load()}
-        >
+        {/* 2026-12-22（设计走查·设置页）：右上刷新走 UI Kit 的 ghost 档 ——
+            无底无框、图标文字固定 6px，替代原先的 TDesign 文字档按钮。
+            点击仍调用同一个 load()，禁用态与 busy 语义不变。 */}
+        <UiButton variant="ghost" disabled={busy} onClick={() => void load()}>
+          <RefreshCw size={14} className={busy ? 'tc-update-spin' : undefined} />
           {t('settings.data.refresh')}
-        </TcButton>
+        </UiButton>
       </div>
 
       {bootQuarantine && (
@@ -186,7 +186,9 @@ export function DataSafetyPanel() {
 
         <div data-datasafety-backup-list>
           {backup.backups.length === 0 ? (
-            <p className="tc-about-quiet">{t('settings.data.noBackups')}</p>
+            <p className="tc-about-empty" data-datasafety-backup-empty>
+              {t('settings.data.noBackups')}
+            </p>
           ) : (
             backup.backups.map(b => (
               /* 2026-12-21（设计走查 P1）：主次翻转 —— 时间与文件名是主信息，
@@ -228,7 +230,7 @@ export function DataSafetyPanel() {
         </div>
         <p className="tc-about-quiet">{t('settings.data.corruptHint')}</p>
         {corruptArchives.length === 0 ? (
-          <p className="tc-about-quiet" data-datasafety-corrupt-empty>
+          <p className="tc-about-empty" data-datasafety-corrupt-empty>
             {t('settings.data.corruptNone')}
           </p>
         ) : (

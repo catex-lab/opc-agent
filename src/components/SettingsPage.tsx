@@ -572,6 +572,8 @@ export function SettingsPage({
 
   // A28：当前所在分区。默认「我的资料」—— 用户要改的默认值就动这里。
   const [section, setSection] = useState<SettingsSectionKey>('profile');
+  const activeSection =
+    SETTINGS_SECTIONS.find(item => item.key === section) ?? SETTINGS_SECTIONS[0];
 
   /**
    * A138：切换分区时内容区回到顶部。
@@ -662,7 +664,11 @@ export function SettingsPage({
              固定栏宽放宽到 188px，避免英文标签被 ellipsis 吞掉。宽屏下内容区
              仍有 452px 以上，窄屏本来就换成横向药丸，不受影响。 */
           className="hidden w-[188px] shrink-0 flex-col gap-1 overflow-y-auto border-r py-4 pl-4 pr-2 sm:flex"
-          style={{ borderColor: 'var(--tc-divider)' }}
+          /* 2026-12-22（设计走查·设置页）：左右分栏补一条可见 1px 细线。
+             不用 --tc-divider —— 它是 a25 钉死的 transparent（板块分割线取消），
+             这里要的是「控件轮廓档」的 --tc-edge（浅 4.5% / 深 7% 墨），
+             与药丸、卡片描边同一档，不会把界面切成格子。 */
+          style={{ borderColor: 'var(--tc-edge)' }}
           aria-label={t('settings.sections')}
         >
           {SETTINGS_SECTIONS.map(({ key, labelKey, hintKey, Icon }) => {
@@ -743,6 +749,27 @@ export function SettingsPage({
           className="tc-scroll-fade min-w-0 flex-1 overflow-y-auto px-4 pb-8 pt-6 sm:px-6 [scrollbar-gutter:stable]"
           data-fade={panelOverflowing ? '1' : undefined}
         >
+          {/* 2026-12-22（设计走查·设置页）：右侧分区标题随内容滚动时吸顶。
+              外层 PanelHeader 是弹窗总标题（「设置」），这里补的是当前分区名 ——
+              模型清单 / 启动与检测这类长页面滚到中段时，仍看得出自己在哪一页。
+              负 margin 抵消滚动区左右 padding，背景才能盖满整条可视宽；
+              只放在滚动区内部，外层 700px 弹窗与切换回顶逻辑都不变。 */}
+          <div
+            className="sticky top-0 z-10 -mx-4 mb-4 flex h-8 items-center border-b px-4 sm:-mx-6 sm:px-6"
+            style={{
+              backgroundColor: 'var(--tc-surface-content)',
+              borderColor: 'var(--tc-edge)',
+            }}
+            data-settings-sticky-title
+          >
+            <span
+              className="truncate text-body-lg font-medium"
+              style={{ color: 'var(--td-text-color-primary)' }}
+            >
+              {t(activeSection.labelKey)}
+            </span>
+          </div>
+
           <div className="w-full space-y-8" data-settings-panel={section}>
 
         {/* ── 我的资料（A115）────────────────────────────────────
@@ -1919,6 +1946,7 @@ function StartupProbeSetting() {
               {agents.map(agent => (
                 <Checkbox
                   key={agent.id}
+                  className="tc-startup-agent-checkbox"
                   checked={prefs.agentIds.includes(agent.id)}
                   onChange={checked => toggleAgent(agent.id, checked)}
                   data-startup-probe-agent={agent.id}

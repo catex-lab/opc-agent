@@ -288,3 +288,30 @@
   align-items: center;
   gap: var(--space-2);
 }
+
+/* 设置页空状态（数据与备份：没有备份 / 没有隔离记录）。
+   2026-12-22（设计走查·设置页）：裸一行灰字与上方说明糊在一起，
+   补上下留白、浅边框与圆角，与上面的分区说明拉开层次。
+   走 --tc-edge 控件轮廓档 + 4px 网格间距，不引入新色值。 */
+.tc-about-empty {
+  margin: var(--space-4) 0;
+  padding: var(--space-4);
+  border: 1px solid var(--tc-edge);
+  border-radius: 8px;
+  font-size: var(--text-secondary);
+  line-height: var(--leading-normal);
+  color: var(--tc-text-caption);
+  text-align: center;
+}
+
+/* 启动与检测：未勾选 Checkbox 用控件强描边（--tc-edge-strong），
+   勾选态与上方 Switch 同走柔和亮灰强调色。选择器带 !important 是因为
+   TDesign 的 hover / checked 规则里有同特异性伪类，不加会被无声盖掉。 */
+html .tc-startup-agent-checkbox .t-checkbox__input {
+  border-color: var(--tc-edge-strong) !important;
+}
+
+html .tc-startup-agent-checkbox.t-is-checked .t-checkbox__input {
+  border-color: var(--ui-accent-primary) !important;
+  background-color: var(--ui-accent-primary) !important;
+}

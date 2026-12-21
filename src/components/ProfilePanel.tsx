@@ -142,36 +142,40 @@ export function ProfilePanel() {
                 </span>
               )}
             </label>
-            <input
-              id="opc-user-nickname"
-              value={draft}
-              disabled={saving}
-              onChange={e => setDraft(e.target.value)}
-              onBlur={() => void commit(draft)}
-              onKeyDown={e => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  void commit(draft);
-                  (e.target as HTMLInputElement).blur();
-                } else if (e.key === 'Escape') {
-                  e.preventDefault();
-                  setDraft(profile.nickname);
-                }
-              }}
-              placeholder={t('settings.profile.nicknamePlaceholder')}
-              maxLength={24}
-              data-user-nickname-input
-              /* A115 续：改挂 .tc-input —— 描边走 --tc-edge、聚焦态由
-                 --tc-focus-shadow 抬起来。原来这里是内联实色底 + 10% 墨描边，
-                 聚焦时没有任何反馈（outline-none 把 TDesign 默认环也杀了）。 */
-              className="tc-input w-full px-3 py-2 text-body"
-            />
-            {/* T1-3（UI 优化 2026-11-18）：硬约束「最多 24 字」从 ⓘ 里挪出来
-                做成输入框下方常驻小字，右侧配实时字数（0 / 24）。原来用户
-                超长输入时才被 slice 截断，事前没有任何提示。ⓘ 里只留
-                「下一轮起 Agent 可直接称呼你」这条它独有的信息。 */}
-            <div className="mt-1 flex items-center justify-between">
-              <span className="tc-hint tabular-nums">
+            {/* 2026-12-22（设计走查·设置页）：字数统计收进输入框内部右侧 ——
+                放在框外会与下一条「头像」标题争垂直空间，也让人误以为它是
+                独立的校验提示。计数层 pointer-events-none，不挡输入与光标；
+                输入框右侧留 56px（14 × 4px 网格）给计数。 */}
+            <div className="relative">
+              <input
+                id="opc-user-nickname"
+                value={draft}
+                disabled={saving}
+                onChange={e => setDraft(e.target.value)}
+                onBlur={() => void commit(draft)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void commit(draft);
+                    (e.target as HTMLInputElement).blur();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setDraft(profile.nickname);
+                  }
+                }}
+                placeholder={t('settings.profile.nicknamePlaceholder')}
+                maxLength={24}
+                data-user-nickname-input
+                /* A115 续：改挂 .tc-input —— 描边走 --tc-edge、聚焦态由
+                   --tc-focus-shadow 抬起来。原来这里是内联实色底 + 10% 墨描边，
+                   聚焦时没有任何反馈（outline-none 把 TDesign 默认环也杀了）。 */
+                className="tc-input w-full py-2 pl-3 pr-14 text-body"
+              />
+              <span
+                className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-caption tabular-nums"
+                style={{ color: 'var(--tc-text-caption)' }}
+                data-profile-nickname-count
+              >
                 {draft.length} / 24
               </span>
             </div>
