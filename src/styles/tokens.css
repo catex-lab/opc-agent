@@ -1584,3 +1584,102 @@ html[data-opc-glass='1'].dark {
 :root {
   --tc-chat-column-max: 768px;
 }
+
+/* ===== 设计走查 UI Kit 令牌（docs/DESIGN.md，2026-12-21 第一轮基础设施）=====
+ *
+ * 供 src/components/ui/* 新公共组件消费；业务页迁移前旧组件仍用 --tc-*。
+ *
+ * 为什么不直接照搬 DESIGN.md 的裸名：
+ *   · DESIGN.md 的 --text-secondary 在本文件 712 行已是「12px 字号令牌」，
+ *     同名改色会让全站字号失效，因此统一加 --ui- 前缀；
+ *   · 圆角另立 3 档（12 / 8 / 9999），不动现有 --tc-radius-* 与 TDesign 圆角；
+ *   · 深色取 DESIGN.md 的暗灰阶色板，浅色对齐现有 --tc-* 表面/文字/状态值，
+ *     两套主题都不把色值散落进组件。
+ */
+
+:root {
+  /* 1. 背景层级（由深到浅） */
+  --ui-bg-rail: #f9fafb;
+  --ui-bg-canvas: #ffffff;
+  --ui-bg-sidebar: #f7f7f5;
+  --ui-bg-surface: #ffffff;
+  --ui-bg-elevated: #f5f6f7;
+  --ui-bg-hover: rgba(15, 17, 21, 0.04);
+  --ui-bg-active: rgba(15, 17, 21, 0.08);
+
+  /* 2. 描边与分割线 */
+  --ui-border-subtle: rgba(0, 0, 0, 0.06);
+  --ui-border-default: rgba(0, 0, 0, 0.10);
+  --ui-border-strong: rgba(0, 0, 0, 0.22);
+
+  /* 3. 文字色阶 */
+  --ui-text-primary: #0f1115;
+  --ui-text-secondary: #737373;
+  --ui-text-muted: #8a8a8a;
+
+  /* 4. 语义状态色（严格绑定状态语义，禁止混用） */
+  --ui-status-ok: #0e7a5f;
+  --ui-status-warn: #b45309;
+  --ui-status-error: #c0392b;
+  --ui-status-idle: #6e6e6e;
+  --ui-status-off: #a3a3a3;
+
+  /* 5. 主操作强调色（克制中性亮灰，避免刺眼纯白） */
+  --ui-accent-primary: #1f1f1f;
+  --ui-accent-primary-fg: #ffffff;
+  --ui-accent-primary-hover: #333333;
+
+  /* 6. 圆角（全站只允许 3 档） */
+  --ui-radius-card: 12px;
+  --ui-radius-control: 8px;
+  --ui-radius-pill: 9999px;
+
+  /* 7. 尺寸与布局 */
+  --ui-control-height: 32px;
+  --ui-space-unit: 4px;
+  --ui-content-max-w: 920px;
+  --ui-gap-tight: 6px;
+  --ui-status-dot-size: 8px;
+  --ui-status-ring-width: 2px;
+  --ui-icon-box-size: 28px;
+  --ui-path-label-w: 76px;
+
+  /* 8. 全局极细滚动条（6px，与 --tc-hairline 同源，随主题/玻璃态自适应） */
+  --ui-scrollbar-size: 6px;
+  --ui-scrollbar-thumb: var(--tc-hairline);
+  --ui-scrollbar-thumb-hover: var(--tc-hairline-strong);
+}
+
+:root.dark {
+  /* 暗灰阶色板（DESIGN.md §二） */
+  --ui-bg-rail: #111111;
+  --ui-bg-canvas: #151515;
+  --ui-bg-sidebar: #191919;
+  --ui-bg-surface: #1e1e1e;
+  --ui-bg-elevated: #252525;
+  --ui-bg-hover: rgba(255, 255, 255, 0.06);
+  --ui-bg-active: rgba(255, 255, 255, 0.10);
+
+  --ui-border-subtle: rgba(255, 255, 255, 0.06);
+  --ui-border-default: rgba(255, 255, 255, 0.10);
+  --ui-border-strong: rgba(255, 255, 255, 0.22);
+
+  --ui-text-primary: #eaeaea;
+  --ui-text-secondary: #9a9a9a;
+  --ui-text-muted: #666666;
+
+  --ui-status-ok: #3ecf8e;
+  --ui-status-warn: #f5a524;
+  --ui-status-error: #f1615c;
+  --ui-status-idle: #737373;
+  --ui-status-off: #4a4a4a;
+
+  --ui-accent-primary: #e5e5e5;
+  --ui-accent-primary-fg: #121212;
+  --ui-accent-primary-hover: #ffffff;
+}
+
+/* 表格 / KPI / 体积数字必须等宽对齐（DESIGN.md 的 .num-tabular） */
+.num-tabular {
+  font-variant-numeric: tabular-nums;
+}

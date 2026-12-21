@@ -178,6 +178,9 @@ export function KnowledgeBasePanel({
   const [graphParams, setGraphParams] = useState<LayoutParams>(DEFAULT_LAYOUT_PARAMS);
   const [graphLabelFade, setGraphLabelFade] = useState(0.5);
   const [graphArrows, setGraphArrows] = useState(true);
+  const [graphParticles, setGraphParticles] = useState(true);
+  const [graphBreathe, setGraphBreathe] = useState(true);
+  const [graphSmartLabels, setGraphSmartLabels] = useState(true);
   const [graphSettingsOpen, setGraphSettingsOpen] = useState(false);
   const [graphFocusActive, setGraphFocusActive] = useState(false);
   const [graphFocusDepth, setGraphFocusDepth] = useState(1);
@@ -825,6 +828,9 @@ export function KnowledgeBasePanel({
     setGraphLabelFade(0.5);
     setGraphShowOrphans(true);
     setGraphArrows(true);
+    setGraphParticles(true);
+    setGraphBreathe(true);
+    setGraphSmartLabels(true);
   }, []);
 
   const openGraphSession = useCallback(
@@ -1023,6 +1029,12 @@ export function KnowledgeBasePanel({
                 onShowOrphansChange={setGraphShowOrphans}
                 showArrows={graphArrows}
                 onShowArrowsChange={setGraphArrows}
+                showParticles={graphParticles}
+                onShowParticlesChange={setGraphParticles}
+                breathe={graphBreathe}
+                onBreatheChange={setGraphBreathe}
+                smartLabels={graphSmartLabels}
+                onSmartLabelsChange={setGraphSmartLabels}
                 params={graphParams}
                 onParamsChange={setGraphParams}
                 labelFade={graphLabelFade}
@@ -1061,6 +1073,9 @@ export function KnowledgeBasePanel({
                   params={graphParams}
                   labelFade={graphLabelFade}
                   showArrows={graphArrows}
+                  showParticles={graphParticles}
+                  breathe={graphBreathe}
+                  smartLabels={graphSmartLabels}
                   loading={graphLoading}
                   error={graphError || null}
                   onRetry={() => setGraphReloadKey(key => key + 1)}

@@ -1,0 +1,290 @@
+/* =====================================================================
+   UI Kit 公共组件样式（docs/DESIGN.md，2026-12-21 第一轮基础设施）
+   ---------------------------------------------------------------------
+   · 令牌全部来自 styles/tokens.css 的 --ui-* 层（另有 --space-* / --text-*）。
+   · 组件几何只在这里定义，业务页不写 px 字面量，避免再次出现多套方言。
+   · 字号只用现有 8 档；gap 只走 4/8/12/16/20/24 或 --ui-gap-tight（6px）。
+   ===================================================================== */
+
+/* ── Button：primary / secondary / ghost ─────────────────────────────── */
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-gap-tight);
+  height: var(--ui-control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-control);
+  font-size: var(--text-body);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-tencent),
+    border-color var(--duration-fast) var(--ease-tencent),
+    color var(--duration-fast) var(--ease-tencent);
+}
+
+.ui-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ui-btn-primary {
+  background-color: var(--ui-accent-primary);
+  color: var(--ui-accent-primary-fg);
+}
+
+.ui-btn-primary:hover:not(:disabled) {
+  background-color: var(--ui-accent-primary-hover);
+}
+
+.ui-btn-secondary {
+  background-color: transparent;
+  border-color: var(--ui-border-default);
+  color: var(--ui-text-primary);
+}
+
+.ui-btn-secondary:hover:not(:disabled) {
+  background-color: var(--ui-bg-hover);
+}
+
+.ui-btn-ghost {
+  background-color: transparent;
+  color: var(--ui-text-secondary);
+}
+
+.ui-btn-ghost:hover:not(:disabled) {
+  background-color: var(--ui-bg-hover);
+  color: var(--ui-text-primary);
+}
+
+/* ── SearchInput：唯一形态（暗底 + 1px 弱描边 + 8px 圆角 + 左侧放大镜） ── */
+.ui-search-input {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--ui-control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--ui-border-default);
+  border-radius: var(--ui-radius-control);
+  background-color: var(--ui-bg-elevated);
+  color: var(--ui-text-secondary);
+  transition: border-color var(--duration-fast) var(--ease-tencent);
+}
+
+.ui-search-input:focus-within {
+  border-color: var(--ui-border-strong);
+}
+
+.ui-search-input-icon {
+  flex: none;
+  color: var(--ui-text-muted);
+}
+
+.ui-search-input-field {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ui-text-primary);
+  font-size: var(--text-body);
+  line-height: var(--leading-normal);
+}
+
+.ui-search-input-field::placeholder {
+  color: var(--ui-text-muted);
+}
+
+/* ── PageHeader：sticky 顶部，副标题在标题正下方 ────────────────────── */
+.ui-page-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-6);
+  background-color: var(--ui-bg-canvas);
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+
+.ui-page-header-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.ui-page-header-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ui-page-header-title {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-page);
+  line-height: var(--leading-tight);
+  font-weight: 600;
+  color: var(--ui-text-primary);
+}
+
+.ui-page-header-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--space-5);
+  height: var(--space-5);
+  padding: 0 var(--space-1);
+  border-radius: var(--ui-radius-pill);
+  background-color: var(--ui-bg-active);
+  color: var(--ui-text-secondary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.ui-page-header-subtitle {
+  margin: 0;
+  font-size: var(--text-secondary);
+  line-height: var(--leading-normal);
+  color: var(--ui-text-secondary);
+}
+
+.ui-page-header-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* ── StatusDot：8px 圆点 + 2px cutout ring（与父容器底色一致） ───────── */
+.ui-status-dot {
+  display: inline-block;
+  flex: none;
+  width: var(--ui-status-dot-size);
+  height: var(--ui-status-dot-size);
+  box-sizing: border-box;
+  border-radius: var(--ui-radius-pill);
+  box-shadow: 0 0 0 var(--ui-status-ring-width) var(--ui-status-ring, var(--ui-bg-surface));
+}
+
+.ui-status-dot[data-status-shape='solid'] {
+  background-color: var(--ui-status-color);
+}
+
+.ui-status-dot[data-status-shape='hollow'] {
+  background-color: transparent;
+  border: 1.5px solid var(--ui-status-color);
+}
+
+/* ── IconBox：28–32px 暗底 8px 圆角方形 ─────────────────────────────── */
+.ui-icon-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--ui-icon-box-size);
+  height: var(--ui-icon-box-size);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-control);
+  background-color: var(--ui-bg-hover);
+  color: var(--ui-text-secondary);
+  overflow: hidden;
+}
+
+/* ── PathRow：固定最小宽度标签（76px）+ 等宽路径 + 复制 / 打开目录 ──── */
+.ui-path-row .tc-about-row-label {
+  min-width: var(--ui-path-label-w);
+}
+
+/* ── SettingsSection / SettingsRow：小标题 + 说明 + 1px 细线平铺 ─────── */
+.ui-settings-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.ui-settings-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-bottom: var(--space-3);
+}
+
+.ui-settings-section-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.ui-settings-section-title {
+  margin: 0;
+  font-size: var(--text-body-lg);
+  line-height: var(--leading-normal);
+  font-weight: 600;
+  color: var(--ui-text-primary);
+}
+
+.ui-settings-section-desc {
+  margin: 0;
+  font-size: var(--text-secondary);
+  line-height: var(--leading-normal);
+  color: var(--ui-text-secondary);
+}
+
+.ui-settings-section-body {
+  border-top: 1px solid var(--ui-border-subtle);
+}
+
+.ui-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+
+.ui-settings-row:last-child {
+  border-bottom: 0;
+}
+
+.ui-settings-row-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.ui-settings-row-title {
+  font-size: var(--text-body);
+  line-height: var(--leading-normal);
+  font-weight: 500;
+  color: var(--ui-text-primary);
+}
+
+.ui-settings-row-desc {
+  font-size: var(--text-secondary);
+  line-height: var(--leading-normal);
+  color: var(--ui-text-secondary);
+}
+
+.ui-settings-row-control {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}

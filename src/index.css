@@ -2,6 +2,7 @@
 @import './kb-graph.css';
 @import './focus-contract.css';
 @import './styles/tokens.css';
+@import './ui-kit.css';
 
 @tailwind base;
 @tailwind components;
@@ -91,26 +92,25 @@ select:focus-visible {
 }
 
 /* ===== 自定义滚动条 ===== */
+/* 2026-12-21（设计走查 P2 / UI Kit）：6px 极细滚动条。
+   thumb 走 --ui-scrollbar-*（= --tc-hairline / --tc-hairline-strong 同源），
+   浅 10%→16% 黑、深 14%→22% 白，玻璃态下随透明度自适应。 */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: var(--ui-scrollbar-size);
+  height: var(--ui-scrollbar-size);
 }
 
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
-/* 2026-12-21（设计走查 P2）：thumb 改用语义令牌 --tc-hairline / --tc-hairline-strong
-   （浅 10%→16% 黑、深 14%→22% 白，玻璃态下随透明度自适应），不再用写死的
-   --color-border 实色灰阶 —— 深色下 #404040 在玻璃面/浮起面上是固定亮度，
-   会比周围线亮一档。 */
 ::-webkit-scrollbar-thumb {
-  background: var(--tc-hairline);
-  border-radius: 3px;
+  background: var(--ui-scrollbar-thumb);
+  border-radius: var(--ui-radius-pill);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--tc-hairline-strong);
+  background: var(--ui-scrollbar-thumb-hover);
 }
 
 /* =====================================================================

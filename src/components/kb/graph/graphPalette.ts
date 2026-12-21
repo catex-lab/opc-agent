@@ -26,6 +26,13 @@ export interface GraphPalette {
   raised: string;
   /** 引用边与徽标（警告橙） */
   amber: string;
+  /** 关系边色：主题归属（低透明绿）/ 语义相近（灰绿）/ 引用溯源（琥珀） */
+  edgeTopic: string;
+  edgeTopicActive: string;
+  edgeSemantic: string;
+  edgeSemanticActive: string;
+  edgeCitation: string;
+  edgeCitationActive: string;
   /** 6 档主题色 */
   topicColors: string[];
   /** 主题胶囊与选中环的投影色 */
@@ -96,6 +103,13 @@ export function readGraphPalette(root: Element = document.documentElement): Grap
   const raised = read('--tc-surface-raised', surface);
   const secondary = read('--td-text-color-secondary', ink);
   const amber = read('--td-warning-color', ink);
+  // 关系边色：缺令牌时回落到已有的语义色，保证旧主题/夹具下仍可渲染。
+  const edgeTopic = read('--kb-graph-edge-topic', '#4ea88f');
+  const edgeTopicActive = read('--kb-graph-edge-topic-active', '#82e0c4');
+  const edgeSemantic = read('--kb-graph-edge-semantic', secondary);
+  const edgeSemanticActive = read('--kb-graph-edge-semantic-active', ink);
+  const edgeCitation = read('--kb-graph-edge-citation', amber);
+  const edgeCitationActive = read('--kb-graph-edge-citation-active', amber);
   const shadow = read('--kb-graph-shadow', 'transparent');
   const topicColors = TOPIC_COLOR_VARS.map(name => read(name, secondary));
   return {
@@ -105,6 +119,12 @@ export function readGraphPalette(root: Element = document.documentElement): Grap
     surface,
     raised,
     amber,
+    edgeTopic,
+    edgeTopicActive,
+    edgeSemantic,
+    edgeSemanticActive,
+    edgeCitation,
+    edgeCitationActive,
     topicColors,
     shadow,
     fontFamily:

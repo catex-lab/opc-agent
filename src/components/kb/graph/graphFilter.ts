@@ -7,7 +7,7 @@
  *   2. 搜索（parseGraphQuery + computeSearchMatches）：DSL 只是「高亮」，
  *      不隐藏节点；非法语法整词回退纯文本，不抛错；
  *   3. 高亮邻接（computeHighlight + nodeOpacity / edgeOpacity）：悬停/选中
- *      取一跳邻居并算透明度系数（搜索淡化 0.16、悬停 0.16、选中 0.42）。
+ *      取一跳邻居并算透明度系数（搜索淡化 0.16；聚焦淡出统一 0.12）。
  */
 
 import type {
@@ -369,8 +369,9 @@ export function filterGraph(input: GraphInput, filter: GraphFilterState = {}): F
 /* ══════════════ 高亮邻接与透明度 ══════════════ */
 
 export const SEARCH_DIM_ALPHA = 0.16;
-export const HOVER_DIM_ALPHA = 0.16;
-export const SELECTED_DIM_ALPHA = 0.42;
+/** 聚焦淡出：非邻域节点统一压到 12%（参考稿的 focus dim）。 */
+export const HOVER_DIM_ALPHA = 0.12;
+export const SELECTED_DIM_ALPHA = 0.12;
 export const FOCUS_EDGE_ALPHA = 0.96;
 export const SEARCH_EDGE_NONE_ALPHA = 0.14;
 export const SEARCH_EDGE_ONE_ALPHA = 0.55;
@@ -427,7 +428,7 @@ export function computeHighlight(
   };
 }
 
-/** 节点透明度系数：搜索不中 ×0.16；非高亮邻居 ×0.16（悬停）或 ×0.42（选中）。 */
+/** 节点透明度系数：搜索不中 ×0.16；非高亮邻居 ×0.12（聚焦淡出）。 */
 export function nodeOpacity(nodeId: string, highlight: GraphHighlight): number {
   let alpha = 1;
   if (highlight.searchMatches && !highlight.searchMatches.has(nodeId)) {

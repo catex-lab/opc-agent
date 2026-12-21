@@ -73,6 +73,12 @@ export interface GraphSidebarProps {
   onShowOrphansChange: (value: boolean) => void;
   showArrows: boolean;
   onShowArrowsChange: (value: boolean) => void;
+  showParticles: boolean;
+  onShowParticlesChange: (value: boolean) => void;
+  breathe: boolean;
+  onBreatheChange: (value: boolean) => void;
+  smartLabels: boolean;
+  onSmartLabelsChange: (value: boolean) => void;
   params: LayoutParams;
   onParamsChange: (params: LayoutParams) => void;
   labelFade: number;
@@ -111,6 +117,12 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
     onShowOrphansChange,
     showArrows,
     onShowArrowsChange,
+    showParticles,
+    onShowParticlesChange,
+    breathe,
+    onBreatheChange,
+    smartLabels,
+    onSmartLabelsChange,
     params,
     onParamsChange,
     labelFade,
@@ -475,6 +487,35 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
                 onChange={event => onShowArrowsChange(event.target.checked)}
               />
               引用边显示箭头
+            </label>
+            {/* 视觉动效开关用独立锚点，不占 data-kb-graph-knob（闸门锁定为 5 个） */}
+            <div className="kb-graph-label">视觉效果</div>
+            <label className="kb-graph-set-toggle">
+              <input
+                type="checkbox"
+                checked={showParticles}
+                data-kb-graph-particles
+                onChange={event => onShowParticlesChange(event.target.checked)}
+              />
+              连线光粒流动
+            </label>
+            <label className="kb-graph-set-toggle">
+              <input
+                type="checkbox"
+                checked={breathe}
+                data-kb-graph-breathe
+                onChange={event => onBreatheChange(event.target.checked)}
+              />
+              主题中心呼吸光晕
+            </label>
+            <label className="kb-graph-set-toggle">
+              <input
+                type="checkbox"
+                checked={smartLabels}
+                data-kb-graph-smart-labels
+                onChange={event => onSmartLabelsChange(event.target.checked)}
+              />
+              标签碰撞避让
             </label>
           </div>
         ) : null}

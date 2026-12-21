@@ -92,6 +92,12 @@ export interface GraphCanvasProps {
   labelFade?: number;
   /** 引用边是否显示箭头（默认 true） */
   showArrows?: boolean;
+  /** 慢速光粒：引用边常驻、聚焦激活边附带（默认 true；reduced-motion 下自动静止） */
+  showParticles?: boolean;
+  /** 主题中心微呼吸光晕（默认 true；reduced-motion 下退化为静态淡光） */
+  breathe?: boolean;
+  /** 标签碰撞避让：重叠时跳过次要标签（默认 true） */
+  smartLabels?: boolean;
   /** 聚焦态：选中节点不再淡化其他节点（避免把 BFS 的 2/3 跳误显示为失效） */
   focusActive?: boolean;
   loading?: boolean;
@@ -212,81 +218,257 @@ function paletteTopicColor(palette: GraphPalette, colorIndex: number): string {
   return palette.topicColors[index] ?? palette.secondary;
 }
 
+/** 二次贝塞尔控制点：沿两点连线法线偏移，offset 随弦长增长并封顶 42px。 */
+function curveControlPoint(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  sign: number,
+  curvature: number
+): LayoutPoint {
+  const mx = (x1 + x2) / 2;
+  const my = (y1 + y2) / 2;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  const offset = Math.min(len * curvature, 42) * sign;
+  return { x: mx + nx * offset, y: my + ny * offset };
+}
+
+/** 贝塞尔曲线上 t∈[0,1] 的点（光粒沿边流动用）。 */
+function quadPoint(
+  x1: number,
+  y1: number,
+  cx: number,
+  cy: number,
+  x2: number,
+  y2: number,
+  t: number
+): LayoutPoint {
+  const mt = 1 - t;
+  return {
+    x: mt * mt * x1 + 2 * mt * t * cx + t * t * x2,
+    y: mt * mt * y1 + 2 * mt * t * cy + t * t * y2,
+  };
+}
+
+/** 边 id → 稳定 ±1：同一条边每次重绘都朝同一侧弯，避免所有弧线叠在一起。 */
+function edgeCurveSign(id: string): number {
+  let hash = 0;
+  for (let index = 0; index < id.length; index += 1) {
+    hash = (hash * 31 + id.charCodeAt(index)) | 0;
+  }
+  return hash >= 0 ? 1 : -1;
+}
+
+interface LinkVisual {
+  /** edgeOpacity() 的纯函数系数 */
+  alpha: number;
+  /** 与高亮节点相连（或其两端都在邻域内） */
+  active: boolean;
+  /** 搜索态下两端都没命中 */
+  searchFade: boolean;
+  /** 当前存在高亮根（悬停/选中），非活动边要额外淡出 */
+  focusRoot: boolean;
+  /** 秒；reduced-motion 下传 0，虚线光流与光粒静止 */
+  animTime: number;
+  showParticles: boolean;
+  /** 相位错开索引，避免所有光粒同步闪烁 */
+  particleIndex: number;
+}
+
 function drawLink(
   ctx: CanvasRenderingContext2D,
   link: LayoutLink,
-  alpha: number,
+  visual: LinkVisual,
   palette: GraphPalette,
-  topicColorIndexById: ReadonlyMap<string, number>,
   showArrows: boolean
 ): void {
+  const {
+    alpha,
+    active,
+    searchFade,
+    focusRoot,
+    animTime,
+    showParticles,
+    particleIndex,
+  } = visual;
   if (alpha <= 0.01) return;
   const aBound = nodeBoundary(link.a, link.b.x, link.b.y);
   const bBound = nodeBoundary(link.b, link.a.x, link.a.y);
+  // 三类边全部走二次贝塞尔，弯曲方向由 id 决定，曲率按语义分档。
+  const curvature = link.kind === 'topic' ? 0.14 : link.kind === 'citation' ? 0.24 : 0.08;
+  const control = curveControlPoint(
+    aBound.x,
+    aBound.y,
+    bBound.x,
+    bBound.y,
+    edgeCurveSign(link.id),
+    curvature
+  );
   ctx.save();
 
   if (link.kind === 'topic') {
-    const topicNode = link.a.type === 'topic' ? link.a : link.b;
-    const colorIndex = topicColorIndexById.get(topicNode.id) ?? 0;
-    const color = paletteTopicColor(palette, colorIndex);
-    const baseAlpha = link.weight >= 0.999 ? 0.3 : 0.15;
-    ctx.strokeStyle = rgba(color, baseAlpha * alpha);
-    ctx.lineWidth = 0.9;
-    ctx.beginPath();
-    ctx.moveTo(aBound.x, aBound.y);
-    ctx.lineTo(bBound.x, bBound.y);
-    ctx.stroke();
-    ctx.restore();
-    return;
+    // 主题归属：#4EA88F 低透明绿弧线，聚焦/搜索时进一步淡出到近乎不可见。
+    const base = active ? 0.72 : searchFade || focusRoot ? 0.05 : 0.2;
+    ctx.strokeStyle = rgba(active ? palette.edgeTopicActive : palette.edgeTopic, base * alpha);
+    ctx.lineWidth = active ? 1.8 : 1.05;
+  } else if (link.kind === 'semantic') {
+    // 语义相近：透明度/线宽按权重映射（参考稿公式），聚焦激活边提亮。
+    const weight = clamp(link.weight, 0, 1);
+    const baseOp = clamp(0.09 + (weight - 0.6) * 0.34, 0.035, 0.5);
+    const finalOp = active
+      ? Math.min(0.85, baseOp + 0.48)
+      : searchFade || focusRoot
+        ? 0.03
+        : baseOp;
+    ctx.strokeStyle = rgba(active ? palette.edgeSemanticActive : palette.edgeSemantic, finalOp * alpha);
+    ctx.lineWidth = active ? 1.4 : clamp(0.7 + (weight - 0.6) * 1.4, 0.6, 1.6);
+  } else {
+    // 引用溯源：琥珀虚线 + 定向光流（animTime=0 时静止，尊重 reduced-motion）。
+    ctx.setLineDash([5, 4]);
+    ctx.lineDashOffset = animTime > 0 ? -animTime * 22 : 0;
+    const base = active ? 0.92 : searchFade || focusRoot ? 0.1 : 0.52;
+    ctx.strokeStyle = rgba(active ? palette.edgeCitationActive : palette.edgeCitation, base * alpha);
+    ctx.lineWidth = active ? 2.1 : 1.45;
   }
 
-  if (link.kind === 'semantic') {
-    ctx.strokeStyle = rgba(palette.ink, (0.085 + link.weight * 0.2) * alpha);
-    ctx.lineWidth = 0.6 + link.weight * 1.0;
-    ctx.beginPath();
-    ctx.moveTo(aBound.x, aBound.y);
-    ctx.lineTo(bBound.x, bBound.y);
-    ctx.stroke();
-    ctx.restore();
-    return;
-  }
-
-  /* 引用边：琥珀弧线 + 箭头 + 次数徽标 */
-  const color = rgba(palette.amber, 0.82 * alpha);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1.4;
-  const dx = bBound.x - aBound.x;
-  const dy = bBound.y - aBound.y;
-  const length = Math.hypot(dx, dy) || 1;
-  const bend = 18;
-  const cx = (aBound.x + bBound.x) / 2 + (-dy / length) * bend;
-  const cy = (aBound.y + bBound.y) / 2 + (dx / length) * bend;
   ctx.beginPath();
   ctx.moveTo(aBound.x, aBound.y);
-  ctx.quadraticCurveTo(cx, cy, bBound.x, bBound.y);
+  ctx.quadraticCurveTo(control.x, control.y, bBound.x, bBound.y);
   ctx.stroke();
-  if (showArrows) {
-    const angle = Math.atan2(bBound.y - cy, bBound.x - cx);
-    drawArrow(ctx, bBound.x, bBound.y, angle, 7.5, color);
-  }
-  const badge = citationCountBadge(link.count);
-  if (badge) {
-    const lx = (aBound.x + 2 * cx + bBound.x) / 4;
-    const ly = (aBound.y + 2 * cy + bBound.y) / 4;
-    ctx.font = `600 10px ${CANVAS_FONT_FAMILY}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const textWidth = ctx.measureText(badge).width;
-    ctx.fillStyle = palette.raised;
-    roundedRectPath(ctx, lx - textWidth / 2 - 4, ly - 8, textWidth + 8, 15, 5);
+  ctx.setLineDash([]);
+
+  // 慢速光粒：引用边常驻，其余只在聚焦激活边上出现；reduced-motion 下外层不绘制。
+  if (showParticles && !searchFade && (link.kind === 'citation' || active)) {
+    const speed = link.kind === 'citation' ? 0.34 : 0.22;
+    const t = (animTime * speed + particleIndex * 0.17) % 1;
+    const pt = quadPoint(aBound.x, aBound.y, control.x, control.y, bBound.x, bBound.y, t);
+    const particleColor =
+      link.kind === 'citation'
+        ? palette.edgeCitationActive
+        : link.kind === 'topic'
+          ? palette.edgeTopicActive
+          : palette.edgeSemanticActive;
+    ctx.fillStyle = rgba(particleColor, active ? 0.95 : 0.8);
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, link.kind === 'citation' ? 2.8 : 2.1, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = rgba(palette.amber, 0.3 * alpha);
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
-    ctx.fillStyle = rgba(palette.amber, alpha);
-    ctx.fillText(badge, lx, ly + 0.5);
+  }
+
+  // 引用边：沿曲线终点切线画箭头 + 次数徽标（徽标落在 t=0.5 的曲线点上）。
+  if (link.kind === 'citation') {
+    if (showArrows) {
+      const angle = Math.atan2(bBound.y - control.y, bBound.x - control.x);
+      drawArrow(ctx, bBound.x, bBound.y, angle, 7.5, ctx.strokeStyle as string);
+    }
+    const badge = citationCountBadge(link.count);
+    if (badge) {
+      const lx = (aBound.x + 2 * control.x + bBound.x) / 4;
+      const ly = (aBound.y + 2 * control.y + bBound.y) / 4;
+      ctx.font = `600 10px ${CANVAS_FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const textWidth = ctx.measureText(badge).width;
+      ctx.fillStyle = palette.raised;
+      roundedRectPath(ctx, lx - textWidth / 2 - 4, ly - 8, textWidth + 8, 15, 5);
+      ctx.fill();
+      ctx.strokeStyle = rgba(palette.edgeCitation, 0.3 * alpha);
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.fillStyle = rgba(palette.edgeCitationActive, alpha);
+      ctx.fillText(badge, lx, ly + 0.5);
+    }
   }
   ctx.restore();
+}
+
+/** 主题中心微呼吸光晕：pulse 固定时仍是静态淡光，不播动画也保留视觉层级。 */
+function drawTopicGlow(
+  ctx: CanvasRenderingContext2D,
+  node: LayoutNode,
+  alpha: number,
+  palette: GraphPalette,
+  animTime: number,
+  breathe: boolean
+): void {
+  if (alpha <= 0.01) return;
+  const pulse = breathe && animTime > 0 ? Math.sin(animTime * 1.6) * 0.5 + 0.5 : 0.4;
+  const base = (node.w ?? node.r * 2) / 2;
+  const glowR = base + 22 + pulse * 14;
+  const gradient = ctx.createRadialGradient(node.x, node.y, base * 0.4, node.x, node.y, glowR);
+  gradient.addColorStop(0, rgba(palette.edgeTopic, (0.1 + pulse * 0.06) * alpha));
+  gradient.addColorStop(1, rgba(palette.edgeTopic, 0));
+  ctx.fillStyle = gradient;
+  ctx.beginPath();
+  ctx.arc(node.x, node.y, glowR, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+interface SessionLabelCandidate {
+  node: LayoutNode;
+  label: string;
+  alpha: number;
+  important: boolean;
+  priority: number;
+}
+
+/** 标签碰撞避让：按优先级排布，重叠即跳过；重要节点（悬停/选中）始终显示。 */
+function drawSessionLabels(
+  ctx: CanvasRenderingContext2D,
+  candidates: readonly SessionLabelCandidate[],
+  palette: GraphPalette,
+  zoom: number,
+  labelFade: number,
+  smart: boolean,
+  focusIds: ReadonlySet<string> | null
+): void {
+  const placed: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+  const ordered = [...candidates].sort((a, b) => b.priority - a.priority);
+  for (const item of ordered) {
+    const { node, label, alpha, important } = item;
+    const fade = clamp((zoom - labelFade * 0.6) / 0.35, 0.35, 1);
+    let labelAlpha = important ? 1 : alpha < 0.5 ? alpha * 1.4 : fade;
+    labelAlpha = clamp(labelAlpha, 0, 1);
+    if (labelAlpha <= 0.03) continue;
+    const fontSize = Math.round(clamp(11.5 * Math.pow(zoom, 0.35), 10.5, 13));
+    ctx.font = `${important ? 600 : 500} ${fontSize}px ${CANVAS_FONT_FAMILY}`;
+    const tw = ctx.measureText(label).width;
+    const th = fontSize + 4;
+    const lx = node.x;
+    const ly = node.y + node.r + 11;
+    if (smart && !important) {
+      const box = {
+        x1: lx - tw / 2 - 4,
+        y1: ly - th / 2 - 2,
+        x2: lx + tw / 2 + 4,
+        y2: ly + th / 2 + 2,
+      };
+      const collides = placed.some(
+        other =>
+          !(box.x2 < other.x1 || box.x1 > other.x2 || box.y2 < other.y1 || box.y1 > other.y2)
+      );
+      if (collides) continue;
+      // 聚焦态下低缩放只保留邻域标签，远处标签让位给灯光效果。
+      if (focusIds && !focusIds.has(node.id) && zoom < 1.25) continue;
+      placed.push(box);
+    }
+    ctx.save();
+    ctx.globalAlpha = alpha * labelAlpha;
+    ctx.lineJoin = 'round';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    // 与底色同色的细描边：在明暗两套主题下都能把字从连线里抠出来。
+    ctx.strokeStyle = rgba(palette.surface, palette.dark ? 0.92 : 0.85);
+    ctx.lineWidth = 3;
+    ctx.strokeText(label, lx, ly);
+    ctx.fillStyle = important ? rgba(palette.ink, 0.95) : palette.secondary;
+    ctx.fillText(label, lx, ly);
+    ctx.restore();
+  }
 }
 
 function drawTopicNode(
@@ -343,11 +525,8 @@ function drawSessionNode(
   data: KbGraphSessionNode,
   alpha: number,
   palette: GraphPalette,
-  zoom: number,
-  labelFade: number,
   selected: boolean,
   hovered: boolean,
-  emphasized: boolean,
   topicColorIndexById: ReadonlyMap<string, number>
 ): void {
   const primaryTopicId = data.topics[0]?.id ?? null;
@@ -394,22 +573,7 @@ function drawSessionNode(
     ctx.stroke();
   }
 
-  const fade = clamp((zoom - labelFade * 0.6) / 0.35, 0.35, 1);
-  let labelAlpha = emphasized ? 1 : alpha < 0.5 ? alpha * 1.4 : fade;
-  labelAlpha = clamp(labelAlpha, 0, 1);
-  if (labelAlpha > 0.03) {
-    ctx.font = `${emphasized ? 600 : 500} 12px ${CANVAS_FONT_FAMILY}`;
-    const label = truncateLabel(
-      data.title || UNNAMED_SESSION_LABEL,
-      SESSION_LABEL_MAX_WIDTH,
-      value => ctx.measureText(value).width
-    );
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillStyle = emphasized ? rgba(palette.ink, 0.95) : palette.secondary;
-    ctx.globalAlpha = alpha * labelAlpha;
-    ctx.fillText(label, node.x, node.y + radius + 7);
-  }
+  // 标签统一交给 drawSessionLabels 做碰撞避让，这里只画节点本体。
   ctx.restore();
 }
 
@@ -476,6 +640,9 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     params,
     labelFade,
     showArrows,
+    showParticles,
+    breathe,
+    smartLabels,
     focusActive,
     loading,
     error,
@@ -496,6 +663,12 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
   const activeAgentNames = agentNames ?? {};
   const focusActiveRef = useRef(false);
   focusActiveRef.current = Boolean(focusActive);
+  const particlesRef = useRef(showParticles !== false);
+  particlesRef.current = showParticles !== false;
+  const breatheRef = useRef(breathe !== false);
+  breatheRef.current = breathe !== false;
+  const smartLabelsRef = useRef(smartLabels !== false);
+  smartLabelsRef.current = smartLabels !== false;
 
   const nodeDataById = useMemo(
     () => new Map<string, KbGraphNode>(graph.nodes.map(node => [node.id, node])),
@@ -545,6 +718,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
   const dragRef = useRef<DragState | null>(null);
   const dirtyRef = useRef(true);
   const reducedRef = useRef(false);
+  const animTimeRef = useRef(0);
   const resetKeyRef = useRef<string | undefined>(undefined);
   const firstBuildRef = useRef(true);
 
@@ -678,6 +852,13 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     // LOD（P2）：低缩放只画主题 + 高分会话；社区折叠避免一团墨点。
     const lod = lodVisibleIds(current, view.k);
     if (wrap) wrap.dataset.kbLod = lod ? 'on' : 'off';
+    // reduced-motion：animTime=0 ⇒ 虚线光流、呼吸、光粒全部静止。
+    const animTime = reducedRef.current ? 0 : animTimeRef.current;
+    const showParticles = particlesRef.current && !reducedRef.current;
+    const focusRoot = highlight.activeId !== null;
+    const neighborNodes = highlight.neighborNodes;
+    const neighborEdges = highlight.neighborEdges;
+    const searchMatches = highlight.searchMatches;
 
     ctx.setTransform(
       DPR * view.k,
@@ -688,16 +869,53 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       DPR * (H / 2 + view.py)
     );
 
+    /* 主题中心微呼吸光晕：先画在边下层，最多 8 个主题，避免大图每帧开销失控 */
+    if (breatheRef.current) {
+      let glowCount = 0;
+      for (const node of state.drawOrder) {
+        if (glowCount >= 8) break;
+        if (node.type !== 'topic') continue;
+        if (lod && !lod.has(node.id)) continue;
+        const glowAlpha = nodeOpacity(node.id, highlight);
+        if (glowAlpha <= 0.01) continue;
+        drawTopicGlow(
+          ctx,
+          node,
+          glowAlpha,
+          palette,
+          animTime,
+          breatheRef.current && !reducedRef.current
+        );
+        glowCount += 1;
+      }
+    }
+
+    const labelCandidates: SessionLabelCandidate[] = [];
+    let particleIndex = 0;
+
     for (const link of state.links) {
       if (lod && (!lod.has(link.source) || !lod.has(link.target))) continue;
+      const active = neighborEdges?.has(link.id) ?? false;
+      const searchFade = Boolean(
+        searchMatches && !searchMatches.has(link.source) && !searchMatches.has(link.target)
+      );
       drawLink(
         ctx,
         link,
-        edgeOpacity(link, highlight),
+        {
+          alpha: edgeOpacity(link, highlight),
+          active,
+          searchFade,
+          focusRoot,
+          animTime,
+          // 大图限制光粒数量：引用边再多也只让前 80 条发光，守住 500 节点帧率。
+          showParticles: showParticles && particleIndex < 80,
+          particleIndex,
+        },
         palette,
-        colorIndexById,
         arrowsRef.current
       );
+      particleIndex += 1;
     }
 
     for (const node of state.drawOrder) {
@@ -711,22 +929,33 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       if (data.type === 'topic') {
         drawTopicNode(ctx, node, data, alpha, palette, selected, hovered);
       } else {
-        const emphasized = selected || hovered || Boolean(highlight.neighborNodes?.has(node.id));
-        drawSessionNode(
-          ctx,
+        drawSessionNode(ctx, node, data, alpha, palette, selected, hovered, colorIndexById);
+        // 标签收齐后统一做碰撞避让：重要节点优先，其次邻域，再按节点半径。
+        const important = selected || hovered;
+        ctx.font = `500 12px ${CANVAS_FONT_FAMILY}`;
+        labelCandidates.push({
           node,
-          data,
+          label: truncateLabel(
+            data.title || UNNAMED_SESSION_LABEL,
+            SESSION_LABEL_MAX_WIDTH,
+            value => ctx.measureText(value).width
+          ),
           alpha,
-          palette,
-          view.k,
-          labelFadeRef.current,
-          selected,
-          hovered,
-          emphasized,
-          colorIndexById
-        );
+          important,
+          priority: (important ? 1000 : neighborNodes?.has(node.id) ? 800 : 0) + node.r,
+        });
       }
     }
+
+    drawSessionLabels(
+      ctx,
+      labelCandidates,
+      palette,
+      view.k,
+      labelFadeRef.current,
+      smartLabelsRef.current,
+      neighborNodes
+    );
 
     /* 同步节点标记（屏幕坐标，供真实鼠标坐标测试取点） */
     for (const node of state.nodes) {
@@ -865,7 +1094,8 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
   /* ── 主循环：模拟步进 + 按需重绘 ── */
   useEffect(() => {
     let raf = 0;
-    const frame = () => {
+    const frame = (ts: number) => {
+      animTimeRef.current = ts * 0.001;
       const state = layoutRef.current;
       const { width, height } = sizeRef.current;
       let active = false;
@@ -882,6 +1112,11 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       if (state.pendingFit && state.alpha < 0.08 && width > 0 && height > 0) {
         applyFit();
         active = true;
+      }
+      // 视觉动效需要持续帧：引用虚线光流常驻，光粒/呼吸按开关；reduced-motion 一律静止。
+      if (!reducedRef.current && state.nodes.length > 0) {
+        const hasCitation = state.links.some(link => link.kind === 'citation');
+        if (hasCitation || particlesRef.current || breatheRef.current) active = true;
       }
       if (active || dirtyRef.current) {
         dirtyRef.current = false;

@@ -16,6 +16,13 @@
   --kb-graph-topic-4: #b5636b;
   --kb-graph-topic-5: #7a7468;
   --kb-graph-shadow: rgba(0, 0, 0, 0.1);
+  /* 关系边 / 光效令牌（设计参考稿）：主题归属绿 / 语义相近灰绿 / 引用溯源琥珀 */
+  --kb-graph-edge-topic: #4ea88f;
+  --kb-graph-edge-topic-active: #82e0c4;
+  --kb-graph-edge-semantic: #a2b4b2;
+  --kb-graph-edge-semantic-active: #bee0d6;
+  --kb-graph-edge-citation: #f5a524;
+  --kb-graph-edge-citation-active: #ffc860;
 }
 
 :root.dark {
@@ -26,6 +33,13 @@
   --kb-graph-topic-4: #d0858c;
   --kb-graph-topic-5: #a39c8e;
   --kb-graph-shadow: rgba(0, 0, 0, 0.35);
+  /* 暗色主题下边色略微提亮，仍保持低饱和、避开蓝相 */
+  --kb-graph-edge-topic: #5fbda3;
+  --kb-graph-edge-topic-active: #9cebcf;
+  --kb-graph-edge-semantic: #b6c6c4;
+  --kb-graph-edge-semantic-active: #d2ece3;
+  --kb-graph-edge-citation: #f5a524;
+  --kb-graph-edge-citation-active: #ffc860;
 }
 
 /* ========== 画布容器 ========== */
