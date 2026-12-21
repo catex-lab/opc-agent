@@ -148,6 +148,12 @@ export function AgentDetailModal({
             src={agent.logoUrl}
             color={agent.color}
             availability={agent.status.availability}
+            // 2026-12-21：未验证态圆点跟着胶囊一起变灰空心，不再沿用 availability 的绿点
+            statusView={
+              unverifiedReady
+                ? { dot: 'var(--td-text-color-placeholder)', dotShape: 'hollow', label: '未验证' }
+                : meta
+            }
             size={52}
           />
           <div className="min-w-0 flex-1">

@@ -196,6 +196,7 @@ export function AgentHoverCard({ agent, onViewDetail, children }: AgentHoverCard
                 color={agent.color}
                 size={56}
                 availability={agent.status.availability}
+                statusView={meta}
               />
               <div className="min-w-0 flex-1 pt-0.5">
                 <div

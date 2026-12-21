@@ -938,6 +938,7 @@ function ContactRow({ agent, onViewDetail, onEdit, onRemove, onHide, onOpenLogin
           src={agent.logoUrl}
           color={agent.color}
           availability={agent.status.availability}
+          statusView={view}
           size={42}
         />
       </AgentHoverCard>

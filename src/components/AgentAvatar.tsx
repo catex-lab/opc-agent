@@ -1,5 +1,5 @@
 import { getAgentLogo, fallbackColor } from '../agentLogos';
-import { AVAILABILITY_META, type AgentAvailability } from '../types';
+import { AVAILABILITY_META, type AgentAvailability, type StatusDotShape } from '../types';
 import { StatusDot } from './StatusDot';
 
 /**
@@ -39,6 +39,17 @@ interface AgentAvatarProps {
   size?: number;
   /** 传了就在右下角显示在线状态点 */
   availability?: AgentAvailability;
+  /**
+   * 2026-12-21：状态视图（`agentStatusViewOf(agent)` 的返回值）。
+   *
+   * 传入时圆点直接取它的 `dot / dotShape / label`，与行尾状态词**同源**；
+   * 不传则退回 `AVAILABILITY_META[availability]`（只看可用性，不看诊断）。
+   *
+   * 为什么必须给这一项：诊断结论（canary / 运行期 / 探测）会覆盖 availability
+   * 的状态词，但圆点若只读 availability 就会出现「文字写未验证/未登录，圆点却
+   * 是绿的」这种自相矛盾。调用方手里已经有 `agentStatusViewOf(agent)` 时一并传进来。
+   */
+  statusView?: { dot: string; dotShape: StatusDotShape; label: string };
   /** 是否显示状态点（默认 true，仅当传了 availability 时生效） */
   showStatus?: boolean;
 }
@@ -51,6 +62,7 @@ export function AgentAvatar({
   color,
   size = 40,
   availability,
+  statusView,
   showStatus = true,
 }: AgentAvatarProps) {
   const customSrc = src?.trim();
@@ -59,7 +71,7 @@ export function AgentAvatar({
 
   // 状态点大小随头像等比缩放，最小 8px 以保证可见
   const dotSize = Math.max(8, Math.round(size * 0.26));
-  const meta = availability ? AVAILABILITY_META[availability] : null;
+  const meta = statusView ?? (availability ? AVAILABILITY_META[availability] : null);
 
   /**
    * 状态点的**外切偏移**：让圆点贴着头像圆边摆，不压在头像上。

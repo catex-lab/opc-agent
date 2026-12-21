@@ -398,6 +398,8 @@ export function ConversationList({
         ) : (
           items.map(({ session, agent, displayName, preview, lastAt, unread, muted }) => {
             const isActive = session.id === currentSessionId;
+            // 2026-12-21：头像圆点与行尾状态词同源（诊断优先），避免「文字未验证、圆点绿」。
+            const agentView = agent ? agentStatusViewOf(agent) : null;
             return (
               <div
                 key={session.id}
@@ -495,6 +497,7 @@ export function ConversationList({
                       src={agent.logoUrl}
                       color={agent.color}
                       availability={agent.status.availability}
+                      statusView={agentView ?? undefined}
                       size={42}
                     />
                   </AgentHoverCard>
@@ -595,12 +598,12 @@ export function ConversationList({
                       </span>
                     )}
                   </div>
-                  {agent && agent.status.availability !== 'ready' && (
+                  {agentView && agentView.key !== 'ready' && (
                     <span
                       className="mt-1 inline-block text-caption"
-                      style={{ color: agentStatusViewOf(agent).color }}
+                      style={{ color: agentView.color }}
                     >
-                      {availabilityLabelOf(agent)}
+                      {availabilityLabelOf(agent!)}
                     </span>
                   )}
                 </div>

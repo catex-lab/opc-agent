@@ -678,11 +678,11 @@ export function SettingsPage({
                 title={t(hintKey)}
                 className="relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--tc-fill-hover)]"
                 style={{
-                  backgroundColor: active ? 'var(--td-brand-color-light)' : 'transparent',
-                  /* A134：选中态加 1px 内嵌品牌色边框，与悬停态的淡底明显区分。
-                     用 inset box-shadow 而不是 border，避免改变按钮尺寸（border
-                     会让宽度 +2px，选中/取消时整行横向跳动）。 */
-                  boxShadow: active ? 'inset 0 0 0 1px var(--td-brand-color)' : 'none',
+                  backgroundColor: active ? 'var(--tc-fill-selected)' : 'transparent',
+                  /* 2026-12-21（设计走查 P0）：去掉 A134 加的 1px 内嵌品牌色边框 ——
+                     深色主题下品牌色是 #e5e5e5，选中项像套了一圈焦点框，与列表选中态
+                     的「淡底无描边」语言打架。选中态只靠 --tc-fill-selected 底 + 品牌色
+                     文字表达；仍不用 border，避免选中/取消时行宽跳动。 */
                   color: active ? 'var(--td-brand-color)' : 'var(--td-text-color-primary)',
                 }}
                 data-settings-section={key}
@@ -1888,7 +1888,10 @@ function StartupProbeSetting() {
             <p className="tc-hint mt-2">{t('settings.startupProbe.noAgents')}</p>
           ) : (
             <div
-              className="mt-2 flex max-h-60 flex-col gap-1 overflow-y-auto rounded p-2"
+              /* 2026-12-21（设计走查 P0）：去掉内层 max-h-60 + overflow-y-auto ——
+                 设置面板本身已是滚动区，再套一个限高滚动容器会出现双层滚动条。
+                 改为两列紧凑网格铺开，内容随面板一起滚。 */
+              className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 rounded p-2"
               style={{ backgroundColor: 'var(--td-bg-color-container)' }}
               data-startup-probe-agent-list
             >

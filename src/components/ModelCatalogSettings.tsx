@@ -358,8 +358,11 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
             >
               {t('settings.models.colAgent')}
             </span>
+            {/* 2026-12-21：错误摘要独占中间弹性列，条数固定定宽右对齐 —— 各行的
+                「N 个」落在同一条竖线上，不再被长报错推来推去。 */}
+            <span className="min-w-0 flex-1" aria-hidden />
             <span
-              className="min-w-0 flex-1 text-right text-caption"
+              className="w-32 shrink-0 text-right text-caption"
               style={{ color: 'var(--td-text-color-secondary)' }}
             >
               {t('settings.models.colModels')}
@@ -395,8 +398,25 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                   >
                     {row.label}
                   </span>
+                  {/* 枚举失败就地可见：失败原因脱敏后来自服务端，不猜、不吞。
+                      「0 个 / 尚未枚举」不等于「没有模型」，旁边必须说清失败。
+                      2026-12-21（设计走查 P0）：错误摘要挪到独立的中间弹性列（超出省略，
+                      title 可看全；完整原因展开区也有），条数改成固定定宽列 ——
+                      不再出现长报错把「0 个」挤歪、各行数字列对不齐的问题。 */}
+                  {row.issue ? (
+                    <span
+                      className="min-w-0 flex-1 truncate text-right text-caption"
+                      style={{ color: 'var(--td-error-color)' }}
+                      title={row.issue.reason}
+                      data-catalog-issue={row.id}
+                    >
+                      {row.issue.reason}
+                    </span>
+                  ) : (
+                    <span className="min-w-0 flex-1" aria-hidden />
+                  )}
                   <span
-                    className="min-w-0 flex-1 text-right text-body tabular-nums"
+                    className="w-32 shrink-0 truncate text-right text-body tabular-nums"
                     style={{
                       color: row.needsLogin
                         ? 'var(--td-warning-color)'
@@ -416,18 +436,6 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                         ? t('settings.models.count', { n: row.count })
                         : t('settings.models.never')}
                   </span>
-                  {/* 枚举失败就地可见：失败原因脱敏后来自服务端，不猜、不吞。
-                      「0 个 / 尚未枚举」不等于「没有模型」，旁边必须说清失败。 */}
-                  {row.issue && (
-                    <span
-                      className="min-w-0 truncate text-caption"
-                      style={{ color: 'var(--td-error-color)', maxWidth: 224 }}
-                      title={row.issue.reason}
-                      data-catalog-issue={row.id}
-                    >
-                      {row.issue.reason}
-                    </span>
-                  )}
                   <ChevronDown
                     size={14}
                     aria-hidden
