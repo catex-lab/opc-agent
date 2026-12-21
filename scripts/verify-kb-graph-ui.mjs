@@ -7,7 +7,7 @@
  * elementFromPoint 自证点到的确实是画布）。
  *
  * 覆盖：
- *   [1] 三视图 tab：默认检索 680 宽，切图谱 1320×800，切回/切索引恢复 680
+ *   [1] 三视图 tab：默认检索；切图谱/索引时页面尺寸恒定（页面化后不再跳变）
  *   [2] 图谱取数：scope=session、节点渲染数、stats、无溢出、画布真的画出了像素
  *   [3] 单击选中（真实鼠标）：右栏检查器字段、引用 ×N、证据摘要、语义项、主题 chip
  *   [4] 悬停 tooltip / 移开消失
@@ -15,7 +15,7 @@
  *   [6] 搜索 DSL：agent:/topic:/is:orphan/非法回退/清空（只高亮不隐藏）
  *   [7] 关系开关 / 主题筛选 / 参与者筛选 / 设置面板 5 旋钮与恢复默认
  *   [8] 范围确认弹窗：锁 → 提示 → 开启并切换 → 写策略 → 重新取数
- *   [9] 切回检索 / 索引管理：宽度恢复 680，再进图谱回到 1320×800
+ *   [9] 切回检索 / 索引管理：页面尺寸始终恒定，再进图谱也不变
  *  [10] 打开会话 / 双击会话：切路由并关闭面板；重新打开回到检索视图
  *  [11] 聚焦深度 1/2/3、单击重定中心、片段时序链、溯源五拍回放与定位（P1）
  *  [12] 检索命中卡 → 图谱定位 → 返回原视图（P1）
@@ -85,7 +85,7 @@ function themeTokensFromIndexCss(css) {
 }
 
 const FIXTURE_ENTRY = String.raw`
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { KnowledgeBasePanel, readSavedKbScope } from '../../../src/components/kb/KnowledgeBasePanel';
@@ -391,29 +391,40 @@ window.fetch = async function (input, init) {
   return json({});
 };
 
-function LocationProbe() {
+function LocationProbe({ onLeaveKnowledge }) {
   const location = useLocation();
-  useEffect(() => { window.__kbPath = location.pathname; }, [location.pathname]);
+  useEffect(() => {
+    window.__kbPath = location.pathname;
+    /* 真实 App 里 navigate 到 /chat/:id 就离开 /knowledge 路由、面板随之卸载；
+       夹具没有整页路由，用「路径不再是初始锚点」模拟这一卸载，
+       否则 [10] 的打开会话/双击断言会看到面板仍开着。 */
+    if (location.pathname !== '/chat/s1') onLeaveKnowledge();
+  }, [location.pathname, onLeaveKnowledge]);
   return null;
 }
 
 function Fixture() {
   const [scope, setScope] = useState(() => readSavedKbScope('s1'));
   const [open, setOpen] = useState(true);
+  const leaveKnowledge = useCallback(function () { setOpen(false); }, []);
   return (
     <MemoryRouter initialEntries={['/chat/s1']}>
-      <LocationProbe />
-      <KnowledgeBasePanel
-        open={open}
-        sessionId="s1"
-        sessionTitle="重构权限中间件"
-        scope={scope}
-        onScopeChange={setScope}
-        onClose={() => setOpen(false)}
-        onOpenConversation={function (sessionId, messageId) {
-          window.__kbOpened = { sessionId: sessionId, messageId: messageId };
-        }}
-      />
+      <LocationProbe onLeaveKnowledge={leaveKnowledge} />
+      {/* 2026-12-21 页面化：.kb-page 现在是 flex:1 的整页组件，需要外层
+          flex 容器模拟真实 App「占满导航条右侧」；夹具里直接用视口当容器。 */}
+      <div style={{ display: 'flex', width: '100vw', height: '100vh' }}>
+        <KnowledgeBasePanel
+          open={open}
+          sessionId="s1"
+          sessionTitle="重构权限中间件"
+          scope={scope}
+          onScopeChange={setScope}
+          onClose={() => setOpen(false)}
+          onOpenConversation={function (sessionId, messageId) {
+            window.__kbOpened = { sessionId: sessionId, messageId: messageId };
+          }}
+        />
+      </div>
       {!open ? (
         <button type="button" data-reopen onClick={() => setOpen(true)}>重新打开知识库</button>
       ) : null}
@@ -677,6 +688,13 @@ async function panelHeight(page) {
   return page.evaluate(() => Math.round(document.querySelector('[data-kb-panel]').getBoundingClientRect().height));
 }
 
+/**
+ * 2026-12-21 页面化：三视图共用同一外框，尺寸必须恒定。
+ * 以检索态为基准记录宽高，后续切图谱/索引/重开都用同一个基准比对 ——
+ * 这正是本次改造要守住的「切 tab 不跳尺寸」不变量。
+ */
+let pageBaseline = null;
+
 try {
   /* ══════════════ [1] 三视图 tab 与面板尺寸 ══════════════ */
   section('[1] 三视图 tab 与面板尺寸');
@@ -701,7 +719,16 @@ try {
   ok(tabInfo.tabs.every(tab => tab.role === 'tab'), 'tab 带 role=tab');
   ok(tabInfo.tabs.find(tab => tab.id === 'search')?.selected === 'true', '检索 tab aria-selected=true');
   ok(tabInfo.graphCalls === 0, '未进图谱视图时不请求 /api/kb/graph');
-  ok((await panelWidth(main)) === 680, '检索态面板宽 680', `${await panelWidth(main)}px`);
+  pageBaseline = { w: await panelWidth(main), h: await panelHeight(main) };
+  ok(
+    pageBaseline.w > 900 && pageBaseline.h > 600,
+    '检索态占满整页（撑满视口）',
+    `${pageBaseline.w}×${pageBaseline.h}`
+  );
+  ok(
+    await main.evaluate(() => document.querySelector('[data-kb-panel]').classList.contains('kb-page')),
+    '面板是原生页面 .kb-page（不再是覆盖弹层）'
+  );
   ok((await main.locator('[data-kb-search-section]').count()) === 1, '检索区可见');
 
   /* ══════════════ [2] 进入图谱视图 ══════════════ */
@@ -731,8 +758,11 @@ try {
     };
   });
   ok(graphInfo.view === 'graph', 'data-kb-view=graph');
-  ok((await panelWidth(main)) === 1320, '图谱态面板宽 1320', `${await panelWidth(main)}px`);
-  ok((await panelHeight(main)) === 800, '图谱态面板高 800', `${await panelHeight(main)}px`);
+  ok(
+    (await panelWidth(main)) === pageBaseline.w && (await panelHeight(main)) === pageBaseline.h,
+    '切到图谱页面尺寸不变（消除 680↔1320 跳变）',
+    `${await panelWidth(main)}×${await panelHeight(main)}（基准 ${pageBaseline.w}×${pageBaseline.h}）`
+  );
   ok(graphInfo.lastCall.scope === 'session' && graphInfo.lastCall.sessionId === 's1', '取数带 sessionId=s1&scope=session', JSON.stringify(graphInfo.lastCall));
   ok(graphInfo.canvasW > 300 && graphInfo.canvasH > 300, '画布有实际尺寸', `${graphInfo.canvasW}×${graphInfo.canvasH}`);
   ok(graphInfo.canvasPixelsW >= graphInfo.canvasW && graphInfo.canvasPixelsH >= graphInfo.canvasH, '画布按 DPR 分配像素', `${graphInfo.canvasPixelsW}×${graphInfo.canvasPixelsH}`);
@@ -1023,12 +1053,12 @@ try {
   await main.waitForSelector('[data-kb-graph-canvas][data-kb-graph-settled="1"]', { timeout: 10000 });
   ok(true, '切回本会话按 scope=session 重新取数');
 
-  /* ══════════════ [9] 视图切换与宽度恢复 ══════════════ */
-  section('[9] 切回检索 / 索引管理：宽度恢复 680，再进图谱回到 1320×800');
+  /* ══════════════ [9] 视图切换与尺寸恒定 ══════════════ */
+  section('[9] 切回检索 / 索引管理：页面尺寸始终恒定，再进图谱也不变');
   await main.locator('[data-kb-view-tab="search"]').click();
   await main.waitForSelector('[data-kb-search-section]');
   ok((await main.locator('[data-kb-panel]').getAttribute('data-kb-view')) === 'search', '切回检索视图');
-  ok((await panelWidth(main)) === 680, '退出图谱恢复 680 宽', `${await panelWidth(main)}px`);
+  ok((await panelWidth(main)) === pageBaseline.w, '退出图谱尺寸不变', `${await panelWidth(main)}px`);
   ok((await main.locator('[data-kb-graph-view]').count()) === 0, '检索视图不渲染图谱容器');
   await main.locator('[data-kb-view-tab="index"]').click();
   await main.waitForSelector('[data-kb-index-view]');
@@ -1040,9 +1070,9 @@ try {
   }));
   ok(indexInfo.stats && indexInfo.maintenance && indexInfo.session, '索引管理视图包含概览 / 维护 / 当前会话三块');
   ok(indexInfo.text.includes('386'), '索引概览显示切片数 386');
-  ok((await panelWidth(main)) === 680, '索引管理视图保持 680 宽', `${await panelWidth(main)}px`);
+  ok((await panelWidth(main)) === pageBaseline.w, '索引管理视图尺寸不变', `${await panelWidth(main)}px`);
   await enterGraph(main);
-  ok((await panelWidth(main)) === 1320 && (await panelHeight(main)) === 800, '再次进入图谱恢复 1320×800', `${await panelWidth(main)}×${await panelHeight(main)}`);
+  ok((await panelWidth(main)) === pageBaseline.w && (await panelHeight(main)) === pageBaseline.h, '再次进入图谱尺寸仍不变', `${await panelWidth(main)}×${await panelHeight(main)}`);
 
   /* ══════════════ [10] 打开会话 / 双击 / 重开重置 ══════════════ */
   section('[10] 打开会话、双击打开与重开重置视图');
@@ -1058,7 +1088,7 @@ try {
     await main.waitForSelector('[data-kb-panel]');
     await main.waitForSelector('[data-kb-search-section]');
     ok((await main.locator('[data-kb-panel]').getAttribute('data-kb-view')) === 'search', '重新打开回到检索视图');
-    ok((await panelWidth(main)) === 680, '重新打开恢复 680 宽', `${await panelWidth(main)}px`);
+    ok((await panelWidth(main)) === pageBaseline.w, '重新打开尺寸不变', `${await panelWidth(main)}px`);
     await enterGraph(main);
     const dbl = await nodePoint(main, 's:s2');
     ok(!!dbl && dbl.isCanvas, 's2 可被双击命中', dbl ? `(${dbl.x.toFixed(1)}, ${dbl.y.toFixed(1)})` : 'missing');
@@ -1350,7 +1380,7 @@ try {
     '返回后回到原视图（检索）'
   );
   ok((await jumpPage.locator('[data-kb-graph-back]').count()) === 0, '返回后「返回检索」按钮消失');
-  ok((await panelWidth(jumpPage)) === 680, '返回检索恢复 680 宽', `${await panelWidth(jumpPage)}px`);
+  ok((await panelWidth(jumpPage)) === pageBaseline.w, '返回检索尺寸不变', `${await panelWidth(jumpPage)}px`);
 
   /* ══════════════ [13] 时间轴回放（P2） ══════════════ */
   section('[13] 时间轴切片、播放/暂停、reduce-motion 与关闭');

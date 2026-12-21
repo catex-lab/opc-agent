@@ -323,7 +323,7 @@ export function GroupChatHeader({
           {onWorkspaceChange && <WorkspaceBadge cwd={cwd} onChange={onWorkspaceChange} openNonce={workspaceOpenNonce} />}
 
           {/* 知识库入口：范围只在当前会话内生效，群聊同样给会话级开关 */}
-          {sessionId && <KbScopeChip sessionId={sessionId} sessionTitle={title} />}
+          {sessionId && <KbScopeChip sessionId={sessionId} />}
           {/* C4 期三：任务面板入口。与成员栏互斥，点一次切过去。 */}
           {onOpenTasks && (
             <Tooltip content={t('header.tasksTip')}>

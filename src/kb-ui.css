@@ -9,6 +9,331 @@
  *   - 正文 14px / 行高 1.75，说明文字 12px。
  */
 
+/* ════════════════════════════════════════════════════════════════
+   2026-12-21：知识库从覆盖弹层改为 /knowledge 原生页面。
+
+   页面占满导航条右侧的整块主内容区（外层 flex 容器已给 padding + gap），
+   三视图共用同一页头与 tab 行，切 tab 只换内容区、外框尺寸恒定 ——
+   从根上消掉过去 680 ↔ 1320×800 的尺寸跳变。
+
+   颜色/字号全部走既有令牌：表面用 --tc-layer-1 / --tc-surface-content，
+   分隔线用 color-mix(in srgb, var(--tc-ink) N%, transparent)，
+   字号用 --text-* 档位，圆角用 --tc-radius-*。
+   ════════════════════════════════════════════════════════════════ */
+
+.kb-page {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--tc-column-radius);
+  background: var(--tc-surface-content);
+  color: var(--td-text-color-primary);
+  font-size: var(--text-body-lg);
+  line-height: 1.75;
+}
+
+.kb-page:focus {
+  outline: none;
+}
+
+.kb-page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex: none;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--tc-ink) 8%, transparent);
+}
+
+.kb-page-title-wrap {
+  min-width: 0;
+}
+
+.kb-title-ctx {
+  font-size: var(--text-body-lg);
+  font-weight: 400;
+  color: var(--td-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* 页头范围选择器：窄胶囊 + 下拉菜单，与「返回会话」同处页头右侧。 */
+.kb-scope-picker {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.kb-scope-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--tc-ink) 12%, transparent);
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  font-size: var(--text-body);
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.kb-scope-picker-btn:hover,
+.kb-scope-picker-btn[aria-expanded='true'] {
+  background: var(--tc-fill-hover);
+  border-color: color-mix(in srgb, var(--tc-ink) 20%, transparent);
+}
+
+.kb-scope-picker-btn strong {
+  color: var(--td-text-color-primary);
+  font-weight: 600;
+}
+
+.kb-scope-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  width: 300px;
+  max-width: calc(100vw - 48px);
+  padding: 4px;
+  border-radius: var(--tc-radius-card);
+  border: 1px solid color-mix(in srgb, var(--tc-ink) 12%, transparent);
+  background: var(--tc-layer-1);
+  box-shadow: var(--td-shadow-3);
+}
+
+.kb-scope-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--td-text-color-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.kb-scope-option:hover {
+  background: var(--tc-fill-hover);
+}
+
+.kb-scope-option.is-active {
+  background: var(--tc-fill-selected);
+}
+
+.kb-scope-option-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kb-scope-option-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.kb-scope-option-hint {
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  color: var(--td-text-color-secondary);
+}
+
+.kb-back-btn {
+  flex-shrink: 0;
+}
+
+/* 内容区：三个视图共用同一滚动容器；图谱态拿到全部高度做三栏画布。 */
+.kb-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  flex: 1 1 0%;
+  min-height: 0;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.kb-body-graph {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+/* 检索视图：左侧结果流 + 右侧状态/说明/快捷操作的整页双栏。 */
+.kb-search-view {
+  width: 100%;
+  min-width: 0;
+}
+
+.kb-search-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 18px;
+  align-items: start;
+}
+
+.kb-search-main {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.kb-search-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.kb-view-head-text {
+  min-width: 0;
+}
+
+.kb-role-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.kb-chip-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tc-ink) 12%, transparent);
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  font-size: var(--text-caption);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.kb-chip-btn:hover {
+  color: var(--td-text-color-primary);
+  background: var(--tc-fill-hover);
+}
+
+.kb-chip-btn.is-active {
+  border-color: var(--td-brand-color);
+  background: color-mix(in srgb, var(--td-brand-color) 12%, transparent);
+  color: var(--td-brand-color);
+  font-weight: 600;
+}
+
+/* 检索右侧状态卡：纵向键/值列表，替代旧弹窗里的横向 5 格统计条。 */
+.kb-side-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: var(--tc-radius-card);
+  border: 1px solid color-mix(in srgb, var(--tc-ink) 9%, transparent);
+  background: var(--tc-layer-1);
+}
+
+.kb-side-title {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: 1.5;
+  font-weight: 600;
+}
+
+.kb-side-note {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: 1.7;
+  color: var(--td-text-color-secondary);
+}
+
+.kb-status-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.kb-status-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 0;
+  font-size: var(--text-body);
+  line-height: 1.5;
+}
+
+.kb-status-row + .kb-status-row {
+  border-top: 1px solid color-mix(in srgb, var(--tc-ink) 6%, transparent);
+}
+
+.kb-status-row .kb-stat-label {
+  color: var(--td-text-color-secondary);
+}
+
+.kb-side-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kb-side-actions .kb-btn {
+  width: 100%;
+}
+
+/* 骨架：检索态双栏的首屏预告，5 行状态骨架对齐真实状态卡。 */
+.kb-skeleton {
+  width: 100%;
+}
+
+.kb-skel-card {
+  border-radius: var(--tc-radius-card);
+}
+
+.kb-skel-side {
+  min-height: 180px;
+}
+
+.kb-skel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+@media (max-width: 1100px) {
+  .kb-search-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kb-search-side {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  }
+}
+
 .kb-overlay {
   position: fixed;
   inset: 0;

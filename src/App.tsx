@@ -67,6 +67,8 @@ function App() {
           （技能与 MCP 是两个命名空间，同名不冲突）。 */}
       <Route path="/extensions" element={<AppContent />} />
       <Route path="/extensions/:extKind/:extName" element={<AppContent />} />
+      {/* 2026-12-21：知识库从覆盖弹层改为原生页面，占满导航条右侧的主内容区。 */}
+      <Route path="/knowledge" element={<AppContent />} />
       <Route path="/settings" element={<AppContent />} />
     </Routes>
   );
@@ -83,6 +85,7 @@ function AppContent({
   const {
     navigate,
     isSettingsPage,
+    isKnowledgePage,
     nav,
     setNav,
     projects,
@@ -120,12 +123,11 @@ function AppContent({
     upgradeStatus,
     handleProbeAgent,
     handleCheckUpdate,
-    kbOpen,
-    setKbOpen,
     kbGlobalScope,
     setKbGlobalScope,
     kbAnchorSession,
     openKnowledgeBase,
+    closeKnowledgeBase,
     legacyAgents,
     updateState,
     updateReminderOpen,
@@ -450,9 +452,11 @@ function AppContent({
           gap: embedded ? 0 : 'var(--tc-column-gap)',
         }}
       >
-        {/* 最左：功能导航条。嵌入分栏的那一整份应用只需要聊天列 */}
+        {/* 最左：功能导航条。嵌入分栏的那一整份应用只需要聊天列。
+            isKnowledgePage 时把知识库高亮成当前「页」，与其它栏目同一套
+            aria-current 语义。 */}
         {!embedded && !popout && <NavRail
-          active={isSettingsPage ? 'settings' : nav}
+          active={isSettingsPage ? 'settings' : isKnowledgePage ? 'knowledge' : nav}
           onNavigate={handleNavigate}
           onOpenSettings={handleOpenSettings}
           onOpenKnowledge={openKnowledgeBase}
@@ -464,21 +468,27 @@ function AppContent({
           onOpenNotices={() => upgradeStatus.setNoticePanelOpen(true)}
         />}
 
-        {/* C1：全局知识库面板。与会话头里的入口共用一套组件与状态语义，
-            区别只在于锚点会话由 App 决定。 */}
-        {!embedded && kbAnchorSession && (
+        {/* 2026-12-21：知识库不再盖在主内容上，而是作为原生页面整块替换
+            列表栏 + 内容区（原型：只保留 56px 导航条）。外层 flex 容器把它
+            当成一个 flex-1 子项，占满导航右侧；三个视图切 tab 不再改变外框
+            尺寸，从根本上消掉 680 ↔ 1320×800 的跳变。 */}
+        {!embedded && !popout && isKnowledgePage && kbAnchorSession ? (
           <KnowledgeBasePanel
-            open={kbOpen}
+            open
             sessionId={kbAnchorSession.id}
             sessionTitle={kbAnchorSession.title || '新对话'}
             scope={kbGlobalScope}
             onScopeChange={setKbGlobalScope}
-            onClose={() => setKbOpen(false)}
+            onClose={closeKnowledgeBase}
           />
-        )}
+        ) : null}
 
         {/* A37：设置不再替换主内容，而是浮在它上面（见下面的弹窗）。
-            主界面继续渲染 —— 遮罩后面能看见原来的会话，关掉就接着看。 */}
+            主界面继续渲染 —— 遮罩后面能看见原来的会话，关掉就接着看。
+
+            2026-12-21：知识库页整块替换「列表栏 + 主内容」，只留导航条，
+            所以在知识库页时不渲染这一段（设置弹窗在其后，不受影响）。 */}
+        {!isKnowledgePage && (
         <>
           {/* 中间：会话列表 / 项目 / 通讯录。单栏模式下与内容区互斥；
               收起二级栏后整块不渲染，主区 flex-1 自动补位（图标栏 56px 不动）。 */}
@@ -971,6 +981,7 @@ function AppContent({
               </main>
           ) : null}
         </>
+        )}
 
         {/* 设置弹窗（A37）。
             · 定位在标题栏**下方**（父级是标题栏之外的那一行），所以三个

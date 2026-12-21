@@ -867,7 +867,10 @@ console.log('\n[6] 输入区四颗选择器的箭头统一 14px');
   ok(!knowledgeDisabled, '有会话时知识库入口可点');
   await page.locator('[data-nav-knowledge]').click();
   await page.waitForSelector('[data-kb-panel]', { timeout: 8000 });
-  ok(true, '点击知识库入口打开知识库面板');
+  ok(
+    (await page.locator('[data-kb-panel]').getAttribute('class')).includes('kb-page'),
+    '点击知识库入口进入原生页面 .kb-page'
+  );
   await page.keyboard.press('Escape');
   await page.locator('[data-kb-panel]').waitFor({ state: 'detached', timeout: 8000 });
 

@@ -61,6 +61,14 @@ export function useAppState(sessionIdOverride?: string | null) {
   const location = useLocation();
   const isSettingsPage = location.pathname === '/settings';
   /**
+   * 2026-12-21：知识库从「覆盖弹层」改为原生页面（/knowledge 深链）。
+   * 页面是否可见完全由 URL 决定 —— 刷新、前进/后退、直接粘链接都能还原，
+   * 与设置页（/settings）同一套路由判据。刻意不把它并进 `nav` 状态机：
+   * nav 管的是「列表栏 + 主内容」那一套布局，知识库整页替换两者，
+   * 并进去就要改 showContent / canCollapseSidebar / handleNavigate 一串分支。
+   */
+  const isKnowledgePage = location.pathname === '/knowledge';
+  /**
    * A119：当前是不是停在项目视图。
    *
    * 判据是**路径前缀**而不是 `urlProjectId` 是否存在：`/projects`（没选具体
@@ -313,17 +321,36 @@ export function useAppState(sessionIdOverride?: string | null) {
   // 再从会话头的芯片打开 —— 没有会话时这个功能等于不存在。
   // 全局入口以当前会话（没有则最近一条会话）为锚点：检索范围、本会话
   // 索引状态都需要一个具体的 sessionId，这里不发明「无会话」模式。
-  const [kbOpen, setKbOpen] = useState(false);
   const [kbGlobalScope, setKbGlobalScope] = useState<KbScope>('session');
   const kbAnchorSession = currentSessionId
     ? sessions.find(item => item.id === currentSessionId)
     : sessions[0];
+  /**
+   * 2026-12-21：知识库页面化后，可见性由 /knowledge 路由决定，不再是本地
+   * state。保留 `kbOpen` 这个名字给下游（updateBlocked / App 的 open prop），
+   * 但它是派生值 —— 这样刷新、前进/后退、深链与 UI 永远一致。
+   */
+  const kbOpen = isKnowledgePage;
 
   const openKnowledgeBase = useCallback(() => {
     if (!kbAnchorSession) return;
     setKbGlobalScope(readSavedKbScope(kbAnchorSession.id));
-    setKbOpen(true);
-  }, [kbAnchorSession]);
+    navigate('/knowledge');
+  }, [kbAnchorSession, navigate]);
+
+  /** 离开知识库页：回到锚点会话；没有锚点就回首页。 */
+  const closeKnowledgeBase = useCallback(() => {
+    navigate(kbAnchorSession ? `/chat/${kbAnchorSession.id}` : '/');
+  }, [kbAnchorSession, navigate]);
+
+  /**
+   * 直接粘 /knowledge 进来时没有走 openKnowledgeBase，scope 仍是初始的
+   * session。这里按锚点会话补一次读取，保证深链与点入口行为一致。
+   */
+  useEffect(() => {
+    if (!isKnowledgePage || !kbAnchorSession) return;
+    setKbGlobalScope(readSavedKbScope(kbAnchorSession.id));
+  }, [isKnowledgePage, kbAnchorSession]);
 
   /**
    * useChat 与 ChatPage 目前仍按 CustomAgent 的形态取数据（systemPrompt /
@@ -782,10 +809,23 @@ export function useAppState(sessionIdOverride?: string | null) {
   useEffect(() => {
     if (urlSessionId && urlSessionId !== currentSessionId) {
       setCurrentSessionId(urlSessionId);
-    } else if (!urlSessionId && !isSettingsPage && currentSessionId) {
+    } else if (
+      !urlSessionId &&
+      !isSettingsPage &&
+      /* /knowledge 自身不带 sessionId，但知识库要沿用进入前的锚点会话，
+         不能像其它无 sessionId 的路由那样把 currentSessionId 清掉。 */
+      !isKnowledgePage &&
+      currentSessionId
+    ) {
       setCurrentSessionId(null);
     }
-  }, [urlSessionId, isSettingsPage, currentSessionId, setCurrentSessionId]);
+  }, [
+    urlSessionId,
+    isSettingsPage,
+    isKnowledgePage,
+    currentSessionId,
+    setCurrentSessionId,
+  ]);
 
   /**
    * A119：URL → 项目视图状态的同步（深链的另一半）。
@@ -1630,8 +1670,20 @@ export function useAppState(sessionIdOverride?: string | null) {
           ? `/extensions/${selectedExt.kind}/${encodeURIComponent(selectedExt.name)}`
           : '/extensions'
       );
+    } else if (isKnowledgePage) {
+      // 知识库整页替换主内容：点「消息」必须从 /knowledge 走出去，否则
+      // URL 还停在知识库、界面却已经是聊天（深链与 UI 分叉）。
+      navigate(kbAnchorSession ? `/chat/${kbAnchorSession.id}` : '/');
     }
-  }, [navigate, isSettingsPage, setCurrentSessionId, selectedProjectId, selectedExt]);
+  }, [
+    navigate,
+    isSettingsPage,
+    isKnowledgePage,
+    kbAnchorSession,
+    setCurrentSessionId,
+    selectedProjectId,
+    selectedExt,
+  ]);
 
   /**
    * A37：设置从「整页路由」改成「弹窗」。
@@ -2098,12 +2150,13 @@ export function useAppState(sessionIdOverride?: string | null) {
     upgradeStatus,
     handleProbeAgent,
     handleCheckUpdate,
+    isKnowledgePage,
     kbOpen,
-    setKbOpen,
     kbGlobalScope,
     setKbGlobalScope,
     kbAnchorSession,
     openKnowledgeBase,
+    closeKnowledgeBase,
     legacyAgents,
     updateState,
     updateReminderOpen,
