@@ -100,13 +100,17 @@ select:focus-visible {
   background: transparent;
 }
 
+/* 2026-12-21（设计走查 P2）：thumb 改用语义令牌 --tc-hairline / --tc-hairline-strong
+   （浅 10%→16% 黑、深 14%→22% 白，玻璃态下随透明度自适应），不再用写死的
+   --color-border 实色灰阶 —— 深色下 #404040 在玻璃面/浮起面上是固定亮度，
+   会比周围线亮一档。 */
 ::-webkit-scrollbar-thumb {
-  background: rgb(var(--color-border));
+  background: var(--tc-hairline);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgb(var(--color-muted-foreground));
+  background: var(--tc-hairline-strong);
 }
 
 /* =====================================================================
@@ -3929,6 +3933,10 @@ html[data-opc-glass='1'] [data-composer-send] {
 @layer utilities {
   .scrollbar-thin {
     scrollbar-width: thin;
+    /* 2026-12-21（设计走查 P2）：设了 scrollbar-width 的容器在 Chromium 里
+       走标准滚动条路径（webkit 伪元素被忽略），不配 scrollbar-color 会退回
+       未着色的原生条。与全局 thumb 同一枚 --tc-hairline。 */
+    scrollbar-color: var(--tc-hairline) transparent;
   }
   
   .scrollbar-hide {
@@ -4688,7 +4696,7 @@ html[data-opc-glass='1'] [data-composer-send] {
   margin-top: 2px;
   padding-right: 2px;
   scrollbar-width: thin;
-  scrollbar-color: var(--td-component-stroke) transparent;
+  scrollbar-color: var(--tc-hairline) transparent;
 }
 
 .tc-trace-scroll::-webkit-scrollbar {
@@ -4696,7 +4704,10 @@ html[data-opc-glass='1'] [data-composer-send] {
 }
 .tc-trace-scroll::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background-color: var(--td-component-stroke);
+  background-color: var(--tc-hairline);
+}
+.tc-trace-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--tc-hairline-strong);
 }
 .tc-trace-scroll::-webkit-scrollbar-track {
   background: transparent;

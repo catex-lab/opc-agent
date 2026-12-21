@@ -120,7 +120,10 @@ export function ProfilePanel() {
         </div>
 
         <div className="min-w-0 flex-1 space-y-4">
-          <div>
+          {/* 2026-12-21（设计走查 P2）：昵称区限宽 max-w-xs（320px）。
+              原先输入框 w-full 会随设置弹窗拉成整行，和头像网格左对齐但
+              视觉上过宽；限宽后「已保存」与字数提示也跟着收在输入框右缘。 */}
+          <div className="max-w-xs">
             <label
               htmlFor="opc-user-nickname"
               className="mb-1.5 flex items-center justify-between text-body font-medium"
@@ -185,8 +188,11 @@ export function ProfilePanel() {
                 text={t('settings.profile.avatarHint')}
               />
             </div>
+            {/* 2026-12-21（设计走查 P2）：上传了自定义图片时清空预设选中环 ——
+                图片是覆盖层（优先级 图片 > 预设），此时高亮某个预设会让人
+                以为「同时选中了两张」。移除图片后 avatar 仍在，选中环自动回来。 */}
             <AvatarPickerGrid
-              value={profile.avatar}
+              value={profile.avatarImage ? '' : profile.avatar}
               onChange={id =>
                 void saveUserProfile({ avatar: id, avatarImage: '' }).catch(err =>
                   MessagePlugin.error(

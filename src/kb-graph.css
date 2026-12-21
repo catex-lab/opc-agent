@@ -289,6 +289,10 @@
   border-right: 1px solid var(--tc-hairline);
 }
 
+/* 2026-12-21（设计走查 P2）：设了 scrollbar-width 的容器在 Chromium 里走标准
+   滚动条路径（::-webkit-scrollbar 被忽略），必须同时给 scrollbar-color，
+   否则深色主题下会退回未着色的原生亮条。下面四处滚动区都配了同一枚
+   --tc-hairline（玻璃态下随透明度自适应）。 */
 .kb-graph-left-scroll {
   display: flex;
   flex-direction: column;
@@ -298,6 +302,7 @@
   padding: 14px 14px 10px;
   overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-color: var(--tc-hairline) transparent;
 }
 
 .kb-graph-block {
@@ -834,6 +839,7 @@
   border-left: 1px solid var(--tc-hairline);
   background: var(--tc-surface-content);
   scrollbar-width: thin;
+  scrollbar-color: var(--tc-hairline) transparent;
 }
 
 .kb-graph-insp-head {
@@ -1270,6 +1276,7 @@
   max-height: 168px;
   overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-color: var(--tc-hairline) transparent;
 }
 
 .kb-graph-chunk {
@@ -1442,6 +1449,7 @@
   padding: 16px;
   overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-color: var(--tc-hairline) transparent;
 }
 
 .kb-graph-trace-step {
