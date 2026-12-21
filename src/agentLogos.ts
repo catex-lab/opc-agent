@@ -33,6 +33,7 @@ import deepseekHarnessLogo from './assets/agent-logos/deepseek-harness.svg';
 import qwenLogo from './assets/agent-logos/qwen.svg';
 import grokLogo from './assets/agent-logos/grok.svg';
 import devecoLogo from './assets/agent-logos/deveco.png';
+import devinLogo from './assets/agent-logos/devin.svg';
 
 export interface AgentLogo {
   /** Vite 解析后的资源地址 */
@@ -214,6 +215,15 @@ export const AGENT_LOGOS: Record<string, AgentLogo> = {
     hex: '#9460FF',
     source:
       '华为开发者官网 DevEco Code 图标 https://developer.huawei.com/allianceCmsResource/resource/HUAWEI_Developer_VUE/images/DevEcocode-1784601043696.png；同一枚标志内嵌于官方文档 gitcode.com/openharmony-sig/deveco-code 的 docs/deveco-code-docs.html（本文件取自该 500×500 透明底 PNG）',
+  },
+  // 2026-12-21 接入 Devin CLI。彩色 logomark（三色 #0294DE / #21C19A / #3969CA，透明底），
+  // 来源 asvg.app 收录的 Devin 标志（与官方 devin.ai 一致），tile:'light' + fit:'contain'。
+  devin: {
+    src: devinLogo,
+    tile: 'light',
+    fit: 'contain',
+    hex: '#3969CA',
+    source: 'https://asvg.app/icons/devin',
   },
 };
 

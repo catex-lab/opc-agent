@@ -324,7 +324,7 @@ export function ChatHeader({
             </Tooltip>
           )}
           {/* 知识库入口：范围是会话级状态，和「在哪儿干活」一样需要随时看到 */}
-          {sessionId && <KbScopeChip sessionId={sessionId} sessionTitle={sessionTitle} />}
+          {sessionId && <KbScopeChip sessionId={sessionId} />}
           {/* A82（需求）：工作区开关紧贴「⋯」的**左侧**。
 
               原先它在整行最左边，和 ⋯ 之间隔着工作区徽标 —— 两个都是

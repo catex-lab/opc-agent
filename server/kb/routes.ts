@@ -6,7 +6,29 @@
  */
 
 import type { Express } from 'express';
-import { KbSearchError, KbScopeDeniedError, searchKnowledge, type KbScope } from './search.js';
+import {
+  KbSearchError,
+  KbScopeDeniedError,
+  searchKnowledge,
+  type KbScope,
+} from './search.js';
+import {
+  clearGraphCache,
+  getGraphChunks,
+  getGraphTrace,
+  getKnowledgeGraph,
+} from './graph-store.js';
+import {
+  KB_TOPIC_NAME_MAX,
+  readTopicNames,
+  resetTopicNames,
+  writeTopicNames,
+} from './topic-names.js';
+import {
+  KB_GRAPH_CHUNK_LIMIT,
+  KB_GRAPH_ERROR_CODES,
+  KB_GRAPH_MAX_LIMIT,
+} from '../../shared/kb-graph.js';
 import {
   backfillAll,
   backfillRecent,
@@ -74,6 +96,191 @@ export function registerKbRoutes(app: Express): void {
         return;
       }
       res.status(500).json({ error: '检索失败', detail: String(err) });
+    }
+  });
+
+  /** 主题重命名（P2）：只存「自动名 → 自定义名」，空值表示恢复该项默认。 */
+  app.get('/api/kb/graph/topic-names', (_req, res) => {
+    try {
+      res.json({ names: readTopicNames() });
+    } catch (err) {
+      res.status(500).json({ error: '读取主题名称失败', detail: String(err) });
+    }
+  });
+
+  app.put('/api/kb/graph/topic-names', (req, res) => {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const value = typeof req.body?.value === 'string' ? req.body.value.trim() : '';
+    if (!name || name.length > KB_TOPIC_NAME_MAX || value.length > KB_TOPIC_NAME_MAX) {
+      res.status(400).json({ error: '主题名不合法', code: KB_GRAPH_ERROR_CODES.badParam });
+      return;
+    }
+    try {
+      const next = readTopicNames();
+      if (value) next[name] = value;
+      else delete next[name];
+      const names = writeTopicNames(next);
+      clearGraphCache();
+      res.json({ names });
+    } catch (err) {
+      res.status(500).json({ error: '保存主题名称失败', detail: String(err) });
+    }
+  });
+
+  app.post('/api/kb/graph/topic-names/reset', (_req, res) => {
+    try {
+      resetTopicNames();
+      clearGraphCache();
+      res.json({ names: {} });
+    } catch (err) {
+      res.status(500).json({ error: '恢复默认主题名失败', detail: String(err) });
+    }
+  });
+
+  /**
+   * 引用溯源回放（P1）：固定五拍，只返回脱敏元数据，不返回正文。
+   */
+  app.get('/api/kb/graph/trace', (req, res) => {
+    const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : '';
+    if (!sessionId) {
+      res.status(400).json({ error: 'sessionId 必填', code: KB_GRAPH_ERROR_CODES.badParam });
+      return;
+    }
+    const scope = asScope(req.query.scope);
+    if (req.query.scope !== undefined && scope === undefined) {
+      res.status(400).json({
+        error: 'scope 必须是 session/workspace/project/all',
+        code: KB_GRAPH_ERROR_CODES.badParam,
+      });
+      return;
+    }
+    try {
+      res.json(getGraphTrace({ sessionId, scope }));
+    } catch (err) {
+      if (err instanceof KbScopeDeniedError) {
+        res.status(403).json({ error: err.message, code: err.code });
+        return;
+      }
+      if (err instanceof KbSearchError && err.code === 'unknown_session') {
+        res.status(404).json({ error: '会话不存在', code: KB_GRAPH_ERROR_CODES.sessionNotFound });
+        return;
+      }
+      if (err instanceof KbSearchError) {
+        res.status(400).json({ error: err.message, code: KB_GRAPH_ERROR_CODES.badParam });
+        return;
+      }
+      res.status(500).json({ error: '溯源链读取失败', code: KB_GRAPH_ERROR_CODES.failed });
+    }
+  });
+
+  /**
+   * 聚焦视图的切片时序链（P1）：只返回脱敏 summary，不返回 content。
+   * 范围口径与 /api/kb/graph 一致；target 只是范围内的二次过滤。
+   */
+  app.get('/api/kb/graph/chunks', (req, res) => {
+    const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : '';
+    if (!sessionId) {
+      res.status(400).json({ error: 'sessionId 必填', code: KB_GRAPH_ERROR_CODES.badParam });
+      return;
+    }
+    const scope = asScope(req.query.scope);
+    if (req.query.scope !== undefined && scope === undefined) {
+      res.status(400).json({
+        error: 'scope 必须是 session/workspace/project/all',
+        code: KB_GRAPH_ERROR_CODES.badParam,
+      });
+      return;
+    }
+    const target = typeof req.query.target === 'string' ? req.query.target : undefined;
+    if (req.query.target !== undefined && (!target || !target.trim())) {
+      res.status(400).json({ error: 'target 不能为空', code: KB_GRAPH_ERROR_CODES.badParam });
+      return;
+    }
+    let limit: number | undefined;
+    if (req.query.limit !== undefined) {
+      const parsed = Number(req.query.limit);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > KB_GRAPH_CHUNK_LIMIT) {
+        res.status(400).json({
+          error: `limit 必须是 1-${KB_GRAPH_CHUNK_LIMIT} 的整数`,
+          code: KB_GRAPH_ERROR_CODES.badParam,
+        });
+        return;
+      }
+      limit = parsed;
+    }
+    try {
+      res.json(getGraphChunks({ sessionId, scope, target, limit }));
+    } catch (err) {
+      if (err instanceof KbScopeDeniedError) {
+        res.status(403).json({ error: err.message, code: err.code });
+        return;
+      }
+      if (err instanceof KbSearchError && err.code === 'unknown_session') {
+        res.status(404).json({ error: '会话不存在', code: KB_GRAPH_ERROR_CODES.sessionNotFound });
+        return;
+      }
+      if (err instanceof KbSearchError) {
+        res.status(400).json({ error: err.message, code: KB_GRAPH_ERROR_CODES.badParam });
+        return;
+      }
+      res.status(500).json({ error: '切片链读取失败', code: KB_GRAPH_ERROR_CODES.failed });
+    }
+  });
+
+  /**
+   * 关系图谱（P0）：只读投影，字段契约见 `shared/kb-graph.ts`。
+   *
+   * 错误口径：范围越权 403 与 `/api/kb/search` 同码（knowledge_base_scope_denied）；
+   * 会话不存在 404；参数非法 400；响应不含 content 全文。
+   */
+  app.get('/api/kb/graph', (req, res) => {
+    const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : '';
+    if (!sessionId) {
+      res.status(400).json({ error: 'sessionId 必填', code: KB_GRAPH_ERROR_CODES.badParam });
+      return;
+    }
+    const scopeRaw = req.query.scope;
+    const scope = scopeRaw === undefined ? undefined : asScope(scopeRaw);
+    if (scopeRaw !== undefined && scope === undefined) {
+      res.status(400).json({
+        error: 'scope 必须是 session/workspace/project/all',
+        code: KB_GRAPH_ERROR_CODES.badParam,
+      });
+      return;
+    }
+    let limit: number | undefined;
+    if (req.query.limit !== undefined) {
+      const parsed = Number(req.query.limit);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > KB_GRAPH_MAX_LIMIT) {
+        res.status(400).json({
+          error: `limit 必须是 1-${KB_GRAPH_MAX_LIMIT} 的整数`,
+          code: KB_GRAPH_ERROR_CODES.badParam,
+        });
+        return;
+      }
+      limit = parsed;
+    }
+
+    try {
+      res.json(getKnowledgeGraph({ sessionId, scope, limit }));
+    } catch (err) {
+      if (err instanceof KbScopeDeniedError) {
+        res.status(403).json({ error: err.message, code: err.code });
+        return;
+      }
+      if (err instanceof KbSearchError && err.code === 'unknown_session') {
+        res.status(404).json({ error: '会话不存在', code: KB_GRAPH_ERROR_CODES.sessionNotFound });
+        return;
+      }
+      if (err instanceof KbSearchError) {
+        res.status(400).json({ error: err.message, code: KB_GRAPH_ERROR_CODES.badParam });
+        return;
+      }
+      res.status(500).json({
+        error: '图谱生成失败',
+        code: KB_GRAPH_ERROR_CODES.failed,
+        detail: String(err),
+      });
     }
   });
 

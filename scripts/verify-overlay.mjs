@@ -536,16 +536,18 @@ for (const dark of [false, true]) {
     ok(false, `${tag} · 默认档资料弹窗：找不到头部入口`);
   }
 
-  // 9c：知识库面板 —— 此前走 --tc-surface-raised，正是用户报的那个例子
+  // 9c：知识库页面 —— 2026-12-21 从覆盖浮层改为 /knowledge 原生页面，
+  // 底色走 --tc-surface-content（与主聊天区同档）。默认档无 glass 覆盖，
+  // 内容面实色不透视。这里钉住「默认档页面实色」。
   await page.locator('[data-nav-knowledge]').click();
   await page.waitForTimeout(700);
   const kb = await page.evaluate(MEASURE, '[data-kb-panel]');
-  ok(kb.found && kb.effAlpha === 1, `${tag} · 默认档知识库面板实色（不透视）`, `实测 ${kb.effAlpha}（${kb.chain.join(' × ')}）`);
+  ok(kb.found && kb.effAlpha === 1, `${tag} · 知识库页面实色（内容面，不透视）`, `实测 ${kb.effAlpha}（${kb.chain.join(' × ')}）`);
   await ctx.close();
 
-  // 9d：反向对照 —— 显式设 28% 时同一个面板必须变透。
-  // 这条证明 9c 不是恒真断言：若有人把默认值/令牌改回老写法，9c 红、
-  // 这里绿，才能确认闸门测的是「默认档不透明」而不是「面板永远实色」。
+  // 9d：反向对照 —— 知识库页面走的是「内容面」令牌 --tc-surface-content，
+  // 它与主聊天区同档：glass 28% 档下内容面本就带 alpha，所以这里应当变透。
+  // 这条同时证明 9c 不是恒真：把页面误改成浮层/错误令牌时会在这里变红。
   const ctx28 = await newContext(28, dark);
   const page28 = await ctx28.newPage();
   watch(page28);
@@ -553,7 +555,7 @@ for (const dark of [false, true]) {
   await page28.locator('[data-nav-knowledge]').click();
   await page28.waitForTimeout(700);
   const kb28 = await page28.evaluate(MEASURE, '[data-kb-panel]');
-  ok(kb28.found && kb28.effAlpha < 1, `${tag} · 对照：28% 档知识库面板确实变透`, `实测 ${kb28.effAlpha}（${kb28.chain.join(' × ')}）`);
+  ok(kb28.found && kb28.effAlpha < 1, `${tag} · 对照：28% 档知识库页面随内容面变透`, `实测 ${kb28.effAlpha}（${kb28.chain.join(' × ')}）`);
   await ctx28.close();
 }
 

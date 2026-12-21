@@ -55,10 +55,10 @@ export const COMING_SOON_STATUS_LABEL: Record<ComingSoonAgent['status'], string>
 };
 
 /**
- * 精选 7 家：全部来自 2026-11-12 生态调研中**有第一方证据**的条目。
- * （原 9 家中 deepseek-harness、grok-build/qwen-code 已分别于 11-24、12-01
- * 转正并从本清单移除，见下方对应注释。）
- * 不含项目已接入的 19 条，不含「只有 IDE 插件 / 只有云 API / 无流式输出」
+ * 精选 6 家：全部来自 2026-11-12 生态调研中**有第一方证据**的条目。
+ * （原 10 家中 deepseek-harness、grok-build/qwen-code、devin-cli 已分别于
+ * 11-24、12-01、12-21 转正并从本清单移除，见下方对应注释。）
+ * 不含项目已接入的 21 条（含 4 条下架保留），不含「只有 IDE 插件 / 只有云 API / 无流式输出」
  * 的厂商（那些放进来等于承诺一个做不到的形态）。
  */
 export const COMING_SOON_AGENTS: readonly ComingSoonAgent[] = [
@@ -125,15 +125,8 @@ export const COMING_SOON_AGENTS: readonly ComingSoonAgent[] = [
     reason: 'mcode acp；另有官方 SDK 可 stream/resume',
     color: '#993556',
   },
-  {
-    id: 'devin-cli',
-    name: 'Devin CLI',
-    vendor: 'Cognition',
-    tier: 'evaluating',
-    status: 'planned',
-    reason: '已收录 ACP Registry，本机调用形态待验证',
-    color: '#444441',
-  },
+  // devin-cli 已于 2026-12-21 转正（AGENT_DEFS，kind: 'acp'，走 `devin acp`）——
+  // 按本文件「真接入时用同一个 id 转正」的口径从占位清单移除。
 ];
 
 /** 闸门用：不允许占位 id 与已注册 Agent 撞车 */

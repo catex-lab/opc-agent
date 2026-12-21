@@ -13,9 +13,9 @@
  *     群聊 source_only 不外溢，这里不另写 SQL、也不做第二次拼接。
  */
 
-import * as chatDb from '../db.js';
 import type { KbCitationRef } from '../../shared/blocks.js';
-import { redactForStorage } from './redact.js';
+import { clipChars as clip } from './text.js';
+import { safeSessionTitle } from './titles.js';
 import {
   searchKnowledge,
   DEFAULT_MAX_TOKENS,
@@ -38,29 +38,7 @@ export interface KbInjection {
   tokensUsed: number;
 }
 
-/** 按字符截断（中文按字，避免 slice 把 emoji 切开） */
-function clip(input: string, max: number): string {
-  const chars = Array.from(String(input ?? '').trim());
-  if (chars.length <= max) return chars.join('');
-  return `${chars.slice(0, max).join('')}…`;
-}
-
-/** 会话标题也要过一遍脱敏 —— 标题可能被用户随手贴进密钥 */
-function safeSessionTitle(sessionId: string, cache: Map<string, string | undefined>): string | undefined {
-  if (cache.has(sessionId)) return cache.get(sessionId);
-  let title: string | undefined;
-  try {
-    const session = chatDb.getSession(sessionId);
-    if (session?.title) {
-      const { text, redactedCount } = redactForStorage(session.title);
-      title = redactedCount > 0 ? '（标题已脱敏）' : clip(text, 60);
-    }
-  } catch {
-    title = undefined;
-  }
-  cache.set(sessionId, title);
-  return title;
-}
+/** 按字符截断（中文按字，避免 slice 把 emoji 切开）—— 见 `text.ts` */
 
 function citationOf(hit: KbSearchHit, titleCache: Map<string, string | undefined>): KbCitationRef {
   return {
@@ -72,6 +50,7 @@ function citationOf(hit: KbSearchHit, titleCache: Map<string, string | undefined
     agentId: hit.authorAgentId ?? hit.agentId,
     timeEnd: hit.timeEnd,
     snippet: clip(hit.snippet || hit.summary, 240),
+    score: hit.score,
     messageIds: hit.messageIds,
   };
 }

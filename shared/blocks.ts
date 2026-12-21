@@ -396,6 +396,8 @@ export interface KbCitationRef {
   agentId?: string | null;
   timeEnd: string;
   snippet: string;
+  /** 检索命中分数（P1 溯源视图展示；老事件没有该字段） */
+  score?: number;
   messageIds?: string[];
 }
 

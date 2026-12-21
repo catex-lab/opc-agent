@@ -14,7 +14,8 @@ import { useTranslation } from '../i18n';
 export type NavKey = 'chats' | 'projects' | 'contacts' | 'extensions';
 
 interface NavRailProps {
-  active: NavKey | 'settings';
+  /** 2026-12-21：知识库页面化后也可成为当前「页」，与其它栏目同一套 active 语义 */
+  active: NavKey | 'settings' | 'knowledge';
   onNavigate: (key: NavKey) => void;
   onOpenSettings: () => void;
   /** C1：全局知识库入口 —— 跨会话检索与索引维护，不属于任何一栏内页 */
@@ -207,26 +208,37 @@ export function NavRail({
 
         {/* C1：全局知识库入口。知识库不属于某一栏内页，它跨会话检索，
             原先只能先打开一条会话、再从会话头的芯片进去 —— 没有会话时
-            根本找不到入口。这里给一个常驻入口，用最近一条会话作为锚点。 */}
+            根本找不到入口。这里给一个常驻入口，用最近一条会话作为锚点。
+
+            2026-12-21：知识库改为 /knowledge 原生页面后，它和四个主导航项
+            是同一层的「页」，active 态也套用同一套规则（aria-current +
+            中性胶囊底色），让用户一眼看出现在就在知识库里。 */}
         <button
           type="button"
           onClick={onOpenKnowledge}
           disabled={knowledgeDisabled}
           title={knowledgeDisabled ? t('nav.knowledgeDisabled') : t('nav.knowledge')}
           aria-label={t('nav.knowledge')}
+          aria-current={isActive('knowledge') ? 'page' : undefined}
           data-nav-knowledge
           className={`
             relative flex items-center justify-center rounded-lg
-            text-[var(--td-text-color-secondary)]
             transition-all duration-200 ease-out
             focus-visible:outline-none focus-visible:ring-2
             focus-visible:ring-[var(--td-brand-color)] focus-visible:ring-offset-1
             ${compact ? 'h-11 w-11' : 'h-[var(--tc-rail-button-height)] w-[var(--tc-rail-button-size)]'}
             ${knowledgeDisabled
-              ? 'cursor-not-allowed opacity-40'
-              : 'hover:text-[var(--td-text-color-primary)] hover:bg-[var(--tc-hover-chrome)]'
+              ? 'cursor-not-allowed text-[var(--td-text-color-secondary)] opacity-40'
+              : isActive('knowledge')
+                ? 'text-[var(--td-text-color-primary)]'
+                : 'text-[var(--td-text-color-secondary)] hover:text-[var(--td-text-color-primary)] hover:bg-[var(--tc-hover-chrome)]'
             }
           `}
+          style={
+            isActive('knowledge') && !knowledgeDisabled
+              ? { backgroundColor: 'var(--tc-fill-selected)' }
+              : undefined
+          }
         >
           <Database size={20} strokeWidth={2} />
         </button>

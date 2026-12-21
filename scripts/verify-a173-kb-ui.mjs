@@ -6,7 +6,7 @@
  * 再用 Playwright 拦住 /api/** 喂固定数据。
  *
  * 覆盖：
- *   [1] 默认范围是本会话，知识库设置打开即展开
+ *   [1] 默认范围是本会话；页面化后设置在「索引管理」视图整页铺开（无折叠层）
  *   [2] 「本项目 / 全部」默认上锁，必须显式开启并写入范围策略
  *   [3] 来源卡字段：Agent、会话标题、摘要 + snippet、脱敏计数
  *   [4] 「回到原对话」只带 messageIds，不用脱敏正文回填
@@ -298,17 +298,20 @@ function Fixture() {
   const [open, setOpen] = useState(true);
   return (
     <MemoryRouter>
-      <KnowledgeBasePanel
-        open={open}
-        sessionId="s1"
-        sessionTitle="重构权限中间件"
-        scope={scope}
-        onScopeChange={setScope}
-        onClose={() => setOpen(false)}
-        onOpenConversation={function (sessionId, messageId) {
-          window.__kbOpened = { sessionId: sessionId, messageId: messageId };
-        }}
-      />
+      {/* 2026-12-21 页面化：.kb-page 是 flex:1 整页组件，夹具用视口当容器。 */}
+      <div style={{ display: 'flex', width: '100vw', height: '100vh' }}>
+        <KnowledgeBasePanel
+          open={open}
+          sessionId="s1"
+          sessionTitle="重构权限中间件"
+          scope={scope}
+          onScopeChange={setScope}
+          onClose={() => setOpen(false)}
+          onOpenConversation={function (sessionId, messageId) {
+            window.__kbOpened = { sessionId: sessionId, messageId: messageId };
+          }}
+        />
+      </div>
     </MemoryRouter>
   );
 }
@@ -523,7 +526,7 @@ async function openHeader(mode, width, theme) {
 }
 
 try {
-  console.log('\n[1] 默认范围与设置展开');
+  console.log('\n[1] 默认范围与整页铺开的设置组');
   const ready = await openPanel('ready');
   // A1（需求）：检索是主功能，必须排在索引概览之前且首屏可见；
   // 用户新要求：打开知识库即展开「知识库设置」，不再让用户多点一次。
@@ -540,35 +543,35 @@ try {
   });
   ok(!!layout.search && !!layout.stats && layout.search < layout.stats, '检索区排在索引概览之前', `search=${layout.search} stats=${layout.stats}`);
   ok(layout.visible, '首屏可直接操作检索输入');
+  // 2026-12-21 页面化：知识库不再是弹窗，三个视图共用页头 + tab 行；
+  // 设置不再藏在折叠层里 —— 切到「索引管理」即可整页读到全部设置组。
   ok(
-    (await ready.locator('[data-kb-settings-fold]').getAttribute('data-open')) === 'true',
-    '知识库设置默认展开'
+    (await ready.locator('[data-kb-panel]').getAttribute('class')).includes('kb-page'),
+    '面板是原生页面 .kb-page'
   );
-  ok((await ready.locator('[data-kb-settings-body]').count()) === 1, '默认展开时渲染设置正文');
+  ok((await ready.locator('[data-kb-view-tab]').count()) === 3, '页面有 3 个视图 tab');
   ok(
-    (await ready.locator('[data-kb-settings-toggle]').getAttribute('aria-expanded')) === 'true',
-    '展开行 aria-expanded=true'
+    (await ready.locator('[data-kb-settings-fold]').count()) === 0,
+    '设置不再有折叠层（整页铺开）'
   );
-  // E1（需求）：弹层由标题 id 命名，打开后焦点在面板内。
+  // 页面由标题 id 命名，打开后焦点在页面内（原「弹层」语义保留为可访问性要求）。
   ok(
     (await ready.locator('[data-kb-panel]').getAttribute('aria-labelledby')) === 'kb-panel-title',
-    '弹层由标题 id 命名（aria-labelledby）'
+    '页面由标题 id 命名（aria-labelledby）'
   );
   ok(
     await ready.evaluate(() => !!document.activeElement?.closest('[data-kb-panel]')),
-    '打开后焦点移入面板'
+    '打开后焦点移入页面'
   );
-  // 默认展开不等于写死：仍可手动收起再展开。
-  await ready.locator('[data-kb-settings-toggle]').click();
+  // 设置组只在「索引管理」视图渲染 —— 切过去再断言范围 / 会话 / 维护。
+  await ready.locator('[data-kb-view-tab="index"]').click();
+  await ready.waitForSelector('[data-kb-index-view]');
   ok(
-    (await ready.locator('[data-kb-settings-fold]').getAttribute('data-open')) === 'false',
-    '点击后设置收起'
-  );
-  ok((await ready.locator('[data-kb-settings-body]').count()) === 0, '收起时不渲染设置正文');
-  await ready.locator('[data-kb-settings-toggle]').click();
-  ok(
-    (await ready.locator('[data-kb-settings-fold]').getAttribute('data-open')) === 'true',
-    '再点恢复展开'
+    (await ready.locator('[data-kb-scope-section]').count()) === 1 &&
+      (await ready.locator('[data-kb-session-section]').count()) === 1 &&
+      (await ready.locator('[data-kb-tool-section]').count()) === 1 &&
+      (await ready.locator('[data-kb-maintenance]').count()) === 1,
+    '索引管理整页铺开：范围 / 会话 / 工具 / 维护四组一次可见'
   );
   ok(
     (await ready.locator('[data-kb-scope="session"]').getAttribute('aria-checked')) === 'true',
@@ -595,7 +598,7 @@ try {
   await ready.locator('[data-kb-scope="project"]').click();
   await ready.waitForSelector('[data-kb-scope-notice]');
   const noticeText = await ready.locator('[data-kb-scope-notice]').innerText();
-  ok(noticeText.includes('其他会话内容可被检索'), '开启提示写明其他会话可被检索');
+  ok(/其他会话内容.*可被检索/.test(noticeText), '开启提示写明其他会话可被检索');
   const policyCallsBefore = await ready.evaluate(() =>
     window.__kbCalls.filter(c => c.url.indexOf('/api/kb/policy') >= 0 && c.method === 'PATCH').length
   );
@@ -614,6 +617,9 @@ try {
   ok(savedScope === 'project', '范围切换同步写入 localStorage（发消息的 kbScope 来源）', String(savedScope));
 
   console.log('\n[3] 来源卡字段');
+  // 检索框只在「检索」视图渲染，先切回去。
+  await ready.locator('[data-kb-view-tab="search"]').click();
+  await ready.waitForSelector('[data-kb-search-section]');
   await ready.locator('[data-kb-search-input]').fill('权限中间件');
   await ready.locator('[data-kb-search-action]').click();
   await ready.waitForSelector('[data-kb-hit]');
@@ -635,7 +641,9 @@ try {
 
   console.log('\n[5] 自动停 / 手动关');
   const autoPage = await openPanel('auto');
-  // 设置默认展开，直接读当前会话状态（旧版这里要先点开折叠层）。
+  // 页面化：当前会话状态在「索引管理」视图，先切过去。
+  await autoPage.locator('[data-kb-view-tab="index"]').click();
+  await autoPage.waitForSelector('[data-kb-index-view]');
   const autoBadge = await autoPage.locator('[data-kb-stop-reason]').innerText();
   ok(autoBadge.includes('自动停'), '自动停有独立标签');
   ok(
@@ -653,6 +661,8 @@ try {
   ok(!!restoreCall && restoreCall.body.indexed === true, '恢复索引调用 PATCH indexed=true');
 
   const manualPage = await openPanel('manual');
+  await manualPage.locator('[data-kb-view-tab="index"]').click();
+  await manualPage.waitForSelector('[data-kb-index-view]');
   const manualText = await manualPage.locator('[data-kb-session-section]').innerText();
   ok(manualText.includes('你手动关'), '手动关有独立标签');
   ok(
@@ -662,8 +672,10 @@ try {
   ok(manualText.includes('恢复索引'), '手动关也提供恢复入口');
 
   console.log('\n[6] 重建提示与空态');
-  // 设置默认展开，新开一页即可直接读回填/重建入口（避免被前面的交互状态干扰）。
+  // 回填/重建入口在「索引管理」视图，新开一页切过去（避免被前面的交互状态干扰）。
   const rebuildPage = await openPanel('ready');
+  await rebuildPage.locator('[data-kb-view-tab="index"]').click();
+  await rebuildPage.waitForSelector('[data-kb-index-view]');
   ok((await rebuildPage.locator('[data-kb-rebuild]').innerText()).includes('重建索引'), '重建入口可见');
   await rebuildPage.locator('[data-kb-rebuild]').click();
   await rebuildPage.waitForSelector('[data-kb-rebuild-confirm]');
@@ -884,14 +896,17 @@ try {
   await skel.waitForSelector('[data-kb-skeleton]');
   const skelInfo = await skel.evaluate(() => {
     const root = document.querySelector('[data-kb-skeleton]');
-    const stats = document.querySelector('.kb-stats');
     const fill = document.querySelector('.kb-skel-fill');
     return {
       role: root ? root.getAttribute('role') : null,
       aria: root ? root.getAttribute('aria-label') : null,
       text: root ? root.innerText.trim() : null,
       stats: document.querySelectorAll('[data-kb-skel-stat]').length,
-      columns: stats ? getComputedStyle(stats).gridTemplateColumns.split(' ').filter(Boolean).length : 0,
+      /* 2026-12-21 页面化：骨架不再是 5 列 .kb-stats 网格，而是与真实检索页
+         同一套「左结果 + 右侧栏」双栏（.kb-search-layout），5 个状态行在右栏纵向排。 */
+      layoutColumns: document.querySelector('[data-kb-skeleton] .kb-search-layout')
+        ? getComputedStyle(document.querySelector('[data-kb-skeleton] .kb-search-layout')).gridTemplateColumns.split(' ').filter(Boolean).length
+        : 0,
       animation: fill ? getComputedStyle(fill).animationName : null,
       legacy: document.querySelectorAll('.kb-loading').length,
     };
@@ -901,7 +916,7 @@ try {
   ok(skelInfo.text === '', '骨架不显示可见文字（不再只有一句灰字）', JSON.stringify(skelInfo.text));
   ok(skelInfo.legacy === 0, '旧的单行加载语已移除');
   ok(skelInfo.stats === 5, '状态卡骨架按知识库实际 5 个区块铺满', `${skelInfo.stats} 个`);
-  ok(skelInfo.columns === 5, '骨架状态卡与真实 .kb-stats 同一套网格', `${skelInfo.columns} 列`);
+  ok(skelInfo.layoutColumns === 2, '骨架与真实检索页同一套双栏布局', `${skelInfo.layoutColumns} 栏`);
   ok(!!skelInfo.animation && skelInfo.animation !== 'none', '骨架块带脉冲动效', skelInfo.animation || '');
   await skel.screenshot({ path: join(SHOTS, 'kb-skeleton-light.png') });
   await skel.evaluate(() => document.documentElement.classList.add('dark'));

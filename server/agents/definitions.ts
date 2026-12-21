@@ -2793,6 +2793,46 @@ cli: {
     // 本机实测：~/.grok/auth.json.lock 存在但没有 auth.json ⇒ 未登录。
     authFiles: ['.grok/auth.json'],
   },
+  // ── Devin CLI（2026-12-21 接入，原 comingSoon 占位转正，id 沿用 'devin-cli'）──
+  {
+    descriptor: {
+      id: 'devin-cli',
+      name: 'Devin CLI',
+      vendor: 'Cognition',
+      kind: 'acp',
+      // Devin 只有国际服务（无国内版），账号体系独立 → 单条目族。
+      family: 'devin',
+      familyName: 'Devin',
+      surface: 'acp',
+      region: 'intl',
+      regionName: '国际站',
+      authScope: 'devin',
+      authScopeName: 'Devin 账号',
+      capabilities: ['chat', 'code', 'write', 'tools'],
+      // 本机实测：agent_thought_chunk / tool_call+tool_call_update / usage_update 均原生流式。
+      eventCapabilities: ['thinking', 'tool', 'usage'],
+      description: 'Cognition 官方编码 Agent，走 devin acp（stdio JSON-RPC）接入；本地 CLI 与 Devin 云共用账号',
+      icon: 'devin',
+      color: '#3969CA',
+      command: 'devin',
+      installHint:
+        '官方安装器（Windows 在 PowerShell 运行 irm https://static.devin.ai/cli/setup.ps1 | iex），装好后运行 devin auth login 完成登录',
+    },
+    /* 2026-12-21 本机 A 级实测（devin 3000.17.27，Devin Free）：
+       - `devin acp` 是官方 ACP stdio server（initialize 回 protocolVersion 1、loadSession true）；
+       - session/new 回 sessionId + modes(accept-edits/smart/ask/plan/bypass，无 normal) + configOptions(mode/model)；
+       - session/prompt 流式 agent_thought_chunk / agent_message_chunk / tool_call(_update) / usage_update；
+       - session/load 可续接；set_config_option 切 model/mode 生效并回 config_option_update / current_mode_update；
+       - 注意：accept-edits 下写操作不触发 session/request_permission（审批靠 mode 而非逐次弹卡）；
+       - `--process-model in-process`：不依赖共享后台 daemon，进程树清理才彻底（实测 daemon 不常驻，仍显式钉死）。 */
+    acp: { args: ['acp', '--process-model', 'in-process'] },
+    // 模型可在会话内切（实测 set_config_option(model) 生效并回 config_option_update）。
+    modelSelection: 'client',
+    // 官方安装器落到 %LOCALAPPDATA%\devin\cli\bin（本机实测不在 PATH）。
+    extraPaths: ['%LOCALAPPDATA%\\devin\\cli\\bin'],
+    // 登录态：devin auth login 写 %APPDATA%\devin\credentials.toml（含 windsurf_api_key）。
+    authFiles: ['AppData/Roaming/devin/credentials.toml'],
+  },
 ];
 
 /**
@@ -3033,6 +3073,19 @@ const INSTALL_INFO: Record<string, AgentInstall> = {
     checkedAt: '2026-12-01',
     checkedFrom: '~/.grok/README.md 的 Install 段实读（只有 curl/bash 一种）；Windows 命令未找到',
   },
+  // 2026-12-21 接入 Devin CLI（Cognition）。官方安装器是 PowerShell 脚本
+  // （Windows）与 curl|bash（macOS/Linux）；Windows 这条本机已实跑。
+  // 官方注明必须 PowerShell —— Git Bash / CMD 跑不了，所以 requires 写 powershell。
+  'devin-cli': {
+    method: 'script',
+    command: 'irm https://static.devin.ai/cli/setup.ps1 | iex',
+    url: 'https://static.devin.ai/cli/setup.ps1',
+    requires: 'powershell',
+    note: '装完运行 devin auth login 完成登录（凭据落在 %APPDATA%\\devin\\credentials.toml）；macOS/Linux 用 curl -fsSL https://cli.devin.ai/install.sh | bash',
+    checkedAt: '2026-12-21',
+    checkedFrom:
+      '官方文档安装段 + 本机 PowerShell 实跑（devin 3000.17.27 已装且 devin auth status = Logged in）；脚本 URL 直连核实',
+  },
 };
 
 /**
@@ -3101,6 +3154,9 @@ export const INSTALL_HOSTS = [
   // 2026-12-13 接入 DevEco Code 时新增：华为 OpenHarmony SIG 的官方代码托管点
   // （`@deveco/deveco-code` 的官方仓库）。与 github.com 同一性质，不是第三方下载站。
   'gitcode.com',
+  // 2026-12-21 接入 Devin CLI 时新增：Cognition 官方安装脚本所在域
+  // （https://static.devin.ai/cli/setup.ps1），不是第三方下载站。
+  'static.devin.ai',
 ] as const;
 
 /** 按 id 快速查找 */
