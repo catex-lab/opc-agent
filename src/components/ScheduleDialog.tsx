@@ -49,10 +49,10 @@ const PRESETS: Array<{ expr: string; labelKey: MessageKey }> = [
 ];
 
 const STATUS_COLOR: Record<string, string> = {
-  ok: 'var(--tc-status-success)',
+  ok: 'var(--tc-status-ok)',
   error: 'var(--tc-status-danger)',
   skipped: 'var(--td-text-color-placeholder)',
-  missed: 'var(--tc-status-warning, #E37318)',
+  missed: 'var(--tc-status-warn)',
 };
 
 function fmtTime(ms?: number): string {
@@ -253,7 +253,7 @@ export function ScheduleDialog({ open, session, onClose }: ScheduleDialogProps) 
                   >
                     <span
                       className="absolute top-0.5 h-3 w-3 rounded-full transition-all"
-                      style={{ left: task.enabled ? 14 : 2, backgroundColor: '#fff' }}
+                      style={{ left: task.enabled ? 14 : 2, backgroundColor: 'var(--tc-switch-knob)' }}
                     />
                   </button>
                   <span className="font-mono text-caption" style={{ color: 'var(--td-text-color-primary)' }}>

@@ -931,6 +931,17 @@
      橙底亮度固定（#ed7b2f），上面只能放墨色字（#1f1f1f 对 #ed7b2f ≈ 5.9:1）；
      不能借 --td-text-color-primary —— 它在深色主题反转成浅白字，对比掉到 ~2.4:1。 */
   --tc-on-warning: #1f1f1f;
+  /* 危险实底（--td-error-color #e34d59，浅/深同值）上的文字色：白字两主题通用。
+     不能借 --tc-on-brand / --td-text-color-anti —— 它们在深色主题会反转成 #171717，
+     红底深字对比不足；原先 ConfirmDialog 写死 #fff，这里收成语义令牌。 */
+  --tc-on-danger: #ffffff;
+  /* 自绘开关的圆钮色：品牌轨道（浅色近黑 / 深色浅灰）上固定白钮，两主题同值。
+     原先 GroupSettingsPanel / ScheduleDialog 写死 #fff；不用 --td-bg-color-container
+     （深色会翻成 #1c1c1c，圆钮变暗、与轨道对比改变）。 */
+  --tc-switch-knob: #ffffff;
+  /* 嵌入内容画布：HTML 预览 iframe 与原生浏览器视口兜底。等同浏览器默认画布，
+     固定白底、不随主题反转（深色下页面加载前也不该是深色底）。 */
+  --tc-content-canvas: #ffffff;
 
   --td-error-color: #e34d59;
   --td-error-color-hover: #e8646f;

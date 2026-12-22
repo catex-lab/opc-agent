@@ -908,7 +908,7 @@ const RAW_TS_WHITELIST = new Map([
 ]);
 const RAW_TS_HEX_RE = /#[0-9a-fA-F]{3,8}\b/g;
 const RAW_TS_FN_RE = /\b(?:rgba?|hsla?)\(\s*[\d.]/g;
-const RAW_TS_BASELINE = 35;
+const RAW_TS_BASELINE = 17;
 
 const rawTsHits = [];
 for (const file of files) {
@@ -979,7 +979,7 @@ const TW_PALETTE_WHITELIST = new Map([
   ['SdkAccountSwitcher.tsx', '聊天主界面输入区（composer）基准，本轮冻结'],
 ]);
 const TW_PALETTE_RE = /\b(?:bg|text|border|ring|fill|stroke|from|via|to|outline|decoration|divide|accent|caret|placeholder)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|white|black)(?:-\d{2,3})?(?:\/\d+)?\b/g;
-const TW_PALETTE_BASELINE = 1;
+const TW_PALETTE_BASELINE = 0;
 const twPaletteHits = [];
 for (const file of files) {
   const rel = path.relative(SRC, file).split(path.sep).join('/');

@@ -122,7 +122,7 @@ export function ConfirmDialog({
               // 危险按钮保持实色红：它是模态框里唯一的警示信号，且弹窗本身
               // 已经有蒙层压暗，不需要再降 —— 降了反而削弱「这是危险操作」。
               backgroundColor: danger ? 'var(--td-error-color)' : 'var(--tc-solid)',
-              color: danger ? '#fff' : 'var(--tc-on-brand)',
+              color: danger ? 'var(--tc-on-danger)' : 'var(--tc-on-brand)',
             }}
           >
             {confirmText}

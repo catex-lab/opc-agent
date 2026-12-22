@@ -1208,13 +1208,13 @@ function ToggleRow({
         }}
       >
         <span
-          className="absolute top-1/2 block rounded-full bg-white shadow-sm transition-all duration-150"
+          className="absolute top-1/2 block rounded-full shadow-sm transition-all duration-150"
           style={{
             width: 18,
             height: 18,
             left: checked ? 20 : 1,
             transform: 'translateY(-50%)',
-            backgroundColor: checked ? '#fff' : 'var(--td-bg-color-container)',
+            backgroundColor: checked ? 'var(--tc-switch-knob)' : 'var(--td-bg-color-container)',
           }}
         />
       </button>

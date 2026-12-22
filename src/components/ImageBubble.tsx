@@ -96,7 +96,7 @@ export function ImageBubble({ image }: ImageBubbleProps) {
       )}
 
       {image.expiresAt && (
-        <div className="px-2 pt-1 text-caption" style={{ color: 'var(--td-warning-color-6, #E37318)' }}>
+        <div className="px-2 pt-1 text-caption" style={{ color: 'var(--td-warning-color-6)' }}>
           {t('chat.image.notCached')}
         </div>
       )}

@@ -201,7 +201,7 @@ export function InstallCard({ agent, onReprobe, onOpenCredential, bare }: Instal
       {envWarn && (
         <div
           className="mt-2 text-secondary leading-relaxed"
-          style={{ color: 'var(--td-warning-color, #B26A00)' }}
+          style={{ color: 'var(--td-warning-color)' }}
           data-install-env-warn
         >
           {envWarn}

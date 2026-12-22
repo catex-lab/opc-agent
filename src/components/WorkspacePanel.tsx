@@ -960,7 +960,7 @@ function FilePreview({
                buildSafeHtmlDocument。srcDoc 不经过网络，内容来自 /api/fs/read。 */
             <iframe
               className="min-h-0 w-full flex-1"
-              style={{ border: 0, background: '#fff' }}
+              style={{ border: 0, background: 'var(--tc-content-canvas)' }}
               title={`${entry.name} 预览`}
               sandbox=""
               referrerPolicy="no-referrer"

@@ -171,7 +171,7 @@ export function LoginTerminalDialog({ agent, onClose }: LoginTerminalDialogProps
           </p>
         )}
         {!running && exitCode !== null && (
-          <p className="px-5 pb-2 text-caption" style={{ color: 'var(--tc-status-success)' }} data-login-terminal-exited>
+          <p className="px-5 pb-2 text-caption" style={{ color: 'var(--tc-status-ok)' }} data-login-terminal-exited>
             {t('login.terminal.exited', { code: String(exitCode) })}
           </p>
         )}

@@ -75,12 +75,12 @@ function readTerminalTheme(): {
   selectionBackground: string;
 } {
   const s = getComputedStyle(document.documentElement);
-  const v = (name: string, fallback: string) => s.getPropertyValue(name).trim() || fallback;
+  const v = (name: string) => s.getPropertyValue(name).trim();
   return {
-    background: v('--tc-surface-chrome', '#f5f5f5'),
-    foreground: v('--td-text-color-primary', '#1f1f1f'),
-    cursor: v('--td-text-color-primary', '#1f1f1f'),
-    selectionBackground: v('--tc-hover-chrome', '#e0e0e0'),
+    background: v('--tc-surface-chrome'),
+    foreground: v('--td-text-color-primary'),
+    cursor: v('--td-text-color-primary'),
+    selectionBackground: v('--tc-hover-chrome'),
   };
 }
 
@@ -274,7 +274,7 @@ export function WorkspaceTerminal({ cwd }: WorkspaceTerminalProps) {
       >
         <span
           className="h-1.5 w-1.5 rounded-full"
-          style={{ backgroundColor: state.running ? '#1D9E75' : '#999999' }}
+          style={{ backgroundColor: state.running ? 'var(--tc-status-dot-ok)' : 'var(--td-text-color-placeholder)' }}
         />
         <span className="truncate">
           {state.running

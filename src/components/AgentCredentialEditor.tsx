@@ -576,7 +576,7 @@ export function AgentCredentialEditor({ agentId, onSaved }: AgentCredentialEdito
             backgroundColor: 'var(--td-bg-color-component)',
             color:
               probe.availability === 'ready'
-                ? 'var(--td-success-color, #2BA471)'
+                ? 'var(--td-success-color)'
                 : 'var(--td-text-color-secondary)',
           }}
           data-connectivity-result

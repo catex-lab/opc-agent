@@ -330,7 +330,7 @@ export function WorkspaceBrowser() {
       <div
         ref={viewportRef}
         className="min-h-0 flex-1"
-        style={{ backgroundColor: '#ffffff' }}
+        style={{ backgroundColor: 'var(--tc-content-canvas)' }}
         data-browser-viewport
       />
 
@@ -343,7 +343,7 @@ export function WorkspaceBrowser() {
       >
         <span
           className="h-1.5 w-1.5 rounded-full"
-          style={{ backgroundColor: nav.loading ? '#EF9F27' : '#1D9E75' }}
+          style={{ backgroundColor: nav.loading ? 'var(--td-warning-color)' : 'var(--tc-status-dot-ok)' }}
         />
         <span className="truncate">{nav.title || nav.url || '未加载'}</span>
         {/*

@@ -305,7 +305,7 @@ export function AgentSubagentsPanel({
                 {t('subagents.count', { n: reported ?? shown })}
               </p>
               {reported !== null && reported !== shown && (
-                <p className="mb-2 text-caption" data-subagents-mismatch style={{ color: 'var(--tc-status-warning)' }}>
+                <p className="mb-2 text-caption" data-subagents-mismatch style={{ color: 'var(--tc-status-warn)' }}>
                   {t('subagents.mismatch', { n: reported, m: shown })}
                 </p>
               )}
@@ -491,7 +491,7 @@ export function AgentSubagentsPanel({
               </p>
             )}
             {savedNote && (
-              <p className="mt-2 text-caption" data-subagents-saved style={{ color: 'var(--tc-status-success)' }}>
+              <p className="mt-2 text-caption" data-subagents-saved style={{ color: 'var(--tc-status-ok)' }}>
                 {t('subagents.saved')}
               </p>
             )}
@@ -576,7 +576,7 @@ export function AgentSubagentsPanel({
               />
             </label>
             {!canDispatch && (
-              <p className="mt-2 text-caption" style={{ color: 'var(--tc-status-warning)' }}>
+              <p className="mt-2 text-caption" style={{ color: 'var(--tc-status-warn)' }}>
                 {t('subagents.dispatchNoSession')}
               </p>
             )}

@@ -252,7 +252,7 @@ export function AddCustomCliDialog({ open, editingId, onClose, onSaved }: AddCus
               </TcButton>
             </div>
             {checkState.ok === true && checkState.path && (
-              <p className="mt-1 truncate text-caption" style={{ color: 'var(--tc-status-success)' }} data-add-cli-check-ok>
+              <p className="mt-1 truncate text-caption" style={{ color: 'var(--tc-status-ok)' }} data-add-cli-check-ok>
                 {t('addcli.checkOk', { path: checkState.path })}
               </p>
             )}
@@ -376,7 +376,7 @@ export function AddCustomCliDialog({ open, editingId, onClose, onSaved }: AddCus
                 className="mt-2 max-h-40 overflow-y-auto rounded-lg p-2.5 font-mono text-caption whitespace-pre-wrap"
                 style={{
                   backgroundColor: 'var(--td-bg-color-component)',
-                  color: trial.result.ok ? 'var(--tc-status-success)' : 'var(--tc-status-danger)',
+                  color: trial.result.ok ? 'var(--tc-status-ok)' : 'var(--tc-status-danger)',
                 }}
                 data-add-cli-trial-result
               >

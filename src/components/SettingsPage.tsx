@@ -2706,7 +2706,7 @@ function PermissionGrantsSection() {
                         borderRadius: 9,
                         fontSize: 'var(--text-caption)',
                         fontWeight: 600,
-                        backgroundColor: 'rgba(43, 164, 113, 0.12)',
+                        backgroundColor: 'color-mix(in srgb, var(--td-success-color) 12%, transparent)',
                         color: 'var(--td-success-color)',
                       }}
                     >
@@ -2957,7 +2957,7 @@ function RemoteApprovalSection() {
           {t('settings.remote.test')}
         </TcButton>
         {enabled && (
-          <span className="text-caption" style={{ color: 'var(--tc-status-success)' }} data-remote-state>
+          <span className="text-caption" style={{ color: 'var(--tc-status-ok)' }} data-remote-state>
             {t('settings.remote.on')}
           </span>
         )}
