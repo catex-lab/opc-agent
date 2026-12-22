@@ -37,7 +37,7 @@ body {
      它是可继承属性，因此 Shadow DOM 里的正文（ChatMarkdown）也会拿到。 */
   text-wrap: pretty;
   background-color: var(--td-bg-color-page);
-  color: rgb(var(--color-foreground));
+  color: var(--tc-text-default);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   transition: background-color 0.3s, color 0.3s;
@@ -6449,15 +6449,16 @@ html[data-opc-glass='1'] [data-composer-send] {
 
 /* ⑦ 表格卡：表头吸顶 + 首列不换行 + 横向可滚 + 数值列右对齐 + 行折叠。
  *
- * 颜色全部取 `--color-*` 令牌（RGB 分量），透明度用 `/ alpha` 表达 ——
+ * 颜色全部取 `--tc-answer-*` / `--tc-text-default` 令牌（由旧 `--color-*`
+ * RGB 层逐值收敛而来），透明度用 `color-mix(... , transparent)` 表达 ——
  * 浅深两套主题共用同一份规则，不写任何裸色值。表头吸顶要求滚动容器既是
  * 横向也是**纵向**滚动容器（`overflow: auto` + `max-height`），否则长表
  * 展开后表头会跟着页面滚走。 */
 .tc-answer-table {
   margin: 10px 0 12px;
-  border: 1px solid rgb(var(--color-border));
+  border: 1px solid var(--tc-answer-border);
   border-radius: 10px;
-  background-color: rgb(var(--color-card));
+  background-color: var(--tc-answer-card);
   overflow: hidden;
 }
 
@@ -6481,9 +6482,9 @@ html[data-opc-glass='1'] [data-composer-send] {
   z-index: 2;
   min-width: 96px;
   padding: 8px 12px;
-  border-bottom: 1px solid rgb(var(--color-border));
-  background-color: rgb(var(--color-muted));
-  color: rgb(var(--color-foreground));
+  border-bottom: 1px solid var(--tc-answer-border);
+  background-color: var(--tc-answer-fill);
+  color: var(--tc-text-default);
   font-weight: 600;
   text-align: left;
   white-space: nowrap;
@@ -6493,8 +6494,8 @@ html[data-opc-glass='1'] [data-composer-send] {
   min-width: 96px;
   max-width: 320px;
   padding: 7px 12px;
-  border-bottom: 1px solid rgb(var(--color-border) / 0.7);
-  color: rgb(var(--color-foreground));
+  border-bottom: 1px solid color-mix(in srgb, var(--tc-answer-border) 70%, transparent);
+  color: var(--tc-text-default);
   text-align: left;
   vertical-align: top;
   overflow-wrap: anywhere;
@@ -6520,22 +6521,22 @@ html[data-opc-glass='1'] [data-composer-send] {
 }
 
 .tc-answer-table tbody tr:hover td {
-  background-color: rgb(var(--color-foreground) / 0.03);
+  background-color: color-mix(in srgb, var(--tc-text-default) 3%, transparent);
 }
 
 .tc-answer-table-link {
-  color: rgb(var(--color-foreground));
+  color: var(--tc-text-default);
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
-  text-decoration-color: rgb(var(--color-muted-foreground));
+  text-decoration-color: var(--tc-answer-muted-ink);
   cursor: pointer;
 }
 
 .tc-answer-table-code {
   padding: 1px 4px;
   border-radius: 4px;
-  background-color: rgb(var(--color-muted));
+  background-color: var(--tc-answer-fill);
   font-family: var(--font-mono);
   font-size: 0.92em;
 }
@@ -6548,18 +6549,18 @@ html[data-opc-glass='1'] [data-composer-send] {
   gap: 5px;
   width: 100%;
   padding: 7px 10px;
-  border-top: 1px solid rgb(var(--color-border));
+  border-top: 1px solid var(--tc-answer-border);
   background-color: transparent;
   font-size: var(--text-caption);
-  color: rgb(var(--color-muted-foreground));
+  color: var(--tc-answer-muted-ink);
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
 
 .tc-answer-table-fold:hover,
 .tc-answer-chart-toggle:hover {
-  background-color: rgb(var(--color-foreground) / 0.04);
-  color: rgb(var(--color-foreground));
+  background-color: color-mix(in srgb, var(--tc-text-default) 4%, transparent);
+  color: var(--tc-text-default);
 }
 
 .tc-answer-table-fold-caret,
@@ -6579,9 +6580,9 @@ html[data-opc-glass='1'] [data-composer-send] {
 .tc-answer-chart {
   margin: 10px 0 12px;
   padding: 12px 13px 0;
-  border: 1px solid rgb(var(--color-border));
+  border: 1px solid var(--tc-answer-border);
   border-radius: 10px;
-  background-color: rgb(var(--color-card));
+  background-color: var(--tc-answer-card);
   overflow: hidden;
 }
 
@@ -6592,7 +6593,7 @@ html[data-opc-glass='1'] [data-composer-send] {
   gap: 10px;
   margin-bottom: 9px;
   font-size: var(--text-caption);
-  color: rgb(var(--color-muted-foreground));
+  color: var(--tc-answer-muted-ink);
 }
 
 .tc-answer-chart-head-label {
@@ -6617,7 +6618,7 @@ html[data-opc-glass='1'] [data-composer-send] {
 .tc-answer-chart-label {
   overflow: hidden;
   font-size: var(--text-body);
-  color: rgb(var(--color-foreground));
+  color: var(--tc-text-default);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -6626,7 +6627,7 @@ html[data-opc-glass='1'] [data-composer-send] {
   display: block;
   height: 6px;
   border-radius: 3px;
-  background-color: rgb(var(--color-foreground) / 0.08);
+  background-color: color-mix(in srgb, var(--tc-text-default) 8%, transparent);
   overflow: hidden;
 }
 
@@ -6634,14 +6635,14 @@ html[data-opc-glass='1'] [data-composer-send] {
   display: block;
   height: 100%;
   border-radius: 3px;
-  background-color: rgb(var(--color-foreground) / 0.34);
+  background-color: color-mix(in srgb, var(--tc-text-default) 34%, transparent);
   min-width: 2px;
 }
 
 .tc-answer-chart-value {
   font-family: var(--font-mono);
   font-size: var(--text-caption);
-  color: rgb(var(--color-muted-foreground));
+  color: var(--tc-answer-muted-ink);
   font-variant-numeric: tabular-nums;
 }
 
@@ -6654,7 +6655,7 @@ html[data-opc-glass='1'] [data-composer-send] {
 .tc-answer-chart .tc-answer-table {
   margin: 0 -13px;
   border: none;
-  border-top: 1px solid rgb(var(--color-border));
+  border-top: 1px solid var(--tc-answer-border);
   border-radius: 0;
   background-color: transparent;
 }
