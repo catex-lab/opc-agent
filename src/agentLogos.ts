@@ -5,7 +5,7 @@
  * 便于日后核对版本或重新下载。
  *
  * 为什么用资源文件 + <img> 而不是把 path 内联进 JS：
- *   1. 这些是**彩色 logo**（gemini 5 色、doubao 3 色、workbuddy/codex 用渐变），
+ *   1. 这些是**彩色 logo**（如 workbuddy / codex 用渐变），
  *      内联成单条 path 并强制填充白色会丢掉品牌识别度；
  *   2. SVG 内部有 `url(#paint0_linear_...)` 这类渐变引用，若把多个 SVG
  *      内联进同一份 DOM，这些 id 会**互相冲突**，导致渲染串色。
@@ -17,16 +17,13 @@
 
 import workbuddyLogo from './assets/agent-logos/workbuddy.svg';
 import codexLogo from './assets/agent-logos/codex.svg';
-import geminiLogo from './assets/agent-logos/gemini.svg';
 import opencodeLogo from './assets/agent-logos/opencode.svg';
 import claudeLogo from './assets/agent-logos/claude.svg';
 import hermesLogo from './assets/agent-logos/hermes.svg';
 import cursorLogo from './assets/agent-logos/cursor.svg';
 import qoderLogo from './assets/agent-logos/qoder.svg';
-import doubaoLogo from './assets/agent-logos/doubao.svg';
 import zcodeLogo from './assets/agent-logos/zcode.svg';
 import kimicodeLogo from './assets/agent-logos/kimicode.svg';
-import traeLogo from './assets/agent-logos/trae.svg';
 import piLogo from './assets/agent-logos/pi.png';
 import antigravityLogo from './assets/agent-logos/antigravity.png';
 import deepseekHarnessLogo from './assets/agent-logos/deepseek-harness.svg';
@@ -74,13 +71,6 @@ export const AGENT_LOGOS: Record<string, AgentLogo> = {
     hex: '#3941FF',
     source: 'https://asvg.app/icons/codex',
   },
-  gemini: {
-    src: geminiLogo,
-    tile: 'light',
-    fit: 'contain',
-    hex: '#3186FF',
-    source: 'https://asvg.app/icons/gemini',
-  },
   opencode: {
     src: opencodeLogo,
     tile: 'light',
@@ -116,13 +106,6 @@ export const AGENT_LOGOS: Record<string, AgentLogo> = {
     hex: '#2ADB5C',
     source: 'https://asvg.app/icons/qoder',
   },
-  doubao: {
-    src: doubaoLogo,
-    tile: 'light',
-    fit: 'contain',
-    hex: '#1E37FC',
-    source: 'https://asvg.app/icons/doubao',
-  },
   zcode: {
     src: zcodeLogo,
     tile: 'light',
@@ -136,22 +119,6 @@ export const AGENT_LOGOS: Record<string, AgentLogo> = {
     fit: 'contain',
     hex: '#1783FF',
     source: 'https://asvg.app/icons/kimi-code',
-  },
-  trae: {
-    src: traeLogo,
-    // A104：补上 Trae 的官方符号（绿色「C 形机脸 + 双菱形眼」）。
-    // 之前 descriptor 里 `icon` 刻意留空、走首字母色块，是因为拿不到官方
-    // 素材；现在从 asvg.app 取到官方 SVG（与 favicon 同色 #32F08C，
-    // 已对照 trae.com.cn 的 favicon.png 核对过），不再需要那个兜底。
-    //
-    // 走 `light` 底衬而不是把 favicon 的深色底烤进去：项目里 11/13 个 logo
-    // 都是这条路径（浅色底衬 + contain），绿色符号在浅底上与 qoder 同档，
-    // 而一枚近黑圆点会是一片浅灰头像里最重的一块。官方深色版本见
-    // trae.com.cn 的 favicon，品牌识别由符号本身承担。
-    tile: 'light',
-    fit: 'contain',
-    hex: '#32F08C',
-    source: 'https://asvg.app/icons/trae',
   },
   pi: {
     src: piLogo,

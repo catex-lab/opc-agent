@@ -10,18 +10,20 @@
 |---|---|---|
 | `workbuddy.svg` | WorkBuddy | Tencent |
 | `codex.svg` | Codex | OpenAI |
-| `gemini.svg` | Gemini | Google |
 | `opencode.svg` | OpenCode | SST |
 | `claude.svg` | Claude Code | Anthropic |
 | `hermes.svg` | Hermes | Nous Research |
 | `cursor.svg` | Cursor | Cursor |
-| `qoder.svg` | Qoder | Alibaba |
-| `doubao.svg` | 豆包 | ByteDance |
+| `qoder.svg` | Qoder / Qoder CN | Alibaba |
 | `zcode.svg` | ZCode | 智谱 (Z.AI) |
-| `kimicode.svg` | Kimi | Moonshot |
+| `kimicode.svg` | Kimi Code CLI | Moonshot |
 | `pi.png` | Pi | Earendil Works |
 | `antigravity.png` | Antigravity CLI | Google |
-| `trae.svg` | Trae | ByteDance |
+| `deepseek-harness.svg` | DeepSeek Harness | DeepSeek |
+| `qwen.svg` | Qwen Code | Alibaba |
+| `grok.svg` | Grok Build | xAI |
+| `deveco.png` | DevEco Code | Huawei |
+| `devin.svg` | Devin CLI | Cognition |
 
 所有产品名称、标识与商标归各自所有者。本项目与上述公司**均无隶属、合作或背书关系**。
 

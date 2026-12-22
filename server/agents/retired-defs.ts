@@ -274,10 +274,9 @@ export const RETIRED_RAW_DEFS: AgentDefinition[] = [
       eventCapabilities: ['tool', 'usage'],
       description:
         '字节 Trae 的官方终端 Agent（traecli），支持非交互 exec、JSONL 事件流与沙箱权限；与 IDE 共用同一账号',
-      // A104：接上官方 logo（src/assets/agent-logos/trae.svg，取自 asvg.app，
-      // 与 trae.com.cn 的 favicon 同色 #32F08C）。
-      // 原先这里留空走「首字母色块」，注释写的是「没有官方 logo 素材」——
-      // 那个理由现在已经不成立，素材已落地，故连同注释一起替换。
+      // A104：曾接上官方 logo（src/assets/agent-logos/trae.svg，取自 asvg.app，
+      // 与 trae.com.cn 的 favicon 同色 #32F08C）；Trae 下线后该素材已从仓库移除，
+      // 历史会话走首字母色块兜底。
       icon: 'trae',
       command: 'traecli',
       installHint:
