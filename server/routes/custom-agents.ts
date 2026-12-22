@@ -52,6 +52,7 @@ import { reconcileWorkbuddyResumeTokens } from '../agents/wbRootEpoch.js';
 import { loginFlowStatus, startLoginFlow } from '../agents/loginFlow.js';
 import { verifyCredential } from '../credential-verify.js';
 import { modelRoutesForAgent } from '../modelRoutes.js';
+import { channelModelEntriesFor } from '../model-channels.js';
 import { routeLabel, routeToValue } from '../../shared/model-route.js';
 import { withObservedCapabilities } from './agent-roster.js';
 
@@ -527,10 +528,14 @@ app.get("/api/agents/:agentId/models", async (req, res) => {
       source: `用户自定义路由 · ${route.providerId ?? route.modelId}`,
       agentIds: [agentId],
     }));
+    // 模型通道里勾选给这个 Agent 的模型：同样走「平级可选组」通道（不改 models 数组的
+    // 四档语义）。选中后以裸模型名下发，地址与 Key 由通道在 spawn 时按作用域注入。
+    const channelModels = channelModelEntriesFor(agentId);
     const configuredIds = new Set(baseConfigured.map(m => m.id));
     const configured = [
       ...baseConfigured,
-      ...userRoutes.filter(route => !configuredIds.has(route.id)),
+      ...channelModels.filter(route => !configuredIds.has(route.id)),
+      ...userRoutes.filter(route => !configuredIds.has(route.id) && !channelModels.some(ch => ch.id === route.id)),
     ];
     const models = await registry.modelsFor(agentId);
     // ACP 现场发现状态与聊天菜单的可选性分开：Hermes 有清单但不可切，

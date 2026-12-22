@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import path from 'path';
 import fs from 'fs';
 import { dataDirPath } from './paths.js';
+import { redactKnownSecrets } from './secret-registry.js';
 // A98：项目路径归一与显示名。纯函数模块（只依赖 crypto / path），
 // 不会反过来 import db.ts，所以这里引用它是安全的。
 import { normalizeProjectPath, defaultProjectName } from './project-key.js';
@@ -2501,8 +2502,20 @@ export function getMessage(id: string): DbMessage | undefined {
   return stmt.get(bind(id)) as unknown as DbMessage | undefined;
 }
 
+// 输出侧脱敏（设计文档 §五）：模型把已存的 Key 原样吐回正文 / 工具输出时，
+// 落库前统一替换成掩码 —— 会话库会被导出、备份、发给别人看，不能带明文密钥。
+function redactMessageInput(message: DbMessageInput): DbMessageInput {
+  return {
+    ...message,
+    content: redactKnownSecrets(message.content),
+    ...(typeof message.blocks === 'string' ? { blocks: redactKnownSecrets(message.blocks) } : {}),
+    ...(typeof message.tool_calls === 'string' ? { tool_calls: redactKnownSecrets(message.tool_calls) } : {}),
+  };
+}
+
 // 创建消息
-export function createMessage(message: DbMessageInput): DbMessage {
+export function createMessage(input: DbMessageInput): DbMessage {
+  const message = redactMessageInput(input);
   const stmt = db.prepare(`
     INSERT INTO messages (id, session_id, role, kind, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks, subagent_name)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -2557,22 +2570,29 @@ export function updateMessage(
   const existing = getMessage(id);
   const fields: string[] = [];
   const values: Array<string | null> = [];
+  // 落库前脱敏：正文 / 工具输出 / 块里出现的已存 Key 一律换成掩码
+  const safe = {
+    ...updates,
+    ...(typeof updates.content === 'string' ? { content: redactKnownSecrets(updates.content) } : {}),
+    ...(typeof updates.tool_calls === 'string' ? { tool_calls: redactKnownSecrets(updates.tool_calls) } : {}),
+    ...(typeof updates.blocks === 'string' ? { blocks: redactKnownSecrets(updates.blocks) } : {}),
+  };
 
-  if (updates.content !== undefined) {
+  if (safe.content !== undefined) {
     fields.push('content = ?');
-    values.push(updates.content);
+    values.push(safe.content);
   }
-  if (updates.tool_calls !== undefined) {
+  if (safe.tool_calls !== undefined) {
     fields.push('tool_calls = ?');
-    values.push(updates.tool_calls);
+    values.push(safe.tool_calls);
   }
-  if (updates.images !== undefined) {
+  if (safe.images !== undefined) {
     fields.push('images = ?');
-    values.push(updates.images);
+    values.push(safe.images);
   }
-  if (updates.blocks !== undefined) {
+  if (safe.blocks !== undefined) {
     fields.push('blocks = ?');
-    values.push(updates.blocks);
+    values.push(safe.blocks);
   }
 
   if (fields.length === 0) return false;
@@ -2611,7 +2631,8 @@ export function createMessages(messages: DbMessageInput[]): void {
 
   db.exec('BEGIN');
   try {
-    for (const msg of messages) {
+    for (const rawMsg of messages) {
+      const msg = redactMessageInput(rawMsg);
       stmt.run(
         bind(msg.id),
         bind(msg.session_id),

@@ -38,7 +38,7 @@ import type { AgentDefinition } from '../../agents/definitions.js';
 import type { AgentEvent, PermissionDecision, SendContext } from '../../agents/types.js';
 import { PendingReplies } from '../../agents/channel.js';
 import { asAppendPrompt, mapSdkMessage, cliOverride, type TurnState } from '../../agents/adapters/sdk.js';
-import { agentSdkEnv, agentSpawnEnv } from '../../agent-credentials.js';
+import { agentSdkEnv, agentSpawnEnv, savedBaseUrlFor } from '../../agent-credentials.js';
 import {
   mapClaudeSdkMessage,
   loadSdk as loadClaudeSdk,
@@ -199,7 +199,9 @@ export class WorkbuddySdkPort implements AgentPort {
     // 答复槽属于**会话**，不属于某一轮：respondPermission 是 session 上的方法，
     // 放在 send() 里会让前端的答复永远找不到对象。
     const replies = new PendingReplies<PermissionDecision>();
-    const runtime = resolveSdkRuntime(applyWorkbuddyProfile(this.def.sdk, this.agentId));
+    const runtime = resolveSdkRuntime(applyWorkbuddyProfile(this.def.sdk, this.agentId), {
+      endpointOverride: savedBaseUrlFor(this.agentId),
+    });
     const accountEnv = sdkAccountEnvFor(this.agentId);
     const options: Record<string, unknown> = {
       ...runtime,

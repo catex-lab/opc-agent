@@ -42,16 +42,22 @@ export const ALWAYS_STRIP_ENV: readonly string[] = [
  *
  * 与定义表（AGENT_DEFS + RETIRED_RAW_DEFS 的 authEnvs / credential.keyEnv /
  * credential.baseUrlEnv）保持一致，另有登录流专用的 CODEBUDDY_AUTH_TOKEN /
- * CLAUDE_CODE_OAUTH_TOKEN。新增 Agent 或凭据变量时必须同步这里 ——
+ * CLAUDE_CODE_OAUTH_TOKEN，以及「模型通道」注入会用到的 base_url 类变量
+ * （ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN / OPENAI_BASE_URL /
+ * CODEBUDDY_BASE_URL）—— 后者必须在这里，否则未勾选通道的 Agent 会原样继承
+ * 宿主里的同名变量。新增 Agent 或凭据变量时必须同步这里 ——
  * verify-hardening 会拿定义表实际枚举结果做双向比对，漏一个就判红。
  */
 export const PROVIDER_CREDENTIAL_ENV_NAMES: readonly string[] = [
   'AI_GATEWAY_API_KEY',
   'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
   'ARK_API_KEY',
   'CLAUDE_CODE_OAUTH_TOKEN',
   'CODEBUDDY_API_KEY',
   'CODEBUDDY_AUTH_TOKEN',
+  'CODEBUDDY_BASE_URL',
   'COPILOT_GITHUB_TOKEN',
   'CURSOR_API_KEY',
   'DASHSCOPE_API_KEY',
@@ -68,6 +74,7 @@ export const PROVIDER_CREDENTIAL_ENV_NAMES: readonly string[] = [
   'MOONSHOT_API_KEY',
   'NVIDIA_API_KEY',
   'OPENAI_API_KEY',
+  'OPENAI_BASE_URL',
   'OPENCODE_API_KEY',
   'OPENROUTER_API_KEY',
   'QODERCN_PERSONAL_ACCESS_TOKEN',
@@ -82,8 +89,25 @@ const CUSTOM_KEY_PREFIX = 'OPC_CUSTOM_KEY_';
 
 const PROVIDER_SET = new Set(PROVIDER_CREDENTIAL_ENV_NAMES);
 
+/**
+ * 动态凭据变量名：用户在「模型通道 → 工具 Key」里自定义的变量名（如 `MY_TOOL_KEY`）。
+ *
+ * 静态名单只能覆盖厂商常用名；工具 Key 的变量名是用户填的，必须登记进来才能
+ * 在「没勾选的 Agent 进程里不出现」—— 否则宿主里恰好同名的变量会原样透传给
+ * 所有子进程。由 `model-channels.ts` 在存储变更时调用 `setDynamicProviderEnvNames`。
+ */
+let dynamicProviderNames = new Set<string>();
+
+export function setDynamicProviderEnvNames(names: readonly string[]): void {
+  dynamicProviderNames = new Set(names.map(n => String(n).trim()).filter(Boolean));
+}
+
 export function isProviderCredentialEnvName(name: string): boolean {
-  return PROVIDER_SET.has(name) || name.startsWith(CUSTOM_KEY_PREFIX);
+  return (
+    PROVIDER_SET.has(name) ||
+    name.startsWith(CUSTOM_KEY_PREFIX) ||
+    dynamicProviderNames.has(name)
+  );
 }
 
 export interface AgentChildEnvOptions {

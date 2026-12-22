@@ -22,6 +22,7 @@ import { RunProjector } from './agents/projector.js';
 import { registry } from './agents/registry.js';
 import { runProfileOf } from './agents/capability.js';
 import { resolveStoredModelForAgent } from './model-routing.js';
+import { parseModelRouteValue } from '../shared/model-route.js';
 import type { PermissionMode } from './agents/definitions.js';
 import { publishRunEvent, runHub } from './run-hub.js';
 import { getEngineService } from './engine/index.js';
@@ -423,6 +424,10 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
           sessionId: session.id,
           cwd: memberCwd,
           model: resolvedModel,
+          // 群聊/工作流的一棒与单聊同口径：模型选型要下发成 ModelRoute（provider 路由 /
+          // 凭据引用 / 方言），否则 ACP 端口的归属闸与凭据闸拿不到它，带 provider 的
+          // 自定义路由在群里永远落回默认模型（单聊 direct.ts 早已下发，这里漏了）。
+          modelRoute: parseModelRouteValue(resolvedModel) ?? undefined,
           reasoningEffort: deps.reasoningEffort,
           permissionMode: deps.permissionMode || 'default',
           memoryCwd: session.cwd || undefined,

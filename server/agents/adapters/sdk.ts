@@ -42,7 +42,7 @@ import type {
   PermissionDecision,
   SendContext,
 } from '../types.js';
-import type { AgentDefinition } from '../definitions.js';
+import type { AgentDefinition, SdkSpec } from '../definitions.js';
 import { resolveSdkRuntime, sdkAuthChildFor, type SdkRuntime } from '../sdkRuntime.js';
 import { applyWorkbuddyProfile, workbuddyKeyblobDisplay } from '../wbProductProfile.js';
 import { kbMcpServerSpec, KB_MCP_SERVER_NAME } from '../../kb/tool.js';
@@ -52,7 +52,7 @@ import { appendFailureAdvice } from '../recovery.js';
 // （见 node_modules/@tencent-ai/agent-sdk/lib/transport/process-transport.js），
 // 不走我们的 agentChildEnv 收口。必须在 options.env 里用 undefined 覆盖掉
 // 本机 token —— SDK 正是用 `undefined` 表示该变量不传给子进程（类型也允许）。
-import { agentSdkEnv, credentialLookupEnv } from '../../agent-credentials.js';
+import { agentSdkEnv, credentialLookupEnv, savedBaseUrlFor } from '../../agent-credentials.js';
 // P5 修2：首内容等待说明的看门狗（与 claude/codex 同一份）
 // A222：登录流全局单飞。探测必须先让路，且只在流活着时下发它的 URL。
 import { activeLoginFlowAuthUrl, isLoginFlowActive } from '../loginFlow.js';
@@ -338,7 +338,7 @@ export class SdkAdapter implements AgentProvider {
    * `resolveSdkRuntime`（与 `server/index.ts` 的模型/登录检查共用同一份逻辑），
    * 避免「适配器一套、HTTP 路由又一套」——那种分叉最后一定只修好一处。
    */
-  private readonly runtime: SdkRuntime;
+  private readonly runtimeDef: SdkSpec;
 
   /** 正在运行的调用：sessionId → 中止控制 */
   private active = new Map<string, { abort: () => void }>();
@@ -376,7 +376,17 @@ export class SdkAdapter implements AgentProvider {
 
   constructor(def: AgentDefinition) {
     this.descriptor = def.descriptor;
-    this.runtime = resolveSdkRuntime(applyWorkbuddyProfile(def.sdk, def.descriptor.id));
+    this.runtimeDef = def.sdk ?? {};
+  }
+
+  /**
+   * 每次使用时重新解析：设置页 / 模型通道改了 baseUrl 之后，下一次会话
+   * 就能生效，不必重启应用（原来是构造器里算一次的死快照）。
+   */
+  private get runtime(): SdkRuntime {
+    return resolveSdkRuntime(applyWorkbuddyProfile(this.runtimeDef, this.descriptor.id), {
+      endpointOverride: savedBaseUrlFor(this.descriptor.id),
+    });
   }
 
   // ============= 探测 =============

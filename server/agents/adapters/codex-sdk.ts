@@ -34,7 +34,7 @@
  */
 
 import fs from 'node:fs';
-import { credentialLookupEnv } from '../../agent-credentials.js';
+import { agentSpawnEnv, credentialLookupEnv, savedBaseUrlFor } from '../../agent-credentials.js';
 import { normalizeSessionCapabilities, type CapabilityDecl, type CapabilityInput } from '../../../shared/agent-capabilities.js';
 import { injectionDeclFor } from '../../extensions/targets.js';
 import path from 'node:path';
@@ -312,7 +312,19 @@ export class CodexSdkAdapter implements AgentProvider {
       let tokens = 0;
       try {
         const { Codex } = await loadSdk();
-        const codex = new Codex(bundledPathOption());
+        // 与 v2 app-server 端口同口径：净化后的 env（只带该 Agent 自己的凭据/通道变量）
+        // + baseUrl 走 SDK 的 --config openai_base_url 覆盖。
+        const rawEnv = agentSpawnEnv(this.descriptor.id);
+        const childEnv: Record<string, string> = {};
+        for (const [k, v] of Object.entries(rawEnv)) {
+          if (typeof v === 'string') childEnv[k] = v;
+        }
+        const baseUrl = savedBaseUrlFor(this.descriptor.id);
+        const codex = new Codex({
+          ...bundledPathOption(),
+          env: childEnv,
+          ...(baseUrl ? { baseUrl } : {}),
+        });
         // 续接时**不传** sandboxMode：`codex exec resume` 没有这个选项，
         // 传了只会让续接失败；沿用创建会话时的沙箱（与 CLI 通道一致）。
         const threadOptions: ThreadOptions = {

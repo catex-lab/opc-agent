@@ -42,7 +42,7 @@ import { unstable_v2_authenticate } from '@tencent-ai/agent-sdk';
 import { findDef } from './definitions.js';
 import { applyWorkbuddyProfile, invalidateWorkbuddyProfile } from './wbProductProfile.js';
 import { resolveSdkRuntime, sdkAuthChildFor, type SdkRuntime } from './sdkRuntime.js';
-import { agentSdkEnv } from '../agent-credentials.js';
+import { agentSdkEnv, savedBaseUrlFor } from '../agent-credentials.js';
 
 /** 与 SDK 默认 300000 对齐：给用户在浏览器里完成登录留出真实时间 */
 export const LOGIN_FLOW_TIMEOUT_MS = 300_000;
@@ -172,7 +172,9 @@ export function startLoginFlow(
 
   const runtime =
     options.runtime ??
-    resolveSdkRuntime(applyWorkbuddyProfile(findDef(agentId)?.sdk, agentId));
+    resolveSdkRuntime(applyWorkbuddyProfile(findDef(agentId)?.sdk, agentId), {
+      endpointOverride: savedBaseUrlFor(agentId),
+    });
   const timeoutMs = options.timeoutMs ?? LOGIN_FLOW_TIMEOUT_MS;
   const authenticate =
     options.authenticateImpl ??

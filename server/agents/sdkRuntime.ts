@@ -119,7 +119,12 @@ export function expandHome(p: string): string {
   return p;
 }
 
-export function resolveSdkRuntime(spec?: SdkSpec): SdkRuntime {
+/**
+ * @param opts.endpointOverride 运行期端点覆盖（模型通道 / 设置页保存的 baseUrl）
+ *   优先于定义表里的静态 endpoint —— 这是「WorkBuddy 地址存而不注入」的修复：
+ *   以前 baseUrl 只落在 agent-credentials.json 里，SDK runtime 永远读定义表快照。
+ */
+export function resolveSdkRuntime(spec?: SdkSpec, opts?: { endpointOverride?: string }): SdkRuntime {
   const env: Record<string, string> = { ...(spec?.env ?? {}) };
   if (spec?.configDir) {
     const configDir = expandHome(spec.configDir);
@@ -153,9 +158,10 @@ export function resolveSdkRuntime(spec?: SdkSpec): SdkRuntime {
     console.warn('[SDK] A216：官方产品配置快照不可读，回落到声明式 environment/endpoint');
   }
 
+  const override = (opts?.endpointOverride ?? '').trim().replace(/\/+$/, '');
   const plan = planSdkRuntime({
     environment: spec?.environment,
-    endpoint: spec?.endpoint,
+    endpoint: override || spec?.endpoint,
     hasProductConfig,
   });
   // A231-C：WorkBuddy 模型网关按 UA 区分客户端形态，对 SDK 注入的

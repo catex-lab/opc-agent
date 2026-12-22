@@ -80,6 +80,7 @@ import {
   loadAgentCredentials,
   maskCredential,
   saveCredential,
+  savedBaseUrlFor,
 } from "./agent-credentials.js";
 // auth 类错误（401/凭据失效）的自动善后：对该 Agent 立刻 re-probe 一次。
 // 与群聊 turn-runner 走同一个模块 —— 单聊、群聊的口径必须一致。
@@ -122,6 +123,7 @@ import { registerAcpSessionRoutes } from "./routes/acp-sessions.js";
 import { registerAgentSubagentRoutes } from "./routes/agent-subagents.js";
 import { registerCustomAgentRoutes } from "./routes/custom-agents.js";
 import { registerModelRouteRoutes } from "./routes/model-routes.js";
+import { registerModelChannelRoutes } from "./routes/model-channels.js";
 import { registerChatRoutes, type ChatRoutesDeps } from "./routes/chat.js";
 import { registerVendorComponentRoutes } from "./routes/vendor-components.js";
 // 重做 P1：新执行层（OPC_ENGINE=v2 时才注册 /api/v2/runs/*，默认关闭）
@@ -551,7 +553,10 @@ function sdkRuntimeFor(agentId: string) {
   // A211：WorkBuddy 的三项参数不再吃定义表里的静态快照，而是从官方产品配置
   // 运行时派生（其它 SDK Agent 原样）。与 SdkAdapter 构造器共用同一个函数，
   // 避免两处各自解析再次分叉。
-  return resolveSdkRuntime(applyWorkbuddyProfile(findDef(agentId)?.sdk, agentId));
+  return resolveSdkRuntime(applyWorkbuddyProfile(findDef(agentId)?.sdk, agentId), {
+    // 设置页 / 模型通道保存的 baseUrl 必须进 SDK endpoint（以前存而不注入）
+    endpointOverride: savedBaseUrlFor(agentId),
+  });
 }
 
 // 检查 WorkBuddy（SDK 通道）的登录状态
@@ -908,6 +913,8 @@ registerSdkAccountRoutes(app);
 
 // 用户自定义模型路由：与凭据分离，只存 provider/model 与引用名。
 registerModelRouteRoutes(app);
+// 模型通道 + 工具 Key（设置 → 模型通道）。与模型路由分开：通道存地址/Key/模型，路由只存 provider/model 引用。
+registerModelChannelRoutes(app);
 
 
 // ============= 会话 API =============

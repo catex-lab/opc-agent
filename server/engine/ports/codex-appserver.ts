@@ -47,7 +47,8 @@ import { bundledBinary } from '../../agents/adapters/codex-sdk.js';
 import { codexSandboxFor } from '../../agents/permissions.js';
 import { killProcessTree } from '../../agents/probe.js';
 import { sdkAccountEnvFor } from '../../sdk-accounts.js';
-import { agentSpawnEnv } from '../../agent-credentials.js';
+import { agentSpawnEnv, savedBaseUrlFor } from '../../agent-credentials.js';
+import { codexBaseUrlConfigArgs } from '../../codex-launch.js';
 import { normalizePermissionOptions, type PermissionOption } from '../../../shared/permissions.js';
 import type { ScenarioTool } from '../../../shared/scenarios.js';
 import {
@@ -667,7 +668,10 @@ export class CodexAppServerPort implements AgentPort {
       throw new PortError('Codex 运行组件未就绪（找不到 codex 可执行文件）', false, 'not_installed');
     }
     const accountEnv = sdkAccountEnvFor(this.agentId);
-    return spawn(bin, ['app-server'], {
+    // 模型通道 / 设置页保存的 base_url 走启动参数（新版 Codex 只认 Responses 协议，
+    // 且地址由配置键 openai_base_url 决定；旧的环境变量注入已失效）。
+    const configArgs = codexBaseUrlConfigArgs(savedBaseUrlFor(this.agentId));
+    return spawn(bin, ['app-server', ...configArgs], {
       cwd: process.cwd(),
       // 统一走 agentChildEnv 出口：剔除本机 token / 别家 Key / CDP 等敏感变量，
       // 只注入该 Agent 自己的凭据与 SDK 账号变量。

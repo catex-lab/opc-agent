@@ -47,6 +47,16 @@ import path from 'path';
 import { allAgentDefs, findDef, isRetiredAgentId } from './agents/definitions.js';
 import { dataDirPath } from './paths.js';
 import { agentChildEnv, agentSdkEnvOverlay } from './child-env.js';
+import { maskCredential } from './credential-mask.js';
+import { registerKnownSecrets } from './secret-registry.js';
+import { setCredentialRefResolver } from './credential-ref.js';
+import {
+  channelBaseUrlFor,
+  channelEnvFor,
+  channelProvidesEnvName,
+} from './model-channels.js';
+
+export { maskCredential };
 import {
   credentialCryptoBackend,
   credentialCryptoUnavailableReason,
@@ -185,6 +195,17 @@ function migratePlaintextStore(rawText: string): void {
   }
 }
 
+function registerStoreSecrets(store: Store): void {
+  const keys: string[] = [];
+  for (const raw of Object.values(store)) {
+    const norm = normalizeEntry(raw);
+    for (const p of Object.values(norm.profiles)) {
+      if (p.key) keys.push(p.key);
+    }
+  }
+  registerKnownSecrets(keys);
+}
+
 function readStore(): Store {
   if (cache) return cache;
   let raw: string;
@@ -194,6 +215,7 @@ function readStore(): Store {
     // 文件不存在：当成「还没配过」
     lockedReason = null;
     cache = {};
+    registerStoreSecrets(cache);
     return cache;
   }
   let parsed: unknown;
@@ -204,6 +226,7 @@ function readStore(): Store {
     // 解析失败时用户手写的凭据还在，覆盖等于静默销毁它。
     lockedReason = null;
     cache = {};
+    registerStoreSecrets(cache);
     return cache;
   }
 
@@ -215,6 +238,7 @@ function readStore(): Store {
           ? (credentialCryptoUnavailableReason() ?? 'no-key')
           : 'decrypt-failed';
       cache = {};
+      registerStoreSecrets(cache);
       return cache;
     }
     lockedReason = null;
@@ -223,6 +247,7 @@ function readStore(): Store {
     } catch {
       cache = {};
     }
+    registerStoreSecrets(cache);
     return cache;
   }
 
@@ -233,6 +258,7 @@ function readStore(): Store {
     migratePlaintextStore(raw);
   }
   cache = store;
+  registerStoreSecrets(cache);
   return cache;
 }
 
@@ -256,6 +282,7 @@ function writeStore(next: Store): void {
     /* Windows 上 chmod 语义有限，失败不影响功能 */
   }
   cache = next;
+  registerStoreSecrets(next);
   migrationError = null;
   // 写入已是加密态（或明确降级态）后，遗留的明文 .bak 不该继续躺在盘上
   try {
@@ -315,7 +342,22 @@ export function credentialEnvFor(agentId: string): Record<string, string> {
   return out;
 }
 
-/** 该 Agent 允许透传 / 注入的凭据变量名（authEnvs + credential.keyEnv + baseUrlEnv） */
+/**
+ * 各 Agent 原生会读取的 base_url / 鉴权令牌类变量。
+ *
+ * 这些变量已进 child-env 的净化名单（未授权的 Agent 不继承宿主同名变量），
+ * 所以这里必须把「本 Agent 自己认的」重新放行，否则用户自己 export 的
+ * ANTHROPIC_BASE_URL / OPENAI_BASE_URL 会被净化误伤。
+ */
+const AGENT_BASE_URL_ENVS: Record<string, readonly string[]> = {
+  claude: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN'],
+  codex: ['OPENAI_BASE_URL'],
+  qwen: ['OPENAI_BASE_URL'],
+  workbuddy: ['CODEBUDDY_BASE_URL'],
+  opencode: ['OPENAI_BASE_URL', 'ANTHROPIC_BASE_URL'],
+};
+
+/** 该 Agent 允许透传 / 注入的凭据变量名（authEnvs + credential.keyEnv + baseUrlEnv + 原生 base_url 变量） */
 export function allowedCredentialEnvNames(agentId: string): string[] {
   const def = findDef(agentId);
   if (!def) return [];
@@ -323,42 +365,61 @@ export function allowedCredentialEnvNames(agentId: string): string[] {
   for (const n of def.authEnvs ?? []) names.add(n);
   for (const n of def.credential?.keyEnv ?? []) names.add(n);
   if (def.credential?.baseUrlEnv) names.add(def.credential.baseUrlEnv);
+  for (const n of AGENT_BASE_URL_ENVS[agentId] ?? []) names.add(n);
   return [...names];
 }
 
 /**
  * 拉起某个 Agent 子进程时用的完整 env：宿主 env（已剔除敏感项）+
- * 该 Agent 已保存的凭据（按需注入）+ 调用方显式变量。
+ * 该 Agent 已保存的凭据（按需注入）+ 模型通道/工具 Key（作用域内才注入）+
+ * 调用方显式变量。
+ *
+ * 叠加次序：已存凭据 < 模型通道 < 显式变量（sdk 多账号 / 运行时参数优先）。
+ * 通道的变量名也进 allow 名单，否则会被 child-env 当成「别家 Key」剔掉。
  */
 export function agentSpawnEnv(
   agentId: string,
   extra: Record<string, string | undefined> = {}
 ): NodeJS.ProcessEnv {
+  const channelEnv = channelEnvFor(agentId);
   return agentChildEnv(
-    { ...credentialEnvFor(agentId), ...extra },
-    { allowCredentialEnv: allowedCredentialEnvNames(agentId) }
+    { ...credentialEnvFor(agentId), ...channelEnv, ...extra },
+    {
+      allowCredentialEnv: [
+        ...allowedCredentialEnvNames(agentId),
+        ...Object.keys(channelEnv),
+      ],
+    }
   );
 }
 
 /**
  * 厂商 SDK 通道用的 env 覆盖层（见 child-env.ts agentSdkEnvOverlay）：
- * 把宿主里的敏感变量显式置 undefined 抹掉，再叠加该 Agent 的已存凭据与显式变量。
+ * 把宿主里的敏感变量显式置 undefined 抹掉，再叠加该 Agent 的已存凭据、
+ * 模型通道（作用域内）与显式变量。
  */
 export function agentSdkEnv(
   agentId: string,
   extra: Record<string, string | undefined> = {}
 ): Record<string, string> {
+  const channelEnv = channelEnvFor(agentId);
   return agentSdkEnvOverlay(
-    { ...credentialEnvFor(agentId), ...extra },
-    { allowCredentialEnv: allowedCredentialEnvNames(agentId) }
+    { ...credentialEnvFor(agentId), ...channelEnv, ...extra },
+    {
+      allowCredentialEnv: [
+        ...allowedCredentialEnvNames(agentId),
+        ...Object.keys(channelEnv),
+      ],
+    }
   );
 }
 
 /**
- * 仅用于**进程内**「这个 Agent 是否已配置凭据」的判定：process.env + 已保存凭据的只读视图。
+ * 仅用于**进程内**「这个 Agent 是否已配置凭据」的判定：process.env + 已保存凭据
+ * + 模型通道/工具 Key 的只读视图。
  *
  * ⚠️ 绝不能把它传给 spawn / SDK —— 那会把全部厂商 Key 又塞回子进程。
- * 不传 agentId 时叠加全部已保存凭据（供跨 Agent 的通用判定）；传了只叠加该 Agent。
+ * 不传 agentId 时叠加全部已保存凭据与全部通道（供跨 Agent 的通用判定）；传了只叠加该 Agent。
  */
 export function credentialLookupEnv(agentId?: string): NodeJS.ProcessEnv {
   const store = readStore();
@@ -373,6 +434,13 @@ export function credentialLookupEnv(agentId?: string): NodeJS.ProcessEnv {
     if (spec.baseUrlEnv) {
       const base = (entry.baseUrl ?? '').trim().replace(/\/+$/, '');
       if (base) out[spec.baseUrlEnv] = base;
+    }
+  }
+  if (agentId) {
+    Object.assign(out, channelEnvFor(agentId));
+  } else {
+    for (const def of allAgentDefs()) {
+      Object.assign(out, channelEnvFor(def.descriptor.id));
     }
   }
   return out;
@@ -392,14 +460,35 @@ export function loadAgentCredentials(): void {
 
 /**
  * 掩码：只露头尾，够用户确认「填的是哪一把」而不泄露全文。
- * 全应用唯一口径（P0-05）：其他地方一律调用 maskCredential，不许各写一套头尾长度。
+ * 全应用唯一口径（P0-05）：定义在 credential-mask.ts，这里 re-export 保持旧调用点零改动。
  */
-export function maskCredential(key: string): string {
-  const v = key.trim();
-  if (!v) return '';
-  if (v.length <= 10) return `${v.slice(0, 2)}****`;
-  return `${v.slice(0, 6)}****${v.slice(-4)}`;
+
+/**
+ * 凭据闸查询（供 `credential-ref.ts` 的 resolver 使用）：设置页保存的凭据、
+ * 模型通道 / 工具 Key 提供的变量名都算「有凭据」。
+ *
+ * 以前只看 `process.env[ref]`，而 P0-05 之后设置页保存的 Key 不再写进进程环境，
+ * 于是「明明填了 Key，带 credentialRef 的自定义路由一发送就被凭据闸拒掉」。
+ */
+export function credentialRefAvailable(ref: string): boolean {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(ref)) return false;
+  if ((credentialLookupEnv()[ref] ?? '').trim().length > 0) return true;
+  return channelProvidesEnvName(ref);
 }
+
+/**
+ * 某个 Agent 生效的 base_url 覆盖：模型通道优先，其次是「登录配置」里保存的 baseUrl。
+ * 给 WorkBuddy 的 SDK endpoint 与 Codex 的启动参数用（这两家不走 baseUrlEnv 注入）。
+ */
+export function savedBaseUrlFor(agentId: string): string {
+  const fromChannel = channelBaseUrlFor(agentId);
+  if (fromChannel) return fromChannel;
+  return getRawCredential(agentId).baseUrl;
+}
+
+// 让 credential-ref.ts 的 hasCredentialRef 能看到应用内保存的凭据 / 通道 Key。
+// credential-ref 刻意不 import 本模块（避免拉起 DB），所以用 resolver 注入。
+setCredentialRefResolver(credentialRefAvailable);
 
 export interface CredentialView {
   agentId: string;

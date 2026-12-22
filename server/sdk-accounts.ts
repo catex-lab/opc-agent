@@ -18,6 +18,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { dataDirPath } from './paths.js';
+import { registerKnownSecrets } from './secret-registry.js';
+import {
+  credentialCryptoUnavailableReason,
+  decryptStoreText,
+  encryptStoreText,
+  isCredentialEncryptionReady,
+  isEncryptedEnvelope,
+} from './credential-crypto.js';
 
 export type SdkAccountMode = 'oauth' | 'apikey';
 
@@ -147,24 +155,132 @@ function ensureDefaultEntry(store: AgentAccountStore): AgentAccountStore {
   return store;
 }
 
+/** 已加密但当前环境解不开时置位：拒绝写入，避免覆盖丢数据 */
+let lockedReason: string | null = null;
+let migrationError: string | null = null;
+
+function parseRoot(parsed: unknown): RootStore {
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? (parsed as RootStore)
+    : {};
+}
+
+function registerAccountSecrets(store: RootStore): void {
+  const keys: string[] = [];
+  for (const agent of Object.values(store)) {
+    for (const acc of Object.values(agent.accounts ?? {})) {
+      if (acc?.apiKey) keys.push(acc.apiKey);
+    }
+  }
+  registerKnownSecrets(keys);
+}
+
+/**
+ * 明文 → 加密的一次性迁移（与 agent-credentials.ts 同一套：先备份 .bak →
+ * 写加密 tmp 并回读校验 → rename 覆盖 → 成功后删 .bak；失败保留原文件）。
+ */
+function migratePlaintextStore(p: string, rawText: string): void {
+  const tmpPath = `${p}.enc.tmp`;
+  try {
+    fs.copyFileSync(p, `${p}.bak`);
+    const encrypted = encryptStoreText(rawText);
+    fs.writeFileSync(tmpPath, encrypted, { encoding: 'utf8', mode: 0o600 });
+    const verify = decryptStoreText(fs.readFileSync(tmpPath, 'utf8'));
+    if (!verify.ok || verify.plain !== rawText) throw new Error('加密回读校验不一致');
+    fs.renameSync(tmpPath, p);
+    try {
+      fs.chmodSync(p, 0o600);
+    } catch {
+      /* Windows chmod 语义有限 */
+    }
+    migrationError = null;
+    try {
+      fs.unlinkSync(`${p}.bak`);
+    } catch {
+      /* 删除遗留备份失败不影响使用 */
+    }
+    console.log('[SdkAccounts] 多账号存储已从明文迁移为系统钥匙串加密存储');
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      /* 清临时文件失败不影响原文件 */
+    }
+    migrationError = (err as Error).message || 'migration-failed';
+    console.error('[SdkAccounts] 明文迁移失败（原文件保留未动）:', migrationError);
+  }
+}
+
 function readStore(): RootStore {
   const p = storeFilePath();
   try {
-    if (!fs.existsSync(p)) return {};
+    if (!fs.existsSync(p)) {
+      lockedReason = null;
+      return {};
+    }
     const raw = fs.readFileSync(p, 'utf8');
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as RootStore)
-      : {};
+    if (isEncryptedEnvelope(parsed)) {
+      const dec = decryptStoreText(raw);
+      if (!dec.ok) {
+        lockedReason =
+          dec.reason === 'no-key'
+            ? (credentialCryptoUnavailableReason() ?? 'no-key')
+            : 'decrypt-failed';
+        return {};
+      }
+      lockedReason = null;
+      try {
+        const store = parseRoot(JSON.parse(dec.plain));
+        registerAccountSecrets(store);
+        return store;
+      } catch {
+        return {};
+      }
+    }
+    lockedReason = null;
+    const store = parseRoot(parsed);
+    if (isCredentialEncryptionReady()) migratePlaintextStore(p, raw);
+    registerAccountSecrets(store);
+    return store;
   } catch {
     return {};
   }
 }
 
 function writeStore(store: RootStore): void {
+  if (lockedReason) {
+    throw new Error(
+      `多账号存储已加密，但当前环境无法解密（${lockedReason}），已拒绝覆盖以免丢失数据`
+    );
+  }
   const p = storeFilePath();
   fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, JSON.stringify(store, null, 2), { encoding: 'utf8', mode: 0o600 });
+  const plain = JSON.stringify(store, null, 2);
+  const payload = isCredentialEncryptionReady() ? encryptStoreText(plain) : plain;
+  const tmp = `${p}.tmp`;
+  fs.writeFileSync(tmp, payload, { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmp, p);
+  try {
+    fs.chmodSync(p, 0o600);
+  } catch {
+    /* Windows chmod 语义有限 */
+  }
+  registerAccountSecrets(store);
+  try {
+    if (fs.existsSync(`${p}.bak`)) fs.unlinkSync(`${p}.bak`);
+  } catch {
+    /* 清理遗留备份失败不影响保存 */
+  }
+}
+
+export function sdkAccountsStorageStatus(): { encrypted: boolean; locked: boolean; migrationError: string | null } {
+  readStore();
+  return {
+    encrypted: isCredentialEncryptionReady() && !lockedReason,
+    locked: Boolean(lockedReason),
+    migrationError,
+  };
 }
 
 function getAgentStore(agentId: string): AgentAccountStore {
