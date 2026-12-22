@@ -25,6 +25,10 @@
  *   I 内联间距裸数字    style={{ padding: 8 }}（stage 1 棘轮，只许减不许增）
  *   J 几何任意值        w-[188px] / h-[40px] / max-h-[190px] / top-[Npx]（同上）
  *   K CSS 离档值        离档 font-size 与离 4px 网格的 gap（同上）
+ *   M TS/TSX 裸色值     不经令牌的 hex / rgb（棘轮）
+ *   N CSS 裸色值        CSS 文件里的裸色（自定义属性声明 / alpha 遮罩除外）
+ *   O Tailwind 默认色板类  text-white / bg-black/5 这类调色板直写
+ *   R 未定义令牌引用    var(--x) 但 --x 不存在（运行时注入 / TDesign 自带除外）
  *
  * E 是反向保护：前四组防「绕过令牌」，E 防「令牌本身被改散」。
  * I/J/K 封堵审计报告点名的闸门盲区：不判对错，冻结当前存量、只许减不许增。
@@ -994,11 +998,101 @@ for (const file of files) {
 fixture('O', TW_PALETTE_RE, 'className="bg-black/5 text-white"', 'className="hover:bg-[var(--tc-fill-hover)] text-body"');
 ratchet('O', 'Tailwind 默认色板类只许减不许增（白名单文件除外）', twPaletteHits.length, TW_PALETTE_BASELINE, twPaletteHits.slice(0, 12).join(' | '));
 
+// ── R：未定义令牌引用（2026-12-22）──────────────────────────────────
+/**
+ * 为什么补这一组
+ *
+ * 前三组防「绕过令牌」，但拦不住「写了 var(--x) 而 --x 根本不存在」：
+ * 浏览器对未定义的自定义属性不报错，整条声明在计算值阶段失效 ——
+ * 轻则静默回退到兜底裸色 / 继承色，重则 hover 背景、圆角直接消失。
+ * 这类缺陷在源码里看着「走了令牌」，运行时却什么都没发生。
+ *
+ * 定义来源三处，缺一不可：
+ *   1. src 下所有 CSS / TS / TSX 里的自定义属性声明；
+ *   2. TDesign 自带样式表（--td-* 字体 / 圆角 / 错误色由它定义）；
+ *      ⚠️ 需要 node_modules 已安装（CI 在 npm ci 之后跑本闸门）；
+ *   3. 运行时注入白名单（组件 / JS 动态写入的变量，见下）。
+ * 注释先抹掉；`var(--prefix-${x})` 这类动态拼接跳过（静态无法判定）。
+ */
+const RUNTIME_VAR_PREFIXES = ['--opc-']; // uiPrefs / 玻璃态运行时写入
+const RUNTIME_VAR_NAMES = new Map([
+  ['--tile', '组件内联 style 注入（模板 / Agent 图标块）'],
+  ['--ui-status-color', 'StatusDot 内联注入'],
+  ['--ui-status-ring', 'StatusDot 内联注入'],
+  ['--tc-primary-width', 'App 分栏拖拽写入'],
+  ['--tc-workspace-width', 'WorkspaceResizer / uiPrefs 写入'],
+  ['--tc-card-min', 'NewChatView 内联注入'],
+  ['--tc-glow-brightness', '运行时亮度旋钮（tokens.css 自带 fallback 1）'],
+]);
+const TDESIGN_TOKEN_CSS = [
+  path.join(ROOT, 'node_modules', 'tdesign-react', 'es', 'style', 'index.css'),
+  path.join(ROOT, 'node_modules', '@tdesign', 'web-components-chat', 'esm', 'style', 'index.css'),
+];
+const definedVars = new Set();
+const VAR_DEF_RE = /(?:^|[\s{;])(--[\w-]+)\s*:/g;
+for (const file of [...cssAll, ...files, ...TDESIGN_TOKEN_CSS]) {
+  if (!fs.existsSync(file)) continue;
+  const txt = blankComments(fs.readFileSync(file, 'utf8'));
+  VAR_DEF_RE.lastIndex = 0;
+  let m;
+  while ((m = VAR_DEF_RE.exec(txt)) !== null) definedVars.add(m[1]);
+}
+const VAR_USE_RE = /var\(\s*(--[\w-]+)/g;
+function isRuntimeVar(name) {
+  return RUNTIME_VAR_NAMES.has(name) || RUNTIME_VAR_PREFIXES.some(p => name.startsWith(p));
+}
+function undefinedVarsIn(text) {
+  const out = [];
+  const lines = blankComments(text).split(/\r?\n/);
+  lines.forEach((line, i) => {
+    VAR_USE_RE.lastIndex = 0;
+    let m;
+    while ((m = VAR_USE_RE.exec(line)) !== null) {
+      const name = m[1];
+      const next = line[m.index + m[0].length] ?? '';
+      if (next === '$' || next === '*') continue; // 动态拼接，静态无法判定
+      if (isRuntimeVar(name) || definedVars.has(name)) continue;
+      out.push({ line: i + 1, name });
+    }
+  });
+  return out;
+}
+const undefinedVarHits = [];
+for (const file of [...cssAll, ...files]) {
+  const rel = path.relative(SRC, file).split(path.sep).join('/');
+  for (const h of undefinedVarsIn(fs.readFileSync(file, 'utf8'))) {
+    undefinedVarHits.push(`${rel}:${h.line} ${h.name}`);
+  }
+}
+ok(
+  undefinedVarsIn('.x { color: var(--tc-ghost); }').length === 1,
+  '[自检] R 能抓到未定义令牌引用',
+  '定义表或解析写错了，0 处命中不可信'
+);
+ok(
+  undefinedVarsIn('.x { color: var(--tc-text-default); }').length === 0,
+  '[自检] R 不误伤已定义令牌'
+);
+ok(
+  undefinedVarsIn('/* var(--tc-ghost) */').length === 0,
+  '[自检] R 不把注释里的示例当引用'
+);
+ok(
+  undefinedVarsIn('`var(--tc-cap-${key})`').length === 0,
+  '[自检] R 跳过动态拼接的变量名'
+);
+ok(
+  undefinedVarsIn('.x { background: var(--opc-bubble-alpha); }').length === 0,
+  '[自检] R 放行运行时注入白名单'
+);
+ratchet('R', '未定义令牌引用只许减不许增（运行时注入 / TDesign 自带 / 动态拼接除外）', undefinedVarHits.length, 0, undefinedVarHits.slice(0, 12).join(' | '));
+
 if (DUMP) {
-  console.log('\n闸门盲区（M/N/O）命中：');
+  console.log('\n闸门盲区（M/N/O/R）命中：');
   console.log(`  TS/TSX 裸色值 ${rawTsHits.length}：${rawTsHits.slice(0, 20).join(' | ') || '（无）'}`);
   console.log(`  CSS 裸色值 ${rawCssHits.length}：${rawCssHits.slice(0, 20).join(' | ') || '（无）'}`);
   console.log(`  默认色板类 ${twPaletteHits.length}：${twPaletteHits.join(' | ') || '（无）'}`);
+  console.log(`  未定义令牌引用 ${undefinedVarHits.length}：${undefinedVarHits.slice(0, 20).join(' | ') || '（无）'}`);
   console.log('');
 }
 
