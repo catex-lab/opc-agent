@@ -16,7 +16,7 @@ import {
   Switch,
   Checkbox
 } from 'tdesign-react';
-import { Bot, Sparkles, Code, FileText, Globe, Lightbulb, Monitor, Sun, Moon, KeyRound, X, Brain, ShieldAlert, Layers, Info, UserRound, Plus, PencilLine, Trash2, Check, CircleCheck, CircleX, RefreshCw, Power, Minimize2, HelpCircle, Database } from 'lucide-react';
+import { Bot, Sparkles, Code, FileText, Globe, Lightbulb, Monitor, Sun, Moon, KeyRound, X, Brain, ShieldAlert, Layers, Info, UserRound, Plus, PencilLine, Trash2, Check, CircleCheck, CircleX, RefreshCw, Power, Minimize2, HelpCircle, Database, Network } from 'lucide-react';
 import { EnumSelect, type EnumSelectOption } from './EnumSelect';
 import { TcButton } from './TcButton';
 import { EmptyState } from './EmptyState';
@@ -47,6 +47,7 @@ import {
 } from '../i18n';
 import { ProviderSettings } from './ProviderSettings';
 import { ModelCatalogSettings } from './ModelCatalogSettings';
+import { ModelChannelSettings } from './ModelChannelSettings';
 import { ModelRouteSettings } from './ModelRouteSettings';
 import { MemoryPanel } from './MemoryPanel';
 import { PermissionRulesPanel } from './PermissionRulesPanel';
@@ -159,6 +160,7 @@ type SettingsSectionKey =
   | 'appearance'
   | 'startup'
   | 'login'
+  | 'channel'
   | 'models'
   | 'agents'
   | 'trash'
@@ -202,6 +204,9 @@ const SETTINGS_SECTIONS: Array<{
     Icon: Power,
   },
   { key: 'login', labelKey: 'settings.section.login', hintKey: 'settings.section.loginHint', Icon: KeyRound },
+  // 模型通道（API-KEY-CHANNEL-DESIGN-V2）：位于「登录配置」与「模型清单」之间 ——
+  // 它是「Key 从哪来」的配置，排在「模型有哪些」之前才顺。
+  { key: 'channel', labelKey: 'settings.section.channel', hintKey: 'settings.section.channelHint', Icon: Network },
   { key: 'models', labelKey: 'settings.section.models', hintKey: 'settings.section.modelsHint', Icon: Layers },
   { key: 'agents', labelKey: 'settings.section.agents', hintKey: 'settings.section.agentsHint', Icon: Bot },
   // B1：删除的东西去哪了。放在「关于」之前 —— 它是数据类设置，
@@ -1201,6 +1206,12 @@ export function SettingsPage({
         </div>
         )}
 
+        {/* ── 模型通道 ────────────────────────────────────────────
+            第三方厂商 API（地址 + Key + 模型名）的一次性配置，以及作用域
+            （哪些 Agent 能拿到 Key）。独立分区、独立存储（data/model-channels.json），
+            与「登录配置」的官方登录凭据是两套东西。 */}
+        {section === 'channel' && <ModelChannelSettings />}
+
         {/* ── 模型清单 ────────────────────────────────────────────
             模型菜单是运行时枚举出来的（CLI / SDK），缓存 24 小时。这一节把
             「枚举到几条、上次什么时候、从哪来」摆出来，并给一个手动刷新 ——
@@ -1208,6 +1219,11 @@ export function SettingsPage({
             T1-1：内容区大标题取消；原挂在标题旁的 ⓘ 说明降为表格下方一行小字。 */}
         {section === 'models' && (
         <div className="space-y-8">
+          <div>
+            <TcButton intent="text" onClick={() => setSection('channel')}>
+              {t('settings.channel.modelsLink')}
+            </TcButton>
+          </div>
           <ModelCatalogSettings onRefreshed={onModelsRefreshed} />
           {/* 用户登记的自定义 provider/model 路由。作为「模型清单」的子块，
               不新增导航分区（a28/a37 钉死了分区数量），保存/删除走事件总线

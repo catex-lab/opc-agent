@@ -41,6 +41,7 @@ export const EXPECTED_SECTIONS = [
   { key: 'appearance', label: '外观' },
   { key: 'startup', label: '启动与检测' },
   { key: 'login', label: '登录配置' },
+  { key: 'channel', label: '模型通道' },
   { key: 'models', label: '模型清单' },
   { key: 'agents', label: '自定义助手' },
   { key: 'trash', label: '最近删除' },
