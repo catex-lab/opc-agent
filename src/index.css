@@ -36,7 +36,7 @@ body {
      字（或一个词）单独掉到下一行 —— 中文排版里这就是「孤字」。
      它是可继承属性，因此 Shadow DOM 里的正文（ChatMarkdown）也会拿到。 */
   text-wrap: pretty;
-  background-color: rgb(var(--color-background));
+  background-color: var(--td-bg-color-page);
   color: rgb(var(--color-foreground));
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -1287,20 +1287,20 @@ h4 {
 
 /* 用户气泡：品牌色实心，但跟着透明度走 —— 只到 0.65 为止。
  *
- * 为什么这里要写死品牌色的 rgb 而不是用 `var(--td-brand-color)`：
- * CSS 变量本身不带 alpha 通道，没法给它「套一层 alpha」。要么用
- * `rgb(from ...)` 相对色语法（Electron 44 支持，但老内核会整条失效），
- * 要么在这里把两个主题的品牌色各写一遍。品牌色只有两个值（#1f1f1f /
- * #e5e5e5），写两行比赌内核版本稳。
+ * 为什么用 color-mix 而不是 `rgb(var(--td-brand-color) / α)`：
+ * CSS 变量本身不带 alpha 通道，没法直接给它「套一层 alpha」；相对色语法
+ * `rgb(from ...)` 老内核会整条失效。这里把品牌色按 `--opc-bubble-alpha`
+ * 混到透明底上：浅色品牌色 #1f1f1f / 深色 #e5e5e5 自动跟随主题，结果与
+ * 原来写死的 `rgb(31 31 31 / α)` / `rgb(229 229 229 / α)` 等价。
  *
  * 下限 0.65 的理由见 uiPrefs.ts 的 BUBBLE_ALPHA_FLOOR：白字压在 0.5 以下
  * 的深色气泡上会掉到 3.6:1。界面可以彻底透明，**自己说的话不行**。 */
 html[data-opc-glass='1'] .tc-bubble-user {
-  background-color: rgb(31 31 31 / var(--opc-bubble-alpha, 1));
-}
-
-html[data-opc-glass='1'].dark .tc-bubble-user {
-  background-color: rgb(229 229 229 / var(--opc-bubble-alpha, 1));
+  background-color: color-mix(
+    in srgb,
+    var(--td-brand-color) calc(var(--opc-bubble-alpha, 1) * 100%),
+    transparent
+  );
 }
 
 /* ── 浮层的磨砂底：透明之后「字还读得清」靠的是这一层 ───────────────────
@@ -1634,27 +1634,27 @@ html[data-opc-glass='1'] .tc-bubble-user {
  * hover / active 用**叠一层 background-image** 而不是改 alpha：t=0 时
  * 实色块已经是 alpha 1.0，alpha 没有上升空间了，只能改 RGB。叠一层
  * 10%/18% 的同向色在两种主题下都对 —— 浅色品牌色是深的，叠黑 = 变深；
- * 深色品牌色是浅的，叠白 = 变亮。两者都读作「按下去更实」。 */
+ * 深色品牌色是浅的，叠白 = 变亮。两者都读作「按下去更实」。
+ * 叠色用 `--tc-ink`：浅色是 #000、深色是 #fff，随主题翻转，所以一组
+ * 规则覆盖两套主题，不用再写 `.dark` 分支。 */
 html[data-opc-glass='1'] .tc-btn-brand:not(:disabled) {
   background-color: var(--tc-solid);
 }
 
 html[data-opc-glass='1'] .tc-btn-brand:hover:not(:disabled) {
   background-color: var(--tc-solid);
-  background-image: linear-gradient(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.1));
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--tc-ink) 10%, transparent),
+    color-mix(in srgb, var(--tc-ink) 10%, transparent)
+  );
 }
 
 html[data-opc-glass='1'] .tc-btn-brand:active:not(:disabled) {
   background-color: var(--tc-solid);
-  background-image: linear-gradient(rgb(0 0 0 / 0.18), rgb(0 0 0 / 0.18));
-}
-
-html[data-opc-glass='1'].dark .tc-btn-brand:hover:not(:disabled) {
-  background-image: linear-gradient(rgb(255 255 255 / 0.1), rgb(255 255 255 / 0.1));
-}
-
-html[data-opc-glass='1'].dark .tc-btn-brand:active:not(:disabled) {
-  background-image: linear-gradient(rgb(255 255 255 / 0.18), rgb(255 255 255 / 0.18));
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--tc-ink) 18%, transparent),
+    color-mix(in srgb, var(--tc-ink) 18%, transparent)
+  );
 }
 
 /* ── A26 → A103：分栏渐隐细线已移除 ─────────────────────────────────
@@ -2490,11 +2490,10 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:not(:di
 
 html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:not(:disabled) {
   background-color: var(--tc-solid) !important;
-  background-image: linear-gradient(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.1));
-}
-
-html[data-opc-glass='1'].dark .t-button--variant-base.t-button--theme-primary:hover:not(:disabled) {
-  background-image: linear-gradient(rgb(255 255 255 / 0.1), rgb(255 255 255 / 0.1));
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--tc-ink) 10%, transparent),
+    color-mix(in srgb, var(--tc-ink) 10%, transparent)
+  );
 }
 
 .t-button--variant-base:hover {
@@ -3750,7 +3749,7 @@ html[data-opc-glass='1'] [data-composer-send] {
 .tc-sel-sep {
   width: 1px;
   height: 14px;
-  background-color: rgba(255, 255, 255, 0.22);
+  background-color: color-mix(in srgb, var(--tc-on-flyout) 22%, transparent);
 }
 
 /* 尊重系统的「减少动态效果」：呼吸灯停在一个静止的实心点 */
@@ -5016,7 +5015,7 @@ html[data-opc-glass='1'] [data-composer-send] {
   border-radius: 15px;
   overflow: hidden;
   /* 位图自带白底，深色下不跟着反色 —— 与 rail 上的 Logo 同一处理 */
-  background-color: #ffffff;
+  background-color: var(--tc-content-canvas);
   box-shadow:
     0 0 0 1px var(--tc-edge),
     0 8px 22px -12px rgb(0 0 0 / 0.55);
@@ -6388,7 +6387,7 @@ html[data-opc-glass='1'] [data-composer-send] {
   border: 1px solid var(--tc-edge-strong);
   border-radius: 9px;
   background-color: var(--td-bg-color-container);
-  box-shadow: var(--shadow-subtle, 0 6px 20px rgb(0 0 0 / 0.14));
+  box-shadow: var(--shadow-subtle);
   animation: tc-linktip-in 120ms ease both;
 }
 
