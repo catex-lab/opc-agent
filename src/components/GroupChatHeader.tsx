@@ -324,109 +324,9 @@ export function GroupChatHeader({
 
           {/* 知识库入口：范围只在当前会话内生效，群聊同样给会话级开关 */}
           {sessionId && <KbScopeChip sessionId={sessionId} />}
-          {/* C4 期三：任务面板入口。与成员栏互斥，点一次切过去。 */}
-          {onOpenTasks && (
-            <Tooltip content={t('header.tasksTip')}>
-              <button
-                type="button"
-                onClick={onOpenTasks}
-                data-chat-tasks
-                aria-pressed={tasksOpen}
-                aria-label={t('header.tasksTip')}
-                className="tc-header-action transition-colors hover:bg-[var(--tc-fill-hover)]"
-                style={{ color: tasksOpen ? 'var(--td-brand-color)' : 'var(--td-text-color-secondary)' }}
-              >
-                <ListChecks size={14} />
-              </button>
-            </Tooltip>
-          )}
-
-          {/* 2026-12-07：计划与动态工作流合并为一颗「执行方式」下拉。
-              两者本来就走同一条执行链（计划确认卡把表单编译成脚本，工作流
-              直接写脚本，终点都是 /api/workflow/run），区别只在编辑方式。
-              两颗平级图标放在一排里读不出这层关系，收进一个下拉后：
-              · 头部少一颗图标；
-              · 「表格 / 脚本」并排展示，选型关系一眼可见；
-              · 两个菜单项仍各自保留 data-chat-plan / data-chat-workflow
-                锚点（闸门与任何按锚点找入口的地方不用改语义）。
-              自定义编排（持久化配置）刻意不进来——它是群设置不是本次执行，
-              合进来会让人分不清改的是"这一轮"还是"这个群"。 */}
-          <RunMenu onOpenPlan={onOpenPlan} onOpenWorkflow={onOpenWorkflow} />
-
-          {/* 自定义编排：与「工作流」不是一回事 —— 工作流是一次性脚本，
-              这里是持久化的槽位 / 角色 / 专用模型 / 阶段配置。两者独立，
-              脚本显式指派成员时优先，配置只描述默认结构。 */}
-          <Tooltip content={t('orch.headerHint')}>
-            <button
-              type="button"
-              onClick={onOpenOrchestration}
-              data-chat-orchestration
-              aria-label={t('orch.settingsEntry')}
-              className="tc-header-action transition-colors hover:bg-[var(--tc-fill-hover)]"
-              style={{ color: 'var(--td-text-color-secondary)' }}
-            >
-              <SlidersHorizontal size={14} />
-            </button>
-          </Tooltip>
-
-          {/* A225：并行隔离开关。与工作流按钮同规格；选中态与 ModePicker 同档
-              （品牌色浅底）。开关状态在 sessionFlags（本机偏好），随请求下发。
-              不满足条件（没绑 git 目录）时置灰 —— S2-1（审查报告）：置灰的
-              原因原来只藏在 title 悬停里，点了没反应也没解释；现在点击禁用态
-              会弹出 1 行原因 +「去绑定」入口（下方浮层）。按钮本身保持可点
-              （点=说明原因），用 aria-disabled 语义标记不可用。 */}
-          <div className="relative" ref={isolateHintRef}>
-            <Tooltip content={worktreeTip}>
-              <button
-                type="button"
-                onClick={toggleWorktree}
-                aria-disabled={!worktreeAvailable}
-                aria-pressed={worktreeAvailable ? worktreeOn : undefined}
-                aria-expanded={!worktreeAvailable ? isolateHintOpen : undefined}
-                data-chat-worktree
-                data-chat-worktree-available={worktreeAvailable ? '1' : '0'}
-                aria-label={worktreeTip}
-                className="tc-header-action transition-colors hover:bg-[var(--tc-fill-hover)]"
-                style={{
-                  backgroundColor: worktreeOn ? 'var(--td-brand-color-light)' : undefined,
-                  color: worktreeOn
-                    ? 'var(--td-brand-color)'
-                    : 'var(--td-text-color-secondary)',
-                  opacity: worktreeAvailable ? 1 : 0.45,
-                  cursor: worktreeAvailable ? 'pointer' : 'not-allowed',
-                }}
-              >
-                <GitBranch size={14} />
-              </button>
-            </Tooltip>
-            {isolateHintOpen && !worktreeAvailable && (
-              /* 单行原因浮层：锚定在「隔离」下方。工作流 / 分派的首次使用
-                  副说明也走同一 pattern（静态引导，见效果图 02 的 NOTES）。 */
-              <div
-                data-chat-worktree-hint
-                role="status"
-                className="tc-glass tc-pop-in absolute right-0 top-full z-[60] mt-1 flex w-[300px] items-center gap-2 rounded-xl px-3 py-2 shadow-popup"
-              >
-                <span className="min-w-0 flex-1 text-caption leading-4" style={{ color: 'var(--td-text-color-secondary)' }}>
-                  {t('header.worktreeHint')}
-                </span>
-                {onWorkspaceChange && (
-                  <button
-                    type="button"
-                    className="shrink-0 rounded-md px-1.5 py-0.5 text-caption transition-colors hover:bg-[var(--tc-hover-chrome)]"
-                    style={{ color: 'var(--td-brand-color)' }}
-                    data-chat-worktree-bind
-                    onClick={() => {
-                      setIsolateHintOpen(false);
-                      setWorkspaceOpenNonce(n => n + 1);
-                    }}
-                  >
-                    {t('header.worktreeBind')}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+          {/* 1.3 顶栏收纳：任务 / 执行方式 / 编排 / 并行隔离都是低频动作，
+              统一收进右侧「···」菜单（带文字），行上只留工作目录、知识库、
+              模式、群设置与「···」五个图标位。锚点全部保留，入口不丢。 */}
 
           {/* 编排模式切换：群聊的核心控制，放在头部操作区。
               二期：配了自定义编排时换成徽标（模式本轮不生效，不放假控件）。 */}
@@ -505,25 +405,78 @@ export function GroupChatHeader({
               </button>
             </Tooltip>
             {overflowOpen && (
-              <div className="tc-glass tc-pop-in absolute right-0 top-full z-[60] mt-1 w-44 rounded-xl py-1 shadow-popup" data-chat-overflow-menu>
+              <div className="tc-glass tc-pop-in absolute right-0 top-full z-[60] mt-1 w-56 rounded-xl py-1 shadow-popup" data-chat-overflow-menu>
                 {onOpenTasks && (
-                  <button type="button" className={MENU_ITEM_CLASS} onClick={() => { setOverflowOpen(false); onOpenTasks(); }}>
-                    <ListChecks size={14} /> {t('header.tasksTip')}
+                  <button
+                    type="button"
+                    className={MENU_ITEM_CLASS}
+                    data-chat-tasks
+                    aria-pressed={tasksOpen}
+                    aria-label={t('header.tasksTip')}
+                    onClick={() => { setOverflowOpen(false); onOpenTasks(); }}
+                  >
+                    <ListChecks size={14} /> <span className="min-w-0 flex-1">{t('header.tasksTip')}</span>
                   </button>
                 )}
-                {onOpenWorkflow && (
-                  <button type="button" className={MENU_ITEM_CLASS} onClick={() => { setOverflowOpen(false); onOpenWorkflow(); }}>
-                    <Workflow size={14} /> {t('header.runMenuTip')}
-                  </button>
-                )}
+                <RunMenu
+                  onOpenPlan={onOpenPlan}
+                  onOpenWorkflow={onOpenWorkflow}
+                  inMenu
+                  onCloseMenu={() => setOverflowOpen(false)}
+                />
                 {onOpenOrchestration && (
-                  <button type="button" className={MENU_ITEM_CLASS} onClick={() => { setOverflowOpen(false); onOpenOrchestration(); }}>
-                    <SlidersHorizontal size={14} /> {t('orch.settingsEntry')}
+                  <button
+                    type="button"
+                    className={MENU_ITEM_CLASS}
+                    data-chat-orchestration
+                    aria-label={t('orch.settingsEntry')}
+                    onClick={() => { setOverflowOpen(false); onOpenOrchestration(); }}
+                  >
+                    <SlidersHorizontal size={14} /> <span className="min-w-0 flex-1">{t('orch.settingsEntry')}</span>
                   </button>
                 )}
-                <button type="button" className={MENU_ITEM_CLASS} onClick={() => { setOverflowOpen(false); toggleWorktree(); }}>
-                  <GitBranch size={14} /> {worktreeTip}
-                </button>
+                <div className="relative" ref={isolateHintRef}>
+                  <button
+                    type="button"
+                    className={MENU_ITEM_CLASS}
+                    data-chat-worktree
+                    data-chat-worktree-available={worktreeAvailable ? '1' : '0'}
+                    aria-disabled={!worktreeAvailable}
+                    aria-pressed={worktreeAvailable ? worktreeOn : undefined}
+                    aria-expanded={!worktreeAvailable ? isolateHintOpen : undefined}
+                    aria-label={worktreeTip}
+                    style={{ opacity: worktreeAvailable ? 1 : 0.6 }}
+                    onClick={toggleWorktree}
+                  >
+                    <GitBranch size={14} /> <span className="min-w-0 flex-1">{worktreeTip}</span>
+                  </button>
+                  {isolateHintOpen && !worktreeAvailable && (
+                    <div
+                      data-chat-worktree-hint
+                      role="status"
+                      className="tc-glass tc-pop-in absolute right-0 top-full z-[70] mt-1 flex w-56 items-center gap-2 rounded-xl px-3 py-2 shadow-popup"
+                    >
+                      <span className="min-w-0 flex-1 text-caption leading-4" style={{ color: 'var(--td-text-color-secondary)' }}>
+                        {t('header.worktreeHint')}
+                      </span>
+                      {onWorkspaceChange && (
+                        <button
+                          type="button"
+                          className="shrink-0 rounded-md px-1.5 py-0.5 text-caption transition-colors hover:bg-[var(--tc-hover-chrome)]"
+                          style={{ color: 'var(--td-brand-color)' }}
+                          data-chat-worktree-bind
+                          onClick={() => {
+                            setIsolateHintOpen(false);
+                            setOverflowOpen(false);
+                            setWorkspaceOpenNonce(n => n + 1);
+                          }}
+                        >
+                          {t('header.worktreeBind')}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -548,9 +501,13 @@ export function GroupChatHeader({
 function RunMenu({
   onOpenPlan,
   onOpenWorkflow,
+  inMenu = false,
+  onCloseMenu,
 }: {
   onOpenPlan: () => void;
   onOpenWorkflow: () => void;
+  inMenu?: boolean;
+  onCloseMenu?: () => void;
 }) {
   const { t } = useTranslation();
   const rootRef = useRef<HTMLDetailsElement>(null);
@@ -567,23 +524,29 @@ function RunMenu({
   /** 点菜单项后先收起再开弹窗，避免弹窗关掉后下拉还张着。 */
   const run = (action: () => void) => {
     if (rootRef.current) rootRef.current.open = false;
+    onCloseMenu?.();
     action();
   };
 
   return (
-    <details ref={rootRef} className="relative" data-chat-run-menu>
+    <details ref={rootRef} className={inMenu ? 'relative mx-1' : 'relative'} data-chat-run-menu>
       <Tooltip content={t('header.runMenuTip')}>
         <summary
-          className="tc-header-action cursor-pointer list-none transition-colors hover:bg-[var(--tc-fill-hover)]"
-          style={{ color: 'var(--td-text-color-secondary)' }}
+          className={inMenu
+            ? `${MENU_ITEM_CLASS} cursor-pointer list-none`
+            : 'tc-header-action cursor-pointer list-none transition-colors hover:bg-[var(--tc-fill-hover)]'}
+          style={{ color: inMenu ? 'var(--td-text-color-primary)' : 'var(--td-text-color-secondary)' }}
           data-chat-run-trigger
           aria-label={t('header.runMenuTip')}
         >
           <Workflow size={14} aria-hidden="true" />
+          {inMenu && <span className="min-w-0 flex-1">{t('header.runMenuTip')}</span>}
         </summary>
       </Tooltip>
       <div
-        className="tc-glass absolute right-0 top-full z-[60] mt-1 w-[240px] overflow-hidden rounded-xl py-1 shadow-popup"
+        className={inMenu
+          ? 'tc-glass absolute left-0 top-full z-[70] mt-1 w-60 overflow-hidden rounded-xl py-1 shadow-popup'
+          : 'tc-glass absolute right-0 top-full z-[60] mt-1 w-[240px] overflow-hidden rounded-xl py-1 shadow-popup'}
         data-chat-run-panel
         data-opc-overlay
       >

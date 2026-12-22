@@ -99,6 +99,15 @@ const ok = (cond, name, detail = '') => {
   if (cond) { pass++; console.log(`  ✓ ${name}${detail ? ` — ${detail}` : ''}`); }
   else { fail++; failures.push(name); console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ''}`); }
 };
+// 1.3 顶栏收纳：编排入口在「···」菜单里，闸门先开菜单再按原锚点点击。
+const openOverflow = async () => {
+  const menu = page.locator('[data-chat-overflow-menu]');
+  if (await menu.count() && await menu.isVisible()) return;
+  const box = await page.locator('[data-chat-overflow-button]').boundingBox();
+  if (!box) throw new Error('找不到「···」溢出按钮');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForSelector('[data-chat-overflow-menu]', { state: 'visible', timeout: 5000 });
+};
 const orderOf = selector => page.locator(selector).evaluateAll(
   els => els.map(el => el.getAttribute('data-sortable-item'))
 );
@@ -185,7 +194,8 @@ await gotoReady(page, `${base}/chat/${GID}`);
 await page.waitForTimeout(1800);
 
 console.log('\n[1] 打开编排弹窗');
-ok((await page.locator('[data-chat-orchestration]').count()) === 1, '头部有编排入口');
+await openOverflow();
+ok((await page.locator('[data-chat-orchestration]').count()) === 1, '「···」菜单里有编排入口');
 await page.locator('[data-chat-orchestration]').click();
 await page.waitForTimeout(400);
 ok((await page.locator('[data-orch-dialog]').count()) === 1, '编排弹窗打开了');

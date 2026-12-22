@@ -520,7 +520,8 @@ console.log('\n[B1] 4 人拼贴：4 格、2×2、圆形裁切、无状态点');
     ok(near(m1.y, m2.y) && m1.x < m2.x, '第 1/2 格同排在上（左 / 右）', `y ${m1.y.toFixed(1)}≈${m2.y.toFixed(1)}`);
     ok(near(m3.x, m1.x) && m3.y > m1.y, '第 3 格在左下（与第 1 格同列）', `x ${m3.x.toFixed(1)}≈${m1.x.toFixed(1)}`);
     ok(near(m4.x, m2.x) && near(m4.y, m3.y), '第 4 格在右下（与第 3 格同排）');
-    ok(near(m1.w, 19.5, 1.2) && near(m1.h, 19.5, 1.2), '每格 ≈ (42-2-1)/2 = 19.5px 均分', `${m1.w.toFixed(1)}×${m1.h.toFixed(1)}`);
+    // 1.5：容器描边改为 inset ring，不再占布局，内容盒 42px；格隙仍 1px。
+    ok(near(m1.w, 20.5, 1.2) && near(m1.h, 20.5, 1.2), '每格 ≈ (42-1)/2 = 20.5px 均分', `${m1.w.toFixed(1)}×${m1.h.toFixed(1)}`);
     ok(near(live.w, 42, 0.6) && near(live.h, 42, 0.6), '整颗 42px（会话列表档）', `${live.w.toFixed(1)}×${live.h.toFixed(1)}`);
   }
   ok(!!live && live.cells.every(c => c.hitInside), '每格中心用 elementFromPoint 都命中自己（真实坐标）');
@@ -563,7 +564,7 @@ console.log('\n[B3/B4] 2 人上下均分；1 人独占');
   ok(!!live2 && live2.cells.length === 2, '2 位成员 → 2 格', String(live2?.cells.length));
   if (live2 && live2.cells.length === 2) {
     const [top, bottom] = live2.cells[0].y < live2.cells[1].y ? [live2.cells[0], live2.cells[1]] : [live2.cells[1], live2.cells[0]];
-    ok(near(top.w, 40, 1.2) && near(bottom.w, 40, 1.2), '上下两格全宽（上下均分）', `${top.w.toFixed(1)}/${bottom.w.toFixed(1)}`);
+    ok(near(top.w, 42, 1.2) && near(bottom.w, 42, 1.2), '上下两格全宽（42px 内容盒，inset ring 不占位）', `${top.w.toFixed(1)}/${bottom.w.toFixed(1)}`);
     ok(near(top.h, 19.5, 1.2) && near(bottom.h, 19.5, 1.2) && bottom.y > top.y, '每格 ≈ 半高、上下排布', `${top.h.toFixed(1)}+${bottom.h.toFixed(1)}`);
     ok(live2.statusDots === 0, '2 格同样不渲染状态点');
   }
@@ -578,8 +579,8 @@ console.log('\n[B3/B4] 2 人上下均分；1 人独占');
   const live1 = await collageLive(ctx2P.page, `[data-conversation-item="${GID}"]`);
   ok(!!live1 && live1.cells.length === 1, '1 位成员 → 1 格', String(live1?.cells.length));
   ok(
-    !!live1 && !!live1.cells[0] && near(live1.cells[0].w, 40, 1.2) && near(live1.cells[0].h, 40, 1.2),
-    '独占整颗圆（40px 内容盒）',
+    !!live1 && !!live1.cells[0] && near(live1.cells[0].w, 42, 1.2) && near(live1.cells[0].h, 42, 1.2),
+    '独占整颗圆（42px 内容盒，inset ring 不占位）',
     live1 && live1.cells[0] ? `${live1.cells[0].w.toFixed(1)}×${live1.cells[0].h.toFixed(1)}` : 'no cell'
   );
   await ctx2P.ctx.close();

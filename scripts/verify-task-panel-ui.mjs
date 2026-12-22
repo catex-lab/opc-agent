@@ -109,14 +109,24 @@ const ok = (cond, name, detail = '') => {
   if (cond) { pass++; console.log(`  ✓ ${name}${detail ? ` — ${detail}` : ''}`); }
   else { fail++; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ''}`); }
 };
+// 1.3 顶栏收纳：任务入口在「···」菜单里，闸门先开菜单再量真实坐标。
+const openOverflow = async () => {
+  const menu = page.locator('[data-chat-overflow-menu]');
+  if (await menu.count() && await menu.isVisible()) return;
+  const box = await page.locator('[data-chat-overflow-button]').boundingBox();
+  if (!box) throw new Error('找不到「···」溢出按钮');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForSelector('[data-chat-overflow-menu]', { state: 'visible', timeout: 5000 });
+};
 
 await gotoReady(page, `${base}/chat/${GID}`);
 await page.waitForTimeout(2200);
 
 console.log('\n[1] 群聊头部任务入口');
 ok((await page.locator('[data-chat-page]').count()) === 1, '会话页打开了');
+await openOverflow();
 const btn = page.locator('[data-chat-tasks]');
-ok((await btn.count()) === 1, '头部有「任务」按钮');
+ok((await btn.count()) === 1, '「···」菜单里有「任务」按钮');
 const box = await btn.boundingBox();
 ok(!!box && box.width > 0, '按钮有可见几何', JSON.stringify(box));
 if (box) {
@@ -173,8 +183,12 @@ const emptyReview = await page.locator('[data-review-empty]').innerText().catch(
 ok(emptyReview.length > 0 && !emptyReview.includes('chat.review'),
   '空审查区给的是人话而不是 i18n key', emptyReview);
 
-// 再点一次「任务」按钮 → 回到成员栏
-if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+// 再点一次「任务」按钮 → 回到成员栏。
+// 第一次点菜单项时菜单已收起，这里必须先重新展开并重新量坐标，
+// 否则点击落在空处，会把「锚点进了菜单」误判成「收起功能坏了」。
+await openOverflow();
+const closeBox = await page.locator('[data-chat-tasks]').boundingBox();
+if (closeBox) await page.mouse.click(closeBox.x + closeBox.width / 2, closeBox.y + closeBox.height / 2);
 await page.waitForTimeout(500);
 ok((await page.locator('[data-group-task-panel]').count()) === 0, '再点任务按钮收起任务面板');
 const back = await page.locator(MEMBER_SEL).count();

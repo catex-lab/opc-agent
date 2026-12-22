@@ -106,6 +106,15 @@ const ok = (cond, name, detail = '') => {
   if (cond) { pass++; console.log(`  ✓ ${name}${detail ? ` — ${detail}` : ''}`); }
   else { fail++; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ''}`); }
 };
+// 1.3 顶栏收纳：执行方式入口在「···」菜单里，闸门先开菜单再按原锚点点击。
+const openOverflow = async () => {
+  const menu = page.locator('[data-chat-overflow-menu]');
+  if (await menu.count() && await menu.isVisible()) return;
+  const box = await page.locator('[data-chat-overflow-button]').boundingBox();
+  if (!box) throw new Error('找不到「···」溢出按钮');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForSelector('[data-chat-overflow-menu]', { state: 'visible', timeout: 5000 });
+};
 
 await gotoReady(page, `${base}/chat/${GID}`);
 await page.waitForTimeout(2000);
@@ -113,7 +122,8 @@ await page.waitForTimeout(2000);
 // ── [1] 页面开着 + 「计划」按钮真实可点 ─────────────────────────────
 console.log('\n[1] 群聊头部计划入口');
 ok((await page.locator('[data-chat-page]').count()) === 1, '会话页确实打开了（否定式断言的前提）');
-ok((await page.locator('[data-chat-run-trigger]').count()) === 1, '头部有「执行方式」下拉触发器');
+await openOverflow();
+ok((await page.locator('[data-chat-run-trigger]').count()) === 1, '「···」菜单里有「执行方式」下拉触发器');
 await page.locator('[data-chat-run-trigger]').click();
 await page.waitForTimeout(200);
 ok(await page.locator('[data-chat-run-panel]').evaluate(el => el.closest('details')?.open === true),
@@ -182,6 +192,7 @@ ok((await page.locator('.t-dialog:visible').count()) === 0, '取消后弹窗不�
 
 // ── [5] 确认后才发请求，脚本带编辑结果 ───────────────────────────────
 console.log('\n[5] 确认执行');
+await openOverflow();
 await page.locator('[data-chat-run-trigger]').click();
 await page.waitForTimeout(200);
 const box2 = await planBtn.boundingBox();

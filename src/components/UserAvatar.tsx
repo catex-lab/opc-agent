@@ -56,7 +56,7 @@ export function UserAvatar({
         // 无预设时用文字色：深色主题下这颗圆是浅底的（--agent-logo-tile 一族），
         // 文字必须跟主题走，否则浅底上出现白字
         color: preset && !customSrc ? undefined : 'var(--td-text-color-secondary)',
-        border: '1px solid var(--tc-edge)',
+        boxShadow: 'inset 0 0 0 1px var(--agent-logo-tile-ring)',
         userSelect: 'none',
       }}
       title={title ?? (nickname || '我')}
@@ -285,7 +285,7 @@ export function GroupAvatar({
           height: size,
           overflow: 'hidden',
           backgroundColor: 'var(--agent-logo-tile)',
-          border: '1px solid var(--tc-edge)',
+          boxShadow: 'inset 0 0 0 1px var(--agent-logo-tile-ring)',
           userSelect: 'none',
         }}
         title={title}
@@ -317,7 +317,7 @@ export function GroupAvatar({
           fontSize: Math.round(size * 0.5),
           lineHeight: 1,
           backgroundColor: preset.color,
-          border: '1px solid var(--tc-edge)',
+          boxShadow: 'inset 0 0 0 1px var(--agent-logo-tile-ring)',
           userSelect: 'none',
         }}
         title={title}
@@ -330,7 +330,7 @@ export function GroupAvatar({
     );
   }
 
-  // ── ③ 成员拼贴：新默认。圆形裁切 + 1px 格隙 + --tc-edge 外圈 ──
+  // ── ③ 成员拼贴：新默认。圆形裁切 + 1px 格隙 + --agent-logo-tile-ring 内描边 ──
   if (collage) {
     const n = collage.length;
     return (
@@ -349,7 +349,7 @@ export function GroupAvatar({
           // 格隙与格子底衬之间要分得出界线：容器底走内容面（效果稿的 --content），
           // 1px 格隙就是它透出来的细线
           backgroundColor: 'var(--tc-surface-content)',
-          border: '1px solid var(--tc-edge)',
+          boxShadow: 'inset 0 0 0 1px var(--agent-logo-tile-ring)',
           userSelect: 'none',
         }}
         title={title}
@@ -374,7 +374,7 @@ export function GroupAvatar({
         lineHeight: 1,
         backgroundColor: 'var(--tc-surface-raised)',
         color: 'var(--td-text-color-secondary)',
-        border: '1px solid var(--tc-edge)',
+        boxShadow: 'inset 0 0 0 1px var(--agent-logo-tile-ring)',
         userSelect: 'none',
       }}
       title={title}

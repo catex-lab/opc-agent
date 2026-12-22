@@ -141,12 +141,22 @@ const ok = (cond, name, detail = '') => {
   if (cond) { pass++; console.log(`  ✓ ${name}${detail ? ` — ${detail}` : ''}`); }
   else { fail++; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ''}`); }
 };
+// 1.3 顶栏收纳：任务入口在「···」菜单里，闸门先开菜单再量真实坐标。
+const openOverflow = async () => {
+  const menu = page.locator('[data-chat-overflow-menu]');
+  if (await menu.count() && await menu.isVisible()) return;
+  const box = await page.locator('[data-chat-overflow-button]').boundingBox();
+  if (!box) throw new Error('找不到「···」溢出按钮');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForSelector('[data-chat-overflow-menu]', { state: 'visible', timeout: 5000 });
+};
 
 await gotoReady(page, `${base}/chat/${GID}`);
 await page.waitForTimeout(2200);
 
 console.log('\n[1] 打开任务分区（审查区在它底部）');
 ok((await page.locator('[data-chat-page]').count()) === 1, '会话页打开了');
+await openOverflow();
 const btn = page.locator('[data-chat-tasks]');
 const box = await btn.boundingBox();
 ok(!!box && box.width > 0, '「任务」按钮有可见几何', JSON.stringify(box));

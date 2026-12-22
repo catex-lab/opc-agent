@@ -887,10 +887,10 @@ export function KnowledgeBasePanel({
 
   /** 运行状态：与状态点同源（启用 = 绿实心，未启用 / 已停 = 灰空心）。 */
   const runState = sessionDisabled
-    ? { label: '本会话已停', color: 'var(--tc-status-muted)', shape: 'hollow' as const }
+    ? { label: '本会话已停', color: 'var(--tc-status-muted)', textColor: 'var(--tc-status-muted)', shape: 'hollow' as const }
     : status?.initialized
-      ? { label: '已启用', color: 'var(--tc-status-dot-ok)', shape: 'solid' as const }
-      : { label: '未建索引', color: 'var(--tc-status-muted)', shape: 'hollow' as const };
+      ? { label: '已启用', color: 'var(--tc-status-dot-ok)', textColor: 'var(--tc-status-ok)', shape: 'solid' as const }
+      : { label: '未建索引', color: 'var(--tc-status-muted)', textColor: 'var(--tc-status-muted)', shape: 'hollow' as const };
 
   const hits = searchResult?.hits ?? [];
   const visibleHits = hits.filter(hit => {
@@ -1414,7 +1414,7 @@ export function KnowledgeBasePanel({
                               shape={runState.shape}
                               statusLabel={runState.label}
                             />
-                            {runState.label}
+                            <span style={{ color: runState.textColor }}>{runState.label}</span>
                           </span>
                         </div>
                       </div>
@@ -1460,9 +1460,9 @@ export function KnowledgeBasePanel({
                           <StatusDot
                             color={runState.color}
                             shape={runState.shape}
-                            statusLabel={runState.label}
-                          />
-                          {runState.label}
+                              statusLabel={runState.label}
+                            />
+                          <span style={{ color: runState.textColor }}>{runState.label}</span>
                         </span>
                       </div>
                     </div>

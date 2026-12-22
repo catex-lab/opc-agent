@@ -102,13 +102,9 @@ export function AgentAvatar({
         : 'transparent'
       : color || fallbackColor(id);
 
-  // 透明底衬的 logo 是浅色，深色主题下需要一圈浅描边勾轮廓；
-  // 浅色底衬则相反，用深色细边把圆从同色背景里分出来
-  const ring = customSrc
-    ? 'inset 0 0 0 1px var(--agent-logo-tile-ring)'
-    : logo?.tile === 'light'
-      ? 'inset 0 0 0 1px var(--agent-logo-tile-ring)'
-      : 'inset 0 0 0 1px rgba(255,255,255,0.14)';
+  // 三类头像（Agent / 用户 / 群）共用同一圈令牌描边：不按内容分叉，
+  // 浅色用深色细边、深色用浅色细边，均由 --agent-logo-tile-ring 随主题翻转。
+  const ring = 'inset 0 0 0 1px var(--agent-logo-tile-ring)';
 
   return (
     <div

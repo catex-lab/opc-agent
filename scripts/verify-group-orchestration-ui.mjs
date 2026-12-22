@@ -147,6 +147,35 @@ const ok = (cond, name, detail = '') => {
 const displayOf = selector => page.locator(selector).first().evaluate(el => getComputedStyle(el).display);
 
 /**
+ * 1.3 顶栏收纳：四个低频动作从行上移到「···」菜单，但锚点不变。
+ * 闸门改为「先开菜单，再按原锚点点击」，这样测的仍是用户真能走通的路径。
+ */
+const OVERFLOW_ACTIONS = new Set([
+  '[data-chat-tasks]', '[data-chat-run-trigger]',
+  '[data-chat-orchestration]', '[data-chat-worktree]',
+]);
+const openOverflow = async () => {
+  const menu = page.locator('[data-chat-overflow-menu]');
+  if (await menu.count() && await menu.isVisible()) return;
+  const btn = page.locator('[data-chat-overflow-button]');
+  const box = await btn.boundingBox();
+  if (!box) throw new Error('找不到「···」溢出按钮');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForSelector('[data-chat-overflow-menu]', { state: 'visible', timeout: 5000 });
+};
+const closeOverflow = async () => {
+  const menu = page.locator('[data-chat-overflow-menu]');
+  if (await menu.count() && await menu.isVisible()) {
+    await page.locator('[data-chat-overflow-button]').click();
+    await page.waitForTimeout(120);
+  }
+};
+const openHeaderAction = async selector => {
+  if (OVERFLOW_ACTIONS.has(selector)) await openOverflow();
+  await page.locator(selector).first().click();
+};
+
+/**
  * D 段：真实鼠标长按拖拽一个手柄到目标项，返回落点是否能真实命中。
  * 不派发合成事件、不用 force：手柄能否被点到必须先过 elementFromPoint 自证。
  *
@@ -236,18 +265,26 @@ await gotoReady(page, `${base}/chat/${GID}`);
 await page.waitForTimeout(1800);
 
 console.log('\n[1] 工作区从群设置挪到头部');
-ok((await page.locator('[data-chat-page]').count()) === 1, '会话页打开了');
-ok((await page.locator('[data-chat-orchestration]').count()) === 1, '头部有自定义编排入口');
+// gotoReady 只保证静态资源与接口夹具就绪；会话页是 React 挂载后才出现的。
+// 先等它挂上再数，避免把加载时序判成「页面没打开」。
+await page.waitForSelector('[data-chat-page]', { state: 'attached', timeout: 8000 });
+const chatPageCount = await page.locator('[data-chat-page]').count();
+ok(chatPageCount === 1, '会话页打开了', `${chatPageCount} 个`);
+await openOverflow();
+ok((await page.locator('[data-chat-orchestration]').count()) === 1, '「···」菜单里有自定义编排入口');
+await closeOverflow();
 // 肯定式对照：还没配编排时模式下拉必须在 —— 否则 [6] 的「没有下拉」可能只是因为整页没渲染
 ok((await page.locator('[data-orch-mode-picker]').count()) === 1, '未配置时头部有模式下拉');
-// 窄屏下都是纯图标：任务（执行中进度）与执行方式下拉（计划/工作流）必须能区分。
+// 菜单项里的任务与执行方式仍靠不同图标区分，收纳不能把语义抹平。
+// 这两个锚点已收进「···」菜单：读图标前必须重新打开，否则 DOM 里没有它们。
+await openOverflow();
 const taskIcon = (await page.locator('[data-chat-tasks] svg').first().getAttribute('class')) ?? '';
 const runIcon = (await page.locator('[data-chat-run-trigger] svg').first().getAttribute('class')) ?? '';
 ok(!!taskIcon && !!runIcon && taskIcon !== runIcon,
-  '任务与执行方式图标不同（窄屏纯图标态可区分）', `${taskIcon} / ${runIcon}`);
+  '任务与执行方式图标不同（收纳后仍可区分）', `${taskIcon} / ${runIcon}`);
 // 2026-12-07：计划与工作流合并进下拉后，菜单项锚点保留仍可定位；
 // 展开后量图标，确保「计划=方案单、工作流=流程节点」两种编辑方式的视觉区分没丢。
-await page.locator('[data-chat-run-trigger]').click();
+await openHeaderAction('[data-chat-run-trigger]');
 await page.waitForTimeout(200);
 ok(await page.locator('[data-chat-run-panel]').evaluate(el => el.closest('details')?.open === true),
   '执行方式下拉能展开');
@@ -260,8 +297,8 @@ await page.locator('[data-chat-run-trigger]').click();
 await page.waitForTimeout(150);
 ok(await page.locator('[data-chat-run-panel]').evaluate(el => el.closest('details')?.open === false),
   '再点触发器下拉收起');
-const wsHeader = page.locator('[data-chat-orchestration]').locator('xpath=../..').locator('[data-workspace-badge]');
-ok((await wsHeader.count()) === 1 || (await page.locator('[data-workspace-badge]').count()) >= 1,
+await closeOverflow();
+ok((await page.locator('[data-workspace-badge]').count()) >= 1,
   '头部有工作区徽标', `${await page.locator('[data-workspace-badge]').count()} 个`);
 await page.locator('[data-chat-more]').click();
 await page.waitForTimeout(500);
@@ -276,9 +313,10 @@ await page.locator('[data-chat-more]').click();
 await page.waitForTimeout(400);
 
 console.log('\n[2] 打开配置弹窗：槽位 / 阶段 / 关闭键锚点');
+await openOverflow();
 const headerBtn = page.locator('[data-chat-orchestration]');
 const hb = await headerBtn.boundingBox();
-ok(!!hb && hb.width > 0, '头部编排入口有可见几何', JSON.stringify(hb));
+ok(!!hb && hb.width > 0, '「···」菜单里的编排入口有可见几何', JSON.stringify(hb));
 if (hb) {
   const hit = await page.evaluate(([x, y]) => {
     const el = document.elementFromPoint(x, y);
@@ -462,7 +500,7 @@ ok(put?.stages?.[1]?.memberIds?.length >= 0, '请求体阶段带槽位 id 引用
 ok((await page.locator('[data-orch-dialog]').count()) === 0, '保存成功后弹窗关闭');
 
 console.log('\n[3.5] 检查点补充：填了会进保存请求体（二期④）');
-await page.locator('[data-chat-orchestration]').click();
+await openHeaderAction('[data-chat-orchestration]');
 await page.waitForTimeout(400);
 const checklistInput = page.locator('[data-orch-stage-checklist]').first();
 const clId = await checklistInput.getAttribute('data-orch-stage-checklist');
@@ -483,7 +521,7 @@ ok(put2?.stages?.every(s => typeof s.checklist === 'string'),
   JSON.stringify(put2?.stages?.map(s => s.checklist)));
 
 console.log('\n[4] 运行态预览：阶段胶囊与消息流');
-await page.locator('[data-chat-orchestration]').click();
+await openHeaderAction('[data-chat-orchestration]');
 await page.waitForTimeout(400);
 await page.locator('[data-orch-tab="preview"]').click();
 await page.waitForTimeout(400);
@@ -502,7 +540,7 @@ ok(notes.some(x => x.includes('下一步先看接口')), '补充要求进入预�
 await page.locator('[data-orch-tab="config"]').click();
 await page.waitForTimeout(250);
 
-console.log('\n[5] 顶部动作区一律纯图标 + 悬停文字提示（2026-12-05 用户拍板）');
+console.log('\n[5] 顶栏 ≤5 个纯图标 + 悬停文字提示 + 次要动作菜单可达（1.3 新契约）');
 // 上一段把弹窗留在打开状态：它的蒙层会吞掉后面所有的点击与悬停
 await page.locator('[data-orch-dialog] [data-dialog-close]').click().catch(() => {});
 await page.waitForTimeout(400);
@@ -521,26 +559,45 @@ const iconAction = selector => page.locator(selector).first().evaluate(el => {
 
 await page.setViewportSize({ width: 1600, height: 900 });
 await page.waitForTimeout(300);
-// 当前模式位：配了编排之后是「自主编排」徽标，没配是模式下拉 —— 两者都是纯图标位
 const modeSel = (await page.locator('[data-chat-pipeline-chip]').count()) > 0
   ? '[data-chat-pipeline-chip]'
   : '[data-orch-mode-picker] summary';
-const ICON_ACTIONS = [
-  ['任务', '[data-chat-tasks]'],
-  ['执行方式', '[data-chat-run-trigger]'],
-  ['编排配置', '[data-chat-orchestration]'],
-  ['并行隔离', '[data-chat-worktree]'],
+const VISIBLE_ICONS = [
   ['当前模式', modeSel],
   ['工作目录', '[data-workspace-badge] summary'],
   ['知识库', '[data-kb-chip]'],
+  ['群设置', '[data-chat-more]'],
+  ['更多', '[data-chat-overflow-button]'],
 ];
-for (const [label, sel] of ICON_ACTIONS) {
+ok(VISIBLE_ICONS.length <= 5, '常驻图标 ≤5 个', `${VISIBLE_ICONS.length} 个`);
+for (const [label, sel] of VISIBLE_ICONS) {
   const m = await iconAction(sel);
   ok(!!m && m.w >= 31 && m.w <= 33 && m.h >= 31 && m.h <= 33,
     `${label}：32×32 的纯图标位`, m ? `${m.w}×${m.h}` : '没量到');
   ok(!!m && m.text === '', `${label}：里面没有可见文字`, m ? JSON.stringify(m.text) : '');
   ok(!!m && m.name.length > 0, `${label}：有可访问名称（读屏与闸门都靠它）`, m?.name ?? '');
 }
+const MOVED_ACTIONS = [
+  ['任务', '[data-chat-tasks]'],
+  ['执行方式', '[data-chat-run-trigger]'],
+  ['编排配置', '[data-chat-orchestration]'],
+  ['并行隔离', '[data-chat-worktree]'],
+];
+for (const [label, sel] of MOVED_ACTIONS) {
+  const m = await iconAction(sel);
+  ok(!m || m.w === 0, `${label}：不再常驻顶栏`, m ? `${m.w}×${m.h}` : '没量到');
+}
+await openOverflow();
+const menuItems = await page.locator('[data-chat-overflow-menu] button, [data-chat-overflow-menu] summary').allInnerTexts();
+ok(menuItems.length >= 4, '「···」菜单里四项次要动作都在', `${menuItems.length} 项：${menuItems.join(' / ')}`);
+ok(menuItems.some(x => x.includes('任务')) && menuItems.some(x => x.includes('执行')) &&
+  menuItems.some(x => x.includes('编排')) && menuItems.some(x => x.includes('隔离')),
+  '任务/执行/编排/隔离入口都没有丢（菜单项带文字）', menuItems.join(' / '));
+for (const [label, sel] of MOVED_ACTIONS) {
+  ok((await page.locator(`[data-chat-overflow-menu] ${sel}`).count()) === 1,
+    `${label}：锚点随入口一起收进菜单`);
+}
+await closeOverflow();
 
 // 悬停提示用真实鼠标：事件派发绕不过「提示真的画出来了吗」这一问
 const hoverTip = async selector => {
@@ -553,88 +610,44 @@ const hoverTip = async selector => {
   await page.waitForTimeout(250);
   return text;
 };
+await openOverflow();
 const runTip = await hoverTip('[data-chat-run-trigger]');
 ok(runTip.includes('执行方式'), '悬停「执行方式」出现含名称的文字提示', JSON.stringify(runTip));
+await closeOverflow();
 const wsTip = await hoverTip('[data-workspace-badge] summary');
 ok(wsTip.includes('/tmp/demo-workspace'),
   '悬停工作目录：完整路径在提示里（不是未替换的占位符）', JSON.stringify(wsTip));
 
-// 窄窗口下不再有「退化为图标」这回事 —— 任何宽度都是同一副图标，尺寸不变、不折行
-const NARROW = [
-  '[data-chat-tasks]', '[data-chat-run-trigger]',
-  '[data-chat-orchestration]', '[data-chat-worktree]', '[data-workspace-badge] summary',
-];
-const countVisible = () => page.evaluate(sels => sels.filter(sel => {
+// 1.3 新契约：常驻位最多五个；窄到 .chat-row ≤520px 时工作目录/知识库/
+// 模式徽标会先退场，所以不设下界，「···」按钮可达由下面的真实坐标断言兜底。
+const visibleIconLabels = () => page.evaluate(icons => icons.filter(([, sel]) => {
   const el = document.querySelector(sel);
   return !!el && el.getBoundingClientRect().width > 0;
-}).length, NARROW);
-const baseCount = await countVisible();
-ok(baseCount === NARROW.length, '宽窗口：五个动作位都在', `${baseCount}/${NARROW.length}`);
-for (const width of [900, 700]) {
+}).map(([label]) => label), VISIBLE_ICONS);
+for (const width of [1600, 900, 700]) {
   await page.setViewportSize({ width, height: 900 });
   await page.waitForTimeout(300);
-  // 2026-12-18 定版：头部动作按 **.chat-row 容器宽度** 降级，不是按视口宽度。
-  // 分栏/工作区展开时 900px 视口里的 chat-row 可能只有 400 多 px，次要动作
-  // 会按 kb-ui.css 的 @container 收进「···」；单栏 700px 反而放得下整排。
-  const rowInfo = await page.evaluate(() => {
-    // 页面里可能有多个 .chat-row（分栏左/右），必须量「动作位所在的那一行的容器」
-    const row = document.querySelector('[data-chat-tasks]')?.closest('.chat-row') ??
-      document.querySelector('.chat-row');
-    const cs = row ? getComputedStyle(row) : null;
-    const rect = row?.getBoundingClientRect();
-    return {
-      border: Math.round(rect?.width ?? 0),
-      content: Math.round((rect?.width ?? 0) - parseFloat(cs?.paddingLeft ?? '0') - parseFloat(cs?.paddingRight ?? '0')
-        - parseFloat(cs?.borderLeftWidth ?? '0') - parseFloat(cs?.borderRightWidth ?? '0')),
-      actionDisplay: getComputedStyle(document.querySelector('[data-chat-tasks]') ?? document.body).display,
-      overflowDisplay: getComputedStyle(document.querySelector('[data-chat-overflow]') ?? document.body).display,
-    };
-  });
-  const rowWidth = rowInfo.content;
-  ok(rowWidth > 0, `${width}px：量到 chat-row 容器宽度`, `border=${rowInfo.border} content=${rowInfo.content} action=${rowInfo.actionDisplay} overflow=${rowInfo.overflowDisplay}`);
-  const geo = await page.evaluate(sels => sels.map(sel => {
-    const el = document.querySelector(sel);
-    if (!el) return { sel, missing: true };
+  const visibleLabels = await visibleIconLabels();
+  ok(visibleLabels.length <= 5, `${width}px：常驻图标 ≤5 个（窄栏可再少）`,
+    `${visibleLabels.length}/5：${visibleLabels.join(' / ') || '无'}`);
+  const hit = await page.evaluate(() => {
+    const el = document.querySelector('[data-chat-overflow-button]');
+    if (!el) return null;
     const r = el.getBoundingClientRect();
-    return { sel, w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top) };
-  }), NARROW);
-  const present = geo.filter(g => !g.missing && g.w > 0);
-
-  if (rowWidth <= 520) {
-    // 容器放不下：不能要求图标还在行上，但入口必须收进「···」且真的能点开
-    ok(present.length === 1 && present[0].sel === '[data-chat-run-trigger]',
-      `${width}px：容器≤520 时只留核心动作，次要动作收进溢出菜单`,
-      `${present.map(g => g.sel).join(' ')}`);
-    const overflow = await page.locator('[data-chat-overflow-button]').boundingBox();
-    ok(!!overflow && overflow.width >= 31 && overflow.width <= 33 && overflow.height >= 31 && overflow.height <= 33,
-      `${width}px：溢出按钮仍是 32×32 纯图标位`, overflow ? `${Math.round(overflow.width)}×${Math.round(overflow.height)}` : '没有几何');
-    const hit = await page.evaluate(() => {
-      const el = document.querySelector('[data-chat-overflow-button]');
-      if (!el) return null;
-      const r = el.getBoundingClientRect();
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      const at = document.elementFromPoint(cx, cy);
-      return { cx, cy, ok: !!at && (at === el || el.contains(at)) };
-    });
-    ok(!!hit?.ok, `${width}px：溢出按钮真实坐标命中（不是被浮层盖住）`, JSON.stringify(hit));
-    if (hit?.ok) await page.mouse.click(hit.cx, hit.cy);
-    await page.waitForSelector('[data-chat-overflow-menu]', { timeout: 5000 });
-    const items = await page.locator('[data-chat-overflow-menu] button').allInnerTexts();
-    ok(items.length >= 4, `${width}px：溢出菜单里四项次要动作都在`, `${items.length} 项：${items.join(' / ')}`);
-    ok(items.some(x => x.includes('任务')) && items.some(x => x.includes('编排')) &&
-      items.some(x => x.includes('隔离')) && items.some(x => x.includes('执行')),
-      `${width}px：任务/执行/编排/隔离入口都没有丢`, items.join(' / '));
-    await page.mouse.click(hit.cx, hit.cy);
-    await page.waitForTimeout(150);
-  } else {
-    ok(present.length === baseCount, `${width}px：容器够宽时动作位一个不少`,
-      `${present.length}/${baseCount} · ${geo.map(g => `${g.sel}=${g.missing ? 'missing' : g.w}`).join(' ')}`);
-    ok(present.every(g => g.w >= 31 && g.w <= 33 && g.h >= 31 && g.h <= 33),
-      `${width}px：仍是 32×32（形态不随宽度变）`, present.map(g => `${g.w}×${g.h}`).join(' '));
-    ok(new Set(present.map(g => g.top)).size <= 1, `${width}px：没有折行`, present.map(g => g.top).join(','));
-  }
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    const at = document.elementFromPoint(cx, cy);
+    return { cx, cy, ok: !!at && (at === el || el.contains(at)) };
+  });
+  ok(!!hit?.ok, `${width}px：溢出按钮真实坐标命中（不是被浮层盖住）`, JSON.stringify(hit));
+  if (hit?.ok) await page.mouse.click(hit.cx, hit.cy);
+  await page.waitForSelector('[data-chat-overflow-menu]', { timeout: 5000 });
+  const items = await page.locator('[data-chat-overflow-menu] button, [data-chat-overflow-menu] summary').allInnerTexts();
+  ok(items.length >= 4, `${width}px：溢出菜单里四项次要动作都在`, `${items.length} 项`);
+  await closeOverflow();
 }
+await page.setViewportSize({ width: 1600, height: 900 });
+await page.waitForTimeout(200);
 
 console.log('\n[6] 保存过配置后：模式下拉让位给「自定义编排」徽标');
 await page.setViewportSize({ width: 1600, height: 900 });
@@ -684,6 +697,7 @@ ok(chip1Text.includes('需求拆解') && chip1Text.includes('1'),
 console.log('\n[8] 并行隔离：非 git 目录置灰 +「去绑定」展开工作目录面板');
 mockCwdIsGit = false;
 await gotoReady(page, page.url());
+await openOverflow();
 await page.locator('[data-chat-worktree]').waitFor({ state: 'visible', timeout: 8000 });
 ok(
   (await page.locator('[data-chat-worktree]').getAttribute('data-chat-worktree-available')) === '0',

@@ -44,6 +44,15 @@ function ok(cond, label, detail) {
     failures.push(label);
   }
 }
+// 1.3 顶栏收纳：执行方式入口在「···」菜单里，闸门先开菜单再按原锚点点击。
+const openOverflow = async page => {
+  const menu = page.locator('[data-chat-overflow-menu]');
+  if (await menu.count() && await menu.isVisible()) return;
+  const box = await page.locator('[data-chat-overflow-button]').boundingBox();
+  if (!box) throw new Error('找不到「···」溢出按钮');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForSelector('[data-chat-overflow-menu]', { state: 'visible', timeout: 5000 });
+};
 
 /**
  * 给「迁移前的 .t-select / 迁移后的 .opc-select」打一个闸门临时锚点。
@@ -442,6 +451,7 @@ for (const locale of ['zh', 'en']) {
   });
   await gotoReady(page, base + `/chat/${GID}`);
   await page.waitForTimeout(1200);
+  await openOverflow(page);
   await page.locator('[data-chat-run-trigger]').click();
   await page.waitForTimeout(200);
   const planBtn = page.locator('[data-chat-plan]');
