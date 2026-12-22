@@ -245,7 +245,7 @@ export function WorkbuddyProfileSettings({ onChanged }: WorkbuddyProfileSettings
                     className="shrink-0 text-xs"
                     style={{
                       color: 'var(--td-text-color-placeholder)',
-                      fontFamily: 'var(--td-font-family-mono, ui-monospace, monospace)',
+                      fontFamily: 'var(--font-mono)',
                     }}
                   >
                     {p.dataFolderName}

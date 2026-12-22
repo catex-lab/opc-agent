@@ -23,7 +23,7 @@
   padding: var(--space-2) var(--space-3);
   background-color: var(--tc-surface-raised);
   border: 1px solid var(--tc-edge);
-  border-radius: var(--radius-md);
+  border-radius: var(--tc-radius-chip);
   font-size: var(--text-body-lg);
   line-height: var(--leading-loose);
   color: var(--td-text-color-primary);
@@ -74,7 +74,7 @@
   font-size: var(--text-caption);
   color: var(--td-text-color-placeholder);
   border: 1px dashed var(--tc-edge);
-  border-radius: var(--radius-md);
+  border-radius: var(--tc-radius-chip);
 }
 
 @media (prefers-reduced-motion: reduce) {

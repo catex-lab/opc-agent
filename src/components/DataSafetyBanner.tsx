@@ -50,7 +50,7 @@ export function DataSafetyBanner({ onOpenSettings }: { onOpenSettings: () => voi
       className="flex items-center gap-2 px-3 py-2 text-body"
       style={{
         backgroundColor: 'var(--td-warning-color-1, var(--tc-surface-chrome))',
-        borderBottom: '1px solid var(--td-warning-color, var(--tc-border))',
+        borderBottom: '1px solid var(--td-warning-color)',
         color: 'var(--td-text-color-primary)',
       }}
     >

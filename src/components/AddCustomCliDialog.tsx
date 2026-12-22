@@ -226,7 +226,7 @@ export function AddCustomCliDialog({ open, editingId, onClose, onSaved }: AddCus
               placeholder={t('addcli.namePlaceholder')}
               data-add-cli-name
               className="h-9 w-full rounded-lg px-3 text-body outline-none"
-              style={{ backgroundColor: 'var(--tc-fill-input, var(--td-bg-color-component))', color: 'var(--td-text-color-primary)' }}
+              style={{ backgroundColor: 'var(--td-bg-color-component)', color: 'var(--td-text-color-primary)' }}
             />
           </div>
           <div>
@@ -244,7 +244,7 @@ export function AddCustomCliDialog({ open, editingId, onClose, onSaved }: AddCus
                 placeholder="my-agent 或 C:\tools\my-agent.exe"
                 data-add-cli-command
                 className="h-9 min-w-0 flex-1 rounded-lg px-3 font-mono text-body outline-none"
-                style={{ backgroundColor: 'var(--tc-fill-input, var(--td-bg-color-component))', color: 'var(--td-text-color-primary)' }}
+                style={{ backgroundColor: 'var(--td-bg-color-component)', color: 'var(--td-text-color-primary)' }}
               />
               <TcButton onClick={runCheck} disabled={checkState.checking} data-add-cli-check>
                 {checkState.checking ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
@@ -276,7 +276,7 @@ export function AddCustomCliDialog({ open, editingId, onClose, onSaved }: AddCus
               placeholder={'--run\n{prompt}'}
               data-add-cli-args
               className="w-full rounded-lg px-3 py-2 font-mono text-body outline-none"
-              style={{ backgroundColor: 'var(--tc-fill-input, var(--td-bg-color-component))', color: 'var(--td-text-color-primary)', resize: 'vertical' }}
+              style={{ backgroundColor: 'var(--td-bg-color-component)', color: 'var(--td-text-color-primary)', resize: 'vertical' }}
             />
             <p className="mt-1 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
               {t('addcli.argsHint')}

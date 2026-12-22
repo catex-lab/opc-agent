@@ -711,7 +711,7 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
                         onClick={() => bridge.revealInFolder?.(entry.abs)}
                         title="在文件夹中显示"
                         aria-label={`在文件夹中显示 ${entry.name}`}
-                        className="hidden h-6 w-6 shrink-0 items-center justify-center rounded group-hover:flex hover:bg-[var(--tc-active-chrome)]"
+                        className="hidden h-6 w-6 shrink-0 items-center justify-center rounded group-hover:flex hover:bg-[var(--tc-hover-chrome)]"
                         style={{ color: 'var(--td-text-color-secondary)' }}
                       >
                         <Folder size={12} />

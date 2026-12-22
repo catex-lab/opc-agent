@@ -2139,7 +2139,7 @@ export function ChatMessages({
             <ul className="mt-2 space-y-1 text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
               {changedFiles.length ? changedFiles.map((file, fileIndex) => (
                   <li key={`${file.path}-${fileIndex}`} className="flex min-w-0 items-center gap-2">
-                    <span className="shrink-0 rounded px-1.5 py-0.5" style={{ backgroundColor: 'var(--td-bg-color-page-container)' }}>{file.kind}</span>
+                    <span className="shrink-0 rounded px-1.5 py-0.5" style={{ backgroundColor: 'var(--tc-answer-fill)' }}>{file.kind}</span>
                     <code className="min-w-0 break-all">{file.path}</code>
                   </li>
                 )) : <li>{t('chat.artifact.noChanges')}</li>}
