@@ -68,7 +68,7 @@
         "scripts": ["verify:hardening"]
       },
       {
-        "paths": ["tests/unit/**", "vitest.config.ts"],
+        "paths": ["tests/unit/**", "vite.config.ts"],
         "scripts": ["test:unit"]
       }
     ]

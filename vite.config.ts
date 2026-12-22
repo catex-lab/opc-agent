@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { defineConfig } from 'vite';
+import { fileURLToPath } from 'node:url';
+import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import tailwindcss from 'tailwindcss';
+import autoprefixer from 'autoprefixer';
 
 /**
  * 应用版本号唯一事实源 = package.json。
@@ -12,7 +15,7 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
   version: string;
 };
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react()],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
@@ -34,12 +37,34 @@ export default defineConfig({
       }
     }
   },
+  resolve:
+    mode === 'test'
+      ? {
+          alias: {
+            // Vite 5 SSR 解析器不认识 Node 22 的 node:sqlite，测试态转给原生 require 垫片
+            'node:sqlite': fileURLToPath(new URL('./tests/unit/node-sqlite-stub.ts', import.meta.url)),
+          },
+        }
+      : undefined,
   css: {
+    // PostCSS 配置内联于此：tailwindcss + autoprefixer（根目录只留 vite.config.ts）
+    postcss: {
+      plugins: [tailwindcss(), autoprefixer()],
+    },
     preprocessorOptions: {
       less: {
         javascriptEnabled: true
       }
     }
+  },
+  test: {
+    environment: 'node',
+    include: ['tests/unit/**/*.test.ts'],
+    testTimeout: 15_000,
+    clearMocks: true,
+    // projector 的传递依赖链会碰到 Node 22 的 node:sqlite；交给 Node 原生加载，
+    // 不让 Vite 把它当普通模块解析（否则报 "Failed to load url sqlite"）。
+    server: { deps: { external: ['node:sqlite', 'sqlite'] } },
   },
   build: {
     /**
@@ -95,4 +120,4 @@ export default defineConfig({
     // 把阈值提到 700 kB，避免真出问题时被噪音淹没
     chunkSizeWarningLimit: 700
   }
-});
+}));
