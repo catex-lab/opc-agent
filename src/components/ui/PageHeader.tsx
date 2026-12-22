@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 /**
- * 统一页头（docs/DESIGN.md §三.1）。
+ * 统一页头（DESIGN-SYSTEM.md §4 控件清单）。
  *
  * 规范：
  *   · 固定在顶部（`position: sticky; top: 0`）；

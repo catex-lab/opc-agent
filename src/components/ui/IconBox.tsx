@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 
 /**
- * 列表头像 / 图标底盘（docs/DESIGN.md §三.6）。
+ * 列表头像 / 图标底盘（DESIGN-SYSTEM.md §4 控件清单）。
  *
  * 统一 28–32px、8px 圆角方形、暗底 `--ui-bg-hover` + 1px `--ui-border-subtle`；
  * 不再用纯白大圆饼，也不放系统彩色 Emoji 当预设头像。

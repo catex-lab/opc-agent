@@ -4,7 +4,7 @@ import {
 } from '../PathRow';
 
 /**
- * 统一路径行（docs/DESIGN.md §三.7）。
+ * 统一路径行（DESIGN-SYSTEM.md §4 控件清单）。
  *
  * 结构：`[固定最小宽度 76px 标签] [font-mono 路径，超出省略] [复制图标] [打开文件夹图标]`。
  *

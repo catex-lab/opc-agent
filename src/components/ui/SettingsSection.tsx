@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 /**
- * 设置分区 / 设置行（docs/DESIGN.md §三.8）。
+ * 设置分区 / 设置行（DESIGN-SYSTEM.md §4 控件清单）。
  *
  * 所有设置子页统一用「小标题 + 说明 + 1px 细分割线平铺」风格：
  * `SettingsSection` 负责分区标题与上边线，`SettingsRow` 负责一行

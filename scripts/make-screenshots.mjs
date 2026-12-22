@@ -69,10 +69,10 @@ const AGENTS = [
     permissionSupport: { enforced: ['default', 'acceptEdits', 'plan'] },
   },
   {
-    id: 'gemini', name: 'Gemini CLI', vendor: 'Google', kind: 'cli', icon: 'gemini',
-    color: '#4285F4', description: '多模态与大规模检索',
-    capabilities: ['chat', 'search'],
-    status: { availability: 'needs-auth', version: '0.9.2' },
+    id: 'devin', name: 'Devin', vendor: 'Cognition', kind: 'cli', icon: 'devin',
+    color: '#4B4B4B', description: '自主软件工程 Agent',
+    capabilities: ['chat', 'code'],
+    status: { availability: 'needs-auth', version: '1.2.0' },
     permissionSupport: { enforced: ['default'] },
   },
 ];

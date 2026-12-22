@@ -1,5 +1,5 @@
 /**
- * UI Kit 统一出口（docs/DESIGN.md，2026-12-21 第一轮基础设施）。
+ * UI Kit 统一出口（DESIGN-SYSTEM.md，2026-12-21 第一轮基础设施）。
  *
  * 业务页迁移时从这里按名导入；旧组件（TcButton / PanelHeader / 旧 StatusDot /
  * 旧 PathRow 等）在迁移完成前保持不动，见 HANDOFF 的「待替换旧组件清单」。

@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 
 /**
- * 状态圆点（docs/DESIGN.md §三.5）。
+ * 状态圆点（DESIGN-SYSTEM.md §5 状态）。
  *
  * 与旧 `src/components/StatusDot.tsx`（接收裸 color + shape）不同，这里
  * **只接受语义状态键**，颜色与形状由 `UI_STATUS_META` 唯一映射，调用方

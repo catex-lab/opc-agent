@@ -1,7 +1,7 @@
 import { Search } from 'lucide-react';
 
 /**
- * 统一搜索框（docs/DESIGN.md §三.2）。
+ * 统一搜索框（DESIGN-SYSTEM.md §4 控件清单）。
  *
  * 唯一形态：暗底 + 1px 弱描边 + 8px 圆角 + 左侧放大镜。
  * 回车即触发 `onSearch(value)`（无外置「检索」大按钮时也能搜）。

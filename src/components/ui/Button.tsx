@@ -1,7 +1,7 @@
 import { forwardRef, type ButtonHTMLAttributes } from 'react';
 
 /**
- * 全站按钮（docs/DESIGN.md §三.3）。
+ * 全站按钮（DESIGN-SYSTEM.md §4 控件清单）。
  *
  * 三档语义：
  *   · `primary`   —— 实心强调色，同一屏最多出现 1 个；
