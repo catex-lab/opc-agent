@@ -12,11 +12,13 @@
   align-items: center;
   justify-content: center;
   gap: var(--ui-gap-tight);
-  height: var(--ui-control-height);
-  padding: 0 var(--space-3);
+  /* 2026-12-22（整改单 2.6）：几何直接引用基准按钮令牌（32/15/14），
+     与 .tc-btn-* 同档，不再维持第三套 32/12/13。 */
+  height: var(--tc-btn-height);
+  padding: 0 var(--tc-btn-pad-x);
   border: 1px solid transparent;
   border-radius: var(--ui-radius-control);
-  font-size: var(--text-body);
+  font-size: var(--tc-btn-font);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;

@@ -19,6 +19,7 @@ import {
 import { Bot, Sparkles, Code, FileText, Globe, Lightbulb, Monitor, Sun, Moon, KeyRound, X, Brain, ShieldAlert, Layers, Info, UserRound, Plus, PencilLine, Trash2, Check, CircleCheck, CircleX, RefreshCw, Power, Minimize2, HelpCircle, Database } from 'lucide-react';
 import { EnumSelect, type EnumSelectOption } from './EnumSelect';
 import { TcButton } from './TcButton';
+import { EmptyState } from './EmptyState';
 import '../settings-select.css';
 import { PanelHeader } from './PanelHeader';
 import { InfoHint } from './InfoHint';
@@ -929,7 +930,7 @@ export function SettingsPage({
                 </Tag>
                 {loginStatus.method === 'env' && loginStatus.apiKey && (
                   <span
-                    className="text-sm font-mono"
+                    className="text-body font-mono"
                     style={{ color: 'var(--td-text-color-secondary)' }}
                   >
                     {loginStatus.apiKey}
@@ -959,7 +960,7 @@ export function SettingsPage({
                 子标题原来是 secondary(#737373)，压在 #f5f5f5 上约 3.6:1，
                 比正文虚一档。提到 primary，与分区标题同一刻度。 */}
             <h3
-              className="text-sm font-medium mb-3"
+              className="text-body font-medium mb-3"
               style={{ color: 'var(--td-text-color-primary)' }}
             >
               {t('settings.login.method1')}
@@ -975,7 +976,7 @@ export function SettingsPage({
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label
-                      className="text-xs block mb-1"
+                      className="text-secondary block mb-1"
                       style={{ color: 'var(--td-text-color-placeholder)' }}
                     >
                       CODEBUDDY_API_KEY
@@ -989,7 +990,7 @@ export function SettingsPage({
                   </div>
                   <div>
                     <label
-                      className="text-xs block mb-1"
+                      className="text-secondary block mb-1"
                       style={{ color: 'var(--td-text-color-placeholder)' }}
                     >
                       CODEBUDDY_AUTH_TOKEN
@@ -1004,7 +1005,7 @@ export function SettingsPage({
                   <div>
                     <label
                       id="env-internet-label"
-                      className="text-xs block mb-1"
+                      className="text-secondary block mb-1"
                       style={{ color: 'var(--td-text-color-placeholder)' }}
                     >
                       CODEBUDDY_INTERNET_ENVIRONMENT
@@ -1026,7 +1027,7 @@ export function SettingsPage({
                   </div>
                   <div>
                     <label
-                      className="text-xs block mb-1"
+                      className="text-secondary block mb-1"
                       style={{ color: 'var(--td-text-color-placeholder)' }}
                     >
                       CODEBUDDY_BASE_URL
@@ -1056,7 +1057,7 @@ export function SettingsPage({
                     {t('settings.common.cancel')}
                   </TcButton>
                   <span
-                    className="text-xs"
+                    className="text-secondary"
                     style={{ color: 'var(--td-text-color-placeholder)' }}
                   >
                     {t('settings.login.processOnly')}
@@ -1076,14 +1077,14 @@ export function SettingsPage({
           <div>
             {/* A115：同「环境变量」，子标题提到 primary 提高对比度 */}
             <h3
-              className="text-sm font-medium mb-3"
+              className="text-body font-medium mb-3"
               style={{ color: 'var(--td-text-color-primary)' }}
             >
               {t('settings.login.method2')}
             </h3>
             <div className="flex items-center gap-3">
               <code
-                className="px-3 py-1.5 rounded text-sm"
+                className="px-3 py-1.5 rounded text-body"
                 style={{
                   backgroundColor: 'var(--td-bg-color-component)',
                   color: 'var(--td-text-color-primary)'
@@ -1106,7 +1107,7 @@ export function SettingsPage({
                  且浏览器 OAuth 完成后 CLI keyblob 并不刷新（实测 keyblob 停留在 11-09）。
                  WorkBuddy 的登录路径 = 桌面客户端登录态共享，改为指引文案。 */}
               <div
-                className="text-xs leading-relaxed"
+                className="text-secondary leading-relaxed"
                 style={{ color: 'var(--td-text-color-secondary)' }}
                 data-wb-login-guide
               >
@@ -1117,7 +1118,7 @@ export function SettingsPage({
 
           {loginStatus.error && !loginStatus.isLoggedIn && (
             <div
-              className="text-xs mt-4"
+              className="text-secondary mt-4"
               style={{ color: 'var(--td-text-color-placeholder)' }}
             >
               {loginStatus.error}
@@ -1132,7 +1133,7 @@ export function SettingsPage({
               T5-1：归入组一「WorkBuddy 登录」。 */}
           <div className="mt-8" data-workbuddy-profile-section>
             <h3
-              className="mb-3 flex items-center gap-1.5 text-sm font-medium"
+              className="mb-3 flex items-center gap-1.5 text-body font-medium"
               style={{ color: 'var(--td-text-color-primary)' }}
             >
               {t('settings.wbProfile.title')}
@@ -1156,7 +1157,7 @@ export function SettingsPage({
               这一节把那条路补上：填完即落盘、即重探。 */}
           <div className="mt-6" data-agent-credentials-section>
             <h3
-              className="mb-3 flex items-center gap-1.5 text-sm font-medium"
+              className="mb-3 flex items-center gap-1.5 text-body font-medium"
               style={{ color: 'var(--td-text-color-primary)' }}
             >
               {t('settings.login.method3')}
@@ -1174,7 +1175,7 @@ export function SettingsPage({
               用户填完地址能立刻拉模型清单、测连通，再保存。 */}
           <div className="mt-8" data-provider-section>
             <h3
-              className="mb-3 flex items-center gap-1.5 text-sm font-medium"
+              className="mb-3 flex items-center gap-1.5 text-body font-medium"
               style={{ color: 'var(--td-text-color-primary)' }}
             >
               {t('settings.login.method4')}
@@ -1303,7 +1304,7 @@ export function SettingsPage({
                             >
                               <div className="flex flex-col py-1">
                                 <span
-                                  className="text-sm"
+                                  className="text-body"
                                   style={{
                                     color: mode.danger
                                       ? 'var(--tc-status-danger)'
@@ -1313,7 +1314,7 @@ export function SettingsPage({
                                   {t(mode.labelKey)}
                                 </span>
                                 <span
-                                  className="text-xs"
+                                  className="text-secondary"
                                   style={{
                                     color: mode.danger
                                       ? 'var(--tc-status-danger)'
@@ -1356,7 +1357,7 @@ export function SettingsPage({
                       把这件事说出口。区说明见上方 intro；这里再区分一下
                       「模板（起点）」与「我的 Agent（成品）」。 */}
                   <div>
-                    <h4 className="text-sm font-medium mb-1" style={{ color: 'var(--td-text-color-secondary)' }}>
+                    <h4 className="text-body font-medium mb-1" style={{ color: 'var(--td-text-color-secondary)' }}>
                       {t('settings.agents.quickCreate')}
                     </h4>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1426,7 +1427,7 @@ export function SettingsPage({
                   {/* 已有的自定义 Agent */}
                   {customAgents.length > 0 && (
                     <div>
-                      <h4 className="text-sm font-medium mb-3" style={{ color: 'var(--td-text-color-secondary)' }}>
+                      <h4 className="text-body font-medium mb-3" style={{ color: 'var(--td-text-color-secondary)' }}>
                         {t('settings.agents.myAgents', { n: customAgents.length })}
                       </h4>
                       <div className="space-y-2">
@@ -1899,7 +1900,7 @@ function StartupProbeSetting() {
               <p className="tc-hint mt-1">{t('settings.startupProbe.agentHint')}</p>
             </div>
             <span
-              className="shrink-0 text-xs"
+              className="shrink-0 text-secondary"
               data-startup-probe-count
               style={{ color: 'var(--td-text-color-secondary)' }}
             >
@@ -2197,7 +2198,7 @@ function TransparencySlider({ resetToken = 0 }: { resetToken?: number }) {
               玻璃不可用时图标转警示色 —— 那时滑杆是禁用的，
               用户需要一个「为什么不能拖」的入口。 */}
         </span>
-        <span className="text-sm tabular-nums" style={{ color: 'var(--td-text-color-secondary)' }}>
+        <span className="text-body tabular-nums" style={{ color: 'var(--td-text-color-secondary)' }}>
           {value}%
         </span>
       </div>
@@ -2329,7 +2330,7 @@ function GlowSettings({ resetToken = 0 }: { resetToken?: number }) {
       {/* 开关 */}
       <div className="flex items-start justify-between gap-4">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="text-sm font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+          <span className="text-body font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
             {t('settings.glow.label')}
           </span>
         </div>
@@ -2465,7 +2466,7 @@ function GlowRange({
     <div>
       <div className="mb-2 flex items-baseline justify-between">
         <span className="flex items-center gap-1.5">
-          <span className="text-sm" style={{ color: 'var(--td-text-color-primary)' }}>
+          <span className="text-body" style={{ color: 'var(--td-text-color-primary)' }}>
             {label}
           </span>
           {/* A37：`hint` 不再渲染成标签下方的小字，收进 i 图标 */}
@@ -2648,16 +2649,14 @@ function PermissionGrantsSection() {
       {loading ? (
         <div className="flex justify-center py-6"><Loading size="small" /></div>
       ) : grants.length === 0 ? (
-        <div
-          data-permission-mgr-empty
-          className="rounded-lg px-3 py-4 text-secondary"
-          style={{
-            backgroundColor: 'var(--td-bg-color-component)',
-            color: 'var(--td-text-color-secondary)',
-            marginTop: 8,
-          }}
-        >
-          {t('settings.permissionMgr.empty')}
+        /* 2026-12-22（整改单 2.5）：灰底盒一行灰字改为统一 EmptyState（紧凑变体）；
+           锚点 data-permission-mgr-empty 与文案保持不变。 */
+        <div data-permission-mgr-empty>
+          <EmptyState
+            compact
+            icon={ShieldAlert}
+            title={t('settings.permissionMgr.empty')}
+          />
         </div>
       ) : (
         <table
@@ -2855,7 +2854,7 @@ function RemoteApprovalSection() {
       <p className="tc-hint" style={{ marginBottom: 12 }}>
       </p>
 
-      {/* 渠道：四个等权选项，选中走品牌色描边（与外观区主题卡同一形态） */}
+      {/* 渠道：四个等权选项，统一走 .tc-chip（整改单 2.3，与知识库筛选芯片同形） */}
       <div className="mb-3 flex flex-wrap gap-2" data-remote-kind>
         {NOTIFY_KINDS.map(k => {
           const selected = kind === k.key;
@@ -2865,12 +2864,7 @@ function RemoteApprovalSection() {
               type="button"
               onClick={() => setKind(k.key)}
               aria-pressed={selected}
-              className="rounded-lg px-3 py-1.5 text-caption transition-colors"
-              style={{
-                border: `1px solid ${selected ? 'var(--td-brand-color)' : 'var(--tc-edge)'}`,
-                color: selected ? 'var(--td-brand-color)' : 'var(--td-text-color-secondary)',
-                backgroundColor: selected ? 'var(--td-brand-color-light)' : 'transparent',
-              }}
+              className={`tc-chip${selected ? ' is-active' : ''}`}
             >
               {t(k.labelKey)}
             </button>
@@ -2909,8 +2903,7 @@ function RemoteApprovalSection() {
               placeholder={hasUrl ? t('settings.remote.urlSaved') : 'https://…'}
               spellCheck={false}
               data-remote-url
-              className="h-9 flex-1 rounded-lg px-3 font-mono text-body outline-none"
-              style={{ backgroundColor: 'var(--td-bg-color-component)', color: 'var(--td-text-color-primary)' }}
+              className="tc-input h-8 flex-1 px-3 font-mono text-body"
             />
             {hasUrl && (
               <TcButton
@@ -2935,8 +2928,7 @@ function RemoteApprovalSection() {
           placeholder={t('settings.remote.externalBasePlaceholder')}
           spellCheck={false}
           data-remote-external
-          className="h-9 w-full rounded-lg px-3 font-mono text-body outline-none"
-          style={{ backgroundColor: 'var(--td-bg-color-component)', color: 'var(--td-text-color-primary)' }}
+          className="tc-input h-8 w-full px-3 font-mono text-body"
         />
         <p
           className="tc-hint"

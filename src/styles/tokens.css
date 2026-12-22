@@ -1624,10 +1624,10 @@ html[data-opc-glass='1'].dark {
   --ui-status-idle: #6e6e6e;
   --ui-status-off: #a3a3a3;
 
-  /* 5. 主操作强调色（克制中性亮灰，避免刺眼纯白） */
-  --ui-accent-primary: #1f1f1f;
-  --ui-accent-primary-fg: #ffffff;
-  --ui-accent-primary-hover: #333333;
+  /* 5. 主操作强调色（2026-12-22 整改单 2.6：改为引用基准品牌色，删第二套真值） */
+  --ui-accent-primary: var(--td-brand-color);
+  --ui-accent-primary-fg: var(--tc-on-brand);
+  --ui-accent-primary-hover: var(--td-brand-color-hover);
 
   /* 6. 圆角（全站只允许 3 档） */
   --ui-radius-card: 12px;
@@ -1674,9 +1674,9 @@ html[data-opc-glass='1'].dark {
   --ui-status-idle: #737373;
   --ui-status-off: #4a4a4a;
 
-  --ui-accent-primary: #e5e5e5;
-  --ui-accent-primary-fg: #121212;
-  --ui-accent-primary-hover: #ffffff;
+  --ui-accent-primary: var(--td-brand-color);
+  --ui-accent-primary-fg: var(--tc-on-brand);
+  --ui-accent-primary-hover: var(--td-brand-color-hover);
 }
 
 /* 表格 / KPI / 体积数字必须等宽对齐（DESIGN.md 的 .num-tabular） */

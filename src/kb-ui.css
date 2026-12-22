@@ -250,31 +250,7 @@
   flex-shrink: 0;
 }
 
-.kb-chip-btn {
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--tc-ink) 12%, transparent);
-  background: transparent;
-  color: var(--td-text-color-secondary);
-  font-size: var(--text-caption);
-  line-height: 1.4;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.kb-chip-btn:hover {
-  color: var(--td-text-color-primary);
-  background: var(--tc-fill-hover);
-}
-
-.kb-chip-btn.is-active {
-  border-color: var(--td-brand-color);
-  background: color-mix(in srgb, var(--td-brand-color) 12%, transparent);
-  color: var(--td-brand-color);
-  font-weight: 600;
-}
+/* 筛选芯片统一走 .tc-chip（index.css，整改单 2.3），不再自造胶囊选中态。 */
 
 /* 检索右侧状态卡：纵向键/值列表，替代旧弹窗里的横向 5 格统计条。 */
 .kb-side-card {
@@ -1106,14 +1082,16 @@
   gap: 8px;
 }
 
+/* 2026-12-22（整改单 2.4）：几何/底色口径对齐基准 .tc-input（32px / --tc-edge /
+   --td-bg-color-container / --tc-radius-chip），类名与 :focus-visible 契约保持不变。 */
 .kb-input {
   flex: 1;
   min-width: 0;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--tc-ink) 14%, transparent);
-  background: var(--tc-surface-content);
+  height: var(--tc-btn-height);
+  padding: 0 var(--space-3);
+  border-radius: var(--tc-radius-chip);
+  border: 1px solid var(--tc-edge);
+  background: var(--td-bg-color-container);
   color: var(--td-text-color-primary);
   font-size: var(--text-body);
   line-height: 1.5;

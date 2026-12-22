@@ -1253,7 +1253,7 @@ export function KnowledgeBasePanel({
                       <button
                         key={item.id}
                         type="button"
-                        className={`kb-chip-btn${roleFilter === item.id ? ' is-active' : ''}`}
+                        className={`tc-chip${roleFilter === item.id ? ' is-active' : ''}`}
                         aria-pressed={roleFilter === item.id}
                         data-kb-role-filter={item.id}
                         onClick={() => setRoleFilter(item.id)}

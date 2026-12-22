@@ -108,10 +108,16 @@ export function DataSafetyPanel() {
     return (
       <div data-datasafety-root>
         <h2 className="tc-section-title">{t('settings.section.data')}</h2>
-        <p style={{ color: 'var(--td-error-color)' }}>{t('settings.data.loadError')}</p>
-        <TcButton intent="secondary" icon={<RefreshCw size={14} />} onClick={() => void load()}>
-          {t('settings.data.refresh')}
-        </TcButton>
+        {/* 2026-12-22（整改单 2.5）：裸红字改为统一错误态（状态色图标 + 一句人话 + 重试按钮）。 */}
+        <div className="tc-error-state" data-datasafety-load-error>
+          <ShieldAlert size={18} strokeWidth={1.8} aria-hidden="true" />
+          <div className="tc-error-state-body">
+            <p className="tc-error-state-msg">{t('settings.data.loadError')}</p>
+            <TcButton intent="secondary" icon={<RefreshCw size={14} />} onClick={() => void load()}>
+              {t('settings.data.refresh')}
+            </TcButton>
+          </div>
+        </div>
       </div>
     );
   }

@@ -824,11 +824,14 @@ h4 {
   border-radius: var(--tc-radius-chip) !important;
 }
 
+/* 2026-12-22（整改单 2.1）：分区标题字重恢复为基准 14/600（--tc-type-section-weight），
+   此前 --tc-fw-body(400) 把设置页与知识库/聊天的分区标题层级拉平。作用域仍限设置页，
+   不碰聊天主界面；!important 为压过组件内联样式，保持不动。 */
 [data-settings-panel] h2,
 [data-settings-panel] h4,
 [data-settings-panel] .tc-section-title {
   font-size: var(--text-body-lg) !important;
-  font-weight: var(--tc-fw-body) !important;
+  font-weight: var(--tc-type-section-weight) !important;
   color: var(--td-text-color-primary) !important;
 }
 
@@ -1684,6 +1687,68 @@ html[data-opc-glass='1'].dark .tc-btn-brand:active:not(:disabled) {
     color-mix(in srgb, var(--tile) 16%, transparent)
   );
   color: color-mix(in srgb, #fff calc((1 - var(--opc-t, 0)) * 100%), var(--tile));
+}
+
+/* 统一错误状态（整改单 2.5）：状态色图标 + 一句人话 + 重试按钮。
+ * 与 EmptyState 同为「图标 + 标题 + 说明」骨架，只是语义色改成 error。 */
+.tc-error-state {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--tc-radius-card);
+  background: var(--tc-fill-hover);
+  color: var(--td-text-color-primary);
+}
+
+.tc-error-state > svg {
+  flex: 0 0 auto;
+  color: var(--td-error-color);
+}
+
+.tc-error-state-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.tc-error-state-msg {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: var(--leading-normal);
+}
+
+/* 统一芯片（整改单 2.3）：设置页通知渠道与知识库筛选共用同一套形态。
+ * 圆角 --tc-radius-chip(8px)；选中 = --tc-fill-selected 底 + primary 字 + 600 字重，
+ * 不描黑框（与焦点 outline 撞脸）；border 常驻 transparent，选中/取消行宽不跳。 */
+.tc-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--tc-radius-chip);
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  font-size: var(--text-caption);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.tc-chip:hover {
+  color: var(--td-text-color-primary);
+  background: var(--tc-fill-hover);
+}
+
+.tc-chip.is-active {
+  background: var(--tc-fill-selected);
+  color: var(--td-text-color-primary);
+  font-weight: 600;
 }
 
 /* 品牌色版本（设置页主题卡选中态的图标块）：同样的插值，只是颜色固定取品牌色。
