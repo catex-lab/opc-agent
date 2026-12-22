@@ -1,5 +1,5 @@
 /**
- * 「模型通道」设置分区（API-KEY-CHANNEL-DESIGN-V2 第一期）浏览器闸门。
+ * 「模型通道」设置分区（API-KEY-CHANNEL-DESIGN-V2 第一期 + 第二期写配置确认）浏览器闸门。
  *
  * 守六件事（真实 dist + Playwright，非静态字符串）：
  *   1. 设置导航里「模型通道」位于「登录配置」与「模型清单」之间，点击可进入；
@@ -96,10 +96,25 @@ async function newPage({ dark = false } = {}) {
   await ctx.addInitScript(d => {
     try { localStorage.setItem('theme', d ? 'dark' : 'light'); } catch { /* 存储被禁 */ }
   }, dark);
+  const calls = [];
   await ctx.route('**/api/**', async route => {
     const url = route.request().url();
+    const method = route.request().method();
+    const postData = route.request().postData() || '';
+    calls.push({ url, method, postData });
     const json = o => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
-    if (/\/api\/model-channels(\?|$)/.test(url)) return json(STORE);
+    if (/\/api\/model-channels\/write-plan\/confirm$/.test(url)) return json({ channel: { id: 'ch-new' } });
+    if (/\/api\/model-channels\/write-plan$/.test(url) && method === 'POST') {
+      return json({
+        channelId: '', refEnvName: 'OPC_CHANNEL_KEY_<保存后生成>',
+        targets: [{
+          agentId: 'opencode', protocol: 'chat', format: 'jsonc',
+          file: 'C:\\sandbox\\opencode.jsonc', exists: false,
+          refEnvName: 'OPC_CHANNEL_KEY_<保存后生成>',
+        }],
+      });
+    }
+    if (/\/api\/model-channels(\?|$)/.test(url)) return method === 'GET' ? json(STORE) : json({ channel: { id: 'ch-new' } });
     if (/\/api\/agents(\/probe)?(\?|$)/.test(url)) return json({ agents: AGENTS });
     if (/\/api\/models/.test(url)) return json({ models: [{ modelId: 'm', name: 'Sonnet 4.5' }] });
     if (/\/api\/check-login/.test(url)) return json({ isLoggedIn: false, envConfigured: false, cliConfigured: false });
@@ -111,7 +126,7 @@ async function newPage({ dark = false } = {}) {
   const errors = [];
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', e => errors.push(String(e)));
-  return { ctx, page, errors };
+  return { ctx, page, errors, calls };
 }
 
 const shots = {};
@@ -232,8 +247,8 @@ const shots = {};
     '默认 chat 协议：Claude Code 置灰并写明需要 Anthropic 协议', byId.claude?.reason || '');
   ok(byId.codex?.disabled === '1' && /Responses/.test(byId.codex?.reason || ''),
     '默认 chat 协议：Codex 置灰并写明需要 Responses 协议', byId.codex?.reason || '');
-  ok(byId.opencode?.disabled === '1' && /第二期/.test(byId.opencode?.reason || ''),
-    '写配置类：OpenCode 置灰并写明第二期提供', byId.opencode?.reason || '');
+  ok(byId.opencode?.disabled === '0' && /写配置/.test(byId.opencode?.text || ''),
+    '第二期：chat 协议下 OpenCode 可勾选并标明写配置', byId.opencode?.text || '');
   ok(byId.antigravity?.disabled === '1' && /Gemini/.test(byId.antigravity?.reason || ''),
     'Antigravity：置灰并写明只认 Gemini 格式', byId.antigravity?.reason || '');
   ok(byId.cursor?.disabled === '1' && /自家设置/.test(byId.cursor?.reason || ''),
@@ -348,6 +363,54 @@ const shots = {};
   await page.locator('[data-channel-add]').click();
   await page.waitForTimeout(500);
   await page.screenshot({ path: join(OUT, 'channel-form-dark.png') });
+  await ctx.close();
+}
+
+// ── [5] 第二期：写配置授权确认面板 ──────────────────────────────────────
+{
+  console.log('\n[5] 写配置授权：保存前确认面板 + 确认后才提交授权');
+  const { ctx, page, errors, calls } = await newPage({ dark: false });
+  await page.goto(base + '/settings?section=channel', { waitUntil: 'networkidle' });
+  await page.waitForTimeout(1000);
+  await page.locator('[data-channel-add]').click();
+  await page.locator('[data-channel-name] input').first().fill('沙箱通道');
+  await page.locator('[data-channel-base-url] input').first().fill('https://sandbox.example.com/v1');
+  await page.locator('[data-channel-api-key] input').first().fill('sk-sandbox-ui-only-1234567890'); // secret-scan:ignore 浏览器夹具假 Key，不是真实凭据
+  await page.locator('[data-channel-manual-model] input').first().fill('sandbox-model');
+  await page.locator('[data-channel-add-model]').click();
+  await page.locator('[data-channel-agent="opencode"] .t-checkbox').first().click();
+
+  await page.locator('[data-channel-save]').click();
+  await page.waitForTimeout(500);
+  const confirmPanel = await page.evaluate(() => {
+    const panel = document.querySelector('[data-channel-write-confirm]');
+    return {
+      visible: !!panel,
+      text: panel ? (panel.textContent || '') : '',
+      targets: [...document.querySelectorAll('[data-channel-write-target]')].map(el => el.getAttribute('data-channel-write-target')),
+      modalOpen: !!panel && !!document.querySelector('[data-channel-form]'),
+    };
+  });
+  ok(confirmPanel.visible, '写配置：点保存后先出现授权确认面板');
+  ok(confirmPanel.targets.includes('opencode'), '写配置：逐家列出将写文件的 Agent', confirmPanel.targets.join(','));
+  ok(/opencode\.jsonc/.test(confirmPanel.text) && /OPC_CHANNEL_KEY_/.test(confirmPanel.text),
+    '写配置：面板写明目标文件与变量名引用', confirmPanel.text.slice(0, 90));
+  ok(!calls.some(c => /\/write-plan\/confirm$/.test(c.url)), '授权：未点确认前没有提交写入端点');
+  await page.screenshot({ path: join(OUT, 'channel-write-confirm-light.png') });
+
+  await page.locator('[data-channel-write-confirm] button').first().click();
+  await page.waitForTimeout(250);
+  ok(!(await page.locator('[data-channel-write-confirm]').count()), '写配置：取消后面板关闭（不写任何文件）');
+
+  await page.locator('[data-channel-save]').click();
+  await page.waitForTimeout(400);
+  await page.locator('[data-channel-write-confirm-save]').click();
+  await page.waitForTimeout(500);
+  const confirmCall = calls.find(c => /\/write-plan\/confirm$/.test(c.url));
+  ok(Boolean(confirmCall), '授权：确认后才提交写入端点');
+  ok(Boolean(confirmCall && /"authorizeWriteFiles":true/.test(confirmCall.postData)), '授权：请求体带显式授权标志');
+  ok(Boolean(confirmCall && /"opencode"/.test(confirmCall.postData)), '授权：请求体列出写入目标 opencode');
+  ok(errors.length === 0, '写配置：无控制台错误', errors.slice(0, 2).join(' | ') || 'clean');
   await ctx.close();
 }
 

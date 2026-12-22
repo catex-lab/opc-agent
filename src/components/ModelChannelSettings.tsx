@@ -10,6 +10,7 @@ import { emitCredentialsChanged } from '../lib/credentialEvents';
 import {
   CHANNEL_AGENT_TARGETS,
   CHANNEL_PROTOCOLS,
+  CURRENT_CHANNEL_PHASE,
   agentChannelEligibility,
   protocolLabel,
   type ChannelAgentTarget,
@@ -45,6 +46,13 @@ interface ChannelSyncEntry {
   via?: ChannelMethod;
   note?: ChannelNote;
   env?: string[];
+  write?: {
+    status: 'planned' | 'written' | 'restored' | 'failed';
+    file?: string;
+    backup?: string;
+    verified?: boolean;
+    error?: string;
+  };
 }
 
 interface ChannelView {
@@ -108,6 +116,19 @@ interface ToolKeyDraft {
   apiKey: string;
   scopeMode: 'all' | 'selected';
   agents: string[];
+}
+
+interface WritePlanView {
+  channelId: string;
+  refEnvName: string;
+  targets: Array<{
+    agentId: string;
+    file: string;
+    format: string;
+    exists: boolean;
+    protocol: ChannelProtocol;
+    refEnvName: string;
+  }>;
 }
 
 interface ProbeResult {
@@ -181,6 +202,9 @@ function reasonText(t: Translate, reason: ChannelReason | undefined, target?: Ch
 }
 
 function syncLabel(t: Translate, entry: ChannelSyncEntry): string {
+  if (entry.write?.status === 'planned') return t('settings.channel.syncedWritePlanned');
+  if (entry.write?.status === 'failed') return t('settings.channel.syncedWriteFailed');
+  if (entry.write?.status === 'written') return t('settings.channel.syncedCli');
   if (entry.note === 'unverified-env') return t('settings.channel.syncedUnverified');
   if (entry.note === 'launch-arg-phase2') return t('settings.channel.syncedLaunchArg');
   return entry.scope === 'opc-and-cli'
@@ -202,6 +226,8 @@ export function ModelChannelSettings() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [toolDraft, setToolDraft] = useState<ToolKeyDraft | null>(null);
   const [confirmToolDelete, setConfirmToolDelete] = useState<string | null>(null);
+  const [writePlan, setWritePlan] = useState<WritePlanView | null>(null);
+  const [pendingSave, setPendingSave] = useState<Record<string, unknown> | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -236,6 +262,8 @@ export function ModelChannelSettings() {
     setFetched([]);
     setNotice(null);
     setFormTest(null);
+    setWritePlan(null);
+    setPendingSave(null);
     setError(null);
   };
 
@@ -255,6 +283,8 @@ export function ModelChannelSettings() {
     setFetched([]);
     setNotice(null);
     setFormTest(null);
+    setWritePlan(null);
+    setPendingSave(null);
     setError(null);
   };
 
@@ -263,6 +293,8 @@ export function ModelChannelSettings() {
     setFetched([]);
     setNotice(null);
     setFormTest(null);
+    setWritePlan(null);
+    setPendingSave(null);
     setError(null);
   };
 
@@ -298,7 +330,7 @@ export function ModelChannelSettings() {
     const next = has ? draft.protocols.filter(x => x !== p) : [...draft.protocols, p];
     // 协议变化后，把已经不再可选的 Agent 从勾选里摘掉（不静默保留无效选择）
     const eligible = new Set(
-      CHANNEL_AGENT_TARGETS.filter(tg => agentChannelEligibility(tg, next).selectable).map(tg => tg.agentId)
+      CHANNEL_AGENT_TARGETS.filter(tg => agentChannelEligibility(tg, next, CURRENT_CHANNEL_PHASE).selectable).map(tg => tg.agentId)
     );
     patch({ protocols: next, agents: draft.agents.filter(a => eligible.has(a)) });
   };
@@ -416,6 +448,32 @@ export function ModelChannelSettings() {
     }
   };
 
+  /** 真正的保存出口：带授权标志时走独立确认端点，普通保存不带任何写文件授权。 */
+  const commitChannel = async (payload: Record<string, unknown>) => {
+    setBusy('save');
+    setError(null);
+    try {
+      const authorized = payload.authorizeWriteFiles === true;
+      const id = typeof payload.id === 'string' ? payload.id : '';
+      const init = { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) };
+      const res = authorized
+        ? await api.post('/api/model-channels/write-plan/confirm', init)
+        : id
+          ? await api.put(`/api/model-channels/${encodeURIComponent(id)}`, init)
+          : await api.post('/api/model-channels', init);
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+      MessagePlugin.success(t('settings.channel.saved'));
+      closeEditor();
+      await load();
+      emitCredentialsChanged();
+    } catch (err) {
+      setError((err as Error).message || t('settings.channel.saveFailed'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const saveChannel = async () => {
     if (!draft) return;
     const name = draft.name.trim();
@@ -427,7 +485,7 @@ export function ModelChannelSettings() {
     if (draft.models.length === 0) return setError(t('settings.channel.needModel'));
 
     const eligible = new Set(
-      CHANNEL_AGENT_TARGETS.filter(tg => agentChannelEligibility(tg, draft.protocols).selectable).map(tg => tg.agentId)
+      CHANNEL_AGENT_TARGETS.filter(tg => agentChannelEligibility(tg, draft.protocols, CURRENT_CHANNEL_PHASE).selectable).map(tg => tg.agentId)
     );
     const scope: ChannelScope =
       draft.scopeMode === 'all'
@@ -437,38 +495,51 @@ export function ModelChannelSettings() {
       return setError(t('settings.channel.needAgent'));
     }
 
-    setBusy('save');
-    setError(null);
-    try {
-      const payload = {
-        name,
-        ...(draft.preset && draft.preset !== 'custom' ? { preset: draft.preset } : {}),
-        baseUrl,
-        protocols: draft.protocols,
-        models: draft.models,
-        scope,
-        ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
-      };
-      const res = draft.id
-        ? await api.put(`/api/model-channels/${encodeURIComponent(draft.id)}`, {
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          })
-        : await api.post('/api/model-channels', {
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
-      MessagePlugin.success(t('settings.channel.saved'));
-      closeEditor();
-      await load();
-      emitCredentialsChanged();
-    } catch (err) {
-      setError((err as Error).message || t('settings.channel.saveFailed'));
-    } finally {
-      setBusy(null);
+    const payload: Record<string, unknown> = {
+      ...(draft.id ? { id: draft.id } : {}),
+      name,
+      ...(draft.preset && draft.preset !== 'custom' ? { preset: draft.preset } : {}),
+      baseUrl,
+      protocols: draft.protocols,
+      models: draft.models,
+      scope,
+      ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
+    };
+    const writeTargets = scope.agents.filter(id => {
+      const target = targetOf(id);
+      if (!target) return false;
+      const e = agentChannelEligibility(target, draft.protocols, CURRENT_CHANNEL_PHASE);
+      return e.selectable && (target.method === 'write-file' || target.writeFile === true);
+    });
+    const existing = draft.id ? channels.find(c => c.id === draft.id) : undefined;
+    const alreadyWritten =
+      writeTargets.length > 0 &&
+      writeTargets.every(
+        id => existing?.sync.find(s => s.agentId === id)?.write?.status === 'written'
+      );
+
+    // 有新目标或作用域扩大了才弹确认；只是编辑名称不会反复打断用户。
+    if (writeTargets.length > 0 && !alreadyWritten) {
+      setBusy('plan');
+      setError(null);
+      try {
+        const res = await api.post('/api/model-channels/write-plan', {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const json = (await res.json()) as WritePlanView & { error?: string };
+        if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+        setWritePlan(json);
+        setPendingSave({ ...payload, authorizeWriteFiles: true, writeTargets });
+        return;
+      } catch (err) {
+        setError((err as Error).message || t('settings.channel.writePlanFailed'));
+      } finally {
+        setBusy(null);
+      }
+      return;
     }
+    await commitChannel(payload);
   };
 
   const removeChannel = async (id: string) => {
@@ -665,7 +736,13 @@ export function ModelChannelSettings() {
                         className={`tc-channel-badge ${synced ? 'tc-channel-badge--ok' : 'tc-channel-badge--warn'}`}
                         data-channel-sync-agent={entry.agentId}
                         data-sync-status={entry.status}
-                        title={entry.env && entry.env.length > 0 ? entry.env.join(', ') : undefined}
+                        title={
+                          entry.write?.file
+                            ? `${entry.write.file}${entry.write.error ? ` · ${entry.write.error}` : ''}`
+                            : entry.env && entry.env.length > 0
+                              ? entry.env.join(', ')
+                              : undefined
+                        }
                       >
                         {agentName(entry.agentId)}
                         {' · '}
@@ -906,7 +983,7 @@ export function ModelChannelSettings() {
             )}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {CHANNEL_AGENT_TARGETS.map(target => {
-                const eligibility = agentChannelEligibility(target, draft.protocols);
+                const eligibility = agentChannelEligibility(target, draft.protocols, CURRENT_CHANNEL_PHASE);
                 const selected =
                   draft.scopeMode === 'all'
                     ? eligibility.selectable
@@ -956,6 +1033,45 @@ export function ModelChannelSettings() {
             </div>
           )}
 
+          {writePlan && pendingSave && (
+            <div className="tc-channel-warn space-y-2" data-channel-write-confirm>
+              <div className="text-body-lg font-medium">{t('settings.channel.writeConfirmTitle')}</div>
+              <div className="text-body">{t('settings.channel.writeConfirmDesc')}</div>
+              <div className="flex flex-col gap-1">
+                {writePlan.targets.map(target => (
+                  <div key={target.agentId} className="text-body" data-channel-write-target={target.agentId}>
+                    {agentName(target.agentId)} · <span className="font-mono">{target.file}</span>
+                    {' · '}
+                    {t('settings.channel.writeRef')} <span className="font-mono">{target.refEnvName}</span>
+                    {target.exists ? ` · ${t('settings.channel.writeBackup')}` : ''}
+                  </div>
+                ))}
+              </div>
+              <div className="text-body">{t('settings.channel.writeRestoreNote')}</div>
+              <div className="flex items-center justify-end gap-2">
+                <TcButton
+                  intent="secondary"
+                  onClick={() => {
+                    setWritePlan(null);
+                    setPendingSave(null);
+                  }}
+                  disabled={busy !== null}
+                >
+                  {t('settings.channel.cancel')}
+                </TcButton>
+                <TcButton
+                  intent="primary"
+                  loading={busy === 'save'}
+                  disabled={busy !== null && busy !== 'save'}
+                  onClick={() => void commitChannel(pendingSave)}
+                  data-channel-write-confirm-save
+                >
+                  {t('settings.channel.writeConfirm')}
+                </TcButton>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-end gap-2">
             <TcButton intent="secondary" onClick={closeEditor} disabled={busy !== null} data-channel-cancel>
               {t('settings.channel.cancel')}
@@ -973,7 +1089,7 @@ export function ModelChannelSettings() {
             <TcButton
               intent="primary"
               loading={busy === 'save'}
-              disabled={busy !== null && busy !== 'save'}
+              disabled={(busy !== null && busy !== 'save') || writePlan !== null}
               onClick={() => void saveChannel()}
               data-channel-save
             >

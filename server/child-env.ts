@@ -87,6 +87,14 @@ export const PROVIDER_CREDENTIAL_ENV_NAMES: readonly string[] = [
 /** 自建 Agent 的 Key 变量名前缀（见 agents/customAgents.ts customKeyEnv） */
 const CUSTOM_KEY_PREFIX = 'OPC_CUSTOM_KEY_';
 
+/**
+ * 模型通道写配置用的 Key 引用变量前缀（见 server/channel-writers.ts）。
+ *
+ * 对方配置文件里只写变量名、不写明文；明文 Key 仅在作用域命中的 Agent 子进程
+ * env 里出现。前缀级剔除保证未勾选的 Agent 连宿主里恰好同名的变量也拿不到。
+ */
+const CHANNEL_KEY_PREFIX = 'OPC_CHANNEL_KEY_';
+
 const PROVIDER_SET = new Set(PROVIDER_CREDENTIAL_ENV_NAMES);
 
 /**
@@ -106,6 +114,7 @@ export function isProviderCredentialEnvName(name: string): boolean {
   return (
     PROVIDER_SET.has(name) ||
     name.startsWith(CUSTOM_KEY_PREFIX) ||
+    name.startsWith(CHANNEL_KEY_PREFIX) ||
     dynamicProviderNames.has(name)
   );
 }

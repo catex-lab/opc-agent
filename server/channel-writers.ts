@@ -1,0 +1,621 @@
+/**
+ * 模型通道 · 写配置文件框架（第二期，设计文档 §三/§四/§五）。
+ *
+ * 五条硬规矩（缺一即假功能）：
+ *   1. Key 本体永不落对方文件：只写变量名引用 `OPC_CHANNEL_KEY_<SHORTID>`，
+ *      明文 Key 仅存于 OPC 加密存储 + 作用域内 Agent 子进程 env；
+ *   2. 写前备份：目标文件已存在则整文件复制到 `.opc-channel-backups/`，
+ *      并记录写后快照；删除时若未被用户改动，直接整文件回滚备份（一字节不动）；
+ *   3. 只写受管区：TOML 走 `# >>> OPC MODEL CHANNEL <id> BEGIN/END` 标记段，
+ *      YAML/JSON/JSONC 走 `__opcChannels[id]` 元数据 + `opc-<id>` 独有键，
+ *      段外/键外内容不改；
+ *   4. 回读校验：写后重新读盘并断言受管区存在、变量名引用正确、不含明文 Key；
+ *      失败立即从备份回滚并抛错；
+ *   5. 删除即精确还原：只摘除对应通道的受管区，其他通道与用户内容不受影响。
+ *
+ * 授权由路由层把关（未带 authorizeWriteFiles 一律拒绝），本模块只处理「已授权的写」。
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import YAML from 'yaml';
+import { dataDirPath } from './paths.js';
+import type { ChannelProtocol } from '../shared/model-channel.js';
+import {
+  managedKey,
+  hasMarkedSection,
+  parseJsonConfig,
+  readOpcMeta,
+  stripManagedFromJson,
+  stripMarkedSection,
+  stringifyJsonConfig,
+  upsertMarkedSection,
+  writeOpcMeta,
+  type MarkPlacement,
+} from './channel-writer-formats.js';
+
+export type WriterFormat = 'toml' | 'yaml' | 'jsonc' | 'json';
+
+export interface WriterSpec {
+  agentId: string;
+  /** 默认相对用户主目录的文件路径 */
+  configPath: string;
+  /** 沙箱/覆盖环境变量已设置时，文件相对该变量的路径（各家口径不同，必须逐家写清） */
+  overridePath: string;
+  /** 沙箱/覆盖环境变量 */
+  homeEnv: string;
+  /** Windows 下用户配置根的默认来源 */
+  winRoot: 'userprofile' | 'localappdata' | 'appdata';
+  /** POSIX 下用户配置根的默认来源 */
+  posixRoot: 'home';
+  format: WriterFormat;
+  protocols: readonly ChannelProtocol[];
+  /** 配置里引用密钥环境变量的写法 */
+  refStyle: 'toml-env-key' | 'toml-api-key-env' | 'jsonc-brace-env' | 'json-dollar-env' | 'yaml-dollar-brace' | 'yaml-apiKeyEnv' | 'gemini-env';
+}
+
+/**
+ * 九家写配置目标（顺序与分档表一致；Antigravity 仅 Gemini 格式，通用三协议恒不命中）。
+ * 与 `shared/model-channel.ts` 的 `CHANNEL_AGENT_TARGETS` 的 agentId 一一对应。
+ */
+export const CHANNEL_WRITER_SPECS: readonly WriterSpec[] = [
+  {
+    agentId: 'codex', configPath: '.codex/config.toml', overridePath: 'config.toml', homeEnv: 'CODEX_HOME',
+    winRoot: 'userprofile', posixRoot: 'home', format: 'toml',
+    protocols: ['responses'], refStyle: 'toml-env-key',
+  },
+  {
+    agentId: 'opencode', configPath: '.config/opencode/opencode.jsonc', overridePath: 'opencode.jsonc', homeEnv: 'OPENCODE_CONFIG_DIR',
+    winRoot: 'userprofile', posixRoot: 'home', format: 'jsonc',
+    protocols: ['chat', 'anthropic'], refStyle: 'jsonc-brace-env',
+  },
+  {
+    agentId: 'deveco', configPath: '.config/deveco/deveco.jsonc', overridePath: 'deveco.jsonc', homeEnv: 'DEVECO_CONFIG_DIR',
+    winRoot: 'userprofile', posixRoot: 'home', format: 'jsonc',
+    protocols: ['chat'], refStyle: 'jsonc-brace-env',
+  },
+  {
+    agentId: 'pi', configPath: '.pi/agent/models.json', overridePath: 'models.json', homeEnv: 'PI_CODING_AGENT_DIR',
+    winRoot: 'userprofile', posixRoot: 'home', format: 'json',
+    protocols: ['chat', 'anthropic'], refStyle: 'json-dollar-env',
+  },
+  {
+    agentId: 'kimicli', configPath: '.kimi-code/config.toml', overridePath: 'config.toml', homeEnv: 'KIMI_CODE_HOME',
+    winRoot: 'userprofile', posixRoot: 'home', format: 'toml',
+    protocols: ['chat', 'anthropic'], refStyle: 'toml-api-key-env',
+  },
+  {
+    agentId: 'hermes', configPath: '.hermes/config.yaml', overridePath: 'config.yaml', homeEnv: 'HERMES_HOME',
+    winRoot: 'localappdata', posixRoot: 'home', format: 'yaml',
+    protocols: ['chat', 'anthropic'], refStyle: 'yaml-dollar-brace',
+  },
+  {
+    agentId: 'deepseek-harness', configPath: 'dsh/settings.yaml', overridePath: 'settings.yaml', homeEnv: 'DSH_HOME',
+    winRoot: 'appdata', posixRoot: 'home', format: 'yaml',
+    protocols: ['chat', 'anthropic'], refStyle: 'yaml-apiKeyEnv',
+  },
+  {
+    agentId: 'grok', configPath: '.grok/config.toml', overridePath: 'config.toml', homeEnv: 'GROK_HOME',
+    winRoot: 'userprofile', posixRoot: 'home', format: 'toml',
+    protocols: ['chat', 'responses'], refStyle: 'toml-env-key',
+  },
+  {
+    agentId: 'antigravity', configPath: '.gemini/antigravity-cli/settings.json', overridePath: 'settings.json', homeEnv: 'ANTIGRAVITY_CONFIG_DIR',
+    winRoot: 'userprofile', posixRoot: 'home', format: 'json',
+    protocols: [], refStyle: 'gemini-env',
+  },
+];
+
+const SPEC_BY_ID = new Map(CHANNEL_WRITER_SPECS.map(s => [s.agentId, s]));
+export function writerSpecOf(agentId: string): WriterSpec | undefined {
+  return SPEC_BY_ID.get(agentId);
+}
+
+/** 通道稳定注入变量名（明文 Key 只经此变量进入子进程）。 */
+export function channelRefEnvName(channelId: string): string {
+  return `OPC_CHANNEL_KEY_${channelId.replace(/^ch-/, '').toUpperCase().replace(/[^A-Z0-9]/g, '')}`;
+}
+
+/** 解析配置文件的绝对路径；传入 env 即可落到沙箱目录。 */
+export function resolveWriterFile(spec: WriterSpec, env: NodeJS.ProcessEnv = process.env): string {
+  const override = (env[spec.homeEnv] ?? '').trim();
+  if (override) {
+    return path.resolve(override, spec.overridePath);
+  }
+  const isWin = process.platform === 'win32';
+  let root: string;
+  if (isWin) {
+    root =
+      spec.winRoot === 'localappdata'
+        ? env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')
+        : spec.winRoot === 'appdata'
+          ? env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming')
+          : env.USERPROFILE || os.homedir();
+  } else {
+    root = env.HOME || os.homedir();
+  }
+  return path.join(root, spec.configPath);
+}
+
+export interface WriteChannelInput {
+  id: string;
+  name: string;
+  protocols: ChannelProtocol[];
+  baseUrl: string;
+  apiKey: string;
+  models: string[];
+}
+
+export interface WritePlanEntry {
+  agentId: string;
+  file: string;
+  format: WriterFormat;
+  refEnvName: string;
+  exists: boolean;
+  protocol: ChannelProtocol;
+}
+
+/** 当前通道协议下，可写配置的目标（写文件类 + 协议命中）。 */
+export function writableTargets(channel: Pick<WriteChannelInput, 'protocols'>): WriterSpec[] {
+  return CHANNEL_WRITER_SPECS.filter(
+    s => s.protocols.length > 0 && channel.protocols.some(p => s.protocols.includes(p))
+  );
+}
+
+/** 保存前预览：逐家列出将写哪个文件（供授权确认弹窗展示）。 */
+export function previewWritePlan(
+  channel: Pick<WriteChannelInput, 'id' | 'protocols'>,
+  env: NodeJS.ProcessEnv = process.env
+): WritePlanEntry[] {
+  const ref = channelRefEnvName(channel.id);
+  return writableTargets(channel).map(s => {
+    const file = resolveWriterFile(s, env);
+    return {
+      agentId: s.agentId,
+      file,
+      format: s.format,
+      refEnvName: ref,
+      exists: fs.existsSync(file),
+      protocol: channel.protocols.find(p => s.protocols.includes(p))!,
+    };
+  });
+}
+
+export interface WriteRecord {
+  agentId: string;
+  file: string;
+  backup: string;
+  /** 写之前文件不存在：还原时删掉文件，而不是留一个空壳 */
+  backupMissing: boolean;
+  afterHash: string;
+  refEnvName: string;
+  writtenAt: number;
+}
+
+interface SyncStore {
+  version: 1;
+  /** channelId -> agentId -> 写后记录（只含路径/哈希/变量名，不含明文 Key） */
+  records: Record<string, Record<string, WriteRecord>>;
+}
+
+const SYNC_PATH = path.join(dataDirPath, 'model-channel-sync.json');
+const BACKUP_ROOT = path.join(dataDirPath, '.opc-channel-backups');
+
+function emptySync(): SyncStore {
+  return { version: 1, records: {} };
+}
+
+function readSync(): SyncStore {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(SYNC_PATH, 'utf8'));
+    if (parsed && parsed.version === 1 && parsed.records && typeof parsed.records === 'object') {
+      return parsed as SyncStore;
+    }
+  } catch {
+    /* 不存在或损坏按空表处理 */
+  }
+  return emptySync();
+}
+
+function writeSync(store: SyncStore): void {
+  fs.mkdirSync(path.dirname(SYNC_PATH), { recursive: true });
+  const tmp = `${SYNC_PATH}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(store, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmp, SYNC_PATH);
+}
+
+function hashOf(text: string): string {
+  // 非密码学哈希，仅用于判断「写后是否被用户改动」；用内容与长度双重比对
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `${text.length.toString(16)}:${(h >>> 0).toString(16)}`;
+}
+
+function backupFile(file: string, agentId: string): string {
+  const dir = path.join(BACKUP_ROOT, agentId);
+  fs.mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const dest = path.join(dir, `${path.basename(file)}.${stamp}.bak`);
+  // 文件原本不存在也要留空备份：删除时据此删掉文件，而不是留下 `{}` / `providers: {}` 空壳
+  if (fs.existsSync(file)) fs.copyFileSync(file, dest);
+  else fs.writeFileSync(dest, '', { encoding: 'utf8', mode: 0o600 });
+  try {
+    fs.chmodSync(dest, 0o600);
+  } catch {
+    /* Windows chmod 语义有限 */
+  }
+  return dest;
+}
+
+/* ── 片段渲染（纯函数，供闸门直接断言）───────────────────────────────── */
+
+function tomlStr(s: string): string {
+  return JSON.stringify(s); // TOML 基本字符串与 JSON 字符串转义兼容
+}
+
+/** 生成某家配置里「本通道」的受管内容（不含任何明文 Key）。 */
+export function renderManagedContent(
+  spec: WriterSpec,
+  channel: WriteChannelInput,
+  refEnvName: string
+): { tomlBody?: string; placement?: MarkPlacement; patch?: (obj: Record<string, unknown>) => void } {
+  const key = managedKey(channel.id);
+  const model = channel.models[0] ?? 'default';
+  const error = () => {
+    throw new Error(`协议 ${channel.protocols.join('/')} 不适合 ${spec.agentId}`);
+  };
+  if (spec.protocols.length > 0 && !channel.protocols.some(p => spec.protocols.includes(p))) error();
+
+  /** 同一通道重复写入保持元数据时间戳不变，否则「幂等写入」每次都改文件。 */
+  const stampMeta = (obj: Record<string, unknown>, refEnvName: string) => {
+    const prev = readOpcMeta(obj)[channel.id];
+    const keep =
+      prev && prev.refEnvName === refEnvName && prev.file === spec.configPath
+        ? prev.updatedAt
+        : Date.now();
+    writeOpcMeta(obj, channel.id, { refEnvName, file: spec.configPath, updatedAt: keep });
+  };
+
+  switch (spec.agentId) {
+    case 'codex':
+      return {
+        placement: 'start',
+        tomlBody: [
+          `model_provider = ${tomlStr(key)}`,
+          `model = ${tomlStr(model)}`,
+          `[model_providers.${key}]`,
+          `name = ${tomlStr(channel.name)}`,
+          `base_url = ${tomlStr(channel.baseUrl)}`,
+          `env_key = ${tomlStr(refEnvName)}`,
+          'wire_api = "responses"',
+        ].join('\n'),
+      };
+    case 'kimicli': {
+      const type = channel.protocols.includes('anthropic') ? 'anthropic' : 'openai';
+      return {
+        placement: 'end',
+        tomlBody: [
+          `[providers.${key}]`,
+          `type = ${tomlStr(type)}`,
+          `base_url = ${tomlStr(channel.baseUrl)}`,
+          `api_key_env = ${tomlStr(refEnvName)}`,
+          `[models."${key}/${model}"]`,
+          `provider = ${tomlStr(key)}`,
+          `model = ${tomlStr(model)}`,
+        ].join('\n'),
+      };
+    }
+    case 'grok': {
+      const apiBackend = channel.protocols.includes('responses') ? 'responses' : 'chat_completions';
+      return {
+        placement: 'end',
+        tomlBody: [
+          `[model."${key}-${model}"]`,
+          `model = ${tomlStr(model)}`,
+          `base_url = ${tomlStr(channel.baseUrl)}`,
+          `name = ${tomlStr(channel.name)}`,
+          `env_key = ${tomlStr(refEnvName)}`,
+          `api_backend = ${tomlStr(apiBackend)}`,
+        ].join('\n'),
+      };
+    }
+    case 'opencode':
+    case 'deveco':
+      return {
+        patch: obj => {
+          const providers =
+            (obj.provider && typeof obj.provider === 'object' ? obj.provider : {}) as Record<string, unknown>;
+          const models: Record<string, unknown> = {};
+          for (const m of channel.models) models[m] = { name: m };
+          providers[key] = {
+            npm: '@ai-sdk/openai-compatible',
+            name: channel.name,
+            options: {
+              baseURL: channel.baseUrl,
+              apiKey: `{env:${refEnvName}}`,
+            },
+            models,
+          };
+          obj.provider = providers;
+          // DevEco 用严格 schema（实测拒绝任何额外顶层键），只能靠 `opc-<id>` 独有键归属；
+          // OpenCode 兼容顶层元数据，便于更精确地判断归属。
+          if (spec.agentId !== 'deveco') stampMeta(obj, refEnvName);
+        },
+      };
+    case 'pi':
+      return {
+        patch: obj => {
+          const providers =
+            (obj.providers && typeof obj.providers === 'object' ? obj.providers : {}) as Record<string, unknown>;
+          providers[key] = {
+            baseUrl: channel.baseUrl,
+            api: channel.protocols.includes('anthropic') ? 'anthropic-messages' : 'openai-completions',
+            apiKey: `$${refEnvName}`,
+            models: channel.models.map(m => ({ id: m })),
+          };
+          obj.providers = providers;
+          stampMeta(obj, refEnvName);
+        },
+      };
+    case 'hermes':
+      return {
+        patch: obj => {
+          const providers =
+            (obj.providers && typeof obj.providers === 'object' ? obj.providers : {}) as Record<string, unknown>;
+          providers[key] = {
+            type: channel.protocols.includes('anthropic') ? 'anthropic' : 'openai_compatible',
+            base_url: channel.baseUrl,
+            api_key: `\${${refEnvName}}`,
+          };
+          obj.providers = providers;
+          stampMeta(obj, refEnvName);
+        },
+      };
+    case 'deepseek-harness':
+      return {
+        patch: obj => {
+          const llm =
+            (obj['llm-pi-ai'] && typeof obj['llm-pi-ai'] === 'object'
+              ? obj['llm-pi-ai']
+              : {}) as Record<string, unknown>;
+          const providers =
+            (llm.providers && typeof llm.providers === 'object' ? llm.providers : {}) as Record<string, unknown>;
+          providers[key] = {
+            api: channel.protocols.includes('anthropic') ? 'anthropic-messages' : 'openai-completions',
+            apiKeyEnv: refEnvName,
+            baseURL: channel.baseUrl,
+            models: channel.models.map(m => ({ id: m })),
+          };
+          llm.providers = providers;
+          obj['llm-pi-ai'] = llm;
+          stampMeta(obj, refEnvName);
+        },
+      };
+    default:
+      throw new Error(`尚未实现写配置适配器：${spec.agentId}`);
+  }
+}
+
+/** 按目标格式解析已有配置；YAML 与 JSON/JSONC 必须走各自解析器。 */
+function parseStructured(spec: WriterSpec, text: string): Record<string, unknown> {
+  if (spec.format === 'yaml') {
+    const parsed = YAML.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, unknown>;
+  }
+  return parseJsonConfig(text);
+}
+
+/** 渲染写后文本（纯函数，供闸门断言；不触碰磁盘）。 */
+export function renderWriterText(
+  spec: WriterSpec,
+  channel: WriteChannelInput,
+  original: string,
+  _env: NodeJS.ProcessEnv = process.env
+): string {
+  const ref = channelRefEnvName(channel.id);
+  const rendered = renderManagedContent(spec, channel, ref);
+  const eol = original.includes('\r\n') ? '\r\n' : '\n';
+  if (rendered.tomlBody !== undefined) {
+    return upsertMarkedSection(original, channel.id, rendered.tomlBody, rendered.placement ?? 'end');
+  }
+  const obj = parseStructured(spec, original);
+  rendered.patch!(obj);
+  if (spec.format === 'yaml') {
+    return YAML.stringify(obj, { lineWidth: 0 }).replace(/\n/g, eol);
+  }
+  return stringifyJsonConfig(obj, eol);
+}
+
+/** 从文本里精确摘除某通道的受管内容（纯函数）。 */
+export function stripWriterText(
+  spec: WriterSpec,
+  channelId: string,
+  current: string
+): string {
+  if (spec.format === 'toml') return stripMarkedSection(current, channelId);
+  const obj = parseStructured(spec, current);
+  stripManagedFromJson(obj, channelId);
+  return spec.format === 'yaml'
+    ? YAML.stringify(obj, { lineWidth: 0 })
+    : stringifyJsonConfig(obj);
+}
+
+/** 回读校验：受管区存在、变量名引用存在、绝不含明文 Key。 */
+export function verifyWrittenText(
+  spec: WriterSpec,
+  channel: WriteChannelInput,
+  written: string
+): { ok: true } | { ok: false; error: string } {
+  const ref = channelRefEnvName(channel.id);
+  if (written.includes(channel.apiKey.trim()) && channel.apiKey.trim().length >= 8) {
+    return { ok: false, error: '明文 Key 落进了对方配置文件（已回滚）' };
+  }
+  if (!written.includes(ref)) return { ok: false, error: '写后文件里找不到变量名引用（已回滚）' };
+  if (!written.includes(channel.baseUrl)) return { ok: false, error: '写后文件里找不到接口地址（已回滚）' };
+  if (spec.format === 'toml') {
+    const has = hasMarkedSection(written, channel.id);
+    return has ? { ok: true } : { ok: false, error: 'TOML 标记段缺失（已回滚）' };
+  }
+  try {
+    const obj = parseStructured(spec, written);
+    if (spec.agentId === 'deveco') {
+      // 严格 schema：不写元数据，靠受管键本身判断归属
+      const provider = obj.provider;
+      const hit =
+        provider && typeof provider === 'object' && !Array.isArray(provider)
+          ? (provider as Record<string, unknown>)[managedKey(channel.id)]
+          : undefined;
+      return hit
+        ? { ok: true }
+        : { ok: false, error: 'DevEco 受管 provider 键缺失（已回滚）' };
+    }
+    const meta = readOpcMeta(obj);
+    if (meta[channel.id]?.refEnvName !== ref) {
+      return { ok: false, error: '__opcChannels 元数据不匹配（已回滚）' };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: `写后配置解析失败：${(err as Error).message}（已回滚）` };
+  }
+}
+
+/* ── 落盘执行（带备份 / 回读 / 回滚）─────────────────────────────────── */
+
+export interface WriterResult {
+  agentId: string;
+  file: string;
+  status: 'written' | 'restored' | 'skipped' | 'failed';
+  backup: string | null;
+  verified: boolean;
+  error?: string;
+}
+
+function writeAtomic(file: string, text: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.opc-tmp`;
+  fs.writeFileSync(tmp, text, { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+/**
+ * 对一个通道执行写配置（仅已授权的 agentIds）。
+ * 任何一家失败都从备份回滚该家，不影响其他家；返回逐家结果。
+ */
+export function applyChannelWrites(
+  channel: WriteChannelInput,
+  authorizedAgentIds: readonly string[],
+  env: NodeJS.ProcessEnv = process.env
+): WriterResult[] {
+  const allowed = new Set(authorizedAgentIds);
+  const sync = readSync();
+  const perChannel = (sync.records[channel.id] ??= {});
+  const results: WriterResult[] = [];
+
+  for (const spec of writableTargets(channel)) {
+    if (!allowed.has(spec.agentId)) continue;
+    const file = resolveWriterFile(spec, env);
+    const existed = fs.existsSync(file);
+    const original = existed ? fs.readFileSync(file, 'utf8') : '';
+    let backup = '';
+    try {
+      backup = backupFile(file, spec.agentId);
+      const written = renderWriterText(spec, channel, original, env);
+      const check = verifyWrittenText(spec, channel, written);
+      if (!check.ok) throw new Error(check.error);
+      writeAtomic(file, written);
+      const reread = fs.readFileSync(file, 'utf8');
+      const rereadCheck = verifyWrittenText(spec, channel, reread);
+      if (!rereadCheck.ok) throw new Error(rereadCheck.error);
+      perChannel[spec.agentId] = {
+        agentId: spec.agentId,
+        file,
+        backup,
+        backupMissing: !existed,
+        afterHash: hashOf(reread),
+        refEnvName: channelRefEnvName(channel.id),
+        writtenAt: Date.now(),
+      };
+      results.push({ agentId: spec.agentId, file, status: 'written', backup, verified: true });
+    } catch (err) {
+      // 失败回滚：优先用备份整文件还原，否则写回原文
+      try {
+        if (backup && fs.existsSync(backup)) fs.copyFileSync(backup, file);
+        else if (original) writeAtomic(file, original);
+        else if (fs.existsSync(file)) fs.rmSync(file, { force: true });
+      } catch {
+        /* 回滚失败不覆盖原始错误 */
+      }
+      delete perChannel[spec.agentId];
+      results.push({
+        agentId: spec.agentId, file, status: 'failed', backup,
+        verified: false, error: (err as Error).message || '写配置失败',
+      });
+    }
+  }
+  writeSync(sync);
+  return results;
+}
+
+/**
+ * 删除通道 / 取消勾选时精确还原：
+ *   · 文件未被用户改动（哈希==写后快照）→ 整文件还原备份（一字节不动；原本不存在则删文件）；
+ *   · 用户改动过 → 只摘除本通道受管区，绝不覆盖用户内容。
+ */
+export function removeChannelWrites(
+  channelId: string,
+  agentIds?: readonly string[],
+  env: NodeJS.ProcessEnv = process.env
+): WriterResult[] {
+  const sync = readSync();
+  const perChannel = sync.records[channelId];
+  if (!perChannel) return [];
+  const only = agentIds ? new Set(agentIds) : null;
+  const results: WriterResult[] = [];
+
+  for (const [agentId, rec] of Object.entries(perChannel)) {
+    if (only && !only.has(agentId)) continue;
+    const spec = writerSpecOf(agentId);
+    const file = rec.file || (spec ? resolveWriterFile(spec, env) : '');
+    if (!file || !fs.existsSync(file)) {
+      results.push({ agentId, file, status: 'restored', backup: rec.backup, verified: true });
+      delete perChannel[agentId];
+      continue;
+    }
+    try {
+      const current = fs.readFileSync(file, 'utf8');
+      const untouched = hashOf(current) === rec.afterHash;
+      if (untouched && rec.backup && fs.existsSync(rec.backup)) {
+        if (rec.backupMissing) fs.rmSync(file, { force: true });
+        else fs.copyFileSync(rec.backup, file);
+      } else if (spec) {
+        const stripped = stripWriterText(spec, channelId, current);
+        writeAtomic(file, stripped);
+      }
+      delete perChannel[agentId];
+      results.push({ agentId, file, status: 'restored', backup: rec.backup, verified: true });
+    } catch (err) {
+      results.push({
+        agentId, file, status: 'failed', backup: rec.backup, verified: false,
+        error: (err as Error).message || '还原失败',
+      });
+    }
+  }
+  if (Object.keys(perChannel).length === 0) delete sync.records[channelId];
+  writeSync(sync);
+  return results;
+}
+
+/** 查询某通道已写配置的目标（供同步状态徽标展示）。 */
+export function writtenTargetsOf(channelId: string): Record<string, WriteRecord> {
+  return readSync().records[channelId] ?? {};
+}
+
+/** 清空写配置状态（测试用，不动真实文件）。 */
+export function __resetChannelWriterSync(): void {
+  writeSync(emptySync());
+}

@@ -539,7 +539,13 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
     baseUrl: 'https://all-channel.example.com/v1', models: ['all-model'],
     scope: { mode: 'all' },
   }));
-  eq(allCh.effectiveAgents, ['workbuddy', 'qwen'], '作用域 all：只放出当前协议可勾的两家');
+  // 第二期写配置已开放：scope=all 的「生效 Agent」按当前阶段（2）计算，
+  // 注入仍只给原来的两家（见下面 channelEnvFor 断言），写文件路另走授权确认。
+  eq(
+    allCh.effectiveAgents,
+    ['workbuddy', 'opencode', 'deveco', 'hermes', 'deepseek-harness', 'pi', 'kimicli', 'qwen', 'grok'],
+    '作用域 all：当前阶段放出所有协议匹配的 Agent（含写配置类）'
+  );
   eq(channelEnvFor('workbuddy').CODEBUDDY_API_KEY, KEY_ALL, '作用域 all：WorkBuddy 生效（后保存的通道优先）');
   eq(channelEnvFor('qwen').OPENAI_API_KEY, KEY_ALL, '作用域 all：Qwen 生效');
   ok(Object.keys(channelEnvFor('opencode')).length === 0, '作用域 all：写配置类 OpenCode 第一期仍不生效');

@@ -42,6 +42,7 @@ import { normalizeBaseUrl } from '../shared/providerUrl.js';
 import {
   CHANNEL_AGENT_TARGETS,
   CHANNEL_PROTOCOLS,
+  CURRENT_CHANNEL_PHASE,
   agentChannelEligibility,
   channelAppliesTo,
   channelTarget,
@@ -53,6 +54,15 @@ import {
   type ChannelReason,
   type ChannelScope,
 } from '../shared/model-channel.js';
+import {
+  applyChannelWrites,
+  channelRefEnvName,
+  previewWritePlan,
+  removeChannelWrites,
+  writableTargets,
+  writtenTargetsOf,
+  type WriteChannelInput,
+} from './channel-writers.js';
 
 export interface ModelChannelRecord {
   id: string;
@@ -84,6 +94,14 @@ interface StoreShape {
   toolKeys: ToolKeyRecord[];
 }
 
+export interface ChannelWriteStatus {
+  status: 'planned' | 'written' | 'restored' | 'failed';
+  file?: string;
+  backup?: string;
+  verified?: boolean;
+  error?: string;
+}
+
 export interface ChannelSyncEntry {
   agentId: string;
   status: 'synced' | 'unsupported';
@@ -93,6 +111,8 @@ export interface ChannelSyncEntry {
   note?: ChannelNote;
   /** 实际注入的变量名（只有名字，没有值） */
   env?: string[];
+  /** 写配置路逐家状态（只有路径 / 变量名 / 校验结果，没有明文） */
+  write?: ChannelWriteStatus;
 }
 
 export interface ChannelView {
@@ -514,21 +534,79 @@ function targetEnv(target: ReturnType<typeof channelTarget>, channel: ModelChann
   return out;
 }
 
+function writeInputOf(record: ModelChannelRecord): WriteChannelInput {
+  return {
+    id: record.id,
+    name: record.name,
+    protocols: [...record.protocols],
+    baseUrl: record.baseUrl.trim(),
+    apiKey: record.apiKey.trim(),
+    models: [...record.models],
+  };
+}
+
+export interface ChannelWriteOptions {
+  /** 只有用户在界面明确确认过才传 true；缺省 = 不写任何对方配置文件 */
+  authorizeWriteFiles?: boolean;
+  /** 本次授权写入的 Agent；缺省 = 当前作用域 + 协议命中的全部写配置目标 */
+  writeTargets?: string[];
+}
+
+/** 校验写入目标：非法 id 直接报错，不静默纠正。 */
+function resolveAuthorizedWriteIds(
+  record: ModelChannelRecord,
+  opts?: ChannelWriteOptions
+): string[] {
+  if (opts?.authorizeWriteFiles !== true) return [];
+  const writable = new Set(writableTargets(record).map(s => s.agentId));
+  const raw = opts.writeTargets === undefined
+    ? [...writable]
+    : opts.writeTargets;
+  if (!Array.isArray(raw)) throw new Error('写入目标必须是数组');
+  const ids: string[] = [];
+  for (const item of raw) {
+    const id = String(item ?? '').trim();
+    if (!writable.has(id)) throw new Error(`写入目标 ${id || '(空)'} 不在当前协议允许写配置的 Agent 里`);
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+/** 执行写配置；任一家失败即抛错（调用方据此拒绝保存，不留半截状态）。 */
+function applyAuthorizedWrites(record: ModelChannelRecord, ids: readonly string[]): void {
+  if (ids.length === 0) return;
+  const results = applyChannelWrites(writeInputOf(record), ids);
+  const failed = results.filter(r => r.status === 'failed');
+  if (failed.length > 0) {
+    const detail = failed.map(r => `${r.agentId}：${r.error ?? '写配置失败'}`).join('；');
+    throw new Error(`写配置失败（已回滚该文件）：${detail}`);
+  }
+}
+
 function syncEntriesOf(channel: ModelChannelRecord): ChannelSyncEntry[] {
   const out: ChannelSyncEntry[] = [];
-  const effective = new Set(effectiveScopeAgents(channel.protocols, channel.scope));
+  const effective = new Set(effectiveScopeAgents(channel.protocols, channel.scope, CURRENT_CHANNEL_PHASE));
+  const written = writtenTargetsOf(channel.id);
   for (const target of CHANNEL_AGENT_TARGETS) {
     const selected = channel.scope.mode === 'selected' && channel.scope.agents.includes(target.agentId);
     if (!effective.has(target.agentId) && !selected) continue;
-    const eligibility = agentChannelEligibility(target, channel.protocols);
+    const eligibility = agentChannelEligibility(target, channel.protocols, CURRENT_CHANNEL_PHASE);
     if (effective.has(target.agentId) && eligibility.selectable) {
+      const env = Object.keys(targetEnv(target, channel));
+      const rec = written[target.agentId];
+      if (rec) env.push(rec.refEnvName);
       out.push({
         agentId: target.agentId,
         status: 'synced',
         ...(eligibility.scope ? { scope: eligibility.scope } : {}),
         ...(eligibility.via ? { via: eligibility.via } : {}),
         ...(target.note ? { note: target.note } : {}),
-        env: Object.keys(targetEnv(target, channel)),
+        env,
+        ...(rec
+          ? { write: { status: 'written', file: rec.file, ...(rec.backup ? { backup: rec.backup } : {}), verified: true } }
+          : eligibility.via === 'write-file'
+            ? { write: { status: 'planned' } }
+            : {}),
       });
     } else {
       out.push({
@@ -555,7 +633,7 @@ function channelViewOf(channel: ModelChannelRecord): ChannelView {
     scope: { mode: channel.scope.mode, agents: [...channel.scope.agents] },
     createdAt: channel.createdAt,
     updatedAt: channel.updatedAt,
-    effectiveAgents: effectiveScopeAgents(channel.protocols, channel.scope),
+    effectiveAgents: effectiveScopeAgents(channel.protocols, channel.scope, CURRENT_CHANNEL_PHASE),
     sync: syncEntriesOf(channel),
   };
 }
@@ -585,7 +663,7 @@ export function listModelChannels(): ModelChannelStoreView {
 
 /* ── 通道 CRUD ────────────────────────────────────────────────────── */
 
-export function createChannel(raw: unknown): ChannelView {
+export function createChannel(raw: unknown, opts?: ChannelWriteOptions): ChannelView {
   const normalized = normalizeChannelInput(raw);
   if (!normalized.ok) throw new Error(normalized.error);
   if (!normalized.value.apiKey) throw new Error('缺少 API Key');
@@ -598,11 +676,13 @@ export function createChannel(raw: unknown): ChannelView {
     createdAt: now,
     updatedAt: now,
   };
+  // 先写对方配置、回读通过，再保存通道本身：失败不留半截状态。
+  applyAuthorizedWrites(record, resolveAuthorizedWriteIds(record, opts));
   writeStore({ ...store, channels: [...store.channels, record] });
   return channelViewOf(record);
 }
 
-export function updateChannel(id: string, raw: unknown): ChannelView | null {
+export function updateChannel(id: string, raw: unknown, opts?: ChannelWriteOptions): ChannelView | null {
   const normalized = normalizeChannelInput(raw);
   if (!normalized.ok) throw new Error(normalized.error);
   const store = readStore();
@@ -617,6 +697,16 @@ export function updateChannel(id: string, raw: unknown): ChannelView | null {
     createdAt: prev.createdAt,
     updatedAt: Date.now(),
   };
+
+  // 已写过的目标视为「此前已授权」：编辑时刷新受管段，不要求用户重复授权；
+  // 但新目标必须本次显式确认。作用域 / 协议改后不再命中的目标精确还原。
+  const allowed = new Set(writableTargets(next).map(s => s.agentId));
+  const prevWritten = Object.keys(writtenTargetsOf(id)).filter(a => allowed.has(a));
+  const authorized = [...new Set([...prevWritten, ...resolveAuthorizedWriteIds(next, opts)])];
+  const removed = Object.keys(writtenTargetsOf(id)).filter(a => !authorized.includes(a));
+  applyAuthorizedWrites(next, authorized);
+  if (removed.length > 0) removeChannelWrites(id, removed);
+
   const channels = [...store.channels];
   channels[i] = next;
   writeStore({ ...store, channels });
@@ -625,8 +715,15 @@ export function updateChannel(id: string, raw: unknown): ChannelView | null {
 
 export function deleteChannel(id: string): boolean {
   const store = readStore();
+  const found = store.channels.some(c => c.id === id);
+  if (!found) return false;
+  // 先精确还原对方配置，再删通道记录；还原失败也保留错误给调用方看见。
+  const results = removeChannelWrites(id);
+  const failed = results.filter(r => r.status === 'failed');
+  if (failed.length > 0) {
+    throw new Error(`删除时还原配置失败：${failed.map(r => `${r.agentId}：${r.error ?? '还原失败'}`).join('；')}`);
+  }
   const channels = store.channels.filter(c => c.id !== id);
-  if (channels.length === store.channels.length) return false;
   writeStore({ ...store, channels });
   return true;
 }
@@ -634,6 +731,59 @@ export function deleteChannel(id: string): boolean {
 /** 取已存通道的明文 Key（只给服务端探测用，绝不进响应 / 日志）。 */
 export function rawChannelKeyOf(id: string): string {
   return readStore().channels.find(c => c.id === id)?.apiKey.trim() ?? '';
+}
+
+export interface ChannelWritePlan {
+  channelId: string;
+  refEnvName: string;
+  targets: Array<{
+    agentId: string;
+    file: string;
+    format: string;
+    exists: boolean;
+    protocol: ChannelProtocol;
+    refEnvName: string;
+  }>;
+}
+
+/**
+ * 保存前的写配置预览：只回文件名 / 变量名，绝不回 Key。
+ * 草稿没有 id 时用占位符 —— 变量名在保存生成 id 后才固定。
+ */
+export function channelWritePlan(raw: unknown): ChannelWritePlan {
+  const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const id = typeof r.id === 'string' ? r.id : '';
+  let input: WriteChannelInput;
+  if (id) {
+    const stored = readStore().channels.find(c => c.id === id);
+    if (!stored) throw new Error('通道不存在');
+    input = writeInputOf(stored);
+  } else {
+    const normalized = normalizeChannelInput(raw);
+    if (!normalized.ok) throw new Error(normalized.error);
+    input = {
+      id: 'draft',
+      name: normalized.value.name,
+      protocols: normalized.value.protocols,
+      baseUrl: normalized.value.baseUrl,
+      // 预览阶段不接触明文：写配置只需要协议决定文件路径
+      apiKey: '',
+      models: normalized.value.models,
+    };
+  }
+  const targets = previewWritePlan(input).map(t => ({
+    agentId: t.agentId,
+    file: t.file,
+    format: t.format,
+    exists: t.exists,
+    protocol: t.protocol,
+    refEnvName: t.refEnvName,
+  }));
+  return {
+    channelId: id,
+    refEnvName: id ? channelRefEnvName(id) : 'OPC_CHANNEL_KEY_<保存后生成>',
+    targets,
+  };
 }
 
 /* ── 工具 Key CRUD ────────────────────────────────────────────────── */
@@ -717,11 +867,30 @@ export function channelEnvFor(agentId: string): Record<string, string> {
       .sort((a, b) => b.updatedAt - a.updatedAt);
     if (candidates[0]) Object.assign(out, targetEnv(target, candidates[0]));
   }
+  Object.assign(out, channelWriteFileEnvFor(agentId));
   const keys = store.toolKeys
     .filter(tk => toolKeyAppliesTo(tk, agentId) && tk.apiKey.trim())
     .sort((a, b) => a.updatedAt - b.updatedAt);
   for (const tk of keys) out[tk.envName] = tk.apiKey.trim();
   return out;
+}
+
+/**
+ * 写配置路的 Key 引用变量：对方配置文件里写的是变量名，明文只在作用域命中的
+ * Agent 子进程 env 里出现。只有**真正写过配置**的通道才注入，避免悬空引用。
+ */
+export function channelWriteFileEnvFor(agentId: string): Record<string, string> {
+  const store = readStore();
+  const candidates = store.channels
+    .filter(
+      ch =>
+        ch.apiKey.trim() &&
+        channelAppliesTo(ch, agentId, CURRENT_CHANNEL_PHASE) &&
+        Boolean(writtenTargetsOf(ch.id)[agentId])
+    )
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  if (!candidates[0]) return {};
+  return { [channelRefEnvName(candidates[0].id)]: candidates[0].apiKey.trim() };
 }
 
 /** 该 Agent 允许注入的通道/工具 Key 变量名（供 child-env 白名单收口）。 */
@@ -761,7 +930,14 @@ export function channelModelEntriesFor(agentId: string): Array<{
   const target = channelTarget(agentId);
   if (!target) return [];
   const channel = store.channels
-    .filter(ch => channelAppliesTo(ch, agentId) && ch.apiKey.trim() && ch.baseUrl.trim())
+    .filter(
+      ch =>
+        ch.apiKey.trim() &&
+        ch.baseUrl.trim() &&
+        (channelAppliesTo(ch, agentId) ||
+          (Boolean(writtenTargetsOf(ch.id)[agentId]) &&
+            channelAppliesTo(ch, agentId, CURRENT_CHANNEL_PHASE)))
+    )
     .sort((a, b) => b.updatedAt - a.updatedAt)[0];
   if (!channel) return [];
   return channel.models.map(model => ({
@@ -776,6 +952,16 @@ export function channelModelEntriesFor(agentId: string): Array<{
 export function channelProvidesEnvName(envName: string): boolean {
   const store = readStore();
   if (store.toolKeys.some(t => t.envName === envName && t.apiKey.trim())) return true;
+  if (
+    store.channels.some(
+      ch =>
+        ch.apiKey.trim() &&
+        channelRefEnvName(ch.id) === envName &&
+        Object.keys(writtenTargetsOf(ch.id)).length > 0
+    )
+  ) {
+    return true;
+  }
   return CHANNEL_AGENT_TARGETS.some(target => {
     const names = [...(target.envKeys ?? []), ...(target.baseUrlEnv ? [target.baseUrlEnv] : [])];
     if (!names.includes(envName)) return false;

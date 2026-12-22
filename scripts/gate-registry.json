@@ -168,6 +168,10 @@
     "verify:process-panel-ui": {
       "category": "retired",
       "reason": "2026-12-08 Phase 3 删掉四态过程面板（ProcessPanel + panelGeometry + processPanel.css）后，被测对象不存在：right/top/floating/minimized 停靠、拖动吸附、最小化胶囊全部退役。群聊任务看板拆成 GroupTaskPanel，其几何由 verify-task-panel-ui 守。"
+    },
+    "verify:channel-writers-e2e": {
+      "category": "needs-local-cli",
+      "reason": "沙箱真机验证：逐家启动本机已安装的 Agent CLI 只读枚举命令，确认写后的 provider/model 被读取；依赖本机 CLI 安装情况，结果按过/部分/不过如实回报，故不进主链；离线框架契约由链内 verify:channel-writers 守护。"
     }
   }
 }

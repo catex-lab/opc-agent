@@ -9,6 +9,9 @@
  *   POST   /api/model-channels               新建通道
  *   PUT    /api/model-channels/:id           编辑通道（apiKey 留空 = 保持原 Key）
  *   DELETE /api/model-channels/:id           删除通道
+ *   GET    /api/model-channels/write-plan    写配置预览（?id=... 或完整草稿字段）
+ *   POST   /api/model-channels/write-plan    草稿写配置预览（不落盘、不写文件）
+ *   POST   /api/model-channels/write-plan/confirm  用户确认后保存并写配置
  *   POST   /api/model-channels/test          测试连接（逐个协议探 /models）
  *   POST   /api/model-channels/models        拉取模型清单（表单的模型下拉）
  *   POST   /api/model-channels/tool-keys     新建工具 Key
@@ -18,6 +21,7 @@
 
 import type { Express } from 'express';
 import {
+  channelWritePlan,
   createChannel,
   createToolKey,
   deleteChannel,
@@ -26,6 +30,7 @@ import {
   rawChannelKeyOf,
   updateChannel,
   updateToolKey,
+  type ChannelWriteOptions,
 } from '../model-channels.js';
 import { invalidateAllModelCaches } from '../model-cache.js';
 import { modelsUrlOf, normalizeBaseUrl } from '../../shared/providerUrl.js';
@@ -140,6 +145,19 @@ function resolveProbeInput(
   return { ok: true, value: { baseUrl, protocols, apiKey } };
 }
 
+/**
+ * 写配置授权只认显式 true。缺省 / false 一律不写对方文件 ——
+ * 前端测试连接、拉模型等顺带保存也不能变成「偷偷代写」。
+ */
+function writeOptionsOf(body: Record<string, unknown>): ChannelWriteOptions {
+  if (body.authorizeWriteFiles !== true) return {};
+  const raw = body.writeTargets;
+  return {
+    authorizeWriteFiles: true,
+    ...(Array.isArray(raw) ? { writeTargets: raw.map(item => String(item ?? '').trim()).filter(Boolean) } : {}),
+  };
+}
+
 export function registerModelChannelRoutes(app: Express): void {
   app.get('/api/model-channels', (_req, res) => {
     try {
@@ -152,7 +170,7 @@ export function registerModelChannelRoutes(app: Express): void {
 
   app.post('/api/model-channels', (req, res) => {
     try {
-      const channel = createChannel(req.body);
+      const channel = createChannel(req.body, writeOptionsOf(req.body ?? {}));
       invalidateAllModelCaches(`modelChannel(${channel.id})`);
       res.json({ channel });
     } catch (error: any) {
@@ -163,7 +181,7 @@ export function registerModelChannelRoutes(app: Express): void {
 
   app.put('/api/model-channels/:id', (req, res) => {
     try {
-      const channel = updateChannel(req.params.id, req.body);
+      const channel = updateChannel(req.params.id, req.body, writeOptionsOf(req.body ?? {}));
       if (!channel) return res.status(404).json({ error: '通道不存在' });
       invalidateAllModelCaches(`modelChannel(${channel.id})`);
       res.json({ channel });
@@ -182,6 +200,40 @@ export function registerModelChannelRoutes(app: Express): void {
     } catch (error: any) {
       console.error('[ModelChannels] delete error:', error?.message || error);
       res.status(500).json({ error: error?.message || '删除模型通道失败' });
+    }
+  });
+
+  app.get('/api/model-channels/write-plan', (req, res) => {
+    try {
+      const id = typeof req.query.id === 'string' ? req.query.id : '';
+      if (!id) return res.status(400).json({ error: '缺少通道 id' });
+      res.json(channelWritePlan({ id }));
+    } catch (error: any) {
+      res.status(400).json({ error: error?.message || '生成写配置预览失败' });
+    }
+  });
+
+  app.post('/api/model-channels/write-plan', (req, res) => {
+    try {
+      res.json(channelWritePlan(req.body ?? {}));
+    } catch (error: any) {
+      res.status(400).json({ error: error?.message || '生成写配置预览失败' });
+    }
+  });
+
+  /** 一次确认后落盘：强制带授权标志，绝不复用普通保存的「无授权」路径。 */
+  app.post('/api/model-channels/write-plan/confirm', (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const opts = writeOptionsOf({ ...body, authorizeWriteFiles: true });
+      const id = typeof body.id === 'string' ? body.id : '';
+      const channel = id ? updateChannel(id, body, opts) : createChannel(body, opts);
+      if (!channel) return res.status(404).json({ error: '通道不存在' });
+      invalidateAllModelCaches(`modelChannel(${channel.id})`);
+      res.json({ channel });
+    } catch (error: any) {
+      console.error('[ModelChannels] confirm write plan error:', error?.message || error);
+      res.status(400).json({ error: error?.message || '写配置失败' });
     }
   });
 

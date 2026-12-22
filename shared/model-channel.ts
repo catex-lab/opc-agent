@@ -14,6 +14,13 @@ export type ChannelProtocol = 'chat' | 'anthropic' | 'responses';
 
 export const CHANNEL_PROTOCOLS: readonly ChannelProtocol[] = ['chat', 'anthropic', 'responses'];
 
+/**
+ * 能力阶段。默认 `1` 是为了把第一期的分档断言冻结成回归基线；
+ * 当前产品（写配置已落地）一律显式传 `CURRENT_CHANNEL_PHASE`。
+ */
+export type ChannelPhase = 1 | 2;
+export const CURRENT_CHANNEL_PHASE: ChannelPhase = 2;
+
 export function isChannelProtocol(value: unknown): value is ChannelProtocol {
   return value === 'chat' || value === 'anthropic' || value === 'responses';
 }
@@ -73,6 +80,11 @@ export interface ChannelAgentTarget {
   protocols?: readonly ChannelProtocol[];
   /** 0 = 不支持；1 = 第一期可用；2 = 第二期（写配置文件） */
   phase: 0 | 1 | 2;
+  /**
+   * 第二阶段额外开放写配置路（仅 Codex 用）：第一期它走 launch-arg，
+   * 第二期同一条通道还能写进对方配置文件，范围从「仅 OPC 内」升到「OPC + CLI」。
+   */
+  writeFile?: boolean;
   /** phase 0（unsupported）或协议永远不匹配时的原因码 */
   reason?: ChannelReason;
   note?: ChannelNote;
@@ -113,18 +125,21 @@ export const CHANNEL_AGENT_TARGETS: readonly ChannelAgentTarget[] = [
     phase: 1,
     envKeys: ['OPENAI_API_KEY'],
     baseUrlEnv: 'OPENAI_BASE_URL',
+    writeFile: true,
     note: 'launch-arg-phase2',
   },
   {
     agentId: 'opencode',
     name: 'OpenCode',
     method: 'write-file',
+    protocols: ['chat', 'anthropic'],
     phase: 2,
   },
   {
     agentId: 'deveco',
     name: 'DevEco Code',
     method: 'write-file',
+    protocols: ['chat'],
     phase: 2,
   },
   {
@@ -141,12 +156,14 @@ export const CHANNEL_AGENT_TARGETS: readonly ChannelAgentTarget[] = [
     agentId: 'hermes',
     name: 'Hermes',
     method: 'write-file',
+    protocols: ['chat', 'anthropic'],
     phase: 2,
   },
   {
     agentId: 'deepseek-harness',
     name: 'DeepSeek Harness',
     method: 'write-file',
+    protocols: ['chat', 'anthropic'],
     phase: 2,
   },
   {
@@ -181,6 +198,7 @@ export const CHANNEL_AGENT_TARGETS: readonly ChannelAgentTarget[] = [
     agentId: 'pi',
     name: 'Pi',
     method: 'write-file',
+    protocols: ['chat', 'anthropic'],
     phase: 2,
   },
   {
@@ -195,6 +213,7 @@ export const CHANNEL_AGENT_TARGETS: readonly ChannelAgentTarget[] = [
     agentId: 'kimicli',
     name: 'Kimi Code CLI',
     method: 'write-file',
+    protocols: ['chat', 'anthropic'],
     phase: 2,
   },
   {
@@ -212,6 +231,7 @@ export const CHANNEL_AGENT_TARGETS: readonly ChannelAgentTarget[] = [
     agentId: 'grok',
     name: 'Grok Build',
     method: 'write-file',
+    protocols: ['chat', 'responses'],
     phase: 2,
   },
   {
@@ -239,30 +259,54 @@ export interface ChannelEligibility {
   via?: ChannelMethod;
 }
 
-/**
- * 资格判定（纯函数）。
- *
- * - 不支持的（phase 0 / unsupported）→ 置灰，原因取 target.reason；
- * - 写配置文件类（phase 2）→ 第一期置灰并写明「第二期提供」；
- * - 注入 / 启动参数类 → 协议匹配才可勾选，否则 protocol-mismatch；
- * - Antigravity 这类只认 Gemini 的：protocols 为空数组，永远按 gemini-only 置灰。
- */
-export function agentChannelEligibility(
+/** 协议筛选：空数组 = 任何通用通道都进不去；未声明 = 不限制。 */
+function protocolMatches(
   target: ChannelAgentTarget,
   protocols: readonly ChannelProtocol[]
-): ChannelEligibility {
-  if (target.method === 'unsupported') {
-    return { selectable: false, reason: target.reason ?? 'no-byok' };
-  }
-  if (target.method === 'write-file') {
-    return { selectable: false, reason: target.reason ?? 'write-file-phase2' };
-  }
+): ChannelEligibility | null {
   if (target.protocols && target.protocols.length === 0) {
     return { selectable: false, reason: target.reason ?? 'protocol-mismatch' };
   }
   if (target.protocols && !protocols.some(p => target.protocols!.includes(p))) {
     return { selectable: false, reason: 'protocol-mismatch' };
   }
+  return null;
+}
+
+/**
+ * 资格判定（纯函数）。
+ *
+ * - 不支持的（phase 0 / unsupported）→ 置灰，原因取 target.reason；
+ * - 写配置文件类：`phase < 2` 时置灰写明「第二期提供」；`phase = 2` 时按协议筛选，
+ *   命中即 `opc-and-cli` / `write-file`；
+ * - Codex 特殊：第一期已是 launch-arg（仅 OPC 内），第二期叠加写配置路，
+ *   仍只认 Responses 协议，命中后范围升级为 `opc-and-cli`；
+ * - 注入 / 启动参数类 → 协议匹配才可勾选，否则 protocol-mismatch；
+ * - Antigravity 这类只认 Gemini 的：protocols 为空数组，永远按 gemini-only 置灰。
+ *
+ * `phase` 不传时为 1 —— 第一期的分档断言据此冻结；当前产品一律传
+ * `CURRENT_CHANNEL_PHASE`，避免「闸门绿了但界面还没开放」的假绿。
+ */
+export function agentChannelEligibility(
+  target: ChannelAgentTarget,
+  protocols: readonly ChannelProtocol[],
+  phase: ChannelPhase = 1
+): ChannelEligibility {
+  const writesAtThisPhase =
+    (target.method === 'write-file' || target.writeFile === true) && phase >= 2;
+  if (writesAtThisPhase) {
+    const mismatch = protocolMatches(target, protocols);
+    if (mismatch) return mismatch;
+    return { selectable: true, scope: 'opc-and-cli', via: 'write-file' };
+  }
+  if (target.method === 'unsupported') {
+    return { selectable: false, reason: target.reason ?? 'no-byok' };
+  }
+  if (target.method === 'write-file') {
+    return { selectable: false, reason: target.reason ?? 'write-file-phase2' };
+  }
+  const mismatch = protocolMatches(target, protocols);
+  if (mismatch) return mismatch;
   return {
     selectable: true,
     scope: 'opc-only',
@@ -271,9 +315,12 @@ export function agentChannelEligibility(
 }
 
 /** 当前通道协议下，所有可勾选的 Agent id（按分档表顺序）。 */
-export function channelEligibleAgents(protocols: readonly ChannelProtocol[]): string[] {
+export function channelEligibleAgents(
+  protocols: readonly ChannelProtocol[],
+  phase: ChannelPhase = 1
+): string[] {
   return CHANNEL_AGENT_TARGETS
-    .filter(t => agentChannelEligibility(t, protocols).selectable)
+    .filter(t => agentChannelEligibility(t, protocols, phase).selectable)
     .map(t => t.agentId);
 }
 
@@ -283,9 +330,10 @@ export function channelEligibleAgents(protocols: readonly ChannelProtocol[]): st
  */
 export function effectiveScopeAgents(
   protocols: readonly ChannelProtocol[],
-  scope: ChannelScope
+  scope: ChannelScope,
+  phase: ChannelPhase = 1
 ): string[] {
-  const eligible = channelEligibleAgents(protocols);
+  const eligible = channelEligibleAgents(protocols, phase);
   if (scope.mode === 'all') return eligible;
   return eligible.filter(id => scope.agents.includes(id));
 }
@@ -293,7 +341,8 @@ export function effectiveScopeAgents(
 /** 通道是否对该 Agent 生效（注入前的唯一判据）。 */
 export function channelAppliesTo(
   channel: { protocols: readonly ChannelProtocol[]; scope: ChannelScope },
-  agentId: string
+  agentId: string,
+  phase: ChannelPhase = 1
 ): boolean {
-  return effectiveScopeAgents(channel.protocols, channel.scope).includes(agentId);
+  return effectiveScopeAgents(channel.protocols, channel.scope, phase).includes(agentId);
 }
