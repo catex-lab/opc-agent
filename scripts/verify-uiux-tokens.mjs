@@ -908,7 +908,7 @@ const RAW_TS_WHITELIST = new Map([
 ]);
 const RAW_TS_HEX_RE = /#[0-9a-fA-F]{3,8}\b/g;
 const RAW_TS_FN_RE = /\b(?:rgba?|hsla?)\(\s*[\d.]/g;
-const RAW_TS_BASELINE = 17;
+const RAW_TS_BASELINE = 0;
 
 const rawTsHits = [];
 for (const file of files) {

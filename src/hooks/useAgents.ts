@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import { CustomAgent } from '../types';
+import { DEFAULT_AGENT_COLOR } from '../agentPalette';
 import { v4 as uuidv4 } from 'uuid';
 
 const STORAGE_KEY = 'customAgents';
@@ -11,7 +12,7 @@ const DEFAULT_AGENT: CustomAgent = {
   description: '一个通用的 AI 助手，可以帮助你完成各种任务',
   systemPrompt: '你是一个专业的AI助手，善于帮助用户解决各种问题。请用简洁清晰的方式回答问题。',
   icon: 'Bot',
-  color: '#1f1f1f',
+  color: DEFAULT_AGENT_COLOR,
   createdAt: new Date(),
   updatedAt: new Date(),
 };

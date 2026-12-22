@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, type CSSProperties } from 'react';
 import { useOverflowY } from '../hooks/useOverflowY';
-import { PRESET_COLORS } from '../agentPalette';
+import { PRESET_COLORS, TEMPLATE_COLORS, DEFAULT_AGENT_COLOR } from '../agentPalette';
 import { emitEnvChanged } from '../lib/credentialEvents';
 import { 
   Form, 
@@ -273,28 +273,28 @@ const PRESET_TEMPLATES: Array<{
     descKey: 'settings.agents.template.codeDesc',
     systemPrompt: '你是一个专业的编程助手。你擅长编写、审查和解释代码。请提供清晰、高效且符合最佳实践的代码解决方案。在解释时，请考虑代码的可读性、性能和可维护性。',
     icon: 'Code',
-    color: '#0e7a8c',
+    color: TEMPLATE_COLORS.code,
   },
   {
     nameKey: 'settings.agents.template.writeName',
     descKey: 'settings.agents.template.writeDesc',
     systemPrompt: '你是一个专业的写作助手。你擅长撰写、编辑和优化各类文档，包括文章、报告、邮件等。请帮助用户提升文字表达的清晰度、逻辑性和吸引力。',
     icon: 'FileText',
-    color: '#00a870',
+    color: TEMPLATE_COLORS.write,
   },
   {
     nameKey: 'settings.agents.template.translateName',
     descKey: 'settings.agents.template.translateDesc',
     systemPrompt: '你是一个专业的翻译助手。你精通多种语言，能够提供准确、自然、符合语境的翻译。请在翻译时保持原文的语气和风格，同时确保目标语言的地道表达。',
     icon: 'Globe',
-    color: '#ed7b2f',
+    color: TEMPLATE_COLORS.translate,
   },
   {
     nameKey: 'settings.agents.template.creativeName',
     descKey: 'settings.agents.template.creativeDesc',
     systemPrompt: '你是一个富有创意的助手。你善于头脑风暴、提供创新想法和独特视角。请帮助用户突破思维定式，探索新的可能性，激发创造力。',
     icon: 'Lightbulb',
-    color: '#834ec2',
+    color: TEMPLATE_COLORS.creative,
   },
 ];
 
@@ -336,7 +336,7 @@ export function SettingsPage({
     description: '',
     systemPrompt: '',
     icon: 'Bot',
-    color: '#1f1f1f',
+    color: DEFAULT_AGENT_COLOR,
     permissionMode: 'default' as PermissionMode,
   });
   
@@ -509,7 +509,7 @@ export function SettingsPage({
       description: '',
       systemPrompt: '',
       icon: 'Bot',
-      color: '#1f1f1f',
+      color: DEFAULT_AGENT_COLOR,
       permissionMode: 'default',
     });
     setEditingAgent(null);
@@ -524,7 +524,7 @@ export function SettingsPage({
       description: agent.description || '',
       systemPrompt: agent.systemPrompt,
       icon: agent.icon || 'Bot',
-      color: agent.color || '#1f1f1f',
+      color: agent.color || DEFAULT_AGENT_COLOR,
       permissionMode: agent.permissionMode || 'default',
     });
     setIsCreating(true);
@@ -1442,7 +1442,7 @@ export function SettingsPage({
                               <div className="flex items-center gap-3">
                                 <div 
                                   className="tc-tile w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0"
-                                  style={{ '--tile': agent.color || '#1f1f1f' } as CSSProperties}
+                                  style={{ '--tile': agent.color || DEFAULT_AGENT_COLOR } as CSSProperties}
                                 >
                                   <Icon size={20} />
                                 </div>
