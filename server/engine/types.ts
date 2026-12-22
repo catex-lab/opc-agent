@@ -31,6 +31,7 @@ export type RunErrorClass =
   | 'idle_timeout'
   | 'budget_exceeded'
   | 'port_error'
+  | 'startup_timeout'
   | 'empty';
 
 /** 多模态提示块：端口按 capabilities() 声明决定能送哪些。 */
@@ -121,6 +122,12 @@ export interface PortSession {
 
 export interface AgentPort {
   readonly agentId: string;
+  /**
+   * 端口可选的启动看门狗（毫秒）：从尝试开始到首个实质事件（非 init / capability / note）
+   * 的最长等待。超时由 Supervisor 按可重试错误处理（关会话 → 换新进程重来）。
+   * 未声明或 <= 0 = 不启用（只受空闲窗口约束）。
+   */
+  readonly startupStallMs?: number;
   capabilities(): PortCapabilities;
   open(ctx: OpenContext): Promise<PortSession>;
 }

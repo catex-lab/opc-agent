@@ -452,6 +452,66 @@ async function sectionRetry(): Promise<void> {
     const out = await outcomeOf(run.done);
     say('端口担保可重试时，已有产出也重试', out?.state === 'completed' && out?.attempts === 2, `state=${out?.state} attempts=${out?.attempts}`);
   }
+
+  // 6-4 启动看门狗：首轮只有 init、没有任何实质事件 → startup_timeout → 换新进程重试成功
+  {
+    const clock = new FakeClock();
+    const port = new MockPort({
+      startupStallMs: 45_000,
+      script: (attempt: number): MockStep[] =>
+        attempt === 1
+          ? [{ hang: true }]
+          : [{ emit: text('ok') }, { emit: { type: 'done' } as AgentEvent }],
+      sleep: fakeSleep(clock),
+    });
+    const states: string[] = [];
+    const run = supervise(
+      port,
+      openCtx('stall'),
+      input,
+      { onState: (s, d) => states.push(`${s}${d.errorClass ? ':' + d.errorClass : ''}`) },
+      { clock, retryMax: 2, retryBaseMs: 1_000 }
+    );
+    await settle();
+    await clock.advance(60_000, 1_000);
+    const out = await outcomeOf(run.done);
+    say(
+      '启动看门狗：无实质事件 → 换新进程重试后成功',
+      out?.state === 'completed' && out?.attempts === 2,
+      `state=${out?.state} attempts=${out?.attempts}`
+    );
+    say('首轮按 startup_timeout 归因并上报', states.some(s => s.includes('startup_timeout')), states.join(','));
+    say('被卡的会话已关闭（不留孤儿进程）', port.closes >= 1, `closes=${port.closes}`);
+  }
+
+  // 6-5 启动看门狗不误伤：已收到实质事件（raw 旁路）后撤防，模型排队多久都不重试
+  {
+    const clock = new FakeClock();
+    const port = new MockPort({
+      script: [
+        { emit: { type: 'raw', channel: 'sdk:system/status', payload: {} } as AgentEvent },
+        { wait: 120_000 },
+        { emit: text('ok') },
+        { emit: { type: 'done' } as AgentEvent },
+      ],
+      sleep: fakeSleep(clock),
+    });
+    const run = supervise(
+      port,
+      openCtx('stall-ok'),
+      input,
+      {},
+      { clock, retryMax: 2, retryBaseMs: 1_000, startupStallMs: 45_000 }
+    );
+    await settle();
+    await clock.advance(200_000, 1_000);
+    const out = await outcomeOf(run.done);
+    say(
+      '已有实质事件后看门狗撤防（模型排队不误杀）',
+      out?.state === 'completed' && out?.attempts === 1,
+      `state=${out?.state} attempts=${out?.attempts}`
+    );
+  }
 }
 
 // ════════════════════════════════════════════════════════════════════════════

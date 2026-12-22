@@ -28,7 +28,7 @@
 // 界面会长时间空白，这条灰条负责解释「还在等」。
 import { armWaitNote } from '../../agents/waitNote.js';
 import { sdkAccountEnvFor } from '../../sdk-accounts.js';
-import { FIRST_CONTENT_NOTE_MS } from '../../../shared/timing.js';
+import { ENGINE_STARTUP_STALL_MS, FIRST_CONTENT_NOTE_MS } from '../../../shared/timing.js';
 import type {
   CanUseTool,
   SdkSession,
@@ -161,6 +161,14 @@ export interface WorkbuddyPortOptions {
 
 export class WorkbuddySdkPort implements AgentPort {
   readonly agentId: string;
+  /**
+   * 启动卡死看门狗（Supervisor 读这个字段）：WorkBuddy CLI 偶发在启动期卡死 ——
+   * `[AuthRefresh] started` / `[PluginRuntime] refresh started (startup)` 之后再无完成日志
+   * （认证刷新与产品配置刷新互相等待、全程无超时，2026-12-22 实测），整轮零事件直到
+   * 15 分钟空闲窗口。正常启动 8–16 秒就有首个实质事件，所以 45 秒无实质事件就换新进程
+   * 按原续接令牌重来（可重试错误，走 Supervisor 既有退避）。
+   */
+  readonly startupStallMs = ENGINE_STARTUP_STALL_MS;
   private readonly def: AgentDefinition;
   private readonly sessionFactory: NonNullable<WorkbuddyPortOptions['sessionFactory']>;
 

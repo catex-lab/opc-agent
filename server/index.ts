@@ -747,56 +747,66 @@ async function loadSdkModels(force = false): Promise<{
 
   let mapped: { models: ModelOption[]; defaultModel?: string } = { models: [] };
   try {
-    // `getAvailableModelsRaw()` 在 SDK 的 d.ts 里没有声明（标了 experimental，
-    // 只有运行时实现），所以这里显式收窄类型，而不是 any 满天飞。
-    const rawSession = session as unknown as {
-      getAvailableModelsRaw(): Promise<unknown[]>;
-    };
-    const raw = await rawSession.getAvailableModelsRaw();
-    if (Array.isArray(raw) && raw.length > 0) {
-      // A64：SDK 的实时清单比官方产品配置旧，会把官方 cli agent 仍在用的模型漏掉
-      // （本机少 9 条，含档位阶梯最顶层的「极致」deep-model）。两边互补：
-      // 以 SDK 为主，只用官方配置补它没给的那些 —— 元数据也各取自己有的那份，
-      // 重叠 id 一律以 SDK 为准（它的倍率更新：fast-model 在配置里还是 x0.21）。
-      // 官方配置读不到就静默只用 SDK，绝不因此让菜单变空。
-      let merged: unknown[] = raw;
-      let filled = 0;
-      const declared = readDeclaredModels();
-      if (declared) {
-        const have = new Set(
-          raw.map(m => (m && typeof m === 'object' ? (m as { id?: unknown }).id : undefined))
-        );
-        const gap = declared.declared
-          .filter(id => !have.has(id))
-          .map(id => declared.byId.get(id))
-          .filter((m): m is NonNullable<typeof m> => !!m);
-        if (gap.length > 0) {
-          merged = [...raw, ...gap];
-          filled = gap.length;
+    try {
+      // `getAvailableModelsRaw()` 在 SDK 的 d.ts 里没有声明（标了 experimental，
+      // 只有运行时实现），所以这里显式收窄类型，而不是 any 满天飞。
+      const rawSession = session as unknown as {
+        getAvailableModelsRaw(): Promise<unknown[]>;
+      };
+      const raw = await rawSession.getAvailableModelsRaw();
+      if (Array.isArray(raw) && raw.length > 0) {
+        // A64：SDK 的实时清单比官方产品配置旧，会把官方 cli agent 仍在用的模型漏掉
+        // （本机少 9 条，含档位阶梯最顶层的「极致」deep-model）。两边互补：
+        // 以 SDK 为主，只用官方配置补它没给的那些 —— 元数据也各取自己有的那份，
+        // 重叠 id 一律以 SDK 为准（它的倍率更新：fast-model 在配置里还是 x0.21）。
+        // 官方配置读不到就静默只用 SDK，绝不因此让菜单变空。
+        let merged: unknown[] = raw;
+        let filled = 0;
+        const declared = readDeclaredModels();
+        if (declared) {
+          const have = new Set(
+            raw.map(m => (m && typeof m === 'object' ? (m as { id?: unknown }).id : undefined))
+          );
+          const gap = declared.declared
+            .filter(id => !have.has(id))
+            .map(id => declared.byId.get(id))
+            .filter((m): m is NonNullable<typeof m> => !!m);
+          if (gap.length > 0) {
+            merged = [...raw, ...gap];
+            filled = gap.length;
+          }
         }
+        mapped = mapSdkModels(merged);
+        console.log("[Models] raw 元数据:", raw.length, "条，其中免费",
+          mapped.models.filter(m => m.tag === '限时免费' || m.tag === '免费').length, "条",
+          filled > 0 ? `；按官方产品配置补齐 ${filled} 条（共 ${mapped.models.length}）` : "");
       }
-      mapped = mapSdkModels(merged);
-      console.log("[Models] raw 元数据:", raw.length, "条，其中免费",
-        mapped.models.filter(m => m.tag === '限时免费' || m.tag === '免费').length, "条",
-        filled > 0 ? `；按官方产品配置补齐 ${filled} 条（共 ${mapped.models.length}）` : "");
+    } catch (e) {
+      console.warn("[Models] getAvailableModelsRaw 不可用，退回 thin 列表：", (e as Error)?.message);
     }
-  } catch (e) {
-    console.warn("[Models] getAvailableModelsRaw 不可用，退回 thin 列表：", (e as Error)?.message);
-  }
 
-  if (mapped.models.length === 0) {
-    const models = await session.getAvailableModels();
-    console.log("[Models] Got", models?.length ?? 0, "models (thin)");
-    if (models && Array.isArray(models)) {
-      mapped = { models: models.map(m => ({ modelId: m.modelId, name: m.name })) };
+    if (mapped.models.length === 0) {
+      const models = await session.getAvailableModels();
+      console.log("[Models] Got", models?.length ?? 0, "models (thin)");
+      if (models && Array.isArray(models)) {
+        mapped = { models: models.map(m => ({ modelId: m.modelId, name: m.name })) };
+      }
+    }
+
+    if (mapped.models.length > 0) {
+      _setSdkCache(mapped.models, mapped.defaultModel);
+    }
+
+    return { models: cachedModelsGetter(), defaultModel: sdkDefaultGetter() ?? defaultModel };
+  } finally {
+    // 2026-12-22：取完清单必须关会话 —— 否则每次枚举都会留一个常驻 CLI 进程（连带
+    // sheetagent / weixinpay / kb MCP 子进程）。实测漏关的那个进程从 10:12 起一直挂着。
+    try {
+      session.close();
+    } catch {
+      /* 会话可能已退出 */
     }
   }
-
-  if (mapped.models.length > 0) {
-    _setSdkCache(mapped.models, mapped.defaultModel);
-  }
-
-  return { models: cachedModelsGetter(), defaultModel: sdkDefaultGetter() ?? defaultModel };
 }
 
 /**

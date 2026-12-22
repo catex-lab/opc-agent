@@ -28,6 +28,8 @@ export type MockStep =
 export interface MockPortOptions {
   agentId?: string;
   caps?: Partial<PortCapabilities>;
+  /** 端口声明的启动看门狗（透传给 Supervisor；不设 = 只受空闲窗口约束） */
+  startupStallMs?: number;
   /** 固定脚本，或按尝试序号（从 1 起）给脚本——用于模拟「第一次失败、重试成功」 */
   script: MockStep[] | ((attempt: number) => MockStep[]);
   sleep?: (ms: number) => Promise<void>;
@@ -43,6 +45,7 @@ const untilAbort = (signal: AbortSignal): Promise<void> =>
 
 export class MockPort implements AgentPort {
   readonly agentId: string;
+  readonly startupStallMs?: number;
   private readonly opts: MockPortOptions;
 
   /** 观测量（闸门断言用） */
@@ -59,6 +62,7 @@ export class MockPort implements AgentPort {
   constructor(opts: MockPortOptions) {
     this.opts = opts;
     this.agentId = opts.agentId ?? 'mock';
+    if (typeof opts.startupStallMs === 'number') this.startupStallMs = opts.startupStallMs;
   }
 
   capabilities(): PortCapabilities {

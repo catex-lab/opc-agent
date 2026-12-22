@@ -4,6 +4,9 @@
  * 规则（与 Codex / Hermes 现行做法一致）：
  *   · 只按空闲判死：任何 Agent 事件都重置空闲窗口（默认 ENGINE_IDLE_TIMEOUT_MS）。
  *   · 等待审批期间**暂停**空闲计时，审批本身不设超时。
+ *   · 端口可声明启动看门狗 `startupStallMs`：从尝试开始到首个实质事件（非 init /
+ *     capability / note）超时即判「这个进程没起来」，按可重试错误（startup_timeout）
+ *     关掉会话换新进程重来（WorkBuddy CLI 启动期死锁的兜底）。
  *   · 默认**没有总时长上限**；只有调用方显式传 budgetMs（定时任务）才生效。
  *   · 可恢复错误先指数退避重试：
  *       - 端口抛 PortError 且 retryable=true（端口担保重来安全）；或
@@ -40,6 +43,8 @@ export interface SuperviseOptions {
   retryMax?: number;
   retryBaseMs?: number;
   retryMaxDelayMs?: number;
+  /** 启动卡死看门狗；未设则读端口声明的 `startupStallMs`；<= 0 / 非有限 = 不启用 */
+  startupStallMs?: number;
   clock?: Clock;
 }
 
@@ -71,6 +76,16 @@ export function retryDelayMs(retryNo: number, baseMs: number, capMs: number): nu
 
 /** 不算「实质产出」的控制类事件：它们出现后重试仍然安全 */
 const CONTROL_EVENTS: ReadonlySet<AgentEvent['type']> = new Set<AgentEvent['type']>(['init', 'capability']);
+
+/**
+ * 启动看门狗**不**算「进程已经活过来」的事件：控制事件 + 端口自己的等待说明
+ * （`note` 是 waitNote 定时器推的，不代表 Agent 有任何产出）。其余任何事件都算。
+ */
+const STALL_IGNORED_EVENTS: ReadonlySet<AgentEvent['type']> = new Set<AgentEvent['type']>([
+  'init',
+  'capability',
+  'note',
+]);
 
 const RETRYABLE_CLASSES: ReadonlySet<RunErrorClass> = new Set<RunErrorClass>(['network']);
 
@@ -121,12 +136,16 @@ export function supervise(
   const retryMax = opts.retryMax ?? ENGINE_RETRY_MAX;
   const retryBase = opts.retryBaseMs ?? ENGINE_RETRY_BASE_MS;
   const retryCap = opts.retryMaxDelayMs ?? ENGINE_RETRY_MAX_DELAY_MS;
+  const stallRaw = opts.startupStallMs ?? port.startupStallMs ?? 0;
+  const startupStallMs = stallRaw > 0 && Number.isFinite(stallRaw) ? stallRaw : 0;
 
   let state: RunState = 'queued';
   let session: PortSession | null = null;
   let stop: Stop | null = null;
   let attemptAbort: AbortController | null = null;
   let idleTimer: TimerHandle | null = null;
+  let stallTimer: TimerHandle | null = null;
+  let attemptStalled = false;
   let budgetTimer: TimerHandle | null = null;
   let wakeRetrySleep: (() => void) | null = null;
   let attempt = 0;
@@ -154,6 +173,27 @@ export function supervise(
   const disarmIdle = (): void => {
     idleTimer?.cancel();
     idleTimer = null;
+  };
+
+  const disarmStall = (): void => {
+    stallTimer?.cancel();
+    stallTimer = null;
+  };
+
+  /**
+   * 启动看门狗：从一次尝试开始计时，直到首个实质事件出现。
+   * 到点仍只有控制事件 / 等待说明 → 记 `attemptStalled` 并中止本次尝试，
+   * 下面的 catch 把它归成可重试的 startup_timeout（换新进程重来）。
+   */
+  const armStall = (): void => {
+    disarmStall();
+    if (!startupStallMs) return;
+    stallTimer = clock.after(startupStallMs, () => {
+      stallTimer = null;
+      if (stop) return;
+      attemptStalled = true;
+      attemptAbort?.abort();
+    });
   };
 
   const armIdle = (): void => {
@@ -197,6 +237,7 @@ export function supervise(
     budgetTimer?.cancel();
     budgetTimer = null;
     disarmIdle();
+    disarmStall();
     const s = currentSession();
     if (final !== 'completed' && s) {
       try {
@@ -238,6 +279,7 @@ export function supervise(
 
       attempt += 1;
       pendingPermissions.clear();
+      attemptStalled = false;
       setState('starting');
 
       const ac = new AbortController();
@@ -248,6 +290,7 @@ export function supervise(
       let retryable = false;
 
       armIdle(); // open 阶段同样受空闲窗口约束（卡在建会话 = 无活动）
+      armStall(); // 启动卡死看门狗同样从 open 阶段起算
       try {
         let s = currentSession();
         if (!s) {
@@ -265,6 +308,8 @@ export function supervise(
             if (step.done) break;
             const ev = step.value;
             totalEvents += 1;
+            // 首个实质事件到达 → 进程确实活过来了，撤掉启动看门狗
+            if (stallTimer && !STALL_IGNORED_EVENTS.has(ev.type)) disarmStall();
 
             if (ev.type === 'permission_request') {
               pendingPermissions.add(ev.requestId);
@@ -301,7 +346,16 @@ export function supervise(
           void Promise.resolve(iterator.return?.(undefined)).catch(() => {});
         }
       } catch (err) {
-        if (err instanceof Aborted || currentStop()) {
+        if (attemptStalled && !currentStop()) {
+          // 看门狗触发：进程起来了但一个实质事件都没有（WorkBuddy CLI 认证/配置刷新死锁等）。
+          // 不是用户取消、也不是「Agent 没输出」，归成可重试错误换新进程重来。
+          ended = 'error';
+          lastError = {
+            cls: 'startup_timeout',
+            message: `启动超时：${Math.max(1, Math.round(startupStallMs / 1000))} 秒内没有任何输出（CLI 可能卡在认证或配置刷新）`,
+          };
+          retryable = true;
+        } else if (err instanceof Aborted || currentStop()) {
           // 由 halt() 触发：落到循环顶部按 stop 收尾
         } else if (err instanceof PortError) {
           ended = 'error';
@@ -316,6 +370,7 @@ export function supervise(
         }
       } finally {
         disarmIdle();
+        disarmStall();
         attemptAbort = null;
       }
 
@@ -336,6 +391,11 @@ export function supervise(
         // 会话可能已坏：释放后下次带 resumeToken 重新 open
         await safeClose(currentSession());
         session = null;
+        if (err.cls === 'startup_timeout') {
+          // 这次进程压根没起来：它临时生成的续接令牌在 CLI 侧不存在，重试回到本轮开头的令牌
+          resumeToken = open.resumeToken ?? null;
+          hooks.onResumeToken?.(resumeToken);
+        }
         const delayMs = retryDelayMs(retryNo, retryBase, retryCap);
         hooks.onState?.(currentState(), {
           attempt,

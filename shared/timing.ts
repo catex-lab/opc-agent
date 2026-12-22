@@ -75,3 +75,15 @@ export const ENGINE_RETRY_BASE_MS = 2_000;
 
 /** 重试退避上限。 */
 export const ENGINE_RETRY_MAX_DELAY_MS = 30_000;
+
+/**
+ * 启动卡死看门狗：端口可声明 `startupStallMs`（当前只有 WorkBuddy SDK 端口用）。
+ *
+ * 2026-12-22 实测：WorkBuddy CLI 偶发在启动期卡死 —— `[AuthRefresh] started`
+ * 与 `[PluginRuntime] refresh started (startup)` 之后永远没有完成日志，CLI 内部
+ * 的认证刷新与产品配置刷新互相等待且没有任何超时，整轮一个实质事件都不出，
+ * 只能等 15 分钟空闲窗口兜底。正常启动 8–16 秒就有首个实质事件（SDK init / raw /
+ * text），所以超过这个上限仍只有 init / capability / note 就判定「这个进程没起来」，
+ * 由 Supervisor 关掉它、换一个新进程按原续接令牌重来（可重试错误，走既有退避）。
+ */
+export const ENGINE_STARTUP_STALL_MS = 45_000;
