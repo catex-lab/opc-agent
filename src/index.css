@@ -1116,15 +1116,14 @@ h4 {
   word-break: break-word;
 }
 
-/* 语法高亮：只在弹窗内生效，不占全局令牌位 —— 它是这一处代码区的
-   装饰色，和主题的语义色不是一回事，混进令牌表反而会让人以为
-   别处也该用。深色下取值见下；浅色主题同值可读性足够（对比度 > 4.5）。 */
-.opc-wf__tok-kw { color: #c792ea; }
-.opc-wf__tok-str { color: #9ecf94; }
+/* 语法高亮：只在弹窗内生效，取值收在 tokens.css 的 `--tc-syntax-*` 装饰色
+   组（不是界面语义色，别处不要引用）。两主题同值可读性足够（对比度 > 4.5）。 */
+.opc-wf__tok-kw { color: var(--tc-syntax-kw); }
+.opc-wf__tok-str { color: var(--tc-syntax-str); }
 .opc-wf__tok-com { color: var(--td-text-color-placeholder); font-style: italic; }
-.opc-wf__tok-num { color: #e8a35c; }
-.opc-wf__tok-fn { color: #7fb4f5; }
-.opc-wf__tok-obj { color: #e5c07b; }
+.opc-wf__tok-num { color: var(--tc-syntax-num); }
+.opc-wf__tok-fn { color: var(--tc-syntax-fn); }
+.opc-wf__tok-obj { color: var(--tc-syntax-obj); }
 
 /* ── 可用成员 chips ── */
 .opc-wf__chips {
@@ -1686,7 +1685,7 @@ html[data-opc-glass='1'] .tc-btn-brand:active:not(:disabled) {
     var(--tile) calc((1 - var(--opc-t, 0)) * 100%),
     color-mix(in srgb, var(--tile) 16%, transparent)
   );
-  color: color-mix(in srgb, #fff calc((1 - var(--opc-t, 0)) * 100%), var(--tile));
+  color: color-mix(in srgb, var(--tc-on-color) calc((1 - var(--opc-t, 0)) * 100%), var(--tile));
 }
 
 /* 统一错误状态（整改单 2.5）：状态色图标 + 一句人话 + 重试按钮。
@@ -2548,7 +2547,7 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
    always / 无 options）保留颜色语义：绿 = 允许，与拒绝的红对照。
    三个合成动作按钮带 data-permission-action，下面一组把它盖成中性描边。 */
 .tc-permission-option[data-permission-kind='allow_once'] {
-  color: #fff !important;
+  color: var(--tc-on-color) !important;
   background-color: var(--td-success-color) !important;
   border-color: var(--td-success-color) !important;
 }
@@ -2927,7 +2926,7 @@ html[data-opc-glass='1'] [data-composer-send] {
   background-color: var(--td-brand-color);
   color: var(--tc-on-brand);
   border-radius: var(--tc-radius-panel) var(--tc-radius-panel) 4px var(--tc-radius-panel);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 2px 8px -2px var(--td-brand-color-light);
+  box-shadow: var(--tc-shadow-bubble), 0 2px 8px -2px var(--td-brand-color-light);
   /* A136：字号与行高必须与助手正文**同档**。
    *
    * 改之前这里没有 font-size，于是用户气泡吃的是 TDesign 的默认 16px，
@@ -3000,7 +2999,7 @@ html[data-opc-glass='1'] [data-composer-send] {
   font-family: inherit;
   font-size: var(--text-caption);
   cursor: pointer;
-  box-shadow: 0 2px 10px rgb(0 0 0 / 0.14);
+  box-shadow: var(--tc-shadow-pill);
 }
 .tc-user-msg-more:hover {
   background: color-mix(in srgb, currentColor 16%, transparent);
@@ -4237,7 +4236,7 @@ html[data-opc-glass='1'] [data-composer-send] {
   white-space: nowrap;
   pointer-events: none;
   z-index: 3;
-  box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--tc-shadow-range);
 }
 
 /* 气泡下方的小三角，指向滑块 */
@@ -5018,7 +5017,7 @@ html[data-opc-glass='1'] [data-composer-send] {
   background-color: var(--tc-content-canvas);
   box-shadow:
     0 0 0 1px var(--tc-edge),
-    0 8px 22px -12px rgb(0 0 0 / 0.55);
+    var(--tc-shadow-tile);
 }
 
 .tc-about-tile img {
@@ -6799,7 +6798,7 @@ html[data-opc-glass='1'] [data-composer-send] {
   backdrop-filter: blur(12px) saturate(1.15);
   border: 1px solid var(--tc-glass-border);
   border-radius: 12px;
-  box-shadow: 0 1px 8px rgb(0 0 0 / 0.07);
+  box-shadow: var(--tc-shadow-glassrow);
 }
 
 /* ------------------------------------------------------------------ */
