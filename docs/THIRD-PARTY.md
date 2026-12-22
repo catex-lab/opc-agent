@@ -1,12 +1,12 @@
 # 第三方依赖许可
 
-本项目的**自身源码**采用 [MIT 许可](./LICENSE)。下面这些第三方包**不在** MIT 范围内，
+本项目的**自身源码**采用 [MIT 许可](../LICENSE)。下面这些第三方包**不在** MIT 范围内，
 各自适用自己的条款。
 
 ## 完整清单
 
 随安装包分发的第三方组件（`dependencies` 的完整生产依赖树 + Electron 运行时）逐个列出，
-见 [THIRD-PARTY-LICENSES.txt](./THIRD-PARTY-LICENSES.txt) —— 每个组件带许可类型与版权行。
+见 [THIRD-PARTY-LICENSES.txt](../THIRD-PARTY-LICENSES.txt) —— 每个组件带许可类型与版权行。
 
 该文件由 `node scripts/gen-third-party.mjs` 从 `node_modules` 生成，**不要手工编辑**：
 依赖变动后重跑即可，`--check` 模式可校验是否过期。数量与分布以清单文件为准。

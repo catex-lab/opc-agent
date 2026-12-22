@@ -66,9 +66,9 @@ data/
 #
 # 被跟踪的 Markdown 共 24 份（`git ls-files '*.md'`），都是「产品的一部分」：
 #   README.md          对外说明
-#   DEVELOPMENT.md     怎么构建/跑测试
-#   CHANGELOG.md / CONTRIBUTING.md / SECURITY.md / THIRD-PARTY.md / TRADEMARKS.md
-#   DESIGN-SYSTEM.md   设计规范（4 表面 / 8 档字号 / 8pt 网格 / 15 控件类）
+#   docs/DEVELOPMENT.md 怎么构建/跑测试
+#   CHANGELOG.md / CONTRIBUTING.md / SECURITY.md / docs/THIRD-PARTY.md / docs/TRADEMARKS.md
+#   docs/DESIGN-SYSTEM.md 设计规范（4 表面 / 8 档字号 / 8pt 网格 / 15 控件类）
 #   release-notes/*.md 各版本发布说明、.github/PULL_REQUEST_TEMPLATE.md
 # 下面排除的是**内部施工记录**；别把上面这几份公开文档也一起 ignore 了。
 /AGENTS.md
@@ -82,6 +82,9 @@ data/
 /UIUX-AUDIT.md
 /PLAN-*.md
 /preview-thinking.html
+# 本地工具规格目录（Trae specs）：只留本地，不进版本库
+/.trae/
+
 # 本地审计草稿与 shell 崩溃转储：内部产物，文件留在本地但不进版本库
 /AUDIT-*.md
 *.stackdump

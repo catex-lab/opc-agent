@@ -6,5 +6,5 @@ contact_links:
     url: https://github.com/catex-lab/opc-agent/security/advisories/new
     about: 请不要开公开 issue。详见 SECURITY.md
   - name: 使用与构建文档
-    url: https://github.com/catex-lab/opc-agent/blob/main/DEVELOPMENT.md
+    url: https://github.com/catex-lab/opc-agent/blob/main/docs/DEVELOPMENT.md
     about: 构建、跑测试、打包的步骤

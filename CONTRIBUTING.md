@@ -35,12 +35,12 @@
 - **一个 PR 只做一件事**。混着改的 PR 没法评审。
 - **说清「改了什么」和「为什么这么改」**。后者更重要。
 - **跑过对应的验证**：界面相关跑 `npm run verify:ui`，其它看 `package.json` 里对应的
-  `verify:*` 脚本。验证纪律见 [DEVELOPMENT.md](./DEVELOPMENT.md)。
+  `verify:*` 脚本。验证纪律见 [DEVELOPMENT.md](./docs/DEVELOPMENT.md)。
 
 ## 开发环境
 
-构建、跑测试、打包的完整说明在 [DEVELOPMENT.md](./DEVELOPMENT.md)。界面相关的约定
-（颜色、字号、间距、控件）在 [DESIGN-SYSTEM.md](./DESIGN-SYSTEM.md)，动手前建议先看。
+构建、跑测试、打包的完整说明在 [DEVELOPMENT.md](./docs/DEVELOPMENT.md)。界面相关的约定
+（颜色、字号、间距、控件）在 [DESIGN-SYSTEM.md](./docs/DESIGN-SYSTEM.md)，动手前建议先看。
 
 clone 之后建议先装一次提交钩子：
 

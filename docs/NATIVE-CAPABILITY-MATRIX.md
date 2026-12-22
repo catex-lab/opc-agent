@@ -19,16 +19,16 @@
 ## 1 本机可执行情况（2026-12-09 实测）
 
 ```
-gemini      /c/Users/83510/AppData/Local/hermes/node/gemini   ← 垫片坏了（见 G7）
-opencode    /c/Users/83510/AppData/Local/hermes/node/opencode  → 1.19.6 可用
-claude      /c/Users/83510/AppData/Local/hermes/node/claude    ← 垫片坏（EXIT=127）
-codex       /c/Users/83510/AppData/Local/hermes/node/codex     ← 垫片坏（MODULE_NOT_FOUND）
-qwen        /c/Users/83510/.qwen/bin/qwen/qwen                 → 可用
-qodercli    /c/Users/83510/.qoder/bin/qodercli/qodercli        → 可用（A 级证据已取）
-kimi        /c/Users/83510/.kimi-code/bin/kimi                  → 可用
-pi          /c/Users/83510/AppData/Local/hermes/node/pi         → 可用
-grok        /c/Users/83510/.grok/bin/grok                       → 可用（未登录）
-hermes      /c/Users/83510/AppData/Local/hermes/bin/hermes      → 可用
+gemini      <home>/AppData/Local/hermes/node/gemini   ← 垫片坏了（见 G7）
+opencode    <home>/AppData/Local/hermes/node/opencode  → 1.19.6 可用
+claude      <home>/AppData/Local/hermes/node/claude    ← 垫片坏（EXIT=127）
+codex       <home>/AppData/Local/hermes/node/codex     ← 垫片坏（MODULE_NOT_FOUND）
+qwen        <home>/.qwen/bin/qwen/qwen                 → 可用
+qodercli    <home>/.qoder/bin/qodercli/qodercli        → 可用（A 级证据已取）
+kimi        <home>/.kimi-code/bin/kimi                  → 可用
+pi          <home>/AppData/Local/hermes/node/pi         → 可用
+grok        <home>/.grok/bin/grok                       → 可用（未登录）
+hermes      <home>/AppData/Local/hermes/bin/hermes      → 可用
 未安装：cursor-agent / zcode / antigravity / trae
 
 ⚠️ **判错过一次，记下来**：`command -v qoder` 命中的是

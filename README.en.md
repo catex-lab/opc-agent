@@ -55,7 +55,7 @@ OPC Agent puts them into one IM-style interface: every Agent is a contact in the
 Three integration paths, driven by a **fixed allowlist** — no free-form discovery:
 
 - **CLI probing (7)**: only the command names hardcoded in the definitions, searched in `PATH` and per-Agent known directories. CLIs outside the list are deliberately not auto-discovered, to avoid mistaking IDE graphical launchers for CLIs.
-- **Official SDK direct (3: WorkBuddy / Claude Code / Codex)**: vendor SDKs ship their own platform binaries independent of `PATH`, so they work out of the box; the cost is installer size (see [THIRD-PARTY.md](./THIRD-PARTY.md) for licensing).
+- **Official SDK direct (3: WorkBuddy / Claude Code / Codex)**: vendor SDKs ship their own platform binaries independent of `PATH`, so they work out of the box; the cost is installer size (see [THIRD-PARTY.md](./docs/THIRD-PARTY.md) for licensing).
 - **ACP (2: Hermes / DeepSeek Harness)**: native ACP session transport, with no vendor SDK bundled into the installer.
 
 ![Contacts](docs/screenshots/01-contacts.png)
@@ -70,7 +70,7 @@ Two prerequisites:
 2. **At least one Agent CLI installed locally**. This app contains no models itself — it brings the Agents you already installed into one interface. With no CLI installed, you'll see an empty address book.
 
 > **This repository provides source only — no prebuilt installers are published.** A package you build yourself with `npm run electron:build` is only usable on your machine;
-> public distribution involves bundled third-party components (the Claude Agent SDK is proprietary, all rights reserved) — see [THIRD-PARTY.md](./THIRD-PARTY.md) for terms and two possible routes.
+> public distribution involves bundled third-party components (the Claude Agent SDK is proprietary, all rights reserved) — see [THIRD-PARTY.md](./docs/THIRD-PARTY.md) for terms and two possible routes.
 
 ```bash
 git clone https://github.com/catex-lab/opc-agent.git
@@ -121,7 +121,7 @@ npm run dev            # Hot-reload dev mode (frontend 5173 + backend 3000)
 npm run screenshots    # Regenerate README screenshots (offline fixtures, no real data touched)
 ```
 
-Finer build, packaging and verification details in [DEVELOPMENT.md](./DEVELOPMENT.md).
+Finer build, packaging and verification details in [DEVELOPMENT.md](./docs/DEVELOPMENT.md).
 
 ## Verification
 
@@ -161,11 +161,11 @@ Out-of-bounds operations get intercepted and asked:
 
 [MIT](./LICENSE) — free to use, modify, distribute and commercialize, provided the copyright notice is kept.
 
-Icons under `src/assets/agent-logos/` are trademarks of their respective Agent vendors and are **not** covered by the MIT license — see [TRADEMARKS.md](./TRADEMARKS.md).
+Icons under `src/assets/agent-logos/` are trademarks of their respective Agent vendors and are **not** covered by the MIT license — see [TRADEMARKS.md](./docs/TRADEMARKS.md).
 
 Third-party components bundled in the installer (Electron, express, node-pty, etc.) carry their own licenses;
 the full list is in [THIRD-PARTY-LICENSES.txt](./THIRD-PARTY-LICENSES.txt), also visible in-app under
-"Settings → About & privacy → Third-party licenses". Details in [THIRD-PARTY.md](./THIRD-PARTY.md).
+"Settings → About & privacy → Third-party licenses". Details in [THIRD-PARTY.md](./docs/THIRD-PARTY.md).
 
 ## Security
 
