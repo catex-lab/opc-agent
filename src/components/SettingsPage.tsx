@@ -694,7 +694,7 @@ export function SettingsPage({
                 data-settings-section={key}
               >
                 <Icon size={16} className="shrink-0" />
-                {/* `text-sm` 是本项目唯一一处 Tailwind 裸字号；换成 --text-body-lg(14px)，
+                {/* `text-body` 是本项目唯一一处 Tailwind 裸字号；换成 --text-body-lg(14px)，
                     与设置页其余文字同一刻度 */}
                 <span className="text-body-lg">{t(labelKey)}</span>
               </button>
@@ -941,7 +941,7 @@ export function SettingsPage({
               <>
                 <CircleX
                   size={20}
-                  style={{ color: 'var(--td-text-color-placeholder)' }}
+                  style={{ color: 'var(--tc-type-help-color)' }}
                 />
                 <span style={{ color: 'var(--td-text-color-secondary)' }}>
                   {t('settings.login.statusLine', { status: t('settings.login.notLoggedIn') })}
@@ -977,7 +977,7 @@ export function SettingsPage({
                   <div>
                     <label
                       className="text-secondary block mb-1"
-                      style={{ color: 'var(--td-text-color-placeholder)' }}
+                      style={{ color: 'var(--tc-type-help-color)' }}
                     >
                       CODEBUDDY_API_KEY
                     </label>
@@ -991,7 +991,7 @@ export function SettingsPage({
                   <div>
                     <label
                       className="text-secondary block mb-1"
-                      style={{ color: 'var(--td-text-color-placeholder)' }}
+                      style={{ color: 'var(--tc-type-help-color)' }}
                     >
                       CODEBUDDY_AUTH_TOKEN
                     </label>
@@ -1006,7 +1006,7 @@ export function SettingsPage({
                     <label
                       id="env-internet-label"
                       className="text-secondary block mb-1"
-                      style={{ color: 'var(--td-text-color-placeholder)' }}
+                      style={{ color: 'var(--tc-type-help-color)' }}
                     >
                       CODEBUDDY_INTERNET_ENVIRONMENT
                     </label>
@@ -1028,7 +1028,7 @@ export function SettingsPage({
                   <div>
                     <label
                       className="text-secondary block mb-1"
-                      style={{ color: 'var(--td-text-color-placeholder)' }}
+                      style={{ color: 'var(--tc-type-help-color)' }}
                     >
                       CODEBUDDY_BASE_URL
                     </label>
@@ -1058,7 +1058,7 @@ export function SettingsPage({
                   </TcButton>
                   <span
                     className="text-secondary"
-                    style={{ color: 'var(--td-text-color-placeholder)' }}
+                    style={{ color: 'var(--tc-type-help-color)' }}
                   >
                     {t('settings.login.processOnly')}
                   </span>
@@ -1119,7 +1119,7 @@ export function SettingsPage({
           {loginStatus.error && !loginStatus.isLoggedIn && (
             <div
               className="text-secondary mt-4"
-              style={{ color: 'var(--td-text-color-placeholder)' }}
+              style={{ color: 'var(--tc-type-help-color)' }}
             >
               {loginStatus.error}
             </div>
@@ -1318,7 +1318,7 @@ export function SettingsPage({
                                   style={{
                                     color: mode.danger
                                       ? 'var(--tc-status-danger)'
-                                      : 'var(--td-text-color-placeholder)',
+                                      : 'var(--tc-type-help-color)',
                                   }}
                                 >
                                   {t(mode.descKey)}
@@ -1844,13 +1844,12 @@ function StartupProbeSetting() {
 
   return (
     <div className="opc-enum-setting" data-startup-probe-setting>
-      <div className="flex items-center gap-1.5">
-        <h3 className="tc-section-title">{t('settings.startupProbe.title')}</h3>
-        <InfoHint
-          label={t('settings.common.about', { label: t('settings.startupProbe.title') })}
-          text={t('settings.startupProbe.desc')}
-        />
-      </div>
+      <h3 className="tc-section-title">{t('settings.startupProbe.title')}</h3>
+      {/* 启动页只有两项配置，原先把这段说明藏在 InfoHint 里，页面显得空。
+          文案沿用既有 i18n 键，不改口径，只把它变成常驻的一行说明。 */}
+      <p className="tc-hint mt-2" style={{ color: 'var(--tc-type-help-color)' }}>
+        {t('settings.startupProbe.desc')}
+      </p>
 
       <div className="opc-enum-setting__row mt-4">
         <div className="opc-enum-setting__text">
@@ -2266,7 +2265,7 @@ function TransparencySlider({ resetToken = 0 }: { resetToken?: number }) {
           2026-11-27 默认值改 0：刻度落在最左端，左端「不透明」标签会与
           「默认 · 0%」重叠 —— 此时留一个空 span 占位（保持右端靠右），
           默认标签改用左对齐，两个标签不再叠在一起。 */}
-      <div className="relative mt-1 flex justify-between text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+      <div className="relative mt-1 flex justify-between text-caption" style={{ color: 'var(--tc-type-help-color)' }}>
         <span>{Number(TRANSPARENCY_DEFAULT) === TRANSPARENCY_MIN ? '' : t('settings.transparency.opaque')}</span>
         <span>{t('settings.transparency.frosted')}</span>
         <span
@@ -2541,7 +2540,7 @@ function GlowRange({
       {defaultValue !== undefined && (
         <div
           className="relative mt-1 text-caption"
-          style={{ color: 'var(--td-text-color-placeholder)' }}
+          style={{ color: 'var(--tc-type-help-color)' }}
         >
           <span className="invisible" aria-hidden>
             {t('settings.common.default')}

@@ -109,7 +109,7 @@ export function PermissionRulesPanel() {
       {/* T3-2：三段机制说明缩成一行 intro；全文（deny 优先级 + 适用范围 + 服务端附言）
           收进同一枚 ⓘ —— 这些是「第一次配置才需要」的背景，不值得常驻占四行。 */}
       <div className="flex items-start gap-1.5">
-        <p className="text-sm" style={{ color: 'var(--td-text-color-secondary)' }}>
+        <p className="text-body" style={{ color: 'var(--td-text-color-secondary)' }}>
           {t('settings.permission.intro')}
         </p>
         <InfoHint
@@ -123,7 +123,7 @@ export function PermissionRulesPanel() {
 
       <div className="space-y-3">
         {rules.length === 0 && !loading && (
-          <p className="text-sm" style={{ color: 'var(--td-text-color-placeholder)' }}>
+          <p className="text-body" style={{ color: 'var(--tc-type-help-color)' }}>
             {t('settings.permission.empty')}
           </p>
         )}
@@ -213,7 +213,7 @@ export function PermissionRulesPanel() {
                 />
               </label>
             </div>
-            <p className="mt-2 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+            <p className="mt-2 text-caption" style={{ color: 'var(--tc-type-help-color)' }}>
               {t('settings.permission.toolTips')}
             </p>
           </div>

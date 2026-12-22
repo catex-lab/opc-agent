@@ -778,7 +778,9 @@
   --tc-type-help-line: 18px;
   --tc-type-help-weight: 400;
   --tc-type-help-tracking: 0.01em;
-  --tc-type-help-color: var(--td-text-color-placeholder);
+  /* 辅助说明文字色：2026-12-22 从 placeholder(#81858c，约 2.5:1) 提到
+     secondary（浅 #737373 / 深 #adb2b8，达 AA）。placeholder 只留给输入框占位符。 */
+  --tc-type-help-color: var(--td-text-color-secondary);
 
   /* ── 行高（与字号绑定，避免每处手写）── */
   --leading-tight: 1.4;

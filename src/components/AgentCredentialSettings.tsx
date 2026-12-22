@@ -103,14 +103,14 @@ export function AgentCredentialSettings({ onSaved }: AgentCredentialSettingsProp
 
   if (loading) {
     return (
-      <div className="text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+      <div className="text-secondary" style={{ color: 'var(--tc-type-help-color)' }}>
         {t('settings.credential.loading')}
       </div>
     );
   }
   if (error) {
     return (
-      <div className="text-xs" style={{ color: 'var(--td-error-color)' }}>
+      <div className="text-secondary" style={{ color: 'var(--td-error-color)' }}>
         {t('settings.credential.loadFailed', { error })}
       </div>
     );
@@ -119,7 +119,7 @@ export function AgentCredentialSettings({ onSaved }: AgentCredentialSettingsProp
   const storageNote = storage ? (
     <div
       data-credential-storage={storage.mode}
-      className="rounded-md px-3 py-2 text-xs"
+      className="rounded-md px-3 py-2 text-secondary"
       style={{
         backgroundColor: 'var(--tc-surface-raised)',
         border: '1px solid var(--tc-edge)',
@@ -176,7 +176,7 @@ export function AgentCredentialSettings({ onSaved }: AgentCredentialSettingsProp
             >
               <KeyRound size={14} style={{ color: 'var(--td-text-color-secondary)' }} />
               <span
-                className="min-w-0 flex-1 truncate text-sm"
+                className="min-w-0 flex-1 truncate text-body"
                 style={{ color: 'var(--td-text-color-primary)' }}
               >
                 {item.name}

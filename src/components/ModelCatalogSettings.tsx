@@ -340,7 +340,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
           原来丢在表格左下角，读者要扫完整张表才看见这一屏唯一的操作。
           不另加「模型清单」大标题：T1-1 已取消设置页内容区大标题，分区名由左侧菜单承担。 */}
       <div className="flex items-center justify-end gap-3" data-model-catalog-toolbar>
-        <span className="text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+        <span className="text-secondary" style={{ color: 'var(--tc-type-help-color)' }}>
           {t('settings.models.lastFetched', { time: relTime(data?.fetchedAt ?? 0, t) })}
         </span>
         {/* A137：分区级动作（整块模型清单的唯一操作），与「配置环境变量」
@@ -357,11 +357,11 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
         </TcButton>
       </div>
       {loading ? (
-        <div className="text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+        <div className="text-secondary" style={{ color: 'var(--tc-type-help-color)' }}>
           {t('settings.models.loading')}
         </div>
       ) : error ? (
-        <div className="text-xs" style={{ color: 'var(--td-error-color)' }}>
+        <div className="text-secondary" style={{ color: 'var(--td-error-color)' }}>
           {t('settings.models.loadFailed', { error })}
         </div>
       ) : (
@@ -531,7 +531,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                               {m.verified === false && (
                                 <span
                                   className="shrink-0 text-caption"
-                                  style={{ color: 'var(--td-text-color-placeholder)' }}
+                                  style={{ color: 'var(--tc-type-help-color)' }}
                                 >
                                   {t('settings.models.unverified')}
                                 </span>

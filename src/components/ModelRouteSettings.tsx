@@ -269,7 +269,7 @@ export function ModelRouteSettings() {
   return (
     <div className="space-y-3" data-model-route-settings>
       <div>
-        <h4 className="text-sm font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+        <h4 className="text-body-lg font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
           {t('settings.modelRoute.title')}
         </h4>
         <p className="tc-hint mt-1">{t('settings.modelRoute.hint')}</p>
@@ -283,8 +283,8 @@ export function ModelRouteSettings() {
       <div className="flex items-center gap-2">
         <span
           id="model-route-agent-label"
-          className="shrink-0 text-xs"
-          style={{ color: 'var(--td-text-color-placeholder)' }}
+          className="shrink-0 text-secondary"
+          style={{ color: 'var(--tc-type-help-color)' }}
         >
           {t('settings.modelRoute.pickAgent')}
         </span>
@@ -309,11 +309,11 @@ export function ModelRouteSettings() {
       </div>
 
       {loading ? (
-        <div className="text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+        <div className="text-secondary" style={{ color: 'var(--tc-type-help-color)' }}>
           {t('settings.modelRoute.loading')}
         </div>
       ) : error ? (
-        <div className="text-xs" style={{ color: 'var(--td-error-color)' }}>
+        <div className="text-secondary" style={{ color: 'var(--td-error-color)' }}>
           {error}
         </div>
       ) : routes.length === 0 && !draft ? null : (
@@ -331,7 +331,7 @@ export function ModelRouteSettings() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span
-                    className="truncate text-sm"
+                    className="truncate text-body"
                     style={{ color: 'var(--td-text-color-primary)' }}
                     title={routeKey(route)}
                   >
@@ -341,12 +341,12 @@ export function ModelRouteSettings() {
                     <Tag size="small" variant="light">{route.deliveryDialect}</Tag>
                   )}
                   {route.credentialRef && (
-                    <span className="truncate text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                    <span className="truncate text-secondary" style={{ color: 'var(--tc-type-help-color)' }}>
                       {t('settings.modelRoute.credentialTag', { ref: route.credentialRef })}
                     </span>
                   )}
                 </div>
-                <div className="truncate text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                <div className="truncate text-secondary" style={{ color: 'var(--tc-type-help-color)' }}>
                   {agentName(route.agentId)}
                   {route.baseURL ? ` · ${route.baseURL}` : ''}
                 </div>
@@ -400,7 +400,7 @@ export function ModelRouteSettings() {
           data-model-route-editor
         >
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+            <span className="text-body-lg font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
               {draft.id ? t('settings.modelRoute.editTitle') : t('settings.modelRoute.addTitle')}
             </span>
             <TcButton intent="text" onClick={closeEditor}>
@@ -410,7 +410,7 @@ export function ModelRouteSettings() {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              <label className="mb-1 block text-body-lg" style={{ color: 'var(--td-text-color-primary)' }}>
                 {t('settings.modelRoute.providerLabel')}
               </label>
               <Input
@@ -421,7 +421,7 @@ export function ModelRouteSettings() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              <label className="mb-1 block text-body-lg" style={{ color: 'var(--td-text-color-primary)' }}>
                 {t('settings.modelRoute.modelLabel')}
               </label>
               <Input
@@ -432,7 +432,7 @@ export function ModelRouteSettings() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              <label className="mb-1 block text-body-lg" style={{ color: 'var(--td-text-color-primary)' }}>
                 {t('settings.modelRoute.displayNameLabel')}
               </label>
               <Input
@@ -445,8 +445,8 @@ export function ModelRouteSettings() {
             <div>
               <label
                 id="model-route-delivery-label"
-                className="mb-1 block text-xs"
-                style={{ color: 'var(--td-text-color-placeholder)' }}
+                className="mb-1 block text-secondary"
+                style={{ color: 'var(--tc-type-help-color)' }}
               >
                 {t('settings.modelRoute.deliveryLabel')}
               </label>
@@ -465,7 +465,7 @@ export function ModelRouteSettings() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+            <label className="mb-1 block text-body-lg" style={{ color: 'var(--td-text-color-primary)' }}>
               {t('settings.modelRoute.baseUrlLabel')}
             </label>
             <Input
@@ -478,7 +478,7 @@ export function ModelRouteSettings() {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              <label className="mb-1 block text-body-lg" style={{ color: 'var(--td-text-color-primary)' }}>
                 {t('settings.modelRoute.dialectLabel')}
               </label>
               <Input
@@ -489,7 +489,7 @@ export function ModelRouteSettings() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              <label className="mb-1 block text-body-lg" style={{ color: 'var(--td-text-color-primary)' }}>
                 {t('settings.modelRoute.credentialRefLabel')}
               </label>
               <Input
@@ -503,7 +503,7 @@ export function ModelRouteSettings() {
 
           {/* 安全语义必须显眼：这一条是本面板最重要的约束，不是可有可无的提示 */}
           <div
-            className="rounded px-2 py-1.5 text-xs"
+            className="rounded px-2 py-1.5 text-secondary"
             style={{
               color: 'var(--td-warning-color)',
               backgroundColor: 'var(--td-warning-color-1)',
@@ -514,7 +514,7 @@ export function ModelRouteSettings() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+            <label className="mb-1 block text-body-lg" style={{ color: 'var(--td-text-color-primary)' }}>
               {t('settings.modelRoute.descriptionLabel')}
             </label>
             <Input
@@ -526,7 +526,7 @@ export function ModelRouteSettings() {
           </div>
 
           {error && (
-            <div className="text-xs" style={{ color: 'var(--td-error-color)' }}>
+            <div className="text-secondary" style={{ color: 'var(--td-error-color)' }}>
               {error}
             </div>
           )}

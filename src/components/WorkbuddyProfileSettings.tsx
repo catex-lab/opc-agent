@@ -142,14 +142,14 @@ export function WorkbuddyProfileSettings({ onChanged }: WorkbuddyProfileSettings
 
   if (loading) {
     return (
-      <div className="text-xs" style={{ color: 'var(--td-text-color-placeholder)' }} data-wb-loading>
+      <div className="text-secondary" style={{ color: 'var(--tc-type-help-color)' }} data-wb-loading>
         {t('settings.wbProfile.loading')}
       </div>
     );
   }
   if (!state) {
     return (
-      <div className="text-xs" style={{ color: 'var(--td-error-color)' }} data-wb-error>
+      <div className="text-secondary" style={{ color: 'var(--td-error-color)' }} data-wb-error>
         {error || t('settings.wbProfile.loadFailed', { error: 'empty response' })}
       </div>
     );
@@ -165,16 +165,16 @@ export function WorkbuddyProfileSettings({ onChanged }: WorkbuddyProfileSettings
     <div className="space-y-3" data-workbuddy-profile-section>
       {/* 单账号：运行时就使用桌面端那份登录态，这里只说明换账号的正确路径 */}
       <div className="space-y-1" data-wb-account-note>
-        <div className="text-sm" style={{ color: 'var(--td-text-color-primary)' }}>
+        <div className="text-body-lg" style={{ color: 'var(--td-text-color-primary)' }}>
           {t('settings.wbProfile.accountTitle')}
         </div>
-        <p className="text-xs leading-5" style={{ color: 'var(--td-text-color-placeholder)' }}>
+        <p className="text-secondary leading-5" style={{ color: 'var(--tc-type-help-color)' }}>
           {t('settings.wbProfile.accountNote')}
         </p>
       </div>
 
       <div
-        className="rounded-lg px-3 py-2.5 text-xs leading-5"
+        className="rounded-lg px-3 py-2.5 text-secondary leading-5"
         style={{
           backgroundColor: 'var(--tc-surface-raised)',
           border: '1px solid var(--tc-edge)',
@@ -193,12 +193,12 @@ export function WorkbuddyProfileSettings({ onChanged }: WorkbuddyProfileSettings
           T5-4：fallback 文案改为行动指引（「去桌面端登录一次，然后点重新检测」）；
           没有任何账号时同一行指引也成立，一并显示。 */}
       {(state.fallback || !hasAccount) && (
-        <p className="text-xs leading-5" style={{ color: 'var(--td-warning-color)' }} data-wb-fallback>
+        <p className="text-secondary leading-5" style={{ color: 'var(--td-warning-color)' }} data-wb-fallback>
           {t('settings.wbProfile.fallback')}
         </p>
       )}
       {state.drift.length > 0 && (
-        <p className="text-xs leading-5" style={{ color: 'var(--td-warning-color)' }} data-wb-drift>
+        <p className="text-secondary leading-5" style={{ color: 'var(--td-warning-color)' }} data-wb-drift>
           {t('settings.wbProfile.drift')} ·{' '}
           {state.drift.map(d => `${d.field}: ${d.hardcoded} → ${d.official}`).join('；')}
         </p>
@@ -214,7 +214,7 @@ export function WorkbuddyProfileSettings({ onChanged }: WorkbuddyProfileSettings
         {/* T5-4：没有任何登录态时显示占位文案，不再渲染空条块 */}
         {!hasAccount ? (
           <div
-            className="px-3 py-2.5 text-xs leading-5"
+            className="px-3 py-2.5 text-secondary leading-5"
             style={{ color: 'var(--td-text-color-secondary)' }}
             data-wb-no-account
           >
@@ -236,15 +236,15 @@ export function WorkbuddyProfileSettings({ onChanged }: WorkbuddyProfileSettings
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-2">
                   <span
-                    className="truncate text-sm"
+                    className="truncate text-body"
                     style={{ color: 'var(--td-text-color-primary)' }}
                   >
                     {p.productName}
                   </span>
                   <code
-                    className="shrink-0 text-xs"
+                    className="shrink-0 text-secondary"
                     style={{
-                      color: 'var(--td-text-color-placeholder)',
+                      color: 'var(--tc-type-help-color)',
                       fontFamily: 'var(--font-mono)',
                     }}
                   >
@@ -275,8 +275,8 @@ export function WorkbuddyProfileSettings({ onChanged }: WorkbuddyProfileSettings
                   )}
                 </span>
                 <span
-                  className="block truncate text-xs leading-5"
-                  style={{ color: 'var(--td-text-color-placeholder)' }}
+                  className="block truncate text-secondary leading-5"
+                  style={{ color: 'var(--tc-type-help-color)' }}
                 >
                   {p.endpoint} · {p.environment} ·{' '}
                   {p.keyblobAt
@@ -324,8 +324,8 @@ export function WorkbuddyProfileSettings({ onChanged }: WorkbuddyProfileSettings
       {/* T5-5：跟随说明移到「自动选择」一行的正下方，不再挤在按钮行里 ——
           按钮行放按钮，说明另起一行，扫读顺序是「动作 → 何时会变 → 改动的代价」。 */}
       <p
-        className="text-xs leading-5"
-        style={{ color: 'var(--td-text-color-placeholder)' }}
+        className="text-secondary leading-5"
+        style={{ color: 'var(--tc-type-help-color)' }}
         data-wb-auto-note
       >
         {t('settings.wbProfile.autoNote')}
@@ -334,14 +334,14 @@ export function WorkbuddyProfileSettings({ onChanged }: WorkbuddyProfileSettings
       {/* 切换会 dispose 整个会话池 —— 先把代价说清楚，别让用户以为只是换了个标签。
           T5-5：版本区的警告压到最底（跟随说明之后），与效果图一致。 */}
       <p
-        className="text-xs leading-5"
-        style={{ color: 'var(--td-text-color-placeholder)' }}
+        className="text-secondary leading-5"
+        style={{ color: 'var(--tc-type-help-color)' }}
         data-wb-warning
       >
         {t('settings.wbProfile.switchWarning')}
       </p>
       {error && (
-        <p className="text-xs leading-5" style={{ color: 'var(--td-error-color)' }} data-wb-error>
+        <p className="text-secondary leading-5" style={{ color: 'var(--td-error-color)' }} data-wb-error>
           {error}
         </p>
       )}

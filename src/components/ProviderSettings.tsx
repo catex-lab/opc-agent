@@ -349,7 +349,7 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
     <div className="space-y-3" data-provider-settings ref={rootRef}>
       {/* 已有厂商 */}
       {loading ? (
-        <div className="text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+        <div className="text-body-lg" style={{ color: 'var(--td-text-color-primary)' }}>
           {t('settings.provider.loading')}
         </div>
       ) : list.length === 0 && !draft ? null : (
@@ -367,7 +367,7 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span
-                    className="truncate text-sm"
+                    className="truncate text-body"
                     style={{ color: 'var(--td-text-color-primary)' }}
                   >
                     {item.name}
@@ -375,13 +375,13 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
                   <Tag size="small" variant="light">
                     {dialectLabel(item.dialect)}
                   </Tag>
-                  <span className="text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                  <span className="text-body-lg" style={{ color: 'var(--td-text-color-primary)' }}>
                     {t('settings.provider.modelCount', { n: item.models.length })}
                   </span>
                 </div>
                 <div
-                  className="truncate text-xs"
-                  style={{ color: 'var(--td-text-color-placeholder)' }}
+                  className="truncate text-secondary"
+                  style={{ color: 'var(--tc-type-help-color)' }}
                 >
                   {item.baseUrl}
                 </div>
@@ -456,7 +456,7 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
           data-provider-editor
         >
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+            <span className="text-body-lg font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
               {draft.id ? t('settings.provider.editTitle') : t('settings.provider.addTitle')}
             </span>
             <TcButton intent="text" size="small" onClick={closeEditor}>
@@ -499,8 +499,8 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label
-                className="mb-1 block text-xs"
-                style={{ color: 'var(--td-text-color-placeholder)' }}
+                className="mb-1 block text-body-lg"
+                style={{ color: 'var(--td-text-color-primary)' }}
               >
                 {t('settings.provider.nameLabel')}
               </label>
@@ -515,8 +515,8 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
             <div>
               <label
                 id="provider-dialect-label"
-                className="mb-1 block text-xs"
-                style={{ color: 'var(--td-text-color-placeholder)' }}
+                className="mb-1 block text-body-lg"
+                style={{ color: 'var(--td-text-color-primary)' }}
               >
                 {t('settings.provider.dialectLabel')}
               </label>
@@ -536,8 +536,8 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
 
           <div>
             <label
-              className="mb-1 block text-xs"
-              style={{ color: 'var(--td-text-color-placeholder)' }}
+              className="mb-1 block text-body-lg"
+              style={{ color: 'var(--td-text-color-primary)' }}
             >
               {t('settings.provider.baseUrlLabel')}
             </label>
@@ -549,8 +549,8 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
             />
             {draft.baseUrl.trim() && (
               <div
-                className="mt-1 truncate text-xs"
-                style={{ color: 'var(--td-text-color-placeholder)' }}
+                className="mt-1 truncate text-secondary"
+                style={{ color: 'var(--tc-type-help-color)' }}
                 data-provider-final-url
                 title={finalUrl}
               >
@@ -563,8 +563,8 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
 
           <div>
             <label
-              className="mb-1 block text-xs"
-              style={{ color: 'var(--td-text-color-placeholder)' }}
+              className="mb-1 block text-body-lg"
+              style={{ color: 'var(--td-text-color-primary)' }}
             >
               API Key{draft.id ? t('settings.provider.keyConfiguredHint') : ''}
             </label>
@@ -581,7 +581,7 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
 
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <label className="text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              <label className="text-body-lg" style={{ color: 'var(--td-text-color-primary)' }}>
                 {t('settings.provider.modelsLabel')}
                 {draft.models.length > 0 ? t('settings.provider.modelsSelected', { n: draft.models.length }) : ''}
               </label>
@@ -630,7 +630,7 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
                     onChange={(checked: boolean) => toggleModel(m, checked)}
                     data-provider-model={m}
                   >
-                    <span className="text-xs" style={{ color: 'var(--td-text-color-primary)' }}>
+                    <span className="text-secondary" style={{ color: 'var(--td-text-color-primary)' }}>
                       {m}
                     </span>
                   </Checkbox>
@@ -639,7 +639,7 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
             )}
 
             {fetchNote && (
-              <div className="mt-1 text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              <div className="mt-1 text-secondary" style={{ color: 'var(--tc-type-help-color)' }}>
                 {fetchNote}
               </div>
             )}
@@ -682,7 +682,7 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
               {testResult.steps.map((s, i) => (
                 <div
                   key={`${s.step}-${i}`}
-                  className="flex items-start gap-1.5 text-xs"
+                  className="flex items-start gap-1.5 text-secondary"
                   data-provider-step={s.step}
                 >
                   {s.ok ? (
@@ -691,14 +691,14 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
                     <X size={12} style={{ color: 'var(--td-error-color)', marginTop: 2 }} />
                   )}
                   <span style={{ color: 'var(--td-text-color-primary)' }}>{s.detail}</span>
-                  <span style={{ color: 'var(--td-text-color-placeholder)' }}>{s.latencyMs}ms</span>
+                  <span style={{ color: 'var(--tc-type-help-color)' }}>{s.latencyMs}ms</span>
                 </div>
               ))}
             </div>
           )}
 
           {error && (
-            <div className="text-xs" style={{ color: 'var(--td-error-color)' }} data-provider-error>
+            <div className="text-secondary" style={{ color: 'var(--td-error-color)' }} data-provider-error>
               {error}
             </div>
           )}

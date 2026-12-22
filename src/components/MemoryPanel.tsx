@@ -261,8 +261,8 @@ export function MemoryPanel() {
 
   const counter = (tokens: number, budget: number) => (
     <span
-      className="text-xs"
-      style={{ color: tokens > budget ? 'var(--td-warning-color)' : 'var(--td-text-color-placeholder)' }}
+      className="text-secondary"
+      style={{ color: tokens > budget ? 'var(--td-warning-color)' : 'var(--tc-type-help-color)' }}
     >
       {tokens} / {budget} token{tokens > budget ? t('settings.memory.overBudget') : ''}
     </span>
@@ -295,7 +295,7 @@ export function MemoryPanel() {
 
       {/* 统计条 —— T2-4：删掉「核心记忆 0 / 800 token」，预算只在编辑器下方数一次 */}
       <div
-        className="mb-5 flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg px-3 py-2 text-xs"
+        className="mb-5 flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg px-3 py-2 text-secondary"
         style={{ backgroundColor: 'var(--td-bg-color-container)', color: 'var(--td-text-color-secondary)' }}
       >
         {isProject ? (
@@ -348,7 +348,7 @@ export function MemoryPanel() {
               />
             </div>
             {isProject && (
-              <span className="text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              <span className="text-secondary" style={{ color: 'var(--tc-type-help-color)' }}>
                 {projectStats?.exists
                   ? t('settings.memory.projectHasMemory')
                   : t('settings.memory.projectNoMemory')}
@@ -356,7 +356,7 @@ export function MemoryPanel() {
             )}
           </div>
         </div>
-        <h3 className="mb-1 text-body font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+        <h3 className="mb-1 text-body-lg font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
           {isProject ? t('settings.memory.coreTitleProject') : t('settings.memory.coreTitleGlobal')}
         </h3>
         <Textarea
@@ -382,7 +382,7 @@ export function MemoryPanel() {
           而核心记忆的保存按钮却会跟着作用域变，两相对照最容易存错地方） */}
       <section className="mb-6" style={{ scrollMarginTop: 16 }}>
         <div className="mb-1 flex items-center gap-2">
-          <h3 className="text-body font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+          <h3 className="text-body-lg font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
             {t('settings.memory.userTitle')}
           </h3>
           <span
@@ -412,7 +412,7 @@ export function MemoryPanel() {
 
       {/* L4 检索 —— T2-5：加 1 行范围说明，与知识库面板的检索划清口径 */}
       <section className="mb-6" style={{ scrollMarginTop: 16 }}>
-        <h3 className="mb-1 text-body font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+        <h3 className="mb-1 text-body-lg font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
           {t('settings.memory.searchTitle')}
         </h3>
         <div className="flex items-center gap-2">
@@ -431,7 +431,7 @@ export function MemoryPanel() {
             {hits.map(h => (
               <li
                 key={h.key}
-                className="rounded-md px-3 py-2 text-xs"
+                className="rounded-md px-3 py-2 text-secondary"
                 style={{ backgroundColor: 'var(--td-bg-color-container)', color: 'var(--td-text-color-secondary)' }}
               >
                 <div className="mb-0.5 font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
@@ -447,19 +447,19 @@ export function MemoryPanel() {
       {/* L3 技能 */}
       <section style={{ scrollMarginTop: 16 }}>
         <div className="mb-2 flex items-center gap-2">
-          <h3 className="text-body font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+          <h3 className="text-body-lg font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
             {isProject
               ? t('settings.memory.skillsTitleProject', { n: skills.length })
               : t('settings.memory.skillsTitleGlobal', { n: skills.length })}
           </h3>
           {isProject && globalSkillCount > 0 && (
-            <span className="text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+            <span className="text-secondary" style={{ color: 'var(--tc-type-help-color)' }}>
               {t('settings.memory.globalSkillsNote', { n: globalSkillCount })}
             </span>
           )}
         </div>
         {skills.length === 0 ? (
-          <p className="text-body" style={{ color: 'var(--td-text-color-placeholder)' }}>
+          <p className="text-body" style={{ color: 'var(--tc-type-help-color)' }}>
             {isProject
               ? t('settings.memory.noProjectSkills')
               : t('settings.memory.noSkills')}
@@ -476,7 +476,7 @@ export function MemoryPanel() {
                   <div className="truncate text-body" style={{ color: 'var(--td-text-color-primary)' }}>
                     {s.title}
                   </div>
-                  <div className="text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                  <div className="text-secondary" style={{ color: 'var(--tc-type-help-color)' }}>
                     {s.name} · {s.tokens} token
                   </div>
                 </div>
@@ -497,7 +497,7 @@ export function MemoryPanel() {
 
         {editing && (
           <div className="mt-2" ref={editorRef} data-memory-editor>
-            <div className="mb-1 text-xs" style={{ color: 'var(--td-text-color-placeholder)' }}>
+            <div className="mb-1 text-secondary" style={{ color: 'var(--tc-type-help-color)' }}>
               {t('settings.memory.editing', { name: editing })}
             </div>
             <Textarea value={draft} onChange={v => setDraft(String(v))} autosize={{ minRows: 8, maxRows: 24 }} />
