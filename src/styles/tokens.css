@@ -1592,51 +1592,53 @@ html[data-opc-glass='1'].dark {
  * 为什么不直接照搬 DESIGN.md 的裸名：
  *   · DESIGN.md 的 --text-secondary 在本文件 712 行已是「12px 字号令牌」，
  *     同名改色会让全站字号失效，因此统一加 --ui- 前缀；
- *   · 圆角另立 3 档（12 / 8 / 9999），不动现有 --tc-radius-* 与 TDesign 圆角；
- *   · 深色取 DESIGN.md 的暗灰阶色板，浅色对齐现有 --tc-* 表面/文字/状态值，
- *     两套主题都不把色值散落进组件。
+ *   · 圆角另立 3 档（12 / 8 / 9999），不动现有 --tc-radius-* 与 TDesign 圆角。
+ *
+ * 2026-12-22 整改单 3.4：色值层全部改为引用 --tc-* / --td-* 基准别名，
+ * 保留 --ui-* 名字、统一值到基准，删掉第二套真值；主题差异由基准自身承担，
+ * 因此不再需要 :root.dark 覆盖（仅 --ui-* 专有几何档留在本块）。
  */
 
 :root {
-  /* 1. 背景层级（由深到浅） */
-  --ui-bg-rail: #f9fafb;
-  --ui-bg-canvas: #ffffff;
-  --ui-bg-sidebar: #f7f7f5;
-  --ui-bg-surface: #ffffff;
-  --ui-bg-elevated: #f5f6f7;
-  --ui-bg-hover: rgba(15, 17, 21, 0.04);
-  --ui-bg-active: rgba(15, 17, 21, 0.08);
+  /* 1. 背景层级（对齐全站 4 表面 + 2 填充档） */
+  --ui-bg-rail: var(--tc-surface-rail);
+  --ui-bg-canvas: var(--tc-surface-content);
+  --ui-bg-sidebar: var(--tc-surface-aside);
+  --ui-bg-surface: var(--tc-surface-raised);
+  --ui-bg-elevated: var(--tc-surface-raised-2);
+  --ui-bg-hover: var(--tc-fill-hover);
+  --ui-bg-active: var(--tc-fill-selected);
 
-  /* 2. 描边与分割线 */
-  --ui-border-subtle: rgba(0, 0, 0, 0.06);
-  --ui-border-default: rgba(0, 0, 0, 0.10);
-  --ui-border-strong: rgba(0, 0, 0, 0.22);
+  /* 2. 描边与分割线（对齐基准三级边框强度） */
+  --ui-border-subtle: var(--tc-edge);
+  --ui-border-default: var(--tc-hairline);
+  --ui-border-strong: var(--tc-hairline-strong);
 
   /* 3. 文字色阶 */
-  --ui-text-primary: #0f1115;
-  --ui-text-secondary: #737373;
-  --ui-text-muted: #8a8a8a;
+  --ui-text-primary: var(--td-text-color-primary);
+  --ui-text-secondary: var(--td-text-color-secondary);
+  --ui-text-muted: var(--td-text-color-tertiary);
 
   /* 4. 语义状态色（严格绑定状态语义，禁止混用） */
-  --ui-status-ok: #0e7a5f;
-  --ui-status-warn: #b45309;
-  --ui-status-error: #c0392b;
-  --ui-status-idle: #6e6e6e;
-  --ui-status-off: #a3a3a3;
+  --ui-status-ok: var(--td-success-color);
+  --ui-status-warn: var(--td-warning-color);
+  --ui-status-error: var(--td-error-color);
+  --ui-status-idle: var(--td-text-color-tertiary);
+  --ui-status-off: var(--td-text-color-disabled);
 
-  /* 5. 主操作强调色（2026-12-22 整改单 2.6：改为引用基准品牌色，删第二套真值） */
+  /* 5. 主操作强调色（整改单 2.6：引用基准品牌色） */
   --ui-accent-primary: var(--td-brand-color);
   --ui-accent-primary-fg: var(--tc-on-brand);
   --ui-accent-primary-hover: var(--td-brand-color-hover);
 
-  /* 6. 圆角（全站只允许 3 档） */
-  --ui-radius-card: 12px;
-  --ui-radius-control: 8px;
+  /* 6. 圆角（card/control 对齐基准同值档，pill 为专有档） */
+  --ui-radius-card: var(--tc-radius-float);
+  --ui-radius-control: var(--tc-radius-chip);
   --ui-radius-pill: 9999px;
 
-  /* 7. 尺寸与布局 */
-  --ui-control-height: 32px;
-  --ui-space-unit: 4px;
+  /* 7. 尺寸与布局（可对齐基准的走别名，专有几何保留） */
+  --ui-control-height: var(--tc-btn-height);
+  --ui-space-unit: var(--space-1);
   --ui-content-max-w: 920px;
   --ui-gap-tight: 6px;
   --ui-status-dot-size: 8px;
@@ -1650,33 +1652,19 @@ html[data-opc-glass='1'].dark {
   --ui-scrollbar-thumb-hover: var(--tc-hairline-strong);
 }
 
-:root.dark {
-  /* 暗灰阶色板（DESIGN.md §二） */
-  --ui-bg-rail: #111111;
-  --ui-bg-canvas: #151515;
-  --ui-bg-sidebar: #191919;
-  --ui-bg-surface: #1e1e1e;
-  --ui-bg-elevated: #252525;
-  --ui-bg-hover: rgba(255, 255, 255, 0.06);
-  --ui-bg-active: rgba(255, 255, 255, 0.10);
-
-  --ui-border-subtle: rgba(255, 255, 255, 0.06);
-  --ui-border-default: rgba(255, 255, 255, 0.10);
-  --ui-border-strong: rgba(255, 255, 255, 0.22);
-
-  --ui-text-primary: #eaeaea;
-  --ui-text-secondary: #9a9a9a;
-  --ui-text-muted: #666666;
-
-  --ui-status-ok: #3ecf8e;
-  --ui-status-warn: #f5a524;
-  --ui-status-error: #f1615c;
-  --ui-status-idle: #737373;
-  --ui-status-off: #4a4a4a;
-
-  --ui-accent-primary: var(--td-brand-color);
-  --ui-accent-primary-fg: var(--tc-on-brand);
-  --ui-accent-primary-hover: var(--td-brand-color-hover);
+/* 知识库浮层层级（整改单 3.8）：一处定义，消除 settings/trace 同层相撞。
+   状态 6 < 截断提示 7 < 画布控件 8 < 悬停提示 12 < 窄屏侧栏 16 < 时间线 18 < 引用溯源 20 < 设置浮层 22 < 范围菜单 30 < 全屏遮罩 60。 */
+:root {
+  --kb-z-state: 6;
+  --kb-z-truncated: 7;
+  --kb-z-canvas-control: 8;
+  --kb-z-tooltip: 12;
+  --kb-z-side-panel: 16;
+  --kb-z-timeline: 18;
+  --kb-z-trace: 20;
+  --kb-z-settings: 22;
+  --kb-z-menu: 30;
+  --kb-z-overlay: 60;
 }
 
 /* 表格 / KPI / 体积数字必须等宽对齐（DESIGN.md 的 .num-tabular） */

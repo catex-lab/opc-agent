@@ -52,7 +52,7 @@ export function KbHitCard({
       <div className="kb-hit-actions">
         <button
           type="button"
-          className="kb-link"
+          className="tc-chip"
           onClick={() => setExpanded(v => !v)}
           aria-expanded={expanded}
         >
@@ -60,7 +60,7 @@ export function KbHitCard({
         </button>
         <button
           type="button"
-          className="kb-link"
+          className="tc-chip"
           disabled={!messageId}
           title={messageId ? '回到这段来源所在的会话消息' : '来源没有可定位的消息主键'}
           onClick={() => messageId && onOpenConversation(hit.sessionId, messageId)}
@@ -69,7 +69,7 @@ export function KbHitCard({
         </button>
         <button
           type="button"
-          className="kb-link"
+          className="tc-chip"
           data-kb-hit-graph
           onClick={() => onViewInGraph(hit.sessionId)}
         >

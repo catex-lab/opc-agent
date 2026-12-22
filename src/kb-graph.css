@@ -91,7 +91,7 @@
 /* ========== 悬停提示 ========== */
 .kb-graph-tooltip {
   position: absolute;
-  z-index: 12;
+  z-index: var(--kb-z-tooltip);
   pointer-events: none;
   max-width: 270px;
   padding: 9px 11px;
@@ -145,7 +145,7 @@
 .kb-graph-state {
   position: absolute;
   inset: 0;
-  z-index: 6;
+  z-index: var(--kb-z-state);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -168,7 +168,7 @@
   position: absolute;
   left: 50%;
   bottom: 12px;
-  z-index: 7;
+  z-index: var(--kb-z-truncated);
   transform: translateX(-50%);
   padding: 3px 9px;
   border: 1px solid var(--tc-hairline);
@@ -329,7 +329,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: var(--text-caption);
+  /* 2026-12-22（整改单 3.6）：左栏分区标题对齐基准 14/600。 */
+  font-size: var(--text-body-lg);
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--td-text-color-secondary);
@@ -343,7 +344,8 @@
 
 .kb-graph-hint-text {
   margin: 0;
-  font-size: var(--text-caption);
+  /* 辅助说明对齐基准 12/400 secondary（整改单 3.6）。 */
+  font-size: var(--text-secondary);
   line-height: 1.5;
   color: var(--td-text-color-secondary);
 }
@@ -717,7 +719,7 @@
   left: 10px;
   right: 10px;
   bottom: 46px;
-  z-index: 20;
+  z-index: var(--kb-z-settings);
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -787,7 +789,7 @@
   position: absolute;
   top: 12px;
   right: 12px;
-  z-index: 8;
+  z-index: var(--kb-z-canvas-control);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -819,7 +821,7 @@
   position: absolute;
   left: 14px;
   bottom: 12px;
-  z-index: 8;
+  z-index: var(--kb-z-canvas-control);
   pointer-events: none;
   padding: 3px 6px;
   border-radius: 6px;
@@ -833,7 +835,7 @@
   position: absolute;
   right: 14px;
   bottom: 12px;
-  z-index: 8;
+  z-index: var(--kb-z-canvas-control);
   pointer-events: none;
   padding: 3px 6px;
   border-radius: 6px;
@@ -1130,9 +1132,10 @@
 }
 
 .kb-graph-evidence {
+  /* 2026-12-22（整改单 3.5/3.3）：证据摘要非警示，去掉橙左边框，
+     并入普通描边卡；语义由标题的 AlertTriangle 图标承担。 */
   padding: 8px 10px;
   border: 1px solid var(--tc-hairline);
-  border-left: 3px solid var(--td-warning-color);
   border-radius: var(--tc-radius-chip);
   background: var(--tc-surface-aside);
 }
@@ -1226,7 +1229,7 @@
     top: 0;
     right: 0;
     bottom: 0;
-    z-index: 16;
+    z-index: var(--kb-z-side-panel);
     width: min(320px, 88%);
     box-shadow: var(--td-shadow-3);
     transform: translateX(105%);
@@ -1329,7 +1332,7 @@
 /* ========== P2 时间轴回放 ========== */
 .kb-graph-timeline {
   position: absolute;
-  z-index: 18;
+  z-index: var(--kb-z-timeline);
   right: 16px;
   bottom: 56px;
   left: 16px;
@@ -1417,7 +1420,7 @@
 /* ========== P1 引用溯源回放 ========== */
 .kb-graph-trace {
   position: absolute;
-  z-index: 20;
+  z-index: var(--kb-z-trace);
   top: 16px;
   left: 50%;
   display: flex;

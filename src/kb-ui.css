@@ -106,7 +106,7 @@
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: 30;
+  z-index: var(--kb-z-menu);
   width: 300px;
   max-width: calc(100vw - 48px);
   padding: 4px;
@@ -181,15 +181,12 @@
 }
 
 /* 检索视图：左侧结果流 + 右侧状态/说明/快捷操作的整页双栏。 */
-.kb-search-view {
-  width: 100%;
-  min-width: 0;
-}
-
-/* 2026-12-21（设计走查 P1）：索引管理主内容加宽度上限，宽屏下不再整屏拉满。 */
+/* 检索页与索引管理页共用同一内容宽度上限（整改单 3.2，不两处写死数字）。 */
+.kb-search-view,
 .kb-index-view {
   width: 100%;
-  max-width: 920px;
+  min-width: 0;
+  max-width: var(--ui-content-max-w);
 }
 
 /* 检索空闲态：未检索时给出指引，不再留一片空白。 */
@@ -256,10 +253,10 @@
 .kb-side-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
   padding: 14px 16px;
   border-radius: var(--tc-radius-card);
-  border: 1px solid color-mix(in srgb, var(--tc-ink) 9%, transparent);
+  border: 1px solid var(--tc-hairline);
   background: var(--tc-layer-1);
 }
 
@@ -345,7 +342,7 @@
 .kb-overlay {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: var(--kb-z-overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -396,7 +393,8 @@
 
 .kb-title {
   margin: 2px 0 0;
-  font-size: var(--text-title);
+  /* 2026-12-22（整改单 3.2）：页头标题对齐基准 --text-page(17)/600。 */
+  font-size: var(--text-page);
   line-height: 1.4;
   font-weight: 600;
 }
@@ -668,14 +666,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 0 12px;
-  border-radius: 8px;
+  gap: var(--space-2);
+  min-height: var(--tc-btn-height);
+  padding: 0 var(--tc-btn-pad-x);
+  border-radius: var(--tc-radius-chip);
   border: 1px solid color-mix(in srgb, var(--tc-ink) 12%, transparent);
   background: transparent;
   color: var(--td-text-color-primary);
-  font-size: var(--text-body);
+  font-size: var(--tc-btn-font);
   line-height: 1.4;
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
@@ -723,31 +721,9 @@
   color: var(--td-text-color-disabled);
 }
 
-.kb-link {
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--td-text-color-secondary);
-  font-size: var(--text-caption);
-  line-height: 1.5;
-  cursor: pointer;
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--tc-ink) 22%, transparent);
-  text-underline-offset: 3px;
-}
-
-.kb-link:hover:not(:disabled) {
-  color: var(--td-text-color-primary);
-}
-
-.kb-link:disabled {
-  color: var(--td-text-color-disabled);
-  cursor: not-allowed;
-  text-decoration: none;
-}
+/* 命中卡操作已改走共享 .tc-chip（index.css，整改单 3.7），下划线文字链删除。 */
 
 .kb-btn:focus-visible,
-.kb-link:focus-visible,
 .kb-icon-btn:focus-visible,
 .kb-scope-row:focus-visible,
 .kb-chip:focus-visible,
@@ -794,11 +770,11 @@
 .kb-scope-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
   width: 100%;
   padding: 9px 12px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--tc-ink) 10%, transparent);
+  border-radius: var(--tc-radius-chip);
+  border: 1px solid var(--tc-hairline);
   background: transparent;
   color: var(--td-text-color-primary);
   text-align: left;
@@ -894,10 +870,10 @@
 }
 
 .kb-notice-danger {
+  /* 2026-12-22（整改单 3.5）：与提示档同形制（8% 底 + 38% 描边），
+     破坏性语义仅靠 error 色 + 左侧实心条区分；底色强度两档一致。 */
   border-color: color-mix(in srgb, var(--td-error-color) 38%, transparent);
-  background: color-mix(in srgb, var(--td-error-color) 7%, transparent);
-  /* D4：重建确认是破坏性操作，除了红底再加一道左侧实心危险条 ——
-     深色主题下 7% 的红底几乎看不见，纯靠底色分不出「确认」和「提示」。 */
+  background: color-mix(in srgb, var(--td-error-color) 8%, transparent);
   border-left: 3px solid var(--td-error-color);
   padding-left: 10px;
 }
@@ -1136,10 +1112,10 @@
 .kb-hit {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--space-2);
   padding: 12px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--tc-ink) 9%, transparent);
+  border-radius: var(--tc-radius-card);
+  border: 1px solid var(--tc-hairline);
   background: var(--tc-layer-1);
 }
 
