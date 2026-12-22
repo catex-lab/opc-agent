@@ -946,7 +946,7 @@ function stripCssNonColors(text) {
   return s;
 }
 const RAW_CSS_RE = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\([^)]*\)/g;
-const RAW_CSS_BASELINE = 12;
+const RAW_CSS_BASELINE = 0;
 const rawCssHits = [];
 for (const file of cssAll) {
   const rel = path.relative(SRC, file).split(path.sep).join('/');
