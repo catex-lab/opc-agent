@@ -104,7 +104,7 @@ npm run electron:build # 产物在 release/
 opc-agent/
 ├── electron/          主进程：窗口、托盘、CDP、终端、更新
 ├── server/            内联后端：路由、Agent 注册表、数据库、运行中枢
-│   └── agents/        16 条 Agent 定义与探测逻辑
+│   └── agents/        17 条 Agent 定义与探测逻辑
 ├── shared/            前后端共用的类型与事件协议
 ├── src/               渲染进程（React）
 │   ├── components/    界面组件
@@ -130,15 +130,14 @@ npm run screenshots    # 重新生成 README 里的截图（离线夹具，不�
 仓库里有一套自建的验证链，不是单元测试，而是**在真实界面里断言可观测行为**：用 Playwright 驱动本机 Chrome 打开真实页面，必要时用真实鼠标坐标点击并自证命中。
 
 ```bash
-npm run verify:ui      # 主链，当前 139 段串行（段数以 package.json 为准）
+npm run verify:ui      # 主链（段数以 package.json 为准）
 npm run verify:logo    # 图标资产与界面标记的一致性
 npm run verify:package # 打包产物逐字节核对
 ```
 
-当前 **192 条** `verify:*` 脚本（不含 `verify:ui` 自身），其中 139 段挂在 `verify:ui`、
-4 条进 CI；其余按 `scripts/gate-registry.json` 逐条登记链外原因，由
-`verify:gate-registry` 守着「新增脚本不许漏挂」。覆盖并发、主题、密度、深链、停止链路等
-易回归点。条数与段数会随版本变化，改动前先看 `package.json` 的实际值。
+仓库提供一套 `verify:*` 脚本：主链挂在 `verify:ui`，部分进 CI，其余按 `scripts/gate-registry.json`
+逐条登记链外原因，由 `verify:gate-registry` 守着「新增脚本不许漏挂」。覆盖并发、主题、密度、
+深链、停止链路等易回归点。脚本条数与段数以 `package.json` 为准。
 
 ## 数据与隐私
 
@@ -159,7 +158,7 @@ npm run verify:package # 打包产物逐字节核对
 
 ![权限门禁](docs/screenshots/04-settings.png)
 
-*CLI 通道内置 23 类危险命令 + 14 条需确认，`rm -rf`、强推主分支这类直接拒绝；SDK / ACP 通道按各自协议弹审批卡，未登记的工具一律拒绝。越权操作必须人工放行。*
+*CLI 通道内置 23 类危险命令 + 14 条需确认，`rm -rf`、强推主分支这类直接拒绝；SDK 通道按各自协议弹审批卡；ACP 通道在未声明工具白名单时默认放行。越权操作必须人工放行。*
 
 ## 许可
 
@@ -186,4 +185,4 @@ npm run verify:package # 打包产物逐字节核对
 
 ## 状态
 
-版本 `1.0.29`（`v1.0.29` 为当前线上最新已发版，变化见 `CHANGELOG.md`）。
+最新版本见 [GitHub Releases](https://github.com/catex-lab/opc-agent/releases)，变化见 [CHANGELOG.md](./CHANGELOG.md)。

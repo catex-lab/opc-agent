@@ -43,18 +43,19 @@ OPC Agent puts them into one IM-style interface: every Agent is a contact in the
 
 ## Built-in Agents
 
-13 built-in Agents available:
+17 built-in Agents available:
 
 | Agent | Agent | Agent | Agent |
 |---|---|---|---|
 | WorkBuddy | Codex | OpenCode | Claude Code |
 | Hermes | DeepSeek Harness | Cursor | Qoder |
 | Qoder CN | ZCode | Kimi Code CLI | Pi |
-| Antigravity CLI |  |  |  |
+| Antigravity CLI | DevEco Code | Qwen Code | Grok Build |
+| Devin CLI |  |  |  |
 
 Three integration paths, driven by a **fixed allowlist** — no free-form discovery:
 
-- **CLI probing (7)**: only the command names hardcoded in the definitions, searched in `PATH` and per-Agent known directories. CLIs outside the list are deliberately not auto-discovered, to avoid mistaking IDE graphical launchers for CLIs.
+- **CLI probing**: only the command names hardcoded in the definitions, searched in `PATH` and per-Agent known directories. CLIs outside the list are deliberately not auto-discovered, to avoid mistaking IDE graphical launchers for CLIs.
 - **Official SDK direct (3: WorkBuddy / Claude Code / Codex)**: vendor SDKs ship their own platform binaries independent of `PATH`, so they work out of the box; the cost is installer size (see [THIRD-PARTY.md](./docs/THIRD-PARTY.md) for licensing).
 - **ACP (2: Hermes / DeepSeek Harness)**: native ACP session transport, with no vendor SDK bundled into the installer.
 
@@ -69,8 +70,10 @@ Two prerequisites:
 1. **Node.js 22+** — the database uses `node:sqlite`; older versions lack this built-in module.
 2. **At least one Agent CLI installed locally**. This app contains no models itself — it brings the Agents you already installed into one interface. With no CLI installed, you'll see an empty address book.
 
-> **This repository provides source only — no prebuilt installers are published.** A package you build yourself with `npm run electron:build` is only usable on your machine;
-> public distribution involves bundled third-party components (the Claude Agent SDK is proprietary, all rights reserved) — see [THIRD-PARTY.md](./docs/THIRD-PARTY.md) for terms and two possible routes.
+> **This repository provides the source; GitHub Releases also ships a prebuilt full package** (`*-full.zip`, runnable as-is and used for in-app updates).
+> See [THIRD-PARTY.md](./docs/THIRD-PARTY.md) for bundled component licenses and attribution; Claude Code, Codex and similar components are not bundled and are downloaded on first use. You can also build your own package with `npm run electron:build`.
+>
+> **Installers are not code-signed** (decided on 2026-11-26: no certificate purchase). Windows SmartScreen may warn about an "unknown publisher"; on macOS right-click → Open on first launch. The in-app update manifest `latest.json` is still signature-verified, which is separate from installer signing. Please download only from this repository's GitHub Releases, not from third-party mirrors.
 
 ```bash
 git clone https://github.com/catex-lab/opc-agent.git
@@ -102,7 +105,7 @@ npm run electron:build # Artifacts in release/
 opc-agent/
 ├── electron/          Main process: window, tray, CDP, terminal, updates
 ├── server/            Inlined backend: routes, Agent registry, database, run hub
-│   └── agents/        16 Agent definitions and probing logic
+│   └── agents/        17 Agent definitions and probing logic
 ├── shared/            Types and event protocols shared between frontend and backend
 ├── src/               Renderer (React)
 │   ├── components/    UI components
@@ -128,15 +131,15 @@ Finer build, packaging and verification details in [DEVELOPMENT.md](./docs/DEVEL
 The repo ships a self-built verification chain — not unit tests, but **assertions of observable behavior inside the real UI**: Playwright drives the local Chrome against real pages, clicking with real mouse coordinates where needed and self-verifying the hit.
 
 ```bash
-npm run verify:ui      # Main chain, currently 139 segments serial (count per package.json)
+npm run verify:ui      # Main chain (segment count per package.json)
 npm run verify:logo    # Icon assets vs in-app markers consistency
 npm run verify:package # Byte-level checks of packaged artifacts
 ```
 
-Currently **192** `verify:*` scripts (excluding `verify:ui` itself), with 139 segments mounted on `verify:ui` and
-4 in CI; the rest are registered per `scripts/gate-registry.json` with reasons for staying off-chain, guarded by
-`verify:gate-registry` (new scripts must not skip registration). Coverage: concurrency, themes, density, deep links,
-the stop chain and other regression-prone spots. Counts drift with versions — read `package.json` for current values.
+The repo ships a suite of `verify:*` scripts: the main chain is mounted on `verify:ui`, some run in CI, and the rest
+are registered per `scripts/gate-registry.json` with reasons for staying off-chain, guarded by `verify:gate-registry`
+(new scripts must not skip registration). Coverage: concurrency, themes, density, deep links, the stop chain and
+other regression-prone spots. Script and segment counts live in `package.json`.
 
 ## Data & privacy
 
@@ -155,7 +158,7 @@ Out-of-bounds operations get intercepted and asked:
 
 ![Permission gate](docs/screenshots/04-settings.png)
 
-*The server ships 23 dangerous-command classes + 14 confirmation classes built in; `rm -rf` and force-pushing main are rejected outright in any mode.*
+*The server ships 23 dangerous-command classes + 14 confirmation classes built in; `rm -rf` and force-pushing main are rejected outright in any mode. The SDK channel raises approval cards per its protocol; the ACP channel allows by default when no tool allowlist is declared. Out-of-bounds operations must be approved by a human.*
 
 ## License
 
@@ -181,4 +184,4 @@ Details in [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## Status
 
-Version `1.0.29` (`v1.0.29` is the latest release; see `CHANGELOG.md`).
+Latest release: see [GitHub Releases](https://github.com/catex-lab/opc-agent/releases); changes in [CHANGELOG.md](./CHANGELOG.md).
