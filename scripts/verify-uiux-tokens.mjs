@@ -883,6 +883,125 @@ ok(
   '探针仍绿 = 断言没真正钉住这个类'
 );
 
+// ── M/N/O：闸门盲区（2026-12-22）─────────────────────────────────────
+/**
+ * 为什么补这三组
+ *
+ * A–D 只拦 Tailwind 任意值类（`bg-[#hex]` / `text-[13.5px]`）与内联 `fontSize`。
+ * 下面三类绕过它们完全看不见，2026-12-22 令牌排查实测存量：
+ *
+ *   M  TS/TSX 里的裸色值      style={{ color: '#fff' }} / rgba(0,0,0,0.3)
+ *   N  CSS 里的裸色值         .x { color: #c792ea; }（自定义属性声明与 alpha 遮罩除外）
+ *   O  Tailwind 默认色板类    text-white / bg-black/5 / bg-gray-100
+ *
+ * 它们不经过令牌：深色主题下不跟着翻，改令牌也不会联动。
+ * 三组都是棘轮：先冻结存量、只许减不许增；白名单文件级放行并写明理由。
+ */
+const RAW_TS_WHITELIST = new Map([
+  ['agentLogos.ts', 'Agent 品牌 Logo 身份色（数据，不是界面语义色）'],
+  ['agentPalette.ts', 'Agent 身份色板（数据，不随主题反转）'],
+  ['graphPalette.ts', '图谱 Canvas 调色板：从 CSS 变量读值，十六进制只是兜底'],
+  ['AgentAvatar.tsx', '聊天主界面基准：头像身份色上的反色描边，本轮冻结'],
+  ['ChatMessages.tsx', '聊天主界面基准（生图头像色），本轮冻结'],
+  ['SdkAccountSwitcher.tsx', '聊天主界面输入区（composer）基准，本轮冻结'],
+  ['AvatarCropDialog.tsx', '图像裁剪遮罩/画布常量（黑底、压暗、白色预览环），非主题面'],
+]);
+const RAW_TS_HEX_RE = /#[0-9a-fA-F]{3,8}\b/g;
+const RAW_TS_FN_RE = /\b(?:rgba?|hsla?)\(\s*[\d.]/g;
+const RAW_TS_BASELINE = 35;
+
+const rawTsHits = [];
+for (const file of files) {
+  const rel = path.relative(SRC, file).split(path.sep).join('/');
+  if (RAW_TS_WHITELIST.has(path.basename(file))) continue;
+  const lines = blankComments(fs.readFileSync(file, 'utf8')).split(/\r?\n/);
+  lines.forEach((line, i) => {
+    for (const re of [RAW_TS_HEX_RE, RAW_TS_FN_RE]) {
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(line)) !== null) rawTsHits.push(`${rel}:${i + 1} ${m[0]}`);
+    }
+  });
+}
+fixture('M', RAW_TS_HEX_RE, "style={{ color: '#fff' }}", "style={{ color: 'var(--tc-on-brand)' }}");
+fixture('M', RAW_TS_FN_RE, "background: 'rgba(0,0,0,0.3)'", "background: 'color-mix(in srgb, var(--td-success-color) 12%, transparent)'");
+ratchet('M', 'TS/TSX 裸色值只许减不许增（白名单文件除外）', rawTsHits.length, RAW_TS_BASELINE, rawTsHits.slice(0, 12).join(' | '));
+
+// N：CSS 裸色值（自定义属性声明 / alpha 遮罩 / 纯变量通道不算）
+const cssAll = [];
+(function walkCss(dir) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walkCss(p);
+    else if (/\.css$/.test(e.name)) cssAll.push(p);
+  }
+})(SRC);
+function stripCssNonColors(text) {
+  let s = blankComments(text);
+  // 自定义属性声明（含多行值）：令牌定义本身就在写值
+  s = s.replace(/(^|[\s{;])--[\w-]+\s*:[^;]*;/g, m => m.replace(/[^\n]/g, ' '));
+  // alpha 遮罩：mask 的颜色不可见，只取 alpha
+  s = s.replace(/(?:^|[\s{;])(?:-webkit-)?mask(?:-image)?\s*:[^;]*;/g, m => m.replace(/[^\n]/g, ' '));
+  s = s.replace(/url\([^)]*\)/g, '');
+  return s;
+}
+const RAW_CSS_RE = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\([^)]*\)/g;
+const RAW_CSS_BASELINE = 29;
+const rawCssHits = [];
+for (const file of cssAll) {
+  const rel = path.relative(SRC, file).split(path.sep).join('/');
+  const lines = stripCssNonColors(fs.readFileSync(file, 'utf8')).split(/\r?\n/);
+  lines.forEach((line, i) => {
+    RAW_CSS_RE.lastIndex = 0;
+    let m;
+    while ((m = RAW_CSS_RE.exec(line)) !== null) {
+      if (/^rgba?\(\s*var\(/.test(m[0])) continue; // 通道来自变量，不是裸色值
+      rawCssHits.push(`${rel}:${i + 1} ${m[0]}`);
+    }
+  });
+}
+fixture('N', RAW_CSS_RE, '.probe { color: #c792ea; }', '.probe { color: var(--tc-on-brand); }');
+ok(
+  !/#[0-9a-fA-F]{3,8}/.test(stripCssNonColors('.x { --probe: #fff; }')),
+  '[自检] N 不把自定义属性声明当裸色值',
+  '令牌定义本身必须能写值，否则整条规则自相矛盾'
+);
+ok(
+  !/#[0-9a-fA-F]{3,8}/.test(stripCssNonColors('.x { mask-image: linear-gradient(#000, transparent); }')),
+  '[自检] N 不把 alpha 遮罩的 #000 当裸色值',
+  'mask 的颜色不可见，只取 alpha'
+);
+ratchet('N', 'CSS 裸色值只许减不许增（自定义属性 / alpha 遮罩除外）', rawCssHits.length, RAW_CSS_BASELINE, rawCssHits.slice(0, 12).join(' | '));
+
+// O：Tailwind 默认色板类（不经令牌的调色板）
+const TW_PALETTE_WHITELIST = new Map([
+  ['AgentAvatar.tsx', '聊天主界面基准：头像内反色文字，本轮冻结'],
+  ['SdkAccountSwitcher.tsx', '聊天主界面输入区（composer）基准，本轮冻结'],
+]);
+const TW_PALETTE_RE = /\b(?:bg|text|border|ring|fill|stroke|from|via|to|outline|decoration|divide|accent|caret|placeholder)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|white|black)(?:-\d{2,3})?(?:\/\d+)?\b/g;
+const TW_PALETTE_BASELINE = 1;
+const twPaletteHits = [];
+for (const file of files) {
+  const rel = path.relative(SRC, file).split(path.sep).join('/');
+  if (TW_PALETTE_WHITELIST.has(path.basename(file))) continue;
+  const lines = blankComments(fs.readFileSync(file, 'utf8')).split(/\r?\n/);
+  lines.forEach((line, i) => {
+    TW_PALETTE_RE.lastIndex = 0;
+    let m;
+    while ((m = TW_PALETTE_RE.exec(line)) !== null) twPaletteHits.push(`${rel}:${i + 1} ${m[0]}`);
+  });
+}
+fixture('O', TW_PALETTE_RE, 'className="bg-black/5 text-white"', 'className="hover:bg-[var(--tc-fill-hover)] text-body"');
+ratchet('O', 'Tailwind 默认色板类只许减不许增（白名单文件除外）', twPaletteHits.length, TW_PALETTE_BASELINE, twPaletteHits.slice(0, 12).join(' | '));
+
+if (DUMP) {
+  console.log('\n闸门盲区（M/N/O）命中：');
+  console.log(`  TS/TSX 裸色值 ${rawTsHits.length}：${rawTsHits.slice(0, 20).join(' | ') || '（无）'}`);
+  console.log(`  CSS 裸色值 ${rawCssHits.length}：${rawCssHits.slice(0, 20).join(' | ') || '（无）'}`);
+  console.log(`  默认色板类 ${twPaletteHits.length}：${twPaletteHits.join(' | ') || '（无）'}`);
+  console.log('');
+}
+
 console.log(`\n设计系统写法审计：${total - failures.length}/${total} 通过`);
 if (failures.length) {
   console.log('\n失败项：');
