@@ -649,7 +649,13 @@ export function ModelChannelSettings() {
           <h2 className="tc-section-title">{t('settings.channel.title')}</h2>
           <p className="tc-hint mt-1">{t('settings.channel.desc')}</p>
         </div>
-        <TcButton intent="primary" icon={<Plus size={16} />} onClick={openCreate} data-channel-add>
+        <TcButton
+          className="shrink-0"
+          intent="primary"
+          icon={<Plus size={16} />}
+          onClick={openCreate}
+          data-channel-add
+        >
           {t('settings.channel.add')}
         </TcButton>
       </div>
@@ -952,7 +958,12 @@ export function ModelChannelSettings() {
                 placeholder={t('settings.channel.modelManualPlaceholder')}
                 data-channel-manual-model
               />
-              <TcButton intent="secondary" onClick={addManualModel} data-channel-add-model>
+              <TcButton
+                className="shrink-0"
+                intent="secondary"
+                onClick={addManualModel}
+                data-channel-add-model
+              >
                 {t('settings.channel.modelAdd')}
               </TcButton>
             </div>
@@ -1107,6 +1118,7 @@ export function ModelChannelSettings() {
             <p className="tc-hint mt-1">{t('settings.channel.toolDesc')}</p>
           </div>
           <TcButton
+            className="shrink-0"
             intent="secondary"
             icon={<Plus size={16} />}
             onClick={openToolCreate}
