@@ -106,6 +106,8 @@ interface StoreView {
 interface ChannelDraft {
   id: string | null;
   name: string;
+  /** 名称是否仍为「选预设自动回填、未被用户手改」；换供应商时可跟随更新 */
+  nameAutoFilled: boolean;
   preset: string;
   baseUrl: string;
   apiKey: string;
@@ -150,6 +152,7 @@ interface ProbeResult {
 const EMPTY_CHANNEL_DRAFT = (): ChannelDraft => ({
   id: null,
   name: '',
+  nameAutoFilled: false,
   preset: 'custom',
   baseUrl: '',
   apiKey: '',
@@ -263,6 +266,8 @@ export function ModelChannelSettings() {
     setDraft({
       id: ch.id,
       name: ch.name,
+      // 编辑已有通道：名称是用户已保存的值，换预设不自动覆盖
+      nameAutoFilled: false,
       preset: ch.preset ?? 'custom',
       baseUrl: ch.baseUrl,
       apiKey: '',
@@ -303,12 +308,16 @@ export function ModelChannelSettings() {
     const preset = CHANNEL_PRESETS.find(p => p.key === key);
     if (preset) {
       // 选厂商 → 回填首选协议与其官方地址；再点协议 chip 走两级联动
+      // 名称为空或仍是「自动回填、未被手改」时，跟随新供应商更新
+      const followName = !draft.name.trim() || draft.nameAutoFilled;
       setDraft({
         ...draft,
         preset: key,
         baseUrl: preset.baseUrl,
         protocols: [PRESET_DEFAULT_PROTOCOL],
-        ...(draft.name.trim() ? {} : { name: t(preset.labelKey as MessageKey) }),
+        ...(followName
+          ? { name: t(preset.labelKey as MessageKey), nameAutoFilled: true }
+          : {}),
       });
       setFetched([]);
       setFormTest(null);
@@ -879,7 +888,7 @@ export function ModelChannelSettings() {
               </label>
               <Input
                 value={draft.name}
-                onChange={v => patch({ name: String(v) })}
+                onChange={v => patch({ name: String(v), nameAutoFilled: false })}
                 placeholder={t('settings.channel.field.namePlaceholder')}
                 data-channel-name
               />

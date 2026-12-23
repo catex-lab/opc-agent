@@ -47,15 +47,12 @@ export interface ModelChannelPreset {
   endpoints: ChannelPresetEndpoints;
 }
 
+/**
+ * 排列顺序 = 下拉展示顺序，按「国内主流常用度 → 国际聚合兜底」线性排列：
+ * DeepSeek → 通义千问 → 智谱 GLM → Kimi → 火山方舟 → 商汤日日新 → OpenRouter，
+ * 「自定义」由界面固定追加在末尾。落库按 `key` 而非下标，调序不影响已存通道。
+ */
 export const CHANNEL_PRESETS: readonly ModelChannelPreset[] = [
-  {
-    key: 'sensenova',
-    labelKey: 'settings.channel.preset.sensenova',
-    baseUrl: 'https://token.sensenova.cn/v1',
-    endpoints: {
-      chat: 'https://token.sensenova.cn/v1',
-    },
-  },
   {
     key: 'deepseek',
     labelKey: 'settings.channel.preset.deepseek',
@@ -66,6 +63,14 @@ export const CHANNEL_PRESETS: readonly ModelChannelPreset[] = [
     },
   },
   {
+    key: 'dashscope',
+    labelKey: 'settings.channel.preset.dashscope',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    endpoints: {
+      chat: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    },
+  },
+  {
     key: 'zhipu',
     labelKey: 'settings.channel.preset.zhipu',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
@@ -73,14 +78,6 @@ export const CHANNEL_PRESETS: readonly ModelChannelPreset[] = [
       chat: 'https://open.bigmodel.cn/api/paas/v4',
       anthropic: 'https://open.bigmodel.cn/api/anthropic',
       responses: 'https://open.bigmodel.cn/api/v1',
-    },
-  },
-  {
-    key: 'dashscope',
-    labelKey: 'settings.channel.preset.dashscope',
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    endpoints: {
-      chat: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     },
   },
   {
@@ -99,6 +96,14 @@ export const CHANNEL_PRESETS: readonly ModelChannelPreset[] = [
     baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
     endpoints: {
       chat: 'https://ark.cn-beijing.volces.com/api/v3',
+    },
+  },
+  {
+    key: 'sensenova',
+    labelKey: 'settings.channel.preset.sensenova',
+    baseUrl: 'https://token.sensenova.cn/v1',
+    endpoints: {
+      chat: 'https://token.sensenova.cn/v1',
     },
   },
   {
