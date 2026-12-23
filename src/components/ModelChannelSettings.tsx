@@ -20,6 +20,7 @@ import {
   type ChannelReason,
   type ChannelScope,
 } from '../../shared/model-channel';
+import { CHANNEL_PRESETS } from '../../shared/model-channel-presets';
 
 /**
  * 「模型通道」设置分区（设计文档 V2 §三）。
@@ -139,21 +140,6 @@ interface ProbeResult {
   results?: Array<{ protocol: ChannelProtocol; ok: boolean; status?: number; error?: string; models: string[] }>;
   error?: string;
 }
-
-/** 预设供应商：只内置已核实官方地址的（设计文档 §六：先内置商汤一家，其余逐家核实后再加）。 */
-const PRESETS: Array<{
-  key: string;
-  labelKey: 'settings.channel.preset.sensenova';
-  baseUrl: string;
-  protocols: ChannelProtocol[];
-}> = [
-  {
-    key: 'sensenova',
-    labelKey: 'settings.channel.preset.sensenova',
-    baseUrl: 'https://token.sensenova.cn/v1',
-    protocols: ['chat'],
-  },
-];
 
 const EMPTY_CHANNEL_DRAFT = (): ChannelDraft => ({
   id: null,
@@ -308,14 +294,14 @@ export function ModelChannelSettings() {
 
   const applyPreset = (key: string) => {
     if (!draft) return;
-    const preset = PRESETS.find(p => p.key === key);
+    const preset = CHANNEL_PRESETS.find(p => p.key === key);
     if (preset) {
       setDraft({
         ...draft,
         preset: key,
         baseUrl: preset.baseUrl,
         protocols: [...preset.protocols],
-        ...(draft.name.trim() ? {} : { name: t(preset.labelKey) }),
+        ...(draft.name.trim() ? {} : { name: t(preset.labelKey as MessageKey) }),
       });
       setFetched([]);
       setFormTest(null);
@@ -851,7 +837,11 @@ export function ModelChannelSettings() {
                 labelledBy="channel-preset-label"
                 value={draft.preset}
                 options={[
-                  ...PRESETS.map(p => ({ value: p.key, label: t(p.labelKey), hint: p.baseUrl })),
+                  ...CHANNEL_PRESETS.map(p => ({
+                    value: p.key,
+                    label: t(p.labelKey as MessageKey),
+                    hint: p.baseUrl,
+                  })),
                   { value: 'custom', label: t('settings.channel.preset.custom') },
                 ]}
                 onChange={v => applyPreset(v)}
