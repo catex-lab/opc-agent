@@ -150,19 +150,28 @@ export function resolveSdkRuntime(spec?: SdkSpec, opts?: { endpointOverride?: st
   // 的 `resolveAuthoritativeFieldsFromConfigFile()` 也确实按它读文件。
   // 读不到就**不注入**（并告警）：指一个不存在的文件比不指更糟，CLI 会静默
   // 拿不到 authoritative endpoint，又退回按 environment 猜 product 文件。
+  //
+  // 路线 A（通道端点优先级）：官方 V3 的 authoritative endpoint 优先级 20000，
+  // 会盖掉我们注入的 endpoint / `CODEBUDDY_BASE_URL`（6005）。当调用方显式给了
+  // 与官方不同的端点覆盖（模型通道 / 设置页保存的 baseUrl），必须**不注入**官方
+  // 配置路径，覆盖值才真正生效 —— 否则 WorkBuddy 的第三方通道请求仍打到官方
+  // 网关（真机表现为 404 model is not found）。覆盖值与官方一致（含尾斜杠归一）
+  // 或未传时，保持 A216 既有行为不动。
   const configPath = spec?.productConfigPath ? expandHome(spec.productConfigPath) : null;
   const hasProductConfig = Boolean(configPath && fs.existsSync(configPath));
-  if (hasProductConfig && configPath) {
+  const override = (opts?.endpointOverride ?? '').trim().replace(/\/+$/, '');
+  const officialEndpoint = (spec?.endpoint ?? '').trim().replace(/\/+$/, '');
+  const endpointOverridden = override.length > 0 && override !== officialEndpoint;
+  if (hasProductConfig && configPath && !endpointOverridden) {
     env.ACC_PRODUCT_CONFIG_PATH = configPath;
-  } else if (spec?.productConfigPath) {
+  } else if (spec?.productConfigPath && !hasProductConfig) {
     console.warn('[SDK] A216：官方产品配置快照不可读，回落到声明式 environment/endpoint');
   }
 
-  const override = (opts?.endpointOverride ?? '').trim().replace(/\/+$/, '');
   const plan = planSdkRuntime({
     environment: spec?.environment,
     endpoint: override || spec?.endpoint,
-    hasProductConfig,
+    hasProductConfig: hasProductConfig && !endpointOverridden,
   });
   // A231-C：WorkBuddy 模型网关按 UA 区分客户端形态，对 SDK 注入的
   // `User-Agent: CodeBuddy Agent SDK/...` 一律回 401 Authentication required

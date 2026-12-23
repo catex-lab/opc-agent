@@ -182,6 +182,36 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-a216-'));
   ok(!('ACC_PRODUCT_CONFIG_PATH' in rt2.env), '★ 快照不可读时不注入路径（不制造静默失败）');
   eq(rt2.environment, 'internal', '快照不可读时诚实回落到声明式 environment');
   eq(rt2.endpoint, 'https://www.workbuddy.cn', '回落时端点仍在');
+
+  // 路线 A（通道端点优先级）：官方 V3 authoritative endpoint（优先级 20000）会盖掉
+  // 注入的 endpoint / CODEBUDDY_BASE_URL —— 显式覆盖 ≠ 官方地址时必须不注入官方
+  // 配置路径，否则模型通道 / 设置页保存的 baseUrl 永远不生效（真机 404）。
+  const rtOv = resolveSdkRuntime(
+    {
+      environment: 'external',
+      endpoint: 'https://www.workbuddy.ai',
+      configDir: TMP,
+      productConfigPath: cfg,
+    },
+    { endpointOverride: 'https://channel.example.com/v1/' }
+  );
+  ok(!('ACC_PRODUCT_CONFIG_PATH' in rtOv.env), '★ 端点覆盖 ≠ 官方地址：不注入官方配置路径（覆盖才真能生效）');
+  eq(rtOv.endpoint, 'https://channel.example.com/v1', '★ 覆盖时 runtime.endpoint = 归一化后的覆盖值');
+  ok(!('environment' in rtOv), '★ 覆盖时 external 不透传给 CLI（external-not-cli-env 语义与回落分支一致）');
+  eq(rtOv.env.CODEBUDDY_CONFIG_DIR, TMP, '覆盖时登录态隔离（CODEBUDDY_CONFIG_DIR）不受影响');
+
+  // 覆盖值与官方一致（尾斜杠归一后相等）：保持 A216 既有行为，官方配置照常注入
+  const rtSame = resolveSdkRuntime(
+    {
+      environment: 'external',
+      endpoint: 'https://www.workbuddy.ai',
+      configDir: TMP,
+      productConfigPath: cfg,
+    },
+    { endpointOverride: 'https://www.workbuddy.ai/' }
+  );
+  eq(rtSame.env.ACC_PRODUCT_CONFIG_PATH, cfg, '★ 覆盖值与官方一致：官方配置路径照常注入（行为不变）');
+  ok(!('environment' in rtSame), '★ 一致时不走覆盖分支：仍是 official-v3-config 语义');
 }
 
 // ═══════════════════ [3.5] A231 设置源 shim 契约 ═══════════════════
