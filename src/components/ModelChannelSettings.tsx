@@ -505,12 +505,16 @@ export function ModelChannelSettings() {
       scope,
       ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
     };
-    const writeTargets = scope.agents.filter(id => {
-      const target = targetOf(id);
-      if (!target) return false;
-      const e = agentChannelEligibility(target, draft.protocols, CURRENT_CHANNEL_PHASE);
-      return e.selectable && (target.method === 'write-file' || target.writeFile === true);
-    });
+    // 写配置类目标必须按「最终生效作用域」算，不能只看 scope.agents：
+    // 「全部 Agent」时 scope.agents 是空数组（mode=all 的约定），旧写法会算出
+    // 空列表 ⇒ 不弹授权确认面板、不传 authorizeWriteFiles，写配置类一家都没写
+    // （用户以为已同步，实际对方 CLI 配置里根本没有受管 provider）。
+    const writeTargets = CHANNEL_AGENT_TARGETS.filter(tg => {
+      const e = agentChannelEligibility(tg, draft.protocols, CURRENT_CHANNEL_PHASE);
+      if (!e.selectable) return false;
+      if (!(tg.method === 'write-file' || tg.writeFile === true)) return false;
+      return scope.mode === 'all' || scope.agents.includes(tg.agentId);
+    }).map(tg => tg.agentId);
     const existing = draft.id ? channels.find(c => c.id === draft.id) : undefined;
     const alreadyWritten =
       writeTargets.length > 0 &&

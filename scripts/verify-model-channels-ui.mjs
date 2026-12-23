@@ -414,6 +414,46 @@ const shots = {};
   await ctx.close();
 }
 
+// ── [6] 第二期：「全部 Agent」作用域也必须弹写配置授权确认 ────────────────
+// 回归守卫：scope.mode='all' 时 scope.agents 为空数组，旧实现按 scope.agents
+// 过滤写目标 ⇒ 算出空列表 ⇒ 不弹面板、不传授权标志，写配置类一家都没写。
+{
+  console.log('\n[6] 全部 Agent：写配置类仍触发授权确认面板并带全部写目标');
+  const { ctx, page, errors, calls } = await newPage({ dark: false });
+  await page.goto(base + '/settings?section=channel', { waitUntil: 'networkidle' });
+  await page.waitForTimeout(1000);
+  await page.locator('[data-channel-add]').click();
+  await page.locator('[data-channel-name] input').first().fill('全量通道');
+  await page.locator('[data-channel-base-url] input').first().fill('https://sandbox.example.com/v1');
+  await page.locator('[data-channel-api-key] input').first().fill('sk-sandbox-ui-only-1234567890'); // secret-scan:ignore 浏览器夹具假 Key，不是真实凭据
+  await page.locator('[data-channel-manual-model] input').first().fill('sandbox-model');
+  await page.locator('[data-channel-add-model]').click();
+  await page.locator('[data-channel-scope-all]').first().click();
+  await page.waitForTimeout(300);
+
+  await page.locator('[data-channel-save]').click();
+  await page.waitForTimeout(500);
+  const allPanel = await page.evaluate(() => ({
+    visible: !!document.querySelector('[data-channel-write-confirm]'),
+    text: (document.querySelector('[data-channel-write-confirm]')?.textContent || ''),
+  }));
+  ok(allPanel.visible, '全部 Agent：点保存后出现写配置授权确认面板');
+  ok(!calls.some(c => /\/write-plan\/confirm$/.test(c.url)), '全部 Agent：未确认前没有提交写入端点');
+  if (allPanel.visible) {
+    await page.locator('[data-channel-write-confirm-save]').click();
+    await page.waitForTimeout(500);
+  }
+  const allConfirm = calls.find(c => /\/write-plan\/confirm$/.test(c.url));
+  ok(Boolean(allConfirm), '全部 Agent：确认后才提交写入端点');
+  ok(Boolean(allConfirm && /"authorizeWriteFiles":true/.test(allConfirm.postData)), '全部 Agent：请求体带显式授权标志');
+  let allTargets = [];
+  try { allTargets = JSON.parse(allConfirm?.postData || '{}').writeTargets || []; } catch { /* 非法 JSON 由下一断言暴露 */ }
+  ok(['opencode', 'qwen', 'grok'].every(id => allTargets.includes(id)),
+    '全部 Agent：writeTargets 覆盖全部写配置类目标（含 qwen / grok）', allTargets.join(','));
+  ok(errors.length === 0, '全部 Agent：无控制台错误', errors.slice(0, 2).join(' | ') || 'clean');
+  await ctx.close();
+}
+
 await browser.close();
 server.close();
 
