@@ -16,7 +16,7 @@ import {
   Switch,
   Checkbox
 } from 'tdesign-react';
-import { Bot, Sparkles, Code, FileText, Globe, Lightbulb, Monitor, Sun, Moon, KeyRound, X, Brain, ShieldAlert, Layers, Info, UserRound, Plus, PencilLine, Trash2, Check, CircleCheck, CircleX, RefreshCw, Power, Minimize2, HelpCircle, Database, Network } from 'lucide-react';
+import { Bot, Sparkles, Code, FileText, Globe, Lightbulb, Monitor, Sun, Moon, X, Brain, ShieldAlert, Layers, Info, UserRound, Plus, PencilLine, Trash2, Check, CircleCheck, CircleX, RefreshCw, Power, Minimize2, HelpCircle, Database, Network } from 'lucide-react';
 import { EnumSelect, type EnumSelectOption } from './EnumSelect';
 import { TcButton } from './TcButton';
 import { EmptyState } from './EmptyState';
@@ -159,13 +159,27 @@ type SettingsSectionKey =
   | 'permission'
   | 'appearance'
   | 'startup'
-  | 'login'
-  | 'channel'
-  | 'models'
+  | 'connection'
   | 'agents'
   | 'trash'
   | 'data'
   | 'about';
+
+/**
+ * 方案 B：登录配置 / 模型通道 / 模型清单三合一为「模型与连接」，
+ * 进入后用顶部分段在三者间切换。subTab 保留原三值语义 —— 深链
+ * `?section=login|channel|models` 与内层 `[data-settings-panel]` 全部兼容。
+ */
+type ConnectionSubTab = 'login' | 'channel' | 'models';
+const CONNECTION_SUB_TABS: ReadonlyArray<{
+  key: ConnectionSubTab;
+  labelKey: MessageKey;
+  hintKey: MessageKey;
+}> = [
+  { key: 'login', labelKey: 'settings.section.login', hintKey: 'settings.section.loginHint' },
+  { key: 'channel', labelKey: 'settings.section.channel', hintKey: 'settings.section.channelHint' },
+  { key: 'models', labelKey: 'settings.section.models', hintKey: 'settings.section.modelsHint' },
+];
 
 const SETTINGS_SECTIONS: Array<{
   key: SettingsSectionKey;
@@ -203,11 +217,15 @@ const SETTINGS_SECTIONS: Array<{
     hintKey: 'settings.section.startupHint',
     Icon: Power,
   },
-  { key: 'login', labelKey: 'settings.section.login', hintKey: 'settings.section.loginHint', Icon: KeyRound },
-  // 模型通道（API-KEY-CHANNEL-DESIGN-V2）：位于「登录配置」与「模型清单」之间 ——
-  // 它是「Key 从哪来」的配置，排在「模型有哪些」之前才顺。
-  { key: 'channel', labelKey: 'settings.section.channel', hintKey: 'settings.section.channelHint', Icon: Network },
-  { key: 'models', labelKey: 'settings.section.models', hintKey: 'settings.section.modelsHint', Icon: Layers },
+  // 方案 B（2026-12-23）：登录配置 / 模型通道 / 模型清单三合一为「模型与连接」，
+  // 进入后顶部分段按 ① 官方登录 → ② API 通道 → ③ 模型目录 切换，一处看懂全链路。
+  // 旧深链 ?section=login|channel|models 仍兼容映射到本分区的对应分段。
+  {
+    key: 'connection',
+    labelKey: 'settings.section.connection',
+    hintKey: 'settings.section.connectionHint',
+    Icon: Network,
+  },
   { key: 'agents', labelKey: 'settings.section.agents', hintKey: 'settings.section.agentsHint', Icon: Bot },
   // B1：删除的东西去哪了。放在「关于」之前 —— 它是数据类设置，
   // 用户找「我删的会话还能不能救」时会往设置里翻，但平时不该占显眼位置。
@@ -501,10 +519,19 @@ export function SettingsPage({
    * 不会出现 `?section=xxx` 把面板切成空白。
    */
   useEffect(() => {
-    const sec = new URLSearchParams(window.location.search).get('section');
-    if (!sec) return;
-    if (SETTINGS_SECTIONS.some(item => item.key === sec)) {
+    const params = new URLSearchParams(window.location.search);
+    const sec = params.get('section');
+    // 方案 B 深链兼容：旧 ?section=login|channel|models 落到「模型与连接」的对应分段
+    if (sec === 'login' || sec === 'channel' || sec === 'models') {
+      setSection('connection');
+      setConnectionTab(sec);
+      return;
+    }
+    if (sec && SETTINGS_SECTIONS.some(item => item.key === sec)) {
       setSection(sec as SettingsSectionKey);
+      // ?section=connection&tab=channel 支持直达指定分段
+      const tab = params.get('tab');
+      if (tab === 'login' || tab === 'channel' || tab === 'models') setConnectionTab(tab);
     }
   }, []);
 
@@ -578,6 +605,8 @@ export function SettingsPage({
 
   // A28：当前所在分区。默认「我的资料」—— 用户要改的默认值就动这里。
   const [section, setSection] = useState<SettingsSectionKey>('profile');
+  // 方案 B：「模型与连接」内的分段，默认「官方登录」（登录配置）
+  const [connectionTab, setConnectionTab] = useState<ConnectionSubTab>('login');
 
   /**
    * A138：切换分区时内容区回到顶部。
@@ -592,7 +621,7 @@ export function SettingsPage({
    */
   useEffect(() => {
     if (panelScrollEl) panelScrollEl.scrollTop = 0;
-  }, [section, panelScrollEl]);
+  }, [section, connectionTab, panelScrollEl]);
 
   // A129：通讯录「+ → 添加模型厂商」带 `provider=add` 过来时，厂商表单
   // 直接展开。不这么做的话，用户落在「登录配置」顶部还得自己往下找。
@@ -753,7 +782,14 @@ export function SettingsPage({
           className="tc-scroll-fade min-w-0 flex-1 overflow-y-auto px-4 pb-8 pt-6 sm:px-6 [scrollbar-gutter:stable]"
           data-fade={panelOverflowing ? '1' : undefined}
         >
-          <div className="w-full space-y-8" data-settings-panel={section}>
+          {/* 方案 B：connection 分区的外层不再挂 data-settings-panel ——
+              「模型与连接」的标题 + 分段条已由内层 `data-settings-panel="connection"`
+              容器承载，三段子内容各自挂 login|channel|models。这样标题闸门量到
+              的 connection 面板只含一个 h2，子面板断言也保持原值。 */}
+          <div
+            className="w-full space-y-8"
+            data-settings-panel={section === 'connection' ? undefined : section}
+          >
 
         {/* ── 我的资料（A115）────────────────────────────────────
             需求「增加用户更换自己头像和昵称的功能，昵称可以被 agent 识别」。
@@ -903,12 +939,56 @@ export function SettingsPage({
             用户要求「功能和 UI 不改」，所以外观/窗口行为/高级保持原样。 */}
         {section === 'startup' && <StartupProbeSetting />}
 
-        {/* ── 登录配置 ────────────────────────────────────────────
+        {/* ── 模型与连接（方案 B：三合一 + 顶部分段）────────────────
+            登录配置 / 模型通道 / 模型清单合并为一个导航分区，进入后顶部
+            分段按 ① 官方登录 → ② API 通道 → ③ 模型目录 切换。
+            内层 `data-settings-panel={connectionTab}` 保留三值语义，
+            旧深链 ?section=login|channel|models 与面板断言全部兼容。 */}
+        {section === 'connection' && (
+        <div>
+          <div data-settings-panel="connection">
+          {/* 分区根：标题 + 分段条同层包裹，标题保持面板首行（标题闸门 above=0） */}
+          <div>
+          <h2 className="tc-settings-heading">{t('settings.section.connection')}</h2>
+          <div
+            className="flex gap-1 rounded-lg p-1"
+            style={{ backgroundColor: 'var(--td-bg-color-secondarycontainer)' }}
+            role="tablist"
+            aria-label={t('settings.section.connection')}
+            data-connection-tabs
+          >
+            {CONNECTION_SUB_TABS.map(({ key, labelKey }) => {
+              const active = connectionTab === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setConnectionTab(key)}
+                  data-connection-tab={key}
+                  className="flex-1 rounded-md px-3 py-2 text-body-lg transition-colors"
+                  style={{
+                    backgroundColor: active ? 'var(--td-bg-color-container)' : 'transparent',
+                    color: active ? 'var(--td-text-color-primary)' : 'var(--td-text-color-secondary)',
+                    fontWeight: active ? 600 : 400,
+                  }}
+                >
+                  {t(labelKey)}
+                </button>
+              );
+            })}
+          </div>
+          </div>
+          </div>
+
+          <div className="mt-6" data-settings-panel={connectionTab}>
+        {/* ── 分段①：登录配置 ─────────────────────────────────────
             T1-1：内容区大标题取消。T5-1（P0）：去掉「方式 N」编号，改两组
             「WorkBuddy 登录 / 其他 Agent 凭据」，组间通栏分割线 + 组标题。
             T5-6：标题右侧不再单设「刷新」—— 登录态在进分区时自动检查，
             WorkBuddy 产品版本区自带的「重新检测」负责手动复检。 */}
-        {section === 'login' && (
+        {connectionTab === 'login' && (
         <div>
           {/* T5-1 组一：WorkBuddy 登录 */}
           <h2 className="tc-settings-heading">{t('settings.section.login')}</h2>
@@ -1193,24 +1273,24 @@ export function SettingsPage({
         </div>
         )}
 
-        {/* ── 模型通道 ────────────────────────────────────────────
+        {/* ── 分段②：模型通道 ─────────────────────────────────────
             第三方厂商 API（地址 + Key + 模型名）的一次性配置，以及作用域
-            （哪些 Agent 能拿到 Key）。独立分区、独立存储（data/model-channels.json），
+            （哪些 Agent 能拿到 Key）。独立存储（data/model-channels.json），
             与「登录配置」的官方登录凭据是两套东西。 */}
-        {section === 'channel' && <ModelChannelSettings />}
+        {connectionTab === 'channel' && <ModelChannelSettings />}
 
-        {/* ── 模型清单 ────────────────────────────────────────────
+        {/* ── 分段③：模型清单 ─────────────────────────────────────
             模型菜单是运行时枚举出来的（CLI / SDK），缓存 24 小时。这一节把
             「枚举到几条、上次什么时候、从哪来」摆出来，并给一个手动刷新 ——
             否则用户碰到「官方上新了但菜单里没有」时完全没有抓手。
             T1-1：内容区大标题取消；原挂在标题旁的 ⓘ 说明降为表格下方一行小字。 */}
-        {section === 'models' && (
+        {connectionTab === 'models' && (
         <div>
           {/* 2026-12-23：补分区标题（= 导航标签）。此前首行是那颗「去模型通道」文字链，
               整页没有标题，与其余分区对不齐 —— 现在标题与跳转入口同一行。 */}
           <div className="tc-settings-heading-row">
             <h2 className="tc-settings-heading">{t('settings.section.models')}</h2>
-            <TcButton intent="text" onClick={() => setSection('channel')}>
+            <TcButton intent="text" onClick={() => setConnectionTab('channel')}>
               {t('settings.channel.modelsLink')}
             </TcButton>
           </div>
@@ -1220,6 +1300,10 @@ export function SettingsPage({
                 不新增导航分区（a28/a37 钉死了分区数量），保存/删除走事件总线
                 让聊天模型菜单立即重取。 */}
             <ModelRouteSettings />
+          </div>
+        </div>
+        )}
+
           </div>
         </div>
         )}

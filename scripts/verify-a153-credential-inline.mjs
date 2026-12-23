@@ -188,6 +188,14 @@ try {
     await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
     const goContacts = page.getByRole('button', { name: '打开通讯录' });
     if (await goContacts.count()) await goContacts.click();
+    // 环境解耦（2026-12-23）：本机安全中心的程序黑名单会拦掉探测用的
+    // reg.exe / sc.exe 子进程，启动探测轮次永远不落定，未出结果的行一直
+    // 渲染成骨架行（data-agent-row 不出现）。探测不是本闸门的被测对象 ——
+    // 进度条存在就点「取消」，骨架让位给真实行，后续断言不受探测状态影响。
+    const cancelProbe = page.locator('[data-contacts-probe-cancel]');
+    if (await cancelProbe.count()) {
+      await cancelProbe.first().click();
+    }
     await page.waitForSelector(`[data-agent-row="${agentId}"]`, { timeout: 60000 });
     await page.locator(`[data-agent-row="${agentId}"]`).click();
     await page.waitForSelector('[data-agent-detail-page]', { timeout: 20000 });
@@ -351,8 +359,10 @@ try {
   const p3 = await ctx3.newPage();
   const errors3 = [];
   p3.on('pageerror', e => errors3.push(e.message));
+  // 方案 B：登录配置并入「模型与连接」，深链 ?section=login 落到其「登录配置」分段；
+  // 导航 data-settings-section 只剩 connection，等待的是内层面板。
   await p3.goto(`${base}/settings?section=login&agent=workbuddy`, { waitUntil: 'domcontentloaded' });
-  await p3.waitForSelector('[data-settings-section="login"]', { timeout: 10000 });
+  await p3.waitForSelector('[data-settings-panel="login"]', { timeout: 10000 });
   // 分区切换与凭据行渲染都是异步的：waitForSelector 命中的是导航按钮，
   // 行本身可能晚一帧出现。先等行可见再断言，避免把中间态判成走错分区。
   await p3

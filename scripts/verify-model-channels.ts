@@ -710,13 +710,15 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
   const zhSrc = read('src/i18n/zh.ts');
   const enSrc = read('src/i18n/en.ts');
 
+  // 方案 B（2026-12-23）：login/channel/models 三分区合并为「模型与连接」，
+  // 通道渲染条件与清单跳转入口改为 connectionTab 分段态，契约清单随之合并。
   const iLogin = settingsSrc.indexOf("key: 'login'");
   const iChannel = settingsSrc.indexOf("key: 'channel'");
   const iModels = settingsSrc.indexOf("key: 'models'");
-  ok(iLogin > 0 && iChannel > iLogin && iModels > iChannel, '界面：设置分区「模型通道」排在登录配置与模型清单之间');
-  ok(settingsSrc.includes("{section === 'channel' && <ModelChannelSettings />}"), '界面：模型通道分区真的被渲染');
-  ok(settingsSrc.includes("setSection('channel')"), '界面：模型清单分区有跳转到通道的入口');
-  ok(sectionLib.includes("{ key: 'channel', label: '模型通道' }"), '契约：settings-sections 期望清单已补 channel');
+  ok(iLogin > 0 && iChannel > iLogin && iModels > iChannel, '界面：设置分段「API 通道」排在官方登录与模型目录之间');
+  ok(settingsSrc.includes("{connectionTab === 'channel' && <ModelChannelSettings />}"), '界面：「API 通道」分段真的被渲染');
+  ok(settingsSrc.includes("setConnectionTab('channel')"), '界面：模型目录分段有跳转到通道的入口');
+  ok(sectionLib.includes("{ key: 'connection', label: '模型与连接' }") && !sectionLib.includes("{ key: 'channel', label: '模型通道' }"), '契约：settings-sections 期望清单已合并为 connection');
   ok(zhSrc.includes("'settings.section.channel': '模型通道'"), 'i18n：中文分区名');
   ok(enSrc.includes("'settings.section.channel': 'Model channels'"), 'i18n：英文分区名');
 

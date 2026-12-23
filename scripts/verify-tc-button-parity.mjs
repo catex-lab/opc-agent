@@ -223,7 +223,8 @@ async function main() {
   // 再展开「添加厂商」表单，「保存」（primary）与「测试连接」（secondary）才出现。
   await page.locator('[aria-label="设置"]').first().click();
   await page.waitForTimeout(900);
-  await page.locator('[data-settings-section="login"]').first().click();
+  // 方案 B：登录配置并入「模型与连接」，点导航默认落「登录配置」分段。
+  await page.locator('[data-settings-section="connection"]').first().click();
   await page.waitForTimeout(900);
   const addVendor = page.getByRole('button', { name: /添加厂商/ }).first();
   if (await addVendor.count()) {

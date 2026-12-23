@@ -91,7 +91,9 @@ async function openModelsSection() {
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto(base + '/settings', { waitUntil: 'networkidle' });
   await page.waitForSelector('[data-settings-modal]', { timeout: 8000 });
-  await page.locator('[data-settings-section="models"]').first().click();
+  // 方案 B：模型清单并入「模型与连接」，切分段到「模型目录」。
+  await page.locator('[data-settings-section="connection"]').first().click();
+  await page.locator('[data-connection-tab="models"]').first().click();
   await page.waitForSelector('[data-model-catalog] [data-catalog-row="qoder"]', { timeout: 8000 });
   await page.waitForTimeout(300);
   return { ctx, page, errors };

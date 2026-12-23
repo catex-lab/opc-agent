@@ -76,6 +76,8 @@ export const en: Record<MessageKey, string> = {
   'settings.section.startupHint': 'Whether to probe on launch, and which agents',
   'settings.section.login': 'Sign-in',
   'settings.section.loginHint': 'API key or command-line sign-in',
+  'settings.section.connection': 'Models & connections',
+  'settings.section.connectionHint': 'Official sign-in, API channels, and model catalog',
   'settings.section.models': 'Model catalog',
   'settings.section.modelsHint': 'Enumeration source and manual refresh',
   'settings.section.agents': 'Custom agents',

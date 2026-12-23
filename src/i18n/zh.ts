@@ -73,6 +73,8 @@ export const zh = {
   'settings.section.startupHint': '每次启动时是否自动探测、探测哪些 Agent',
   'settings.section.login': '登录配置',
   'settings.section.loginHint': 'API Key 或命令行登录',
+  'settings.section.connection': '模型与连接',
+  'settings.section.connectionHint': '官方登录、第三方 API 通道与模型清单',
   'settings.section.models': '模型清单',
   'settings.section.modelsHint': '枚举来源与手动刷新',
   'settings.section.agents': '自定义助手',

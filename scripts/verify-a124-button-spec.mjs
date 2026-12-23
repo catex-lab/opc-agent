@@ -396,9 +396,10 @@ async function main() {
   // ⚠️ 这类红最难发现：它不出现在断言列表里，报的是「脚本自身异常」，
   //    而 `verify:ui` 用 && 串联，只会看到链在第 59 条断掉。
   // 现在改到登录配置（自建厂商的新家）：先切分区，再展开「添加厂商」表单。
+  // 方案 B：登录配置并入「模型与连接」，点导航默认落「登录配置」分段。
   await page.locator('[aria-label="设置"]').first().click();
   await page.waitForTimeout(700);
-  await page.locator('[data-settings-section="login"]').first().click();
+  await page.locator('[data-settings-section="connection"]').first().click();
   await page.waitForTimeout(900);
   const addVendor = page.getByRole('button', { name: /添加厂商/ }).first();
   if (await addVendor.count()) {
@@ -436,7 +437,9 @@ async function main() {
    */
   const envPanelFade = await page.evaluate(() => {
     const panel = document.querySelector('[data-settings-panel="login"]');
-    const box = panel && panel.parentElement;
+    // 方案 B：登录面板上面多了「模型与连接」外壳两层 —— 滚动容器改用
+    // closest 向上找，不再假定 parentElement 就是它。
+    const box = panel && panel.closest('.tc-scroll-fade');
     if (!box) return null;
     return {
       overflow: box.scrollHeight - box.clientHeight,
@@ -761,7 +764,9 @@ async function main() {
    * ⑥ 模型清单。A137 第三批把「刷新模型清单」从 24 升到 32（分区级动作）。
    * 这个面板此前**一次都没被打开过** —— 它一直挂着欠账却没人看见。
    */
-  await page.locator('[data-settings-section="models"]').first().click();
+  // 方案 B：模型清单并入「模型与连接」，切分段到「模型目录」。
+  await page.locator('[data-settings-section="connection"]').first().click();
+  await page.locator('[data-connection-tab="models"]').first().click();
   await page.waitForTimeout(700);
   groups.push(['⑥ 设置 · 模型清单', await measureIn(page, '[data-settings-panel="models"]', '模型清单')]);
   await shot('07-settings-models');

@@ -1,7 +1,7 @@
 /**
  * 设置页标题体系一致性闸门（2026-12-23）。
  *
- * 背景：12 个分区的首行标题此前各写一套 —— h2/h3/h4 + text-lg / text-body-lg /
+ * 背景：各分区的首行标题此前各写一套 —— h2/h3/h4 + text-lg / text-body-lg /
  * tc-trash-title(15/500)，字号字重 4 种、标题到内容间距 0/4/8/16/17px 五种，
  * 5 个分区的首行是「组名」而不是导航标签，3 个分区根本没有标题；启动与检测页
  * 还把单行设置项的类（.opc-enum-setting，自带 border-top + 17px 内边距）当整页
@@ -15,7 +15,7 @@
  *
  * 断言分四组：
  *   [A] 静态契约：标题类存在、旧写法已从设置页组件清掉、整页容器不再复用单行类
- *   [B] 12 个分区逐页：首行标题文案 === 导航标签（契约清单）、标签/字号/字重/行高/
+ *   [B] 契约分区逐页：首行标题文案 === 导航标签（契约清单）、标签/字号/字重/行高/
  *       下边距完全一致、标题到首块内容恰好 12px、标题上方没有可见内容
  *   [C] 启动与检测专项：根节点无 border-top / 无上内边距，标题贴顶
  *   [D] 组标题：所有组标题同一套档位（12/600/18、下边距 8px）；普通组标题用
@@ -298,8 +298,8 @@ function measure(key) {
   };
 }
 
-// ============= [B] 12 个分区逐页 =============
-console.log('\n[B] 12 个分区：首行标题 === 导航标签，字号/字重/行高/下边距/间距全一致');
+// ============= [B] 契约分区逐页 =============
+console.log('\n[B] 契约分区：首行标题 === 导航标签，字号/字重/行高/下边距/间距全一致');
 const contract = orderedLabels();
 const rows = [];
 const { ctx, page } = await newPage();
@@ -312,7 +312,43 @@ for (const { key, label } of contract) {
   rows.push({ key, label, ...m });
 }
 
-ok(rows.length === 12, `契约清单给出 ${rows.length} 个分区`, rows.map(r => r.key).join(' / '));
+// 方案 B：「模型与连接」的组标题在三个分段子面板里（外层 panel 只含标题 + 分段条）。
+// 逐段补收进 connection 行，让 [D] 的组标题档位/颜色断言覆盖登录段的 5 处 --strong。
+{
+  const connRow = rows.find(r => r.key === 'connection');
+  if (connRow && !connRow.missing) {
+    // [B] 循环停在最后一个分区，先切回「模型与连接」再逐段补收
+    await page.locator('[data-settings-section="connection"]').first().click();
+    await page.waitForTimeout(350);
+    for (const tab of ['login', 'channel', 'models']) {
+      await page.locator(`[data-connection-tab="${tab}"]`).first().click();
+      await page.waitForTimeout(250);
+      const sub = await page.evaluate(() => {
+        const active = document
+          .querySelector('[data-connection-tab][aria-selected="true"]')
+          ?.getAttribute('data-connection-tab');
+        const inner = document.querySelector(`[data-settings-panel="${active}"]`);
+        if (!inner) return [];
+        return [...inner.querySelectorAll('.tc-settings-group-title')].map(g => {
+          const gs = getComputedStyle(g);
+          return {
+            text: g.textContent.trim(),
+            size: gs.fontSize,
+            weight: gs.fontWeight,
+            lh: gs.lineHeight,
+            color: gs.color,
+            mb: gs.marginBottom,
+            inline: g.classList.contains('tc-settings-group-title--inline'),
+            strong: g.classList.contains('tc-settings-group-title--strong'),
+          };
+        });
+      });
+      connRow.groups.push(...sub);
+    }
+  }
+}
+
+ok(rows.length === contract.length, `契约清单给出 ${rows.length} 个分区`, rows.map(r => r.key).join(' / '));
 for (const r of rows) {
   const okText = r.count === 1 && r.text === r.label;
   ok(okText, `[${r.key}] 首行标题 = 导航标签「${r.label}」`, r.missing ? '分区没渲染' : `实测「${r.text ?? '无'}」×${r.count ?? 0}`);
@@ -331,10 +367,10 @@ ok(
 );
 
 const colors = [...new Set(rows.map(r => r.color))];
-ok(colors.length === 1, '12 个分区标题颜色一致（主题色随主题走，但同屏唯一）', colors.join(' ; '));
+ok(colors.length === 1, '分区标题颜色一致（主题色随主题走，但同屏唯一）', colors.join(' ; '));
 
 const tags = [...new Set(rows.map(r => r.tag))];
-ok(tags.length === 1 && tags[0] === 'H2', '12 个分区标题统一是 <h2>', tags.join(' / '));
+ok(tags.length === 1 && tags[0] === 'H2', '分区标题统一是 <h2>', tags.join(' / '));
 
 const gaps = rows.map(r => `${r.key}:${r.gap}`);
 const badGap = rows.filter(r => r.gap === null || Math.abs(r.gap - 12) > 0.6);

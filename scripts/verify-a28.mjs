@@ -427,20 +427,22 @@ console.log('\n[6] 设置页分区：互斥渲染 + 副标题跟着走');
   await page.waitForTimeout(300);
   ok(await page.locator('[data-settings-panel="appearance"] .t-switch').count() > 0, '外观分区含光斑开关');
 
-  // 切到登录配置：光斑那一套必须整个消失（分类的目的就是别挤在一起）
-  await page.locator('[data-settings-section="login"]').click();
+  // 切到「模型与连接」（方案 B：登录/通道/清单三合一）：光斑那一套必须整个消失。
+  // 点 connection 默认落在「登录配置」分段，内层 data-settings-panel="login" 仍存在。
+  await page.locator('[data-settings-section="connection"]').click();
   await page.waitForTimeout(300);
-  ok(await page.locator('[data-settings-panel="login"]').count() > 0, '切到「登录配置」有内容');
+  ok(await page.locator('[data-settings-panel="connection"]').count() > 0, '切到「模型与连接」有内容');
+  ok(await page.locator('[data-settings-panel="login"]').count() > 0, '默认分段是「登录配置」（兼容内层面板）');
   ok(await page.locator('[data-settings-panel="appearance"]').count() === 0, '外观分区已卸载（不是藏着）');
   ok(await page.locator('.t-switch').count() === 0, '光斑开关跟着外观分区一起走');
   const sub1 = await page.evaluate(() => /API Key|登录/.test(document.body.innerText));
-  ok(sub1, '登录分区渲染的是登录内容');
+  ok(sub1, '登录分段渲染的是登录内容');
 
   // 切到自定义 Agent
   await page.locator('[data-settings-section="agents"]').click();
   await page.waitForTimeout(300);
   ok(await page.locator('[data-settings-panel="agents"]').count() > 0, '切到「自定义 Agent」有内容');
-  ok(await page.locator('[data-settings-panel="login"]').count() === 0, '登录分区已卸载');
+  ok(await page.locator('[data-settings-panel="connection"]').count() === 0, '「模型与连接」分区已卸载');
 
   // A37：分区说明从「导航项里的一行小字」改成 `title`（用户要求去掉组件内小字）。
   // 断言随之改读属性 —— 信息仍在，只是不再常驻占一行。

@@ -145,12 +145,19 @@ const shots = {};
       active: el.getAttribute('aria-current') === 'page',
     }))
   );
-  const iLogin = nav.findIndex(n => n.key === 'login' || n.label === '登录配置');
-  const iChannel = nav.findIndex(n => n.key === 'channel' || n.label === '模型通道');
-  const iModels = nav.findIndex(n => n.key === 'models' || n.label === '模型清单');
-  ok(iLogin >= 0 && iChannel === iLogin + 1 && iModels === iChannel + 1,
-    '导航：「模型通道」紧挨在「登录配置」与「模型清单」之间', `${iLogin}/${iChannel}/${iModels}`);
-  ok(nav[iChannel]?.active === true, '导航：「模型通道」处于选中态');
+  // 方案 B（2026-12-23）：登录配置/模型通道/模型清单三合一为「模型与连接」，
+  // 通道内容在其中的「API 通道」分段。导航只剩 connection 一项；深链
+  // ?section=channel 兼容映射到该分段，内层 data-settings-panel="channel" 仍在。
+  const iConn = nav.findIndex(n => n.key === 'connection' || n.label === '模型与连接');
+  ok(iConn >= 0, '导航：「模型与连接」分区存在', nav.map(n => n.label).join(' | '));
+  ok(nav[iConn]?.active === true, '导航：「模型与连接」处于选中态');
+  const tabs = await page.evaluate(() => ({
+    bar: !!document.querySelector('[data-connection-tabs]'),
+    active: document.querySelector('[data-connection-tab][aria-selected="true"]')?.getAttribute('data-connection-tab') || '',
+    labels: [...document.querySelectorAll('[data-connection-tab]')].map(b => (b.textContent || '').trim()),
+  }));
+  ok(tabs.bar && tabs.active === 'channel', '分段条存在且深链落在「API 通道」分段', `active=${tabs.active}`);
+  ok(tabs.labels.length === 3, '分段条三段齐全（官方登录 / API 通道 / 模型目录）', tabs.labels.join(' | '));
 
   const pageInfo = await page.evaluate(() => {
     const root = document.querySelector('[data-model-channels]');
