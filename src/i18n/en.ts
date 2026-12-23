@@ -1852,6 +1852,8 @@ export const en: Record<MessageKey, string> = {
   'settings.channel.field.keyKeep': 'leave blank to keep the current key',
   'settings.channel.field.keyPlaceholder': 'Paste the provider API key',
   'settings.channel.field.protocols': 'Protocols (decide who can be synced)',
+  'settings.channel.field.protocolsLinkedHint': 'Preset selected: pick a protocol to auto-fill its official address (single select)',
+  'settings.channel.field.protocolNotInPreset': 'This preset does not support the protocol; switch to Custom to choose freely',
   'settings.channel.field.models': 'Models',
   'settings.channel.field.modelsHint': 'Fetch live from the endpoint before saving, or type them in.',
   'settings.channel.fetchModels': 'Fetch models',

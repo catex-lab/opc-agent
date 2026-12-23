@@ -1845,6 +1845,8 @@ export const zh = {
   'settings.channel.field.keyKeep': '留空表示保持原有 Key 不变',
   'settings.channel.field.keyPlaceholder': '粘贴厂商的 API Key',
   'settings.channel.field.protocols': '协议（决定能同步给谁）',
+  'settings.channel.field.protocolsLinkedHint': '已选预设供应商：点协议自动匹配对应官方地址（单选）',
+  'settings.channel.field.protocolNotInPreset': '该预设不支持此协议，可切换为「自定义」后自由选择',
   'settings.channel.field.models': '模型',
   'settings.channel.field.modelsHint': '保存前可从接口实时拉取，拉不到可手动填写',
   'settings.channel.fetchModels': '拉取模型',

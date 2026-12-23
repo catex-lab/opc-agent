@@ -20,7 +20,13 @@ import {
   type ChannelReason,
   type ChannelScope,
 } from '../../shared/model-channel';
-import { CHANNEL_PRESETS } from '../../shared/model-channel-presets';
+import {
+  CHANNEL_PRESETS,
+  PRESET_DEFAULT_PROTOCOL,
+  findChannelPreset,
+  presetEndpointFor,
+  presetProtocolsOf,
+} from '../../shared/model-channel-presets';
 
 /**
  * 「模型通道」设置分区（设计文档 V2 §三）。
@@ -296,11 +302,12 @@ export function ModelChannelSettings() {
     if (!draft) return;
     const preset = CHANNEL_PRESETS.find(p => p.key === key);
     if (preset) {
+      // 选厂商 → 回填首选协议与其官方地址；再点协议 chip 走两级联动
       setDraft({
         ...draft,
         preset: key,
         baseUrl: preset.baseUrl,
-        protocols: [...preset.protocols],
+        protocols: [PRESET_DEFAULT_PROTOCOL],
         ...(draft.name.trim() ? {} : { name: t(preset.labelKey as MessageKey) }),
       });
       setFetched([]);
@@ -312,6 +319,21 @@ export function ModelChannelSettings() {
 
   const toggleProtocol = (p: ChannelProtocol) => {
     if (!draft) return;
+    // 官方预设：协议单选联动地址（一条通道只存单 base_url，不同协议不同端点）
+    const linkedUrl = presetEndpointFor(draft.preset, p);
+    if (linkedUrl !== undefined) {
+      const next: ChannelProtocol[] = [p];
+      const eligible = new Set(
+        CHANNEL_AGENT_TARGETS.filter(tg => agentChannelEligibility(tg, next, CURRENT_CHANNEL_PHASE).selectable).map(tg => tg.agentId)
+      );
+      patch({
+        protocols: next,
+        baseUrl: linkedUrl,
+        agents: draft.agents.filter(a => eligible.has(a)),
+      });
+      return;
+    }
+    // 自定义通道：保持原有自由多选语义
     const has = draft.protocols.includes(p);
     const next = has ? draft.protocols.filter(x => x !== p) : [...draft.protocols, p];
     // 协议变化后，把已经不再可选的 Agent 从勾选里摘掉（不静默保留无效选择）
@@ -327,6 +349,10 @@ export function ModelChannelSettings() {
       agents: checked ? [...new Set([...draft.agents, agentId])] : draft.agents.filter(a => a !== agentId),
     });
   };
+
+  /** 选了官方预设时，按厂商限制可用协议（两级联动）；自定义通道不限制 */
+  const linkedPreset = draft ? findChannelPreset(draft.preset) ?? null : null;
+  const linkedPresetProtocols = linkedPreset ? presetProtocolsOf(linkedPreset) : [];
 
   const availableModels = useMemo(() => {
     if (!draft) return [];
@@ -890,16 +916,25 @@ export function ModelChannelSettings() {
             <label className="mb-1 block text-body" style={{ color: 'var(--td-text-color-primary)' }}>
               {t('settings.channel.field.protocols')}
             </label>
+            {linkedPreset && (
+              <p className="tc-hint mb-1">{t('settings.channel.field.protocolsLinkedHint')}</p>
+            )}
             <div className="flex flex-wrap gap-2">
               {CHANNEL_PROTOCOLS.map(p => {
                 const active = draft.protocols.includes(p);
+                // 官方预设下：不支持的协议置灰（该厂商无对应官方地址），避免点出空地址
+                const unavailable = linkedPreset !== null && !linkedPresetProtocols.includes(p);
                 return (
                   <button
                     key={p}
                     type="button"
                     className={`tc-chip ${active ? 'is-active' : ''}`}
                     aria-pressed={active}
+                    disabled={unavailable}
+                    title={unavailable ? t('settings.channel.field.protocolNotInPreset') : undefined}
+                    style={unavailable ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
                     data-channel-protocol-toggle={p}
+                    data-protocol-unavailable={unavailable ? '1' : '0'}
                     onClick={() => toggleProtocol(p)}
                   >
                     {protocolLabel(p)}
