@@ -191,18 +191,25 @@ export function TrashPanel() {
   }, [items, trimmedQuery, kind, sort]);
 
   if (items === null) {
+    /* 2026-12-23：加载态/错误态也挂分区标题 —— 与其余分区一致，不出现「先空白再跳出标题」。 */
     return (
-      <div className="flex items-center justify-center py-10">
-        <Loading size="small" />
+      <div>
+        <h2 className="tc-settings-heading">{t('settings.section.trash')}</h2>
+        <div className="flex items-center justify-center py-10">
+          <Loading size="small" />
+        </div>
       </div>
     );
   }
 
   if (error) {
     return (
-      <p data-trash-error style={{ color: 'var(--td-error-color)' }}>
-        {error}
-      </p>
+      <div>
+        <h2 className="tc-settings-heading">{t('settings.section.trash')}</h2>
+        <p data-trash-error style={{ color: 'var(--td-error-color)' }}>
+          {error}
+        </p>
+      </div>
     );
   }
 
@@ -216,7 +223,7 @@ export function TrashPanel() {
     <div className="tc-trash" data-trash-root>
       <div className="tc-trash-head">
         <div className="tc-trash-head-main">
-          <h3 className="tc-trash-title">{t('settings.section.trash')}</h3>
+          <h2 className="tc-settings-heading tc-settings-heading--inline">{t('settings.section.trash')}</h2>
           <span className="tc-trash-count" data-trash-count>
             {countText}
           </span>

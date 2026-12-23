@@ -184,7 +184,15 @@ ok(violations.length === 0, `源码里没有绕过令牌的写法（扫了 ${fil
  *   · 不只读 index.css   —— 八档字号与状态色已不在其中，会假红。
  * 两份文件按此顺序拼接，同名声明的先后关系与实际级联一致。
  */
-const TOKEN_SOURCES = ['styles/tokens.css', 'index.css'];
+/* 2026-12-23：设置页两处独立样式（枚举下拉/行设置、最近删除面板）此前不在扫描范围，
+   K1（离档字号）/ K2（离 4px 网格的 gap）对它们完全失明 —— 实测漏过 17px 行内边距、
+   6px 间距、12px/18px 硬编码字号。现在一并纳入。 */
+const TOKEN_SOURCES = [
+  'styles/tokens.css',
+  'index.css',
+  'settings-select.css',
+  'components/TrashPanel.css',
+];
 const css = TOKEN_SOURCES
   .filter(rel => fs.existsSync(path.join(SRC, rel)))
   .map(rel => fs.readFileSync(path.join(SRC, rel), 'utf8'))

@@ -268,10 +268,21 @@ export function MemoryPanel() {
     </span>
   );
 
-  if (loading) return <div className="py-10 text-center text-body">{t('settings.memory.loading')}</div>;
+  if (loading) {
+    /* 2026-12-23：加载态也挂分区标题 —— 否则进来第一帧没有标题，加载完才「跳」出来。 */
+    return (
+      <div>
+        <h2 className="tc-settings-heading">{t('settings.section.memory')}</h2>
+        <div className="py-10 text-center text-body">{t('settings.memory.loading')}</div>
+      </div>
+    );
+  }
 
   return (
     <div>
+      {/* 2026-12-23：分区标题 = 导航标签。此前记忆分区没有分区标题，
+          首行直接是提示条，和其余 11 个分区对不齐。 */}
+      <h2 className="tc-settings-heading">{t('settings.section.memory')}</h2>
       {/* T2-1（P0）：记忆的生效边界改常驻提示条，置于统计条上方 —— 原本藏在标题旁的
           橙色 ⓘ 里，用户写了半天记忆却对 CLI 类 Agent 完全无效而不知（A19：重要信息
           不应只靠弱悬停承载）。完整细节收进条内那枚 ⓘ（精简到 ≤40 字的悬停版）。 */}
@@ -356,7 +367,7 @@ export function MemoryPanel() {
             )}
           </div>
         </div>
-        <h3 className="mb-1 text-body-lg font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+        <h3 className="tc-settings-group-title">
           {isProject ? t('settings.memory.coreTitleProject') : t('settings.memory.coreTitleGlobal')}
         </h3>
         <Textarea
@@ -381,8 +392,8 @@ export function MemoryPanel() {
       {/* L2 用户画像 —— T2-3：「始终全局」徽标常驻（这条事实原本只藏在 ⓘ 里，
           而核心记忆的保存按钮却会跟着作用域变，两相对照最容易存错地方） */}
       <section className="mb-6" style={{ scrollMarginTop: 16 }}>
-        <div className="mb-1 flex items-center gap-2">
-          <h3 className="text-body-lg font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+        <div className="mb-2 flex items-center gap-2">
+          <h3 className="tc-settings-group-title tc-settings-group-title--inline">
             {t('settings.memory.userTitle')}
           </h3>
           <span
@@ -412,7 +423,7 @@ export function MemoryPanel() {
 
       {/* L4 检索 —— T2-5：加 1 行范围说明，与知识库面板的检索划清口径 */}
       <section className="mb-6" style={{ scrollMarginTop: 16 }}>
-        <h3 className="mb-1 text-body-lg font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+        <h3 className="tc-settings-group-title">
           {t('settings.memory.searchTitle')}
         </h3>
         <div className="flex items-center gap-2">
@@ -447,7 +458,7 @@ export function MemoryPanel() {
       {/* L3 技能 */}
       <section style={{ scrollMarginTop: 16 }}>
         <div className="mb-2 flex items-center gap-2">
-          <h3 className="text-body-lg font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
+          <h3 className="tc-settings-group-title tc-settings-group-title--inline">
             {isProject
               ? t('settings.memory.skillsTitleProject', { n: skills.length })
               : t('settings.memory.skillsTitleGlobal', { n: skills.length })}

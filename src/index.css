@@ -546,6 +546,61 @@ svg.t-icon {
   text-wrap: balance;
 }
 
+/* 设置页标题只有两个出口（2026-12-23 统一）：
+ *
+ *   .tc-settings-heading      分区标题 = 左侧导航标签，语义层级第 2 档 14/600 primary，
+ *                             下外边距固定 --space-3（12px）→ 标题到首块内容永远 12px。
+ *   .tc-settings-group-title  组标题（分区内的第二级），12/600 --tc-text-caption，
+ *                             下外边距 --space-2（8px）。与关于页的 .tc-about-eyebrow 同一档。
+ *
+ * 此前 12 个分区各写一套：h2/h3/h4 + text-lg/text-body-lg/tc-trash-title(15/500)，
+ * 字号字重 4 种、标题到内容间距 0/4/8/16/17px 五种 —— 这就是这两个类存在的原因。
+ * 新加设置分区一律用这两个类，不要再写裸标题类。 */
+.tc-settings-heading {
+  margin: 0 0 var(--space-3);
+  font-size: var(--tc-type-section-size);
+  line-height: var(--tc-type-section-line);
+  font-weight: var(--tc-type-section-weight);
+  letter-spacing: var(--tc-type-section-tracking);
+  color: var(--tc-type-section-color);
+  text-wrap: balance;
+}
+
+/* 行内变体：标题与计数/动作同排（最近删除的页头）时去掉下外边距，间距交给行容器。 */
+.tc-settings-heading--inline {
+  margin-bottom: 0;
+}
+
+/* 标题行：分区标题 + 右侧动作（数据与备份的刷新、模型清单的跳转）。
+   间距记在行上，标题自身不再带 margin，避免 flex 里上下错位。 */
+.tc-settings-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.tc-settings-heading-row > .tc-settings-heading {
+  margin-bottom: 0;
+}
+
+.tc-settings-group-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--tc-type-help-size);
+  line-height: var(--tc-type-help-line);
+  font-weight: var(--tc-type-section-weight);
+  letter-spacing: 0;
+  color: var(--tc-text-caption);
+  text-wrap: balance;
+}
+
+/* 行内变体：组标题与徽标/ⓘ 同排（记忆、持久授权）时去掉下外边距。 */
+.tc-settings-group-title--inline {
+  margin-bottom: 0;
+}
+
 /* A83：标题类元素统一平衡断行（正文仍是 body 上的 pretty，两者不冲突：
    balance 优先把多行拉齐，pretty 只处理最后一行的孤字）。 */
 h1,
@@ -825,14 +880,16 @@ h4 {
 }
 
 /* 2026-12-22（整改单 2.1）：分区标题字重恢复为基准 14/600（--tc-type-section-weight），
-   此前 --tc-fw-body(400) 把设置页与知识库/聊天的分区标题层级拉平。作用域仍限设置页，
-   不碰聊天主界面；!important 为压过组件内联样式，保持不动。 */
-[data-settings-panel] h2,
-[data-settings-panel] h4,
-[data-settings-panel] .tc-section-title {
-  font-size: var(--text-body-lg) !important;
+   此前 --tc-fw-body(400) 把设置页与知识库/聊天的分区标题层级拉平。
+   2026-12-23：规则从 `h2, h4, .tc-section-title` 收窄到 `.tc-settings-heading` ——
+   原来按标签一刀切会把组标题（h4）和表单子标题一起压成 14/600，而 h3 又漏在规则外
+   （记忆 14/500、最近删除 15/500）。现在标题只认这两个类，`!important` 仅用来压过
+   组件里可能残留的内联样式。作用域仍限设置页，不碰聊天主界面。 */
+[data-settings-panel] .tc-settings-heading {
+  font-size: var(--tc-type-section-size) !important;
+  line-height: var(--tc-type-section-line) !important;
   font-weight: var(--tc-type-section-weight) !important;
-  color: var(--td-text-color-primary) !important;
+  color: var(--tc-type-section-color) !important;
 }
 
 /* 下拉浮层：settings-select.css 写的是 `--td-bg-color-container`（#1c1c1c），
@@ -5126,6 +5183,16 @@ html[data-opc-glass='1'] [data-composer-send] {
   margin-top: 26px;
   padding-top: 22px;
   border-top: 1px solid var(--tc-edge);
+}
+
+/* 2026-12-23：设置页「数据与备份」里紧跟分区标题的第一个 about-zone 不再画分隔线，
+   去掉 26px 外边距 + 22px 上内边距 —— 与其它分区「标题 → 内容 12px」对齐；
+   后面同级的 zone 仍保留这条线（它们是分区内的分组）。 */
+.tc-settings-heading-row + .tc-about-zone,
+.tc-settings-heading + .tc-about-zone {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
 }
 
 .tc-about-eyebrow {

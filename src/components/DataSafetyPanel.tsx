@@ -107,7 +107,7 @@ export function DataSafetyPanel() {
   if (error) {
     return (
       <div data-datasafety-root>
-        <h2 className="tc-section-title">{t('settings.section.data')}</h2>
+        <h2 className="tc-settings-heading">{t('settings.section.data')}</h2>
         {/* 2026-12-22（整改单 2.5）：裸红字改为统一错误态（状态色图标 + 一句人话 + 重试按钮）。 */}
         <div className="tc-error-state" data-datasafety-load-error>
           <ShieldAlert size={18} strokeWidth={1.8} aria-hidden="true" />
@@ -125,7 +125,7 @@ export function DataSafetyPanel() {
   if (!data) {
     return (
       <div data-datasafety-root>
-        <h2 className="tc-section-title">{t('settings.section.data')}</h2>
+        <h2 className="tc-settings-heading">{t('settings.section.data')}</h2>
         <p className="tc-about-quiet">{t('settings.data.loading')}</p>
       </div>
     );
@@ -135,8 +135,8 @@ export function DataSafetyPanel() {
 
   return (
     <div className="tc-about-v3" data-datasafety-root>
-      <div className="flex items-center justify-between">
-        <h2 className="tc-section-title">{t('settings.section.data')}</h2>
+      <div className="tc-settings-heading-row">
+        <h2 className="tc-settings-heading">{t('settings.section.data')}</h2>
         {/* 2026-12-22（设计走查·设置页）：右上刷新走 UI Kit 的 ghost 档 ——
             无底无框、图标文字固定 6px，替代原先的 TDesign 文字档按钮。
             点击仍调用同一个 load()，禁用态与 busy 语义不变。 */}

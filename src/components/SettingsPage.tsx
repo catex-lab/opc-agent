@@ -776,7 +776,7 @@ export function SettingsPage({
             T3-1（P0）：拆为三个职责区（自定义规则 / 持久授权 / 通知渠道配置），
             组间通栏分割线 + 组标题；规则文件路径挪到分区页脚（T3-2）。 */}
         {section === 'permission' && (
-          <>
+          <div>
             <PermissionRulesPanel />
             <GroupDivider />
             <PermissionGrantsSection />
@@ -784,7 +784,7 @@ export function SettingsPage({
             {/* A228：远程审批。管的是同一件事的「人不在场」那一半 ——
                 门禁决策仍走本机，这里只是把请求递到手机上 */}
             <RemoteApprovalSection />
-          </>
+          </div>
         )}
 
         {/* ── 外观 ────────────────────────────────────────────────
@@ -796,7 +796,8 @@ export function SettingsPage({
             通栏分割线 + 组标题，不再从头滚到尾找不到边界。 */}
         {section === 'appearance' && (
         <div>
-          <h2 className="tc-section-title">{t('settings.appearance.groupInterface')}</h2>
+          <h2 className="tc-settings-heading">{t('settings.section.appearance')}</h2>
+          <h3 className="tc-settings-group-title">{t('settings.appearance.groupInterface')}</h3>
 
           {/* 语言区两项紧挨着（语义独立：一个管界面文案，一个管 Agent 回答正文）。
               界面语言排在前面：它决定这一页其余文案的语言，属于「先选语言再调外观」
@@ -879,7 +880,7 @@ export function SettingsPage({
 
           <GroupDivider />
 
-          <h2 className="tc-section-title">{t('settings.appearance.groupWindow')}</h2>
+          <h3 className="tc-settings-group-title">{t('settings.appearance.groupWindow')}</h3>
 
           <CloseBehaviorSetting />
 
@@ -891,7 +892,7 @@ export function SettingsPage({
               放在窗口行为这一组的最后 —— 它与「关窗行为 / 外链打开方式」同属
               「影响本机与外部交互的开关」，不混进主题外观三张卡。 */}
           <GroupDivider />
-          <h2 className="tc-section-title">{t('settings.appearance.groupAdvanced')}</h2>
+          <h3 className="tc-settings-group-title">{t('settings.appearance.groupAdvanced')}</h3>
           <CdpSetting />
           <McpExitSetting />
         </div>
@@ -910,7 +911,8 @@ export function SettingsPage({
         {section === 'login' && (
         <div>
           {/* T5-1 组一：WorkBuddy 登录 */}
-          <h2 className="tc-section-title">{t('settings.login.groupWorkbuddy')}</h2>
+          <h2 className="tc-settings-heading">{t('settings.section.login')}</h2>
+          <h3 className="tc-settings-group-title">{t('settings.login.groupWorkbuddy')}</h3>
 
           {/* 当前状态（T5-2：状态行带上对象名「WorkBuddy」，不再是一句悬空的「未登录」） */}
           <div className="mb-2 flex items-center gap-3">
@@ -1153,7 +1155,7 @@ export function SettingsPage({
           <GroupDivider />
 
           {/* T5-1 组二：其他 Agent 凭据 */}
-          <h2 className="tc-section-title">{t('settings.login.groupOthers')}</h2>
+          <h3 className="tc-settings-group-title">{t('settings.login.groupOthers')}</h3>
 
           {/* ── Agent API Key（A30）─────────────────────────────────
               上面两节管的是 WorkBuddy（CodeBuddy SDK）。豆包 / Gemini / Kimi
@@ -1218,23 +1220,31 @@ export function SettingsPage({
             否则用户碰到「官方上新了但菜单里没有」时完全没有抓手。
             T1-1：内容区大标题取消；原挂在标题旁的 ⓘ 说明降为表格下方一行小字。 */}
         {section === 'models' && (
-        <div className="space-y-8">
-          <div>
+        <div>
+          {/* 2026-12-23：补分区标题（= 导航标签）。此前首行是那颗「去模型通道」文字链，
+              整页没有标题，与其余分区对不齐 —— 现在标题与跳转入口同一行。 */}
+          <div className="tc-settings-heading-row">
+            <h2 className="tc-settings-heading">{t('settings.section.models')}</h2>
             <TcButton intent="text" onClick={() => setSection('channel')}>
               {t('settings.channel.modelsLink')}
             </TcButton>
           </div>
-          <ModelCatalogSettings onRefreshed={onModelsRefreshed} />
-          {/* 用户登记的自定义 provider/model 路由。作为「模型清单」的子块，
-              不新增导航分区（a28/a37 钉死了分区数量），保存/删除走事件总线
-              让聊天模型菜单立即重取。 */}
-          <ModelRouteSettings />
+          <div className="space-y-8">
+            <ModelCatalogSettings onRefreshed={onModelsRefreshed} />
+            {/* 用户登记的自定义 provider/model 路由。作为「模型清单」的子块，
+                不新增导航分区（a28/a37 钉死了分区数量），保存/删除走事件总线
+                让聊天模型菜单立即重取。 */}
+            <ModelRouteSettings />
+          </div>
         </div>
         )}
 
         {/* ── 自定义助手（T7-1 改名：原「助手人设」，更早叫「自定义 Agent」） */}
         {section === 'agents' && (
         <div>
+          {/* 2026-12-23：补分区标题（= 导航标签）。此前自定义助手是唯一一个连标题都没有的
+              分区，进来直接是列表/表单。 */}
+          <h2 className="tc-settings-heading">{t('settings.section.agents')}</h2>
           <div className="space-y-6">
               {/* 创建/编辑表单 */}
               {isCreating ? (
@@ -1859,11 +1869,14 @@ function StartupProbeSetting() {
   ];
 
   return (
-    <div className="opc-enum-setting" data-startup-probe-setting>
-      <h3 className="tc-section-title">{t('settings.startupProbe.title')}</h3>
+    <div className="opc-settings-stack" data-startup-probe-setting>
+      {/* 2026-12-23：根节点不再复用 .opc-enum-setting（那是单行设置项的类，
+          自带 padding:16px 0 + border-top）—— 整页复用它会让页顶多出一条通栏
+          横线、标题比别的分区低一截。标题也改成分区标题 = 导航标签。 */}
+      <h2 className="tc-settings-heading">{t('settings.section.startup')}</h2>
       {/* 启动页只有两项配置，原先把这段说明藏在 InfoHint 里，页面显得空。
           文案沿用既有 i18n 键，不改口径，只把它变成常驻的一行说明。 */}
-      <p className="tc-hint mt-2" style={{ color: 'var(--tc-type-help-color)' }}>
+      <p className="tc-hint" style={{ color: 'var(--tc-type-help-color)' }}>
         {t('settings.startupProbe.desc')}
       </p>
 
@@ -2653,8 +2666,10 @@ function PermissionGrantsSection() {
     <section data-permission-mgr>
       {/* A222：分区说明不再常驻。表格的「范围 / 授权时间 / 操作」三列已经
           说明了授权跨会话与可撤销，需要时才从 info 图标读原文。 */}
-      <div className="flex items-center gap-1.5">
-        <h3 className="tc-section-title">{t('settings.permissionMgr.title')}</h3>
+      <div className="mb-2 flex items-center gap-1.5">
+        <h3 className="tc-settings-group-title tc-settings-group-title--inline">
+          {t('settings.permissionMgr.title')}
+        </h3>
         <InfoHint
           label={t('settings.common.about', { label: t('settings.permissionMgr.title') })}
           text={t('settings.permissionMgr.desc')}
@@ -2864,8 +2879,8 @@ function RemoteApprovalSection() {
 
   return (
     <section data-remote-approval>
-      {/* T3-1：组三标题与「自定义规则 / 持久授权」同一刻度（tc-section-title） */}
-      <h2 className="tc-section-title">{t('settings.remote.title')}</h2>
+      {/* T3-1：组三标题与「自定义规则 / 持久授权」同一刻度（组标题） */}
+      <h3 className="tc-settings-group-title">{t('settings.remote.title')}</h3>
       <p className="tc-hint" style={{ marginBottom: 12 }}>
       </p>
 

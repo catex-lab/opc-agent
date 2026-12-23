@@ -105,10 +105,14 @@ export function PermissionRulesPanel() {
   const introDetail = `${t('settings.permission.introDetail')}${note ? ` ${note}` : ''}`;
 
   return (
-    <div className="space-y-4" data-permission-rules-panel>
+    <div data-permission-rules-panel>
+      {/* 2026-12-23：分区标题 = 导航标签；「自定义规则」降为组标题（次级）。
+          间距不再靠 space-y-4 一把梭：标题自带 12px 下边距。 */}
+      <h2 className="tc-settings-heading">{t('settings.section.permission')}</h2>
+
       {/* T3-2：三段机制说明缩成一行 intro；全文（deny 优先级 + 适用范围 + 服务端附言）
           收进同一枚 ⓘ —— 这些是「第一次配置才需要」的背景，不值得常驻占四行。 */}
-      <div className="flex items-start gap-1.5">
+      <div className="mb-4 flex items-start gap-1.5">
         <p className="text-body" style={{ color: 'var(--td-text-color-secondary)' }}>
           {t('settings.permission.intro')}
         </p>
@@ -118,8 +122,8 @@ export function PermissionRulesPanel() {
         />
       </div>
 
-      {/* T3-1：组一标题。分区内容区不再有大标题（T1-1），组标题就是本组的第一行。 */}
-      <h2 className="tc-section-title">{t('settings.permission.groupRules')}</h2>
+      {/* T3-1：组一标题。 */}
+      <h3 className="tc-settings-group-title">{t('settings.permission.groupRules')}</h3>
 
       <div className="space-y-3">
         {rules.length === 0 && !loading && (
@@ -220,7 +224,7 @@ export function PermissionRulesPanel() {
         ))}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="mt-4 flex flex-wrap items-center gap-3">
         {/* A124：加号原来写成裸 svg + mr-1，落在文字基线上，实测比按钮中心高 3px。
             改走 TDesign 的 icon 插槽 —— 对齐由组件负责，不再靠手写 margin 猜。 */}
         <TcButton

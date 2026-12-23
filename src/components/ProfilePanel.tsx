@@ -98,11 +98,7 @@ export function ProfilePanel() {
         }}
       />
 
-      <div className="mb-4">
-        <h2 className="text-lg font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
-          {t('settings.profile.title')}
-        </h2>
-      </div>
+      <h2 className="tc-settings-heading">{t('settings.profile.title')}</h2>
 
       {/* 头像 + 昵称一行：左边一颗大头像，右边昵称输入框。
           不用卡片包起来 —— 这个分区只有两项，包卡片会显得很空。

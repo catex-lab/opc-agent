@@ -24,27 +24,37 @@
  * listbox / option、aria-expanded、aria-activedescendant 等）。
  */
 
-/* 分区标题：只做文字、不加卡片，靠留白分段。
-   参考图里标题（14px / 600）与上一行之间隔了一次行分隔线 + 一段留白，
-   下方只留 12px 就接内容。本仓库一次只渲染一个分区，标题就是内容首行，
-   所以上边距取 0（那 48px 在参考图里属于「上一分区末尾」），否则首屏会
-   白掉近 50px。 */
-.opc-settings-section-title {
-  margin: 0 0 12px;
-  font-size: var(--text-body-lg);
-  line-height: 20px;
-  font-weight: 600;
-  color: var(--td-text-color-primary);
-}
-
 /* 一行设置：主标签在左、控件右对齐；说明单独占下方一行。
    分隔线用 --tc-edge-strong（深色 8.5% 白 ≈ rgb(64,64,66)，参考图实测
-   rgb(70,70,71) / 底 rgb(44,44,46)，同一档低对比）。 */
+   rgb(70,70,71) / 底 rgb(44,44,46)，同一档低对比）。
+
+   2026-12-23：分隔线只画在**相邻两行之间**（`+` 兄弟选择器）。原来每行都带
+   border-top，导致分区标题/组标题下面紧贴着一条线、把标题和它的内容切开；
+   行内边距也从 17px 收到 16px（8pt 网格）。紧跟标题的第一行由下面那条
+   `:is(...)` 规则去掉上内边距与分隔线。 */
 .opc-enum-setting {
-  padding: 17px 0;
-  border-top: 1px solid var(--tc-edge-strong);
+  padding: var(--space-4) 0;
   /* 用容器查询判断「这一行还放不放得下标题 + 下拉」，比媒体查询更准：
      设置面板的可用宽度受导航栏、模态宽度和内边距共同影响，不等于视口宽。 */
+  container-type: inline-size;
+}
+
+.opc-enum-setting + .opc-enum-setting {
+  border-top: 1px solid var(--tc-edge-strong);
+}
+
+.opc-enum-setting:is(
+  .tc-settings-heading + *,
+  .tc-settings-group-title + *,
+  .tc-settings-heading-row + *
+) {
+  border-top: none;
+  padding-top: 0;
+}
+
+/* 整块设置容器（启动与检测）：只借容器查询，不画行分隔线与行内边距 ——
+   那是单行 .opc-enum-setting 的东西，整页复用会让页顶多出一条通栏横线。 */
+.opc-settings-stack {
   container-type: inline-size;
 }
 
@@ -69,7 +79,7 @@
 .opc-enum-setting__title {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -78,9 +88,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-body-lg);
-  line-height: 20px;
-  font-weight: 500;
+  /* 2026-12-23：字号/行高/字重改走条目主标签令牌（--tc-type-item-* 14/20/500），
+     原来手写 20px 行高 + 500 字重，改一档令牌要来这里同步。 */
+  font-size: var(--tc-type-item-size);
+  line-height: var(--tc-type-item-line);
+  font-weight: var(--tc-type-item-weight);
   color: var(--td-text-color-primary);
 }
 
@@ -305,40 +317,4 @@
   }
 }
 
-/* 登录配置右上「刷新」：次级描边按钮。
-   参考图（1.5× 截图）实测按钮 105×46px、图标 19px、文字 18px、左右内边距 18px，
-   换算到 CSS px：70×30.7 → 高 30、图标 13、字 12、内边距 12；圆角取参考图约
-   6px 全分辨率像素并归到我们既有 6px 档。只作用于这一颗按钮。
-   热区：30px 高（≥ 24px 可访问性下限），不靠负 margin 缩视觉。 */
-.t-button--variant-outline.opc-refresh-login {
-  height: 30px !important;
-  min-height: 30px !important;
-  padding: 0 12px !important;
-  border-radius: 6px !important;
-  font-size: 12px !important;
-  line-height: 18px !important;
-  min-width: 0 !important;
-}
-
-.opc-refresh-login .t-button__text {
-  font-size: 12px !important;
-}
-
-.opc-refresh-login .t-button__icon svg,
-.opc-refresh-login svg {
-  width: 13px !important;
-  height: 13px !important;
-}
-
-/* hover 保持中性：不跟随全局 outline 的品牌色描边，只抬一层底色。 */
-.opc-refresh-login:hover {
-  border-color: var(--td-component-stroke) !important;
-  color: var(--td-text-color-primary) !important;
-  background-color: var(--td-bg-color-component) !important;
-}
-
-.opc-refresh-login:disabled {
-  background-color: transparent !important;
-  border-color: var(--td-component-stroke) !important;
-}
 

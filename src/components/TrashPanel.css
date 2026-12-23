@@ -53,15 +53,11 @@
   min-width: 0;
 }
 
-/* 不用 <h2>：`[data-settings-panel] h2` 被统一钉成 14/400，而页头标题
-   要的是 15/500 这一档（与 ProfilePanel 的 h2 同档，靠类名自己写） */
-.tc-trash-title {
-  margin: 0;
-  font-size: var(--text-title);
-  font-weight: 500;
-  line-height: var(--leading-tight);
-  color: var(--td-text-color-primary);
-  white-space: nowrap;
+/* 页头标题走设置页统一的分区标题类 `.tc-settings-heading`（14/600 primary）——
+   2026-12-23 之前这里自己写了一套 15/500（.tc-trash-title），是 12 个分区里唯一
+   一个 15px 档。行内变体 `--inline` 去掉下外边距，让标题与数量/保留期同一基线。 */
+.tc-trash-head .tc-settings-heading {
+  margin-bottom: 0;
 }
 
 .tc-trash-count {

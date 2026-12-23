@@ -650,8 +650,8 @@ export function ModelChannelSettings() {
     <div className="space-y-6" data-model-channels>
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <h2 className="tc-section-title">{t('settings.channel.title')}</h2>
-          <p className="tc-hint mt-1">{t('settings.channel.desc')}</p>
+          <h2 className="tc-settings-heading">{t('settings.channel.title')}</h2>
+          <p className="tc-hint">{t('settings.channel.desc')}</p>
         </div>
         <TcButton
           className="shrink-0"
@@ -694,7 +694,7 @@ export function ModelChannelSettings() {
         <p className="tc-hint">{t('settings.channel.loading')}</p>
       ) : channels.length === 0 ? (
         <div className="tc-card p-5" data-channel-empty>
-          <div className="tc-section-title">{t('settings.channel.empty')}</div>
+          <div className="tc-type-item">{t('settings.channel.empty')}</div>
           <p className="tc-hint mt-1">{t('settings.channel.emptyHint')}</p>
         </div>
       ) : (
@@ -833,7 +833,7 @@ export function ModelChannelSettings() {
       {draft && (
         <div className="tc-card tc-card--lg p-5 space-y-5" data-channel-form>
           <div className="flex items-center justify-between">
-            <h3 className="tc-section-title">
+            <h3 className="tc-type-item">
               {draft.id ? t('settings.channel.form.edit') : t('settings.channel.form.new')}
             </h3>
             <TcButton intent="text" onClick={closeEditor} aria-label={t('settings.channel.cancel')}>
@@ -977,7 +977,7 @@ export function ModelChannelSettings() {
           <div data-channel-field="scope" className="space-y-3">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <h4 className="tc-section-title">{t('settings.channel.scopeTitle')}</h4>
+                <h4 className="tc-type-item">{t('settings.channel.scopeTitle')}</h4>
                 <p className="tc-hint mt-1">{t('settings.channel.scopeHint')}</p>
               </div>
               <label className="flex shrink-0 items-center gap-2">
@@ -1118,8 +1118,8 @@ export function ModelChannelSettings() {
       <div className="space-y-3" data-tool-keys>
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <h3 className="tc-section-title">{t('settings.channel.toolTitle')}</h3>
-            <p className="tc-hint mt-1">{t('settings.channel.toolDesc')}</p>
+            <h3 className="tc-settings-group-title">{t('settings.channel.toolTitle')}</h3>
+            <p className="tc-hint">{t('settings.channel.toolDesc')}</p>
           </div>
           <TcButton
             className="shrink-0"
@@ -1205,7 +1205,7 @@ export function ModelChannelSettings() {
 
         {toolDraft && (
           <div className="tc-card p-5 space-y-4" data-tool-key-form>
-            <h4 className="tc-section-title">
+            <h4 className="tc-type-item">
               {toolDraft.id ? t('settings.channel.form.edit') : t('settings.channel.toolAdd')}
             </h4>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

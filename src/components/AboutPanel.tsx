@@ -53,7 +53,7 @@
  *
  * ── 2026-11-18 T8 重排（拆「关于 / 隐私」两组）──────────────────
  * 效果图 14 的口径：关于（版本 / 更新 / 支持 / 入口 / 法务）在前，
- * 隐私整组挪到页尾，组间通栏分割线 + 组标题（「关于」用 tc-section-title；
+ * 隐私整组挪到页尾，组间通栏分割线 + 组标题（「关于」用设置页组标题 tc-settings-group-title；
  * 隐私组的标题由带图标的「隐私」眉标承担 —— a141 按眉标文案定位，不能拆）。
  * 身份焦点区加了组标题，所以 hero 外面多包了一层 div：a141 断言「hero 是
  * 其父元素的第一个子节点」，组标题必须在 hero 的父元素之外。
@@ -237,10 +237,11 @@ export default function AboutPanel() {
     <div className="tc-about-v3">
       {/* ── T8-1（UI 优化 2026-11-18）：拆「关于 / 隐私」两组 ──────────
           关于（版本 / 更新 / 支持 / 入口 / 法务）在前，隐私整组挪到页尾，
-          组间通栏分割线。组标题用 tc-section-title（与外观 / 登录配置的
-          分组标题同款）；隐私组的组标题由带图标的「隐私」眉标承担
+          组间通栏分割线。2026-12-23：分区标题 = 导航标签「关于与隐私」，
+          「关于」降为组标题；隐私组的组标题由带图标的「隐私」眉标承担
           （verify:a141 按这三条眉标文案 + 图标定位，不能改名拆掉）。 */}
-      <h2 className="tc-section-title">{t('settings.about.groupAbout')}</h2>
+      <h2 className="tc-settings-heading">{t('settings.section.about')}</h2>
+      <h3 className="tc-settings-group-title">{t('settings.about.groupAbout')}</h3>
 
       {/* 内层包一层的理由：verify:a141 断言「身份焦点是其父元素的第一个
           子节点」—— 组标题必须在 hero 的父元素之外。 */}
