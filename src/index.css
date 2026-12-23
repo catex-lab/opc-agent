@@ -6730,6 +6730,85 @@ html[data-opc-glass='1'] [data-composer-send] {
   }
 }
 
+/* ===== 通讯录：探测进度条 + 骨架行（方案 A） =====
+   探测中只占一条单行进度（旋转指示 + 计数 + 取消）与 2px 进度条；
+   列表里未出结果的条目用骨架行占位（最多 5 行），不再逐行写「探测中… 查看详情」。
+   闪烁复用上面的 tc-skel-pulse，并遵守 reduced-motion。 */
+.tc-probe-spin {
+  animation: tc-probe-spin 1s linear infinite;
+}
+
+@keyframes tc-probe-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tc-probe-bar {
+  height: 2px;
+  border-radius: 2px;
+  background-color: var(--tc-fill-hover);
+  overflow: hidden;
+}
+
+.tc-probe-bar-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 2px;
+  background-color: var(--td-brand-color);
+  transform-origin: left center;
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.tc-contact-skel-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  animation: tc-skel-pulse 1.4s ease-in-out infinite;
+}
+
+.tc-contact-skel-avatar {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 50%;
+  background-color: var(--tc-fill-hover);
+}
+
+.tc-contact-skel-lines {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tc-contact-skel-line {
+  display: block;
+  width: 46%;
+  height: 12px;
+  border-radius: 6px;
+  background-color: var(--tc-fill-hover);
+}
+
+.tc-contact-skel-line.is-short {
+  width: 26%;
+  height: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tc-probe-spin {
+    animation: none;
+  }
+  .tc-probe-bar-fill {
+    transition: none;
+  }
+  .tc-contact-skel-row {
+    animation: none;
+  }
+}
+
 /* ══════════ 输入区 v2（2026-11-21 定版四图；2026-12-02 改实底底栏）══════════
  *
  * 输入卡本体（[data-composer-card]）自带实底色，

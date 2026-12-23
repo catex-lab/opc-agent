@@ -230,6 +230,8 @@ const AGENTS_FOR_INSTALL = [
 
 /** 当前生效的名册夹具：默认用老夹具（无产品族字段），[3c] 段会换成带字段的那份 */
 let CURRENT_AGENTS = AGENTS;
+/** [3g] 探测轮次夹具：默认 null（与真实后端一致），该段临时设为 running 快照 */
+let CURRENT_PROBE_ROUND = null;
 
 const MODELS = [  { modelId: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', description: '均衡，日常首选' },
   { modelId: 'claude-opus-4-1', name: 'Claude Opus 4.1', description: '最强推理' },
@@ -289,11 +291,33 @@ await ctx.route('**/api/**', async route => {
   const json = o => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
   if (url.includes('/api/chat')) return route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: {"type":"done"}\n' });
   if (url.includes('/api/permission-response')) return json({ ok: true });
+  if (url.includes('/api/agents/probe/cancel')) {
+    // [3g] 取消探测：轮次立即结束、条目落 cancelled，供「已取消 · 重新探测」断言
+    CURRENT_PROBE_ROUND = {
+      ...CURRENT_PROBE_ROUND,
+      running: false,
+      finishedAt: Date.now(),
+      settled: CURRENT_PROBE_ROUND?.total ?? 0,
+      queued: 0,
+      runningCount: 0,
+      items: (CURRENT_PROBE_ROUND?.items ?? []).map(it => ({
+        ...it,
+        phase: 'cancelled',
+        finishedAt: Date.now(),
+        retryable: true,
+      })),
+    };
+    CURRENT_AGENTS = CURRENT_AGENTS.map(a => ({
+      ...a,
+      status: { availability: 'not-installed', installed: false, probeState: 'cancelled' },
+    }));
+    return json({ ok: true });
+  }
   if (url.includes('/api/agents/probe')) {
     PROBE_HITS++;
-    return json({ agents: CURRENT_AGENTS });
+    return json({ agents: CURRENT_AGENTS, probeRound: CURRENT_PROBE_ROUND });
   }
-  if (/\/api\/agents(\?|$)/.test(url)) return json({ agents: CURRENT_AGENTS });
+  if (/\/api\/agents(\?|$)/.test(url)) return json({ agents: CURRENT_AGENTS, probeRound: CURRENT_PROBE_ROUND });
   if (/\/api\/models/.test(url)) return json({ models: MODELS });
   if (/\/api\/sessions\/[^/]+$/.test(url)) {
     const id = url.split('/api/sessions/')[1].split('?')[0];
@@ -1136,6 +1160,92 @@ ok(
   (await page.locator('[data-agent-credential-inline]').count()) === 1,
   'key 类就地展开凭据编辑器（取/存/清 + 连通性 + 模型）'
 );
+
+// ============= [3g] 方案 A：探测中单行进度 + 骨架行，结束后才出引导 =============
+console.log('\n[3g] 探测进行中：单行进度条 + 骨架行 + 不叠引导横幅');
+{
+  const probingAgents = ['antigravity', 'claude', 'codex', 'cursor', 'opencode'].map((id, i) => ({
+    id,
+    name: ['Antigravity CLI', 'Claude Code', 'Codex', 'Cursor', 'OpenCode'][i],
+    vendor: 'v',
+    kind: 'cli',
+    icon: id,
+    color: '#555555',
+    description: '探测中夹具',
+    capabilities: ['chat'],
+    status: { availability: 'unknown', probeState: 'probing' },
+  }));
+  CURRENT_AGENTS = probingAgents;
+  CURRENT_PROBE_ROUND = {
+    round: 1,
+    running: true,
+    startedAt: Date.now(),
+    finishedAt: null,
+    total: probingAgents.length,
+    settled: 0,
+    queued: probingAgents.length,
+    runningCount: 0,
+    retrying: 0,
+    failed: 0,
+    items: probingAgents.map(a => ({
+      agentId: a.id,
+      phase: 'queued',
+      attempt: 0,
+      maxAttempts: 3,
+      startedAt: null,
+      finishedAt: null,
+      nextRetryAt: null,
+      retryable: false,
+    })),
+  };
+
+  await go('/');
+  await page.locator('nav button[aria-label="通讯录"]').click();
+  await page.waitForTimeout(1200);
+
+  const probing = await page.evaluate(() => {
+    const round = document.querySelector('[data-contacts-probe-round]');
+    const bar = round?.querySelector('[role="progressbar"]');
+    return {
+      roundVisible: !!round,
+      progressText: (document.querySelector('[data-contacts-probe-progress]')?.textContent || '').trim(),
+      cancel: !!document.querySelector('[data-contacts-probe-cancel]'),
+      bar: bar
+        ? {
+            now: bar.getAttribute('aria-valuenow'),
+            max: bar.getAttribute('aria-valuemax'),
+          }
+        : null,
+      skeletons: document.querySelectorAll('[data-contact-skeleton]').length,
+      rows: document.querySelectorAll('.tc-list-item[data-agent-row]').length,
+      banner: document.querySelectorAll('[data-get-agents-banner]').length,
+      listText: (document.querySelector('[data-contacts-list]')?.innerText || ''),
+    };
+  });
+
+  ok(probing.roundVisible, '探测中：出现单行进度条区域');
+  ok(probing.progressText === '正在探测本机 Agent 0/5', '探测中：进度文案为计数形式（无「约需 20 秒 / 排队」）', probing.progressText);
+  ok(probing.cancel, '探测中：有取消入口');
+  ok(probing.bar?.now === '0' && probing.bar?.max === '5', '探测中：进度条带 aria-valuenow / max', JSON.stringify(probing.bar));
+  ok(probing.skeletons === 5, '探测中：未出结果的条目用骨架行占位', `skeletons=${probing.skeletons}`);
+  ok(probing.rows === 0, '探测中：未出结果的条目不渲染成可点行');
+  ok(!/探测中…/.test(probing.listText), '探测中：列表不再逐行重复「探测中…」', probing.listText.replace(/\n/g, ' ').slice(0, 60));
+  ok(probing.banner === 0, '探测中：不显示「都还没就绪 · 查看怎么获取」引导（避免两块横幅叠加）');
+
+  await page.locator('[data-contacts-probe-cancel]').click();
+  await page.waitForTimeout(800);
+  const canceled = await page.evaluate(() => ({
+    roundVisible: !!document.querySelector('[data-contacts-probe-round]'),
+    canceledVisible: !!document.querySelector('[data-contacts-probe-canceled]'),
+    canceledText: (document.querySelector('[data-contacts-probe-canceled]')?.textContent || '').trim(),
+    reprobe: !!document.querySelector('[data-contacts-probe-reprobe]'),
+    banner: document.querySelectorAll('[data-get-agents-banner]').length,
+  }));
+  ok(!canceled.roundVisible, '取消后：探测进度条收起');
+  ok(canceled.canceledVisible && /已取消探测/.test(canceled.canceledText), '取消后：出现「已取消探测」可恢复提示', canceled.canceledText);
+  ok(canceled.reprobe, '取消后：提供「重新探测」入口');
+  ok(canceled.banner === 1, '探测结束后仍 0 就绪：这时才出现「都还没就绪」引导（恰好一条）');
+}
 
 // ============= [4] 控制台 ==============
 console.log('\n[4] 控制台');

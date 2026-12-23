@@ -40,7 +40,7 @@ import { useGroupAvatar, useGroupAvatarImage } from '../sessionFlags';
 import { MENU_ITEM_CLASS } from './menuItem';
 import { agentStatusViewOf, diagnosticActionOf, type ComingSoonAgent, type RegisteredAgent, type Session } from '../types';
 import { agentReadyOf, sortAgents } from '../agentSort';
-import { formatProbeRoundProgress, type ProbeRoundSnapshot } from '../agentProbe';
+import type { ProbeRoundSnapshot } from '../agentProbe';
 import { useTranslation, type MessageKey } from '../i18n';
 import { api } from '../api';
 
@@ -227,6 +227,8 @@ export function ContactsPanel({
   const [getAgentsOpen, setGetAgentsOpen] = useState(false);
   /** 右上角「+」的下拉（发起群聊 / 重新探测） */
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  /** 方案 A：取消探测后保留一条可恢复提示，直到下一次探测开始或用户点重新探测 */
+  const [probeCanceled, setProbeCanceled] = useState(false);
   /**
    * A223：手动添加 CLI Agent 弹窗。editingId 非空 = 编辑模式
    * （从自定义条目的右键菜单进入）。
@@ -279,6 +281,46 @@ export function ContactsPanel({
   const total = agents.length;
   /** 一条都没就绪 = 真正的新用户场景（安装包里不带任何 CLI），值得在列表顶上提示 */
   const readyCount = agents.filter(a => a.status.availability === 'ready').length;
+  /** 探测进行中（手动全量探测或后台启动轮次） */
+  const probeActive = probing || probeRound?.running === true;
+  // 新一轮探测开始后，上一次「已取消」提示自动让位
+  useEffect(() => {
+    if (probeActive) setProbeCanceled(false);
+  }, [probeActive]);
+  /**
+   * 方案 A：探测中的条目用骨架行占位，已出结果的条目正常渲染。
+   * 阶段以服务端轮次快照为准；没有逐项快照（刚发起、尚未返回）时视为全部待探测。
+   */
+  const pendingAgentIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!probeActive) return ids;
+    if (probeRound && probeRound.running && probeRound.items.length > 0) {
+      for (const item of probeRound.items) {
+        if (item.phase === 'queued' || item.phase === 'running' || item.phase === 'retry-wait') {
+          ids.add(item.agentId);
+        }
+      }
+    } else {
+      for (const a of agents) ids.add(a.id);
+    }
+    return ids;
+  }, [probeActive, probeRound, agents]);
+  const probeRoundText =
+    probeRound && probeRound.total > 0
+      ? t('contacts.probingCount', { settled: probeRound.settled, total: probeRound.total })
+      : t('contacts.probingShort');
+  const probeRatio =
+    probeRound && probeRound.total > 0
+      ? Math.min(1, Math.max(0, probeRound.settled / probeRound.total))
+      : 0;
+  const handleCancelProbe = () => {
+    setProbeCanceled(true);
+    onCancelProbe?.();
+  };
+  const handleReprobeAfterCancel = () => {
+    setProbeCanceled(false);
+    onProbe();
+  };
   // 「获取 Agent」只收**还没有就绪**的条目：已经能用的不重复推荐。
   // 未安装 / 待设置的 Agent 虽然也在名册里显示状态行，但正是获取清单要引导的对象，
   // 不能算作「通讯录里已有」（2026-12-03 整链 verify:header-contacts 抓到的口径回归）。
@@ -605,35 +647,80 @@ export function ContactsPanel({
         </div>
       )}
 
-      {/* P1：探测轮次进度。以前只有「手动全量重探」的 probing 布尔；现在后台
-          启动轮次 / 自定义名单轮次也显示进度与取消入口（每项都有终态或明确
-          重试状态，轮次跑完前可随时取消）。 */}
-      {(probing || probeRound?.running) && (
+      {/* P1 + 方案 A：探测轮次进度。
+          以前是一块两行的蓝色卡片（「约需 20 秒…」+「已确认/排队」），与下面
+          的「都还没就绪」横幅叠成两块占掉首屏，列表每行还重复「探测中…」。
+          现在收成一条单行进度：旋转指示 + 「正在探测本机 Agent 3/17」+ 取消，
+          下面一条 2px 进度条；列表里未出结果的条目用骨架行占位（最多 5 行），
+          不再逐行写「探测中… 查看详情」。「都还没就绪」引导只在探测结束后
+          且确实 0 就绪时才出现。 */}
+      {probeActive && (
         <div
-          className="mx-3 mt-2 rounded-lg px-2.5 py-1.5 text-secondary"
-          style={{ backgroundColor: 'var(--td-brand-color-light)', color: 'var(--td-brand-color)' }}
+          className="mx-3 mt-2"
           data-contacts-probe-round
           data-probe-round-state={probeRound?.running ? 'running' : 'starting'}
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="min-w-0 flex-1">{t('contacts.probing')}</span>
+          <div className="flex items-center gap-2 text-caption">
+            <Loader2
+              size={12}
+              aria-hidden="true"
+              className="tc-probe-spin shrink-0"
+              style={{ color: 'var(--td-brand-color)' }}
+            />
+            <span
+              className="min-w-0 flex-1 truncate tabular-nums"
+              style={{ color: 'var(--td-text-color-primary)' }}
+              data-contacts-probe-progress
+            >
+              {probeRoundText}
+            </span>
             {onCancelProbe && (
               <button
                 type="button"
-                onClick={onCancelProbe}
+                onClick={handleCancelProbe}
                 data-contacts-probe-cancel
+                aria-label={t('contacts.cancelProbe')}
+                title={t('contacts.cancelProbe')}
                 className="shrink-0 underline decoration-dotted underline-offset-2"
-                style={{ color: 'var(--td-brand-color)' }}
+                style={{ color: 'var(--td-text-color-secondary)' }}
               >
-                {t('contacts.cancelProbe')}
+                {t('contacts.probeCancelShort')}
               </button>
             )}
           </div>
-          {formatProbeRoundProgress(probeRound) && (
-            <div className="mt-0.5" data-contacts-probe-progress>
-              {formatProbeRoundProgress(probeRound)}
+          {probeRound && probeRound.total > 0 && (
+            <div
+              className="tc-probe-bar mt-2"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={probeRound.total}
+              aria-valuenow={probeRound.settled}
+              aria-label={probeRoundText}
+            >
+              <div className="tc-probe-bar-fill" style={{ transform: `scaleX(${probeRatio})` }} />
             </div>
           )}
+        </div>
+      )}
+
+      {/* 方案 A：取消探测后给一条可恢复的提示，而不是瞬间消失 */}
+      {!probeActive && probeCanceled && tab === 'agents' && (
+        <div
+          className="mx-3 mt-2 flex items-center justify-between gap-2 text-caption"
+          data-contacts-probe-canceled
+        >
+          <span style={{ color: 'var(--td-text-color-secondary)' }}>
+            {t('contacts.probeCanceled')}
+          </span>
+          <button
+            type="button"
+            onClick={handleReprobeAfterCancel}
+            data-contacts-probe-reprobe
+            className="shrink-0 underline decoration-dotted underline-offset-2"
+            style={{ color: 'var(--td-brand-color)' }}
+          >
+            {t('contacts.reprobe')}
+          </button>
         </div>
       )}
 
@@ -643,8 +730,10 @@ export function ContactsPanel({
             安装包里只有定义、没有任何 CLI，所以他看到的是整列灰点。
             不提示的话，用户会以为应用坏了，而不是"需要自己装"。
             只在这一种情况下出现（readyCount === 0）：只要有一条能用，
-            这条提示就变成噪音，改从「+ → 获取 Agent」进。 */}
-        {tab === 'agents' && total > 0 && readyCount === 0 && (
+            这条提示就变成噪音，改从「+ → 获取 Agent」进。
+            方案 A：探测进行中先不显示 —— 否则和进度条叠成两块横幅；
+            等这一轮跑完仍 0 就绪再出现。 */}
+        {!probeActive && tab === 'agents' && total > 0 && readyCount === 0 && (
           <button
             type="button"
             onClick={() => setGetAgentsOpen(true)}
@@ -711,7 +800,7 @@ export function ContactsPanel({
               />
             ) : (
             <div className="flex flex-col gap-0.5">
-              {visibleAgents.map(agent => (
+              {visibleAgents.filter(agent => !pendingAgentIds.has(agent.id)).map(agent => (
                 <ContactRow
                   key={agent.id}
                   agent={agent}
@@ -731,6 +820,16 @@ export function ContactsPanel({
                       }
                     : hideMenuOf(agent))}
                 />
+              ))}
+              {/* 方案 A：未出结果的条目用骨架行占位（最多 5 行），
+                  不再逐行重复「探测中… 查看详情」 */}
+              {Array.from({
+                length: Math.min(
+                  5,
+                  visibleAgents.filter(agent => pendingAgentIds.has(agent.id)).length
+                ),
+              }).map((_, index) => (
+                <ContactRowSkeleton key={`contact-skel-${index}`} />
               ))}
             </div>
           )}
@@ -904,6 +1003,22 @@ interface ContactRowProps {
  * 悬停有底色反馈，箭头在 300px 的窄栏里只是把名称的可读宽度又切掉一截，
  * 属于「解释一个已经说清楚的事」。可点性靠 hover 态和 `title` 承担。
  */
+/**
+ * 探测中的占位行（方案 A）：形状贴近真实行（42px 圆头像 + 名称条），
+ * 真实结果到达时不会出现结构跳一下。不可点、不进无障碍树。
+ */
+function ContactRowSkeleton() {
+  return (
+    <div className="tc-contact-skel-row" data-contact-skeleton aria-hidden="true">
+      <span className="tc-contact-skel-avatar" />
+      <span className="tc-contact-skel-lines">
+        <span className="tc-contact-skel-line" />
+        <span className="tc-contact-skel-line is-short" />
+      </span>
+    </div>
+  );
+}
+
 function ContactRow({ agent, onViewDetail, onEdit, onRemove, onHide, onOpenLogin, pinned, onTogglePin }: ContactRowProps) {
   const { t } = useTranslation();
   const remarks = useAgentRemarks();
