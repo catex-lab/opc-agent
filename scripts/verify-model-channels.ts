@@ -149,8 +149,8 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
 // [1] 分档表契约：17 家、协议筛选、置灰原因
 // ══════════════════════════════════════════════════════════════════
 {
-  const PHASE1 = ['workbuddy', 'codex', 'claude', 'qwen'];
-  const PHASE2 = ['opencode', 'deveco', 'hermes', 'deepseek-harness', 'pi', 'antigravity', 'kimicli', 'grok'];
+  const PHASE1 = ['workbuddy', 'codex', 'claude'];
+  const PHASE2 = ['opencode', 'deveco', 'hermes', 'deepseek-harness', 'pi', 'antigravity', 'kimicli', 'grok', 'qwen'];
   const PHASE0 = ['cursor', 'qoder', 'qoder-cn', 'zcode', 'devin-cli'];
 
   const ids = CHANNEL_AGENT_TARGETS.map(t => t.agentId);
@@ -168,15 +168,15 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
   for (const id of PHASE1) ok(channelTarget(id)?.method !== 'write-file', `分档表：${id} 第一期不靠写配置`);
   for (const id of PHASE2) eq(channelTarget(id)?.method, 'write-file', `分档表：${id} 走写配置文件`);
 
-  eq(channelEligibleAgents(['chat']), ['workbuddy', 'qwen'], '协议筛选：chat → WorkBuddy / Qwen Code');
+  eq(channelEligibleAgents(['chat']), ['workbuddy'], '协议筛选：chat → WorkBuddy（Qwen Code 已转第二期写配置）');
   eq(channelEligibleAgents(['anthropic']), ['claude'], '协议筛选：anthropic → Claude Code');
   eq(channelEligibleAgents(['responses']), ['codex'], '协议筛选：responses → Codex');
   eq(
     channelEligibleAgents(['chat', 'anthropic']),
-    ['workbuddy', 'claude', 'qwen'],
+    ['workbuddy', 'claude'],
     '协议筛选：多协议取并集且按分档表顺序'
   );
-  eq(channelEligibleAgents(['chat', 'anthropic', 'responses']), ['workbuddy', 'codex', 'claude', 'qwen'], '协议筛选：三种全选只放出 4 家');
+  eq(channelEligibleAgents(['chat', 'anthropic', 'responses']), ['workbuddy', 'codex', 'claude'], '协议筛选：三种全选只放出 3 家');
 
   // 反向：不匹配必须置灰且写明原因，而不是悄悄可勾
   {
@@ -199,7 +199,7 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
     eq(agentChannelEligibility(antigravity, ['chat', 'anthropic', 'responses']).reason, 'gemini-only', 'Antigravity：只认 Gemini 格式');
     eq(agentChannelEligibility(antigravity, ['chat']).selectable, false, 'Antigravity：任何通用协议都不可勾');
 
-    for (const id of ['opencode', 'deveco', 'hermes', 'deepseek-harness', 'pi', 'kimicli', 'grok']) {
+    for (const id of ['opencode', 'deveco', 'hermes', 'deepseek-harness', 'pi', 'kimicli', 'grok', 'qwen']) {
       eq(agentChannelEligibility(channelTarget(id)!, ['chat']).reason, 'write-file-phase2', `写配置类：${id} 第一期置灰写明第二期`);
     }
     eq(agentChannelEligibility(channelTarget('cursor')!, ['chat']).reason, 'no-byok', '不支持类：Cursor CLI 无 BYOK');
@@ -218,13 +218,13 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
   // 作用域：selected 与可勾集合取交集；all 只放当前协议可勾的
   eq(
     effectiveScopeAgents(['chat'], { mode: 'selected', agents: ['workbuddy', 'qwen', 'claude', 'grok'] }),
-    ['workbuddy', 'qwen'],
-    '作用域：selected 只保留协议可勾的（多勾的 claude/grok 被滤掉）'
+    ['workbuddy'],
+    '作用域：selected 只保留协议可勾的（多勾的 qwen/claude/grok 被滤掉）'
   );
   eq(
     effectiveScopeAgents(['chat'], { mode: 'all' }),
-    ['workbuddy', 'qwen'],
-    '作用域：all 只放当前协议可勾的两家，不放写配置类'
+    ['workbuddy'],
+    '作用域：all 第一期只放 WorkBuddy，不放写配置类'
   );
   eq(effectiveScopeAgents(['anthropic'], { mode: 'all' }), ['claude'], '作用域：all + anthropic 只放 Claude');
   eq(effectiveScopeAgents(['chat'], { mode: 'selected', agents: [] }), [], '作用域：默认空选 = 谁都不给');
@@ -452,17 +452,15 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
   ok(agentSdkEnv('qwen').CODEBUDDY_API_KEY === undefined, 'SDK 覆盖层：未勾选的 Qwen 也被抹掉 CODEBUDDY_API_KEY');
   ok(agentSdkEnv('workbuddy').CODEBUDDY_API_KEY === KEY_A, 'SDK 覆盖层：WorkBuddy 拿到通道 Key');
 
-  // Qwen Code 三件套（chat 通道 → OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL）
+  // Qwen Code 已转第二期写配置（~/.qwen/settings.json 受管 providers 段）：
+  // 原第一期 OPENAI_* 三件套注入契约实测不成立（该构建忽略 OPENAI_* env），
+  // 现在通道对 Qwen 不注入任何变量，写文件路另走授权确认（见写配置闸门）。
   const qwenCh = createChannel(chatChannel({
     name: 'Qwen 通道', apiKey: KEY_Q, baseUrl: 'https://qwen-channel.example.com/v1',
     models: ['qwen-max', 'qwen-plus'], scope: { mode: 'selected', agents: ['qwen'] },
   }));
-  eq(channelEnvFor('qwen'), {
-    OPENAI_API_KEY: KEY_Q,
-    OPENAI_BASE_URL: 'https://qwen-channel.example.com/v1',
-    OPENAI_MODEL: 'qwen-max',
-  }, '注入：Qwen Code 拿到三件套（Key / base_url / 首个模型名）');
-  eq(agentSpawnEnv('qwen').OPENAI_MODEL, 'qwen-max', '子进程 env：Qwen 拿到 OPENAI_MODEL');
+  eq(channelEnvFor('qwen'), {}, '写配置转档：Qwen Code 不再拿 OPENAI_* 注入三件套');
+  eq(agentSpawnEnv('qwen').OPENAI_MODEL, undefined, '子进程 env：Qwen 不再拿 OPENAI_MODEL');
   ok(agentSpawnEnv('claude').OPENAI_API_KEY === undefined, '子进程 env：Claude 里不出现 OPENAI_API_KEY（宿主同名被剔除）');
   ok(agentSpawnEnv('codex').OPENAI_API_KEY !== KEY_Q, '白名单：未勾选的 Codex 不会拿到 Qwen 通道的 Key');
   eq(agentSpawnEnv('codex').OPENAI_API_KEY, 'host-openai-1234567890', '透传：Codex 仍能读到自己宿主声明的 OPENAI_API_KEY（不误伤）');
@@ -547,14 +545,13 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
     '作用域 all：当前阶段放出所有协议匹配的 Agent（含写配置类）'
   );
   eq(channelEnvFor('workbuddy').CODEBUDDY_API_KEY, KEY_ALL, '作用域 all：WorkBuddy 生效（后保存的通道优先）');
-  eq(channelEnvFor('qwen').OPENAI_API_KEY, KEY_ALL, '作用域 all：Qwen 生效');
-  ok(Object.keys(channelEnvFor('opencode')).length === 0, '作用域 all：写配置类 OpenCode 第一期仍不生效');
+  ok(channelEnvFor('qwen').OPENAI_API_KEY === undefined, '作用域 all：Qwen 转写配置后不再注入 OPENAI_*');
+  ok(Object.keys(channelEnvFor('opencode')).length === 0, '作用域 all：写配置类 OpenCode 不注入 env');
   ok(channelEnvFor('claude').OPENAI_API_KEY === undefined, '作用域 all：协议不匹配的 Claude 不会拿到这条 chat 通道');
 
-  // 模型清单：只给作用域内 Agent 下发通道模型
-  eq(channelModelEntriesFor('qwen').map(m => m.id), ['all-model'], '模型清单：Qwen 看到通道模型');
-  ok(channelModelEntriesFor('qwen')[0].source.includes('全员 chat 通道'), '模型清单：来源写明通道名');
-  eq(channelModelEntriesFor('opencode'), [], '模型清单：写配置类不下发');
+  // 模型清单：注入类按作用域下发；写配置类必须真实写过配置才下发（防假控件）
+  eq(channelModelEntriesFor('opencode'), [], '模型清单：写配置类未写不下发');
+  eq(channelModelEntriesFor('qwen'), [], '模型清单：Qwen 未写配置不下发（转档后同样走写配置门槛）');
 
   // 凭据闸：应用内通道 / 工具 Key 都算「有凭据」
   ok(channelProvidesEnvName('GEMINI_API_KEY'), '凭据闸：工具 Key 变量名可查');

@@ -92,18 +92,19 @@ export interface ChannelAgentTarget {
   envKeys?: readonly string[];
   /** 注入时写入的 base_url 变量名 */
   baseUrlEnv?: string;
-  /** 注入时写入「通道首个模型名」的变量名（Qwen Code 三件套的 OPENAI_MODEL） */
-  modelEnv?: string;
 }
 
 /**
  * 17 家分档（顺序与定义表一致）。
  *
- * 第一期可用（4 家）：
- *   - WorkBuddy / Claude Code / Qwen Code：环境变量注入，仅 OPC 内
+ * 第一期可用（3 家）：
+ *   - WorkBuddy / Claude Code：环境变量注入，仅 OPC 内
  *   - Codex：启动参数（`-c openai_base_url`），仅 OPC 内；写配置让 CLI 也能用放第二期
- * 第二期落地（8 家写配置文件）：OpenCode / DevEco Code / Hermes / DeepSeek Harness /
- *   Pi / Antigravity / Kimi Code CLI / Grok Build
+ * 第二期落地（9 家写配置文件）：OpenCode / DevEco Code / Hermes / DeepSeek Harness /
+ *   Pi / Antigravity / Kimi Code CLI / Grok Build / Qwen Code
+ *   （Qwen Code 原第一期走 OPENAI_* 注入，实测 1.0.0-preview.2 完全忽略这些
+ *   env —— 改写 `~/.qwen/settings.json` 受管 `providers` 段；apiKey 为全体系
+ *   唯一明文特例，见 channel-writers qwen 分支注释）
  * 不能同步（5 家）：Cursor CLI / Qoder / Qoder CN / ZCode / Devin CLI
  */
 export const CHANNEL_AGENT_TARGETS: readonly ChannelAgentTarget[] = [
@@ -219,13 +220,9 @@ export const CHANNEL_AGENT_TARGETS: readonly ChannelAgentTarget[] = [
   {
     agentId: 'qwen',
     name: 'Qwen Code',
-    method: 'inject',
+    method: 'write-file',
     protocols: ['chat'],
-    phase: 1,
-    envKeys: ['OPENAI_API_KEY'],
-    baseUrlEnv: 'OPENAI_BASE_URL',
-    modelEnv: 'OPENAI_MODEL',
-    note: 'opc-only',
+    phase: 2,
   },
   {
     agentId: 'grok',

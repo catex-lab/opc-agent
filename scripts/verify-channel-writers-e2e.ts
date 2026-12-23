@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 模型通道第二期 · 沙箱真机验证（不碰用户真实配置 / 凭据）。
  *
  * 对每家写配置目标：
@@ -65,6 +65,8 @@ const COMMANDS: Record<string, Array<[string, string[]]>> = {
   'deepseek-harness': [],
   grok: [['grok', ['models']], ['grok', ['--help']]],
   antigravity: [['agy', ['models']], ['agy', ['--help']]],
+  // qwen 1.0.0-preview.2 的 --list-models 只读枚举受管 providers 段（真机实测）
+  qwen: [[path.join(os.homedir(), '.qwen', 'bin', 'qwen', 'qwen.exe'), ['--list-models']]],
 };
 
 function run(cmd: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs = 15_000) {
@@ -142,7 +144,10 @@ for (const spec of CHANNEL_WRITER_SPECS) {
       continue;
     }
     const written = fs.readFileSync(file, 'utf8');
-    if (written.includes(FAKE_KEY) || !written.includes(ref)) {
+    // qwen 是唯一明文特例（providers.apiKey 只认字面量，见 channel-writers qwen 分支）；
+    // 其余家写入文件里出现明文 Key 即判红。ref 通用检查保留（qwen 的 __opcChannels 里也有）。
+    const literalOk = spec.agentId === 'qwen';
+    if ((!literalOk && written.includes(FAKE_KEY)) || !written.includes(ref)) {
       rows.push({ agentId: spec.agentId, verdict: '不过', detail: '明文 Key 落盘或变量名引用缺失' });
       continue;
     }

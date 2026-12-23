@@ -51,8 +51,16 @@ export interface WriterSpec {
   posixRoot: 'home';
   format: WriterFormat;
   protocols: readonly ChannelProtocol[];
-  /** 配置里引用密钥环境变量的写法 */
-  refStyle: 'toml-env-key' | 'toml-api-key-env' | 'jsonc-brace-env' | 'json-dollar-env' | 'yaml-dollar-brace' | 'yaml-apiKeyEnv' | 'gemini-env';
+  /** 配置里引用密钥环境变量的写法；`qwen-literal` = 特例明文（见 renderManagedContent qwen 分支） */
+  refStyle:
+    | 'toml-env-key'
+    | 'toml-api-key-env'
+    | 'jsonc-brace-env'
+    | 'json-dollar-env'
+    | 'yaml-dollar-brace'
+    | 'yaml-apiKeyEnv'
+    | 'gemini-env'
+    | 'qwen-literal';
 }
 
 /**
@@ -105,6 +113,11 @@ export const CHANNEL_WRITER_SPECS: readonly WriterSpec[] = [
     winRoot: 'userprofile', posixRoot: 'home', format: 'json',
     protocols: [], refStyle: 'gemini-env',
   },
+  {
+    agentId: 'qwen', configPath: '.qwen/settings.json', overridePath: 'settings.json', homeEnv: 'QWEN_CONFIG_DIR',
+    winRoot: 'userprofile', posixRoot: 'home', format: 'json',
+    protocols: ['chat'], refStyle: 'qwen-literal',
+  },
 ];
 
 const SPEC_BY_ID = new Map(CHANNEL_WRITER_SPECS.map(s => [s.agentId, s]));
@@ -124,9 +137,11 @@ export function channelRefEnvName(channelId: string): string {
  * 会话里必须存「CLI 自己枚举出来的完整引用」才能命中受管 provider；与
  * `renderManagedContent()` 共用 `managedKey()`，杜绝「写配置一种格式、菜单下发
  * 另一种格式」再次分叉（真机只读枚举逐家钉死）：
- *   - opencode / deveco / kimicli：`opc-<channelId>/<model>`（provider/model）；
+ *   - opencode / deveco / kimicli / qwen：`opc-<channelId>/<model>`（provider/model；
+ *     qwen `--list-models` 实测输出 `model (opc-<id>/<model>)`，全引用与裸名都能命中，
+ *     统一用全引用与其它家对齐）；
  *   - grok：`opc-<channelId>-<model>`（`grok models` 实测连字符）；
- *   - 注入类（workbuddy / claude / qwen）与其它的裸名：直接打到 baseUrl，无 provider 前缀。
+ *   - 注入类（workbuddy / claude）与其它的裸名：直接打到 baseUrl，无 provider 前缀。
  *
  * 只应给**已写配置**的写配置类目标下发带前缀引用；未写配置的受管 provider 不存在，
  * 发了就是假控件（调用方 `channelModelEntriesFor` 已按 `writtenTargetsOf` 限定）。
@@ -137,6 +152,7 @@ export function channelModelRefOf(agentId: string, channelId: string, model: str
     case 'opencode':
     case 'deveco':
     case 'kimicli':
+    case 'qwen':
       return `${key}/${model}`;
     case 'grok':
       return `${key}-${model}`;
@@ -431,6 +447,31 @@ export function renderManagedContent(
           stampMeta(obj, refEnvName);
         },
       };
+    case 'qwen':
+      return {
+        patch: obj => {
+          const providers =
+            (obj.providers && typeof obj.providers === 'object' ? obj.providers : {}) as Record<string, unknown>;
+          providers[key] = {
+            type: 'openai-compatible',
+            baseUrl: channel.baseUrl,
+            // 唯一明文特例：qwen 1.0.0-preview.2 的 providers.apiKey 只认字面量 ——
+            // 校验正则 /\$\{[^}]+\}/ 专门拒绝未解析占位符，`$VAR` 原样进 Bearer 头，
+            // 没有任何 env 解析（二进制逆向 + 真机 mock 双向钉死）。其余 9 家全走
+            // refEnvName env 引用；qwen 的 ~/.qwen/ 本就是它自家凭据目录（oauth
+            // token 明文同目录），泄露面与现状一致。settings.json 是 qwen 与用户
+            // 共用的活文件，受管段只增删 providers["opc-<id>"] 这一个键。
+            apiKey: channel.apiKey.trim(),
+            protocol: 'openai',
+            authType: 'bearer',
+            models: channel.models.map(m => ({ model: m })),
+          };
+          obj.providers = providers;
+          // 真机验证过：qwen settings schema 容忍 __opcChannels 未知顶层键，
+          // 走标准归属元数据（与 pi/hermes 同构），不用 deveco 那种键名归属。
+          stampMeta(obj, refEnvName);
+        },
+      };
     default:
       throw new Error(`尚未实现写配置适配器：${spec.agentId}`);
   }
@@ -488,10 +529,13 @@ export function verifyWrittenText(
   written: string
 ): { ok: true } | { ok: false; error: string } {
   const ref = channelRefEnvName(channel.id);
-  if (written.includes(channel.apiKey.trim()) && channel.apiKey.trim().length >= 8) {
+  const literalKeyOk = spec.agentId === 'qwen';
+  if (!literalKeyOk && written.includes(channel.apiKey.trim()) && channel.apiKey.trim().length >= 8) {
     return { ok: false, error: '明文 Key 落进了对方配置文件（已回滚）' };
   }
-  if (!written.includes(ref)) return { ok: false, error: '写后文件里找不到变量名引用（已回滚）' };
+  if (!literalKeyOk && !written.includes(ref)) {
+    return { ok: false, error: '写后文件里找不到变量名引用（已回滚）' };
+  }
   if (!written.includes(channel.baseUrl)) return { ok: false, error: '写后文件里找不到接口地址（已回滚）' };
   if (spec.format === 'toml') {
     const has = hasMarkedSection(written, channel.id);

@@ -531,7 +531,6 @@ function targetEnv(target: ReturnType<typeof channelTarget>, channel: ModelChann
   const out: Record<string, string> = {};
   for (const envName of target.envKeys ?? []) out[envName] = key;
   if (target.baseUrlEnv) out[target.baseUrlEnv] = baseUrl;
-  if (target.modelEnv && channel.models.length > 0) out[target.modelEnv] = channel.models[0];
   return out;
 }
 
