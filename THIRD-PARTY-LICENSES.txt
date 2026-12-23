@@ -21,7 +21,7 @@ OPC Agent — 随安装包分发的第三方组件许可清单
 许可字段），打包时跟着父包一起进安装包。它们列在各自父包的「内嵌子包」下，
 许可与署名按**它自己的**声明算，不能只记父包。
 
-组件数：274　许可分布：MIT × 231 · BSD-2-Clause × 12 · Apache-2.0 × 11 · ISC × 9 · BSD-3-Clause × 6 · SEE LICENSE IN README.md × 1 · SEE LICENSE IN LICENSE.md × 1 · (MPL-2.0 OR Apache-2.0) × 1 · Unlicense × 1 · 0BSD × 1
+组件数：275　许可分布：MIT × 231 · BSD-2-Clause × 12 · Apache-2.0 × 11 · ISC × 10 · BSD-3-Clause × 6 · SEE LICENSE IN README.md × 1 · SEE LICENSE IN LICENSE.md × 1 · (MPL-2.0 OR Apache-2.0) × 1 · Unlicense × 1 · 0BSD × 1
 
 许可全文：各组件在自己的 npm 包里随附 LICENSE 文件，npm 公开源可下载。
 本项目不修改这些组件的源码（`patches/node-pty+1.1.0.patch` 仅调整本地构建参数，
@@ -1386,6 +1386,11 @@ xmlchars 2.2.0
   许可：MIT
   版权：Copyright Louis-Dominique Dubeau and contributors to xmlchars
   来源：前端打包（Vite 内联进 dist）
+
+yaml 2.9.1
+  许可：ISC
+  版权：Copyright Eemeli Aro <eemeli@gmail.com>
+  来源：后端依赖（原样进 app.asar）
 
 zod 3.25.76
   许可：MIT

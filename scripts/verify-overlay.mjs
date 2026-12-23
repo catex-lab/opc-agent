@@ -122,16 +122,41 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 await mkdir(OUT, { recursive: true });
 
-// ── 菜单层级契约（2026-12-02；2026-12-08 更新）───────────────────────
+// ── 菜单层级契约（2026-12-02 建立；2026-12-08 更新；2026-12-23 补二级浮层档）──
 // 原判据钉的是过程吸顶条 `.pf-dock-top`（z-index 41）与头部下拉的层级差。
 // Phase 3 删掉四态吸顶面板后，页面里**不再有 z-41 的过程浮层**，吸顶契约
-// 随 `panelGeometry.ts` 一起退役；这里只剩下半段 —— 头部下拉必须在浮层档
-// z-[60]（它在弹窗/portal 之上，这条仍然成立且仍有人会改坏）。
-for (const file of ['ChatHeader.tsx', 'GroupChatHeader.tsx']) {
-  const src = await readFile(join(ROOT, 'src/components', file), 'utf8');
+// 随 `panelGeometry.ts` 一起退役；头部下拉必须在浮层档 z-[60]（在弹窗/portal 之上）。
+// bc9383e 起群聊头部多了「二级浮层」——锚定在一级下拉项下方的原因气泡
+// （data-chat-worktree-hint），必须严格高于所属的一级下拉，故用 z-[70]。
+// 按 data-* 钩子逐个钉层级，不靠「把所有 tc-glass 一把抓成 z-[60]」，
+// 也不允许「把一级下拉一起抬到 70」蒙混过关。
+{
+  const src = await readFile(join(ROOT, 'src/components', 'ChatHeader.tsx'), 'utf8');
   const menus = [...src.matchAll(/className="tc-glass[^"]*?(z-\[\d+\]|z-\d+)(?:\s|")/g)].map(m => m[1]);
   ok(menus.length > 0 && menus.every(z => z === 'z-[60]'),
-    `${file}：头部下拉都在浮层档 z-[60]`, menus.join(', ') || '没找到');
+    'ChatHeader.tsx：头部下拉都在浮层档 z-[60]', menus.join(', ') || '没找到');
+}
+{
+  const src = await readFile(join(ROOT, 'src/components', 'GroupChatHeader.tsx'), 'utf8');
+  // 从 data-* 钩子回退到所在 <div 的起点、前进到它的第一个 '>'，取这一段里的 z-[N]
+  const zOf = hook => {
+    const i = src.indexOf(hook);
+    if (i < 0) return null;
+    const chunk = src.slice(src.lastIndexOf('<div', i), src.indexOf('>', i));
+    return chunk.match(/z-\[\d+\]|z-\d+/)?.[0] ?? null;
+  };
+  const primary = ['data-chat-overflow-menu', 'data-orchestration-menu'];
+  const secondary = 'data-chat-worktree-hint';
+  const primaryZ = primary.map(zOf);
+  const secondaryZ = zOf(secondary);
+  ok(primary.every(Boolean) && primaryZ.every(z => z === 'z-[60]'),
+    'GroupChatHeader.tsx：一级下拉都在浮层档 z-[60]', primaryZ.join(', '));
+  ok(secondaryZ === 'z-[70]',
+    'GroupChatHeader.tsx：二级浮层（锚定在下拉项下方）在 z-[70]', String(secondaryZ));
+  const num = z => Number(String(z).replace(/[^\d]/g, ''));
+  ok(primaryZ.every(Boolean) && !!secondaryZ && num(secondaryZ) > num(primaryZ[0]),
+    '反向探针：二级浮层严格高于一级下拉（不被父下拉盖住）',
+    `${primaryZ[0]} < ${secondaryZ}`);
 }
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });

@@ -372,17 +372,28 @@ console.log('\n[3] 透明度：全局表面 + 拉到底彻底透明，文字仍�
     page.evaluate(() => {
       const cs = getComputedStyle(document.documentElement);
       /**
-       * 从计算色里取 alpha。
-       *   `rgb(255, 255, 255)`        → 1（没有 alpha 分量就是完全不透明）
-       *   `rgba(255, 255, 255, 0.878)` → 0.878
-       *   `rgba(0, 0, 0, 0)`          → 0（Chrome 把全透明统一序列化成这个）
+       * 从计算色里取 alpha，兼容两种序列化：
+       *   `rgb(255, 255, 255)`           → 1（没有 alpha 分量就是完全不透明）
+       *   `rgba(255, 255, 255, 0.878)`   → 0.878
+       *   `rgba(0, 0, 0, 0)`             → 0（Chrome 把全透明统一序列化成这个）
+       *   `color(srgb .12 .12 .12 / .65)` → 0.65（用户气泡走 color-mix(in srgb, ...)
+       *     后 background-color 在 Chrome 里序列化成 color()，不再是 rgba()）
        */
       const alphaOf = v => {
         if (!v) return null;
         const m = v.match(/rgba?\(([^)]*)\)/);
-        if (!m) return null;
-        const parts = m[1].split(/[,/]/).map(s => s.trim()).filter(Boolean);
-        return parts.length >= 4 ? Number(parts[3]) : 1;
+        if (m) {
+          const parts = m[1].split(/[,/]/).map(s => s.trim()).filter(Boolean);
+          return parts.length >= 4 ? Number(parts[3]) : 1;
+        }
+        const c = v.match(/color\(([^)]*)\)/);
+        if (c) {
+          const seg = c[1].split('/');
+          if (seg.length < 2) return 1;
+          const a = seg[1].trim();
+          return a === 'none' ? 0 : Number(a);
+        }
+        return null;
       };
       /**
        * 自定义属性是**惰性替换**的：`getPropertyValue('--tc-surface-raised')`

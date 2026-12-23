@@ -649,19 +649,29 @@ await page.waitForTimeout(1200);
     (await page.locator('[data-family-group]').count()) === 0,
     '同族分组标题已取消（Kimi 两条不再成组）'
   );
+  // 身份与顺序读稳定锚点 data-agent-row；头像会把首字母（G / A）混进 innerText，
+  // 继续用 /^Gemini/ 这类行首正则会把「排序正确」误判成红灯。
+  // innerText 只用来核对状态词，不用来判断是谁。
   const rows = await page.evaluate(() =>
-    [...document.querySelectorAll('.tc-list-item')].map(el => el.innerText.replace(/\n/g, ' ').trim())
+    [...document.querySelectorAll('.tc-list-item[data-agent-row]')].map(el => ({
+      id: el.getAttribute('data-agent-row') ?? '',
+      text: el.innerText.replace(/\n/g, ' ').trim(),
+    }))
   );
+  const ids = rows.map(r => r.id).join(',');
+  const fixtureOrder = AGENTS_WITH_FAMILY.map(a => a.id).join(',');
   ok(rows.length === 4, '四条都在同一条平铺名单里（没有折叠藏起来的行）', `rows=${rows.length}`);
   // 在线组按显示名字母序：Kimi → Kimi Code CLI → OpenCode；离线的 Gemini 排最后
-  ok(/^Kimi(?! Code)/.test(rows[0] ?? ''), '第一条是在线的 Kimi（在线优先 + 字母序）', rows[0]?.slice(0, 24));
-  ok(/^Kimi Code CLI/.test(rows[1] ?? ''), '第二条是 Kimi Code CLI（同族两条按字母序相邻）', rows[1]?.slice(0, 24));
-  ok(/^OpenCode/.test(rows[2] ?? ''), '第三条是 OpenCode（在线组内继续按字母序）', rows[2]?.slice(0, 24));
+  ok(rows[0]?.id === 'kimicode' && /^Kimi(?! Code)/.test(rows[0]?.text ?? ''), '第一条是在线的 Kimi（在线优先 + 字母序）', rows[0]?.text.slice(0, 24));
+  ok(rows[1]?.id === 'kimicli' && /Kimi Code CLI/.test(rows[1]?.text ?? ''), '第二条是 Kimi Code CLI（同族两条按字母序相邻）', rows[1]?.text.slice(0, 24));
+  ok(rows[2]?.id === 'opencode' && /OpenCode/.test(rows[2]?.text ?? ''), '第三条是 OpenCode（在线组内继续按字母序）', rows[2]?.text.slice(0, 24));
   ok(
-    /^Gemini/.test(rows[3] ?? '') && rows[3]?.includes('未登录'),
+    rows[3]?.id === 'gemini' && rows[3]?.text.includes('未登录'),
     '未登录的 Gemini 排在最后（不在线的都排在在线之后）',
-    rows[3]?.slice(0, 30)
+    rows[3]?.text.slice(0, 30)
   );
+  ok(ids === 'kimicode,kimicli,opencode,gemini', '名单按稳定锚点排序为 Kimi → Kimi Code CLI → OpenCode → Gemini', ids);
+  ok(ids !== fixtureOrder, '反向探针：最终顺序不同于夹具原始顺序（排序确实生效）', `${fixtureOrder} → ${ids}`);
 
   // 区域信息只留在资料页「身份」小节；列表行不再画 CN / INTL 角标
   const badges = await page.evaluate(() => document.querySelectorAll('[data-region-badge]').length);
@@ -729,12 +739,20 @@ await page.waitForTimeout(1200);
     (await page.locator('[data-family-group]').count()) === 0,
     'Google 同族两条也不再成组（同族分组已取消）'
   );
+  // 同 [3c]：头像首字母会进 innerText，顺序只用 data-agent-row 判定。
   const g = await page.evaluate(() =>
-    [...document.querySelectorAll('.tc-list-item')].map(el => el.innerText.replace(/\n/g, ' ').trim())
+    [...document.querySelectorAll('.tc-list-item[data-agent-row]')].map(el => ({
+      id: el.getAttribute('data-agent-row') ?? '',
+      text: el.innerText.replace(/\n/g, ' ').trim(),
+    }))
   );
+  const gIds = g.map(r => r.id).join(',');
+  const gFixtureOrder = GEMINI_PAIR.map(a => a.id).join(',');
   ok(g.length === 2, '两条都在同一条平铺名单里', `rows=${g.length}`);
-  ok(/^Antigravity CLI/.test(g[0] ?? ''), '同族两条按字母序：Antigravity CLI 在前', g[0]?.slice(0, 30));
-  ok(/^Gemini/.test(g[1] ?? ''), 'Gemini 在后（同族关系不再影响排序）', g[1]?.slice(0, 30));
+  ok(g[0]?.id === 'antigravity' && g[0]?.text.includes('Antigravity CLI'), '同族两条按字母序：Antigravity CLI 在前', g[0]?.text.slice(0, 30));
+  ok(g[1]?.id === 'gemini' && g[1]?.text.includes('Gemini'), 'Gemini 在后（同族关系不再影响排序）', g[1]?.text.slice(0, 30));
+  ok(gIds === 'antigravity,gemini', 'Google 同族按稳定锚点排序为 Antigravity CLI → Gemini', gIds);
+  ok(gIds !== gFixtureOrder, '反向探针：最终顺序不同于夹具原始顺序（排序确实生效）', `${gFixtureOrder} → ${gIds}`);
 
   await page.getByText('Antigravity CLI', { exact: true }).first().click();
   await page.waitForTimeout(700);
