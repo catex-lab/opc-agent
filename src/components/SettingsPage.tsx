@@ -2962,6 +2962,7 @@ function RemoteApprovalSection() {
 
       <div className="flex items-center gap-2">
         <TcButton
+          intent="primary"
           onClick={() => void save(!enabled).then(ok => ok && setEnabled(!enabled))}
           disabled={saving}
           data-remote-toggle

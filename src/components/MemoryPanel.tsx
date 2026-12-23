@@ -383,7 +383,7 @@ export function MemoryPanel() {
         <div className="mt-1 flex items-center justify-between">
           {counter(estimate(core), isProject ? (projectStats?.coreBudget ?? 800) : (stats?.coreBudget ?? 800))}
           {/* T2-3：按钮文案带作用域（只改文案 —— 保存目标仍由 save() 里的 scope 参数决定） */}
-          <TcButton loading={saving === 'core'} onClick={() => void save('core')}>
+          <TcButton intent="primary" loading={saving === 'core'} onClick={() => void save('core')}>
             {isProject ? t('settings.memory.saveProject') : t('settings.memory.saveGlobal')}
           </TcButton>
         </div>
@@ -415,7 +415,7 @@ export function MemoryPanel() {
         />
         <div className="mt-1 flex items-center justify-between">
           {counter(estimate(user), stats?.userBudget ?? 500)}
-          <TcButton loading={saving === 'user'} onClick={() => void save('user')}>
+          <TcButton intent="primary" loading={saving === 'user'} onClick={() => void save('user')}>
             {t('settings.memory.save')}
           </TcButton>
         </div>
@@ -519,7 +519,7 @@ export function MemoryPanel() {
               <TcButton intent="text" onClick={() => setEditing(null)}>
                 {t('settings.common.cancel')}
               </TcButton>
-              <TcButton onClick={() => void saveSkill()}>
+              <TcButton intent="primary" onClick={() => void saveSkill()}>
                 {t('settings.memory.saveSkill')}
               </TcButton>
             </div>

@@ -655,7 +655,7 @@ export function ModelChannelSettings() {
         </div>
         <TcButton
           className="shrink-0"
-          intent="primary"
+          intent="secondary"
           icon={<Plus size={16} />}
           onClick={openCreate}
           data-channel-add

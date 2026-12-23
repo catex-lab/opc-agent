@@ -533,6 +533,7 @@ export function ModelRouteSettings() {
 
           <div className="flex items-center gap-2">
             <TcButton
+              intent="primary"
               loading={busy === 'save'}
               onClick={() => void save()}
               data-model-route-save
