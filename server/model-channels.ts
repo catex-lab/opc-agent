@@ -56,6 +56,7 @@ import {
 } from '../shared/model-channel.js';
 import {
   applyChannelWrites,
+  channelModelRefOf,
   channelRefEnvName,
   previewWritePlan,
   removeChannelWrites,
@@ -917,8 +918,14 @@ export function toolKeyEnvNames(): string[] {
 /**
  * 给模型菜单用：对该 Agent 生效的通道里的模型（与 `configured` 平级下发）。
  *
- * 选中后以裸模型名下发（`parseModelRouteValue` 得到 `{ modelId }` 无 provider），
- * 地址与 Key 由通道在 spawn 时按作用域注入 —— 所以这里不登记 `model-routes.json`。
+ * 路线 A 统一契约（`channelModelRefOf`）：选中后下发的值必须与各家 CLI 接受的
+ * 完整模型引用一致 ——
+ *   - 写配置类（且确已写配置）下发带受管 provider 前缀的完整 ID
+ *     （如 `opc-ch-xxx/sensenova-6.9-flash`），`parseModelRouteValue` 解析出
+ *     `providerId` 后命中通道写进对方配置的 `opc-<id>` provider；
+ *   - 注入类（WorkBuddy / Claude / Qwen）仍下发裸名，地址与 Key 由通道在
+ *     spawn 时按作用域注入。
+ * `label` 恒用可读裸名，界面展示不被前缀污染；所以这里不登记 `model-routes.json`。
  */
 export function channelModelEntriesFor(agentId: string): Array<{
   id: string;
@@ -941,7 +948,7 @@ export function channelModelEntriesFor(agentId: string): Array<{
     .sort((a, b) => b.updatedAt - a.updatedAt)[0];
   if (!channel) return [];
   return channel.models.map(model => ({
-    id: model,
+    id: channelModelRefOf(agentId, channel.id, model),
     label: model,
     source: `模型通道 · ${channel.name}`,
     agentIds: [agentId],

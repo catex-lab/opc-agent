@@ -124,6 +124,7 @@ import { registerAgentSubagentRoutes } from "./routes/agent-subagents.js";
 import { registerCustomAgentRoutes } from "./routes/custom-agents.js";
 import { registerModelRouteRoutes } from "./routes/model-routes.js";
 import { registerModelChannelRoutes } from "./routes/model-channels.js";
+import { channelModelEntriesFor } from "./model-channels.js";
 import { registerChatRoutes, type ChatRoutesDeps } from "./routes/chat.js";
 import { registerVendorComponentRoutes } from "./routes/vendor-components.js";
 // 重做 P1：新执行层（OPC_ENGINE=v2 时才注册 /api/v2/runs/*，默认关闭）
@@ -465,7 +466,12 @@ setConfiguredModelLookup((agentId, modelId) => {
     }
     configuredCache = { at: Date.now(), byAgent };
   }
-  return configuredCache.byAgent.get(agentId)?.has(modelId) ?? false;
+  if (configuredCache.byAgent.get(agentId)?.has(modelId)) return true;
+  // 路线 A：模型通道下发的完整引用（如 `opc-ch-xxx/sensenova-6.9-flash`）要能被
+  // resolveModelForAgent（写配置类白名单）与 isStaleSdkModel（WorkBuddy 注入类）
+  // recognized，否则带 provider 前缀的通道模型一发就被静默换成默认模型。
+  // 这里实时查而非塞进 10s 缓存：通道刚保存 / 刚写配置就要能选，零延迟。
+  return channelModelEntriesFor(agentId).some(m => m.id === modelId);
 });
 
 // 健康检查

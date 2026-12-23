@@ -117,6 +117,34 @@ export function channelRefEnvName(channelId: string): string {
   return `OPC_CHANNEL_KEY_${channelId.replace(/^ch-/, '').toUpperCase().replace(/[^A-Z0-9]/g, '')}`;
 }
 
+/**
+ * 通道模型在某个 Agent 下的**完整引用 ID**（路线 A 单一数据源）。
+ *
+ * 写配置类各家 CLI 把通道模型挂在受管 provider `opc-<channelId>` 命名空间下，
+ * 会话里必须存「CLI 自己枚举出来的完整引用」才能命中受管 provider；与
+ * `renderManagedContent()` 共用 `managedKey()`，杜绝「写配置一种格式、菜单下发
+ * 另一种格式」再次分叉（真机只读枚举逐家钉死）：
+ *   - opencode / deveco / kimicli：`opc-<channelId>/<model>`（provider/model）；
+ *   - grok：`opc-<channelId>-<model>`（`grok models` 实测连字符）；
+ *   - 注入类（workbuddy / claude / qwen）与其它的裸名：直接打到 baseUrl，无 provider 前缀。
+ *
+ * 只应给**已写配置**的写配置类目标下发带前缀引用；未写配置的受管 provider 不存在，
+ * 发了就是假控件（调用方 `channelModelEntriesFor` 已按 `writtenTargetsOf` 限定）。
+ */
+export function channelModelRefOf(agentId: string, channelId: string, model: string): string {
+  const key = managedKey(channelId);
+  switch (agentId) {
+    case 'opencode':
+    case 'deveco':
+    case 'kimicli':
+      return `${key}/${model}`;
+    case 'grok':
+      return `${key}-${model}`;
+    default:
+      return model;
+  }
+}
+
 /** 解析配置文件的绝对路径；传入 env 即可落到沙箱目录。 */
 export function resolveWriterFile(spec: WriterSpec, env: NodeJS.ProcessEnv = process.env): string {
   const override = (env[spec.homeEnv] ?? '').trim();
@@ -296,6 +324,14 @@ export function renderManagedContent(
       };
     case 'kimicli': {
       const type = channel.protocols.includes('anthropic') ? 'anthropic' : 'openai';
+      // 写全量模型：ACP 的 session/new 会把 config.toml 里的 [models."<key>/<m>"]
+      // 上报成 configOptions[model]，只写 models[0] 会让其余通道模型在菜单里选不到、
+      // 下发时被归属闸拒掉（真机 Kimi 曾因 models=1 落回旧手工 provider）。
+      const modelTables = channel.models.map(m => [
+        `[models."${key}/${m}"]`,
+        `provider = ${tomlStr(key)}`,
+        `model = ${tomlStr(m)}`,
+      ].join('\n'));
       return {
         placement: 'end',
         tomlBody: [
@@ -303,24 +339,24 @@ export function renderManagedContent(
           `type = ${tomlStr(type)}`,
           `base_url = ${tomlStr(channel.baseUrl)}`,
           `api_key_env = ${tomlStr(refEnvName)}`,
-          `[models."${key}/${model}"]`,
-          `provider = ${tomlStr(key)}`,
-          `model = ${tomlStr(model)}`,
+          ...modelTables,
         ].join('\n'),
       };
     }
     case 'grok': {
       const apiBackend = channel.protocols.includes('responses') ? 'responses' : 'chat_completions';
+      // 与 channelModelRefOf('grok') 同口径：写全量模型，引用为 `opc-<id>-<model>`。
+      const modelTables = channel.models.map(m => [
+        `[model."${key}-${m}"]`,
+        `model = ${tomlStr(m)}`,
+        `base_url = ${tomlStr(channel.baseUrl)}`,
+        `name = ${tomlStr(channel.name)}`,
+        `env_key = ${tomlStr(refEnvName)}`,
+        `api_backend = ${tomlStr(apiBackend)}`,
+      ].join('\n'));
       return {
         placement: 'end',
-        tomlBody: [
-          `[model."${key}-${model}"]`,
-          `model = ${tomlStr(model)}`,
-          `base_url = ${tomlStr(channel.baseUrl)}`,
-          `name = ${tomlStr(channel.name)}`,
-          `env_key = ${tomlStr(refEnvName)}`,
-          `api_backend = ${tomlStr(apiBackend)}`,
-        ].join('\n'),
+        tomlBody: modelTables.join('\n'),
       };
     }
     case 'opencode':

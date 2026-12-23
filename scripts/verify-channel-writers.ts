@@ -27,6 +27,7 @@ import {
 import {
   CHANNEL_WRITER_SPECS,
   applyChannelWrites,
+  channelModelRefOf,
   channelRefEnvName,
   renderManagedContent,
   renderWriterText,
@@ -191,6 +192,35 @@ function writeInitial(file: string, text: string): void {
     '不适合',
     '渲染：chat 通道进不了 Codex'
   );
+
+  // 路线 A：写配置类渲染与 channelModelRefOf 契约逐字一致（写全量模型）
+  const key = `opc-${CHANNEL_ID}`;
+  eq(channelModelRefOf('deveco', CHANNEL_ID, 'model-a'), `${key}/model-a`, '契约：DevEco 完整引用 provider/model');
+  eq(channelModelRefOf('opencode', CHANNEL_ID, 'model-a'), `${key}/model-a`, '契约：OpenCode 完整引用 provider/model');
+  eq(channelModelRefOf('kimicli', CHANNEL_ID, 'model-a'), `${key}/model-a`, '契约：Kimi 完整引用 provider/model');
+  eq(channelModelRefOf('grok', CHANNEL_ID, 'model-a'), `${key}-model-a`, '契约：Grok 完整引用 provider-model');
+  eq(channelModelRefOf('workbuddy', CHANNEL_ID, 'model-a'), 'model-a', '契约：WorkBuddy 注入类仍用裸名');
+  for (const id of ['deveco', 'opencode']) {
+    const spec = writerSpecOf(id)!;
+    const rendered = renderManagedContent(spec, channelFor(spec) as never, channelRefEnvName(CHANNEL_ID));
+    const obj: Record<string, unknown> = {};
+    rendered.patch!(obj);
+    const provider = (obj.provider as Record<string, Record<string, unknown>> | undefined)?.[key];
+    const models = (provider?.models ?? {}) as Record<string, unknown>;
+    ok('model-a' in models && 'model-b' in models, `渲染 ${id}：写全量模型（与下发契约一致）`);
+    ok(Boolean(provider), `渲染 ${id}：受管 provider ${key} 存在`);
+  }
+  {
+    const spec = writerSpecOf('kimicli')!;
+    const body = renderManagedContent(spec, channelFor(spec) as never, channelRefEnvName(CHANNEL_ID)).tomlBody ?? '';
+    ok(body.includes(`[models."${key}/model-a"]`) && body.includes(`[models."${key}/model-b"]`), '渲染 Kimi：写全量模型（与下发契约一致）');
+    eq((body.match(/\[models\./g) ?? []).length, 2, '渲染 Kimi：两个模型各一条 [models.*] 表');
+  }
+  {
+    const spec = writerSpecOf('grok')!;
+    const body = renderManagedContent(spec, channelFor(spec) as never, channelRefEnvName(CHANNEL_ID)).tomlBody ?? '';
+    ok(body.includes(`${key}-model-a`) && body.includes(`${key}-model-b`), '渲染 Grok：写全量模型（与下发契约一致）');
+  }
 }
 
 // ════════════════════════════════════════════════════════════════
