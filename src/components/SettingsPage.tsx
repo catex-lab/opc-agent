@@ -966,10 +966,7 @@ export function SettingsPage({
             {/* A115（需求「设置页的菜单文字高亮、提高对比度」）：
                 子标题原来是 secondary(#737373)，压在 #f5f5f5 上约 3.6:1，
                 比正文虚一档。提到 primary，与分区标题同一刻度。 */}
-            <h3
-              className="text-body font-medium mb-3"
-              style={{ color: 'var(--td-text-color-primary)' }}
-            >
+            <h3 className="tc-settings-group-title tc-settings-group-title--strong">
               {t('settings.login.method1')}
             </h3>
 
@@ -1083,10 +1080,7 @@ export function SettingsPage({
           {/* CLI 登录（T5-3：加「打开登录终端」主按钮；文档链接降为次级文字链） */}
           <div>
             {/* A115：同「环境变量」，子标题提到 primary 提高对比度 */}
-            <h3
-              className="text-body font-medium mb-3"
-              style={{ color: 'var(--td-text-color-primary)' }}
-            >
+            <h3 className="tc-settings-group-title tc-settings-group-title--strong">
               {t('settings.login.method2')}
             </h3>
             <div className="flex items-center gap-3">
@@ -1139,10 +1133,7 @@ export function SettingsPage({
               它是排查登录问题的第一站，也是恢复话术指向的落点。
               T5-1：归入组一「WorkBuddy 登录」。 */}
           <div className="mt-8" data-workbuddy-profile-section>
-            <h3
-              className="mb-3 flex items-center gap-1.5 text-body font-medium"
-              style={{ color: 'var(--td-text-color-primary)' }}
-            >
+            <h3 className="tc-settings-group-title tc-settings-group-title--strong flex items-center gap-1.5">
               {t('settings.wbProfile.title')}
               <InfoHint
                 label={t('settings.wbProfile.hintLabel')}
@@ -1163,10 +1154,7 @@ export function SettingsPage({
               根本没有「设置环境变量」这个动作，于是名册上永远是「未登录」。
               这一节把那条路补上：填完即落盘、即重探。 */}
           <div className="mt-6" data-agent-credentials-section>
-            <h3
-              className="mb-3 flex items-center gap-1.5 text-body font-medium"
-              style={{ color: 'var(--td-text-color-primary)' }}
-            >
+            <h3 className="tc-settings-group-title tc-settings-group-title--strong flex items-center gap-1.5">
               {t('settings.login.method3')}
               <InfoHint
                 label={t('settings.login.method3HintLabel')}
@@ -1181,10 +1169,7 @@ export function SettingsPage({
               各存一半：那边存地址和模型，这边存 Key。合并到同一页之后，
               用户填完地址能立刻拉模型清单、测连通，再保存。 */}
           <div className="mt-8" data-provider-section>
-            <h3
-              className="mb-3 flex items-center gap-1.5 text-body font-medium"
-              style={{ color: 'var(--td-text-color-primary)' }}
-            >
+            <h3 className="tc-settings-group-title tc-settings-group-title--strong flex items-center gap-1.5">
               {t('settings.login.method4')}
               <InfoHint
                 label={t('settings.login.method4HintLabel')}

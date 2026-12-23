@@ -7,16 +7,19 @@
  * 还把单行设置项的类（.opc-enum-setting，自带 border-top + 17px 内边距）当整页
  * 容器复用，页顶多出一条通栏横线。
  *
- * 现在统一成两个出口：
+ * 现在统一成两个出口（组标题带一个高对比变体）：
  *   .tc-settings-heading      分区标题 = 左侧导航标签，14/600 primary，下边距 12px
  *   .tc-settings-group-title  组标题（次级），12/600 --tc-text-caption，下边距 8px
+ *   .tc-settings-group-title--strong  组标题高对比变体（A115，登录分区），档位同上，
+ *                             颜色提到 --tc-type-section-color（primary），不破对比度闸门
  *
  * 断言分四组：
  *   [A] 静态契约：标题类存在、旧写法已从设置页组件清掉、整页容器不再复用单行类
  *   [B] 12 个分区逐页：首行标题文案 === 导航标签（契约清单）、标签/字号/字重/行高/
  *       下边距完全一致、标题到首块内容恰好 12px、标题上方没有可见内容
  *   [C] 启动与检测专项：根节点无 border-top / 无上内边距，标题贴顶
- *   [D] 组标题：所有组标题同一套样式（12/600/caption），且与分区标题不同色
+ *   [D] 组标题：所有组标题同一套档位（12/600/18、下边距 8px）；普通组标题用
+ *       --tc-text-caption（与分区标题不同色），--strong 变体用 primary（守 A115 对比度）
  *
  * 期望值来源：导航标签取自 `scripts/lib/settings-sections.mjs` 的契约清单
  * （手写），不从 DOM 反推 —— 否则「标题 = 导航」会变成同义反复。
@@ -82,6 +85,13 @@ const selectCss = read('settings-select.css');
 
 ok(/\.tc-settings-heading\s*\{/.test(indexCss), 'index.css 定义 .tc-settings-heading');
 ok(/\.tc-settings-group-title\s*\{/.test(indexCss), 'index.css 定义 .tc-settings-group-title');
+ok(/\.tc-settings-group-title--strong\s*\{/.test(indexCss), 'index.css 定义 .tc-settings-group-title--strong（A115 高对比组标题变体）');
+const strongBlock = cssBlock(indexCss, '.tc-settings-group-title--strong');
+ok(
+  /color:\s*var\(--tc-type-section-color\)/.test(strongBlock) && !/font-size|font-weight|margin/.test(strongBlock),
+  '高对比变体只改颜色、不覆盖档位（字号/字重/下边距仍继承 .tc-settings-group-title）',
+  strongBlock.replace(/\s+/g, ' ').slice(0, 80)
+);
 ok(
   /\[data-settings-panel\]\s+\.tc-settings-heading\s*\{/.test(indexCss),
   '[data-settings-panel] 只钉 .tc-settings-heading（不再按 h2/h4 标签一刀切）'
@@ -134,6 +144,18 @@ const startupBody = fnBody(settingsSrc, 'StartupProbeSetting');
 ok(/className="opc-settings-stack"/.test(startupBody), '启动与检测根节点用 opc-settings-stack');
 ok(!/className="opc-enum-setting"/.test(startupBody), '启动与检测根节点不再复用单行设置项类 opc-enum-setting');
 ok(/tc-settings-heading/.test(startupBody) && /settings\.section\.startup/.test(startupBody), '启动与检测分区标题 = 导航标签');
+
+// A115 登录分区 5 处组标题：改走 --strong 变体，不再写裸 text-body font-medium + 内联 primary
+const strongH3 = [...settingsSrc.matchAll(/<h3 className="([^"]*tc-settings-group-title--strong[^"]*)">/g)].map(m => m[1]);
+ok(strongH3.length === 5, '登录分区 5 处组标题统一用 .tc-settings-group-title--strong（A115 高对比）', strongH3.length + ' 处');
+ok(
+  strongH3.every(cls => cls.includes('tc-settings-group-title')),
+  '高对比变体总是与基础 .tc-settings-group-title 同用（档位不丢）'
+);
+ok(
+  !/className="[^"]*text-body font-medium[^"]*"\s*\n\s*style=\{\{\s*color:\s*'var\(--td-text-color-primary\)'/.test(settingsSrc),
+  '登录分区不再有裸 `text-body font-medium` + 内联 primary 色的旧组标题写法'
+);
 
 const tokenGate = fs.readFileSync(join(ROOT, 'scripts/verify-uiux-tokens.mjs'), 'utf8');
 ok(
@@ -255,6 +277,7 @@ function measure(key) {
       color: gs.color,
       mb: gs.marginBottom,
       inline: g.classList.contains('tc-settings-group-title--inline'),
+      strong: g.classList.contains('tc-settings-group-title--strong'),
     };
   });
 
@@ -360,21 +383,27 @@ ok(
 );
 
 // ============= [D] 组标题 =============
-console.log('\n[D] 组标题：同一套 12/600/caption，且与分区标题不同色');
+console.log('\n[D] 组标题：档位统一 12/600/18 + 下边距 8px；普通用 caption，--strong 用 primary（守 A115）');
 const allGroups = rows.flatMap(r => r.groups.map(g => ({ key: r.key, ...g })));
 ok(allGroups.length > 0, `组标题取样 ${allGroups.length} 个`, [...new Set(allGroups.map(g => g.key))].join(' / '));
 const normalGroups = allGroups.filter(g => !g.inline);
 const inlineGroups = allGroups.filter(g => g.inline);
+// 所有组标题（含 --strong 与行内变体）档位必须完全一致 —— 这正是「同一分区不再两套档位」
 const gStyles = [...new Set(normalGroups.map(g => `${g.size}|${g.weight}|${g.lh}|${g.mb}`))];
-ok(gStyles.length === 1 && gStyles[0] === '12px|600|18px|8px', '组标题档位 = 12/600/18，下边距 8px', gStyles.join(' ; '));
+ok(gStyles.length === 1 && gStyles[0] === '12px|600|18px|8px', '所有组标题档位（含 --strong）= 12/600/18，下边距 8px', gStyles.join(' ; '));
 ok(
   inlineGroups.every(g => g.mb === '0px'),
   `组标题行内变体（${inlineGroups.length} 个）去掉下边距`,
   inlineGroups.map(g => `${g.key}:${g.text.slice(0, 8)}:${g.mb}`).join(' ')
 );
-const gColors = [...new Set(allGroups.map(g => g.color))];
-ok(gColors.length === 1, '组标题颜色一致（--tc-text-caption）', gColors.join(' ; '));
-ok(gColors.length === 1 && colors.length === 1 && gColors[0] !== colors[0], '组标题与分区标题不同色（层级可分）', `${gColors[0]} vs ${colors[0]}`);
+const strongGroups = allGroups.filter(g => g.strong);
+const plainGroups = allGroups.filter(g => !g.strong);
+ok(strongGroups.length === 5, '登录分区 5 处高对比组标题带 --strong', strongGroups.map(g => g.text).join(' / '));
+const plainColors = [...new Set(plainGroups.map(g => g.color))];
+const strongColors = [...new Set(strongGroups.map(g => g.color))];
+ok(plainColors.length === 1 && plainColors[0] === 'rgb(110, 110, 110)', '普通组标题颜色 = --tc-text-caption', plainColors.join(' ; '));
+ok(colors.length === 1 && strongColors.length === 1 && strongColors[0] === colors[0], '高对比组标题颜色 = 分区标题（primary，守 A115 对比度）', `${strongColors.join(' ; ')} vs ${colors.join(' ; ')}`);
+ok(plainColors[0] !== colors[0], '普通组标题与分区标题不同色（层级可分）', `${plainColors[0]} vs ${colors[0]}`);
 
 // ============= [E] 控制台 =============
 console.log('\n[E] 控制台无错误');

@@ -601,6 +601,15 @@ svg.t-icon {
   margin-bottom: 0;
 }
 
+/* 高对比变体（A115）：登录配置分区里的组标题，档位与 .tc-settings-group-title
+   完全一致（12/600/18、下边距 8px），只把颜色提到 primary（= --tc-type-section-color，
+   与分区标题同色）。A115 当年把这些标题从 secondary(#737373, ~3.6:1) 提到 primary
+   以满足对比度，原先写成裸 `text-body font-medium mb-3` + 内联色，导致同一分区里
+   组标题两套档位。用这个变体把「高对比」与「档位」解耦：颜色守 A115，档位守令牌。 */
+.tc-settings-group-title--strong {
+  color: var(--tc-type-section-color);
+}
+
 /* A83：标题类元素统一平衡断行（正文仍是 body 上的 pretty，两者不冲突：
    balance 优先把多行拉齐，pretty 只处理最后一行的孤字）。 */
 h1,
