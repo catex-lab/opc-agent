@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { FolderKanban, Plus, RefreshCw, Search, FolderOpen, Check, X } from 'lucide-react';
 import { EmptyState } from './EmptyState';
+import { SEARCH_PILL_CLASS } from './columnHeader';
 import type { Project } from '../types';
 import { hasNativeDialogs } from '../workspace';
 
@@ -181,10 +182,9 @@ export function ProjectPanel({
           对着空列表摆一个搜索框是纯装饰。 */}
       {projects.length > 0 && (
         <div className="shrink-0 px-3 pb-2 pt-2">
-          <div
-            className="flex h-9 items-center gap-2 rounded-full px-3"
-            style={{ backgroundColor: 'var(--td-bg-color-component)' }}
-          >
+          {/* 与通讯录/会话栏共用 SEARCH_PILL_CLASS（columnHeader.ts）：常态透明、
+              hover/focus 才浮现底色，切栏时搜索框不跳。A84 已拍板图标按钮常态无背景。 */}
+          <div className={SEARCH_PILL_CLASS}>
             <Search size={14} style={{ color: 'var(--td-text-color-placeholder)' }} />
             <input
               value={keyword}
