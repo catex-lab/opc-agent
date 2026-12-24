@@ -420,7 +420,22 @@ export function resolveLaunchTarget(binPath: string): LaunchTarget {
     return { command: binPath, prefixArgs: [], displayPath: binPath };
   }
 
-  const dir = path.dirname(binPath);
+  return resolveShimContent(content, path.dirname(binPath), binPath, 0);
+}
+
+/**
+ * 垫片正文解析内核（A / B / A2 / C 四支，判据与历史版本逐字一致）。
+ *
+ * `displayPath` 始终是最外层用户配置的 `.cmd` 路径（如 `mcode.CMD`），
+ * 即使 C) 穿透到下一层垫片也不改它 —— 展示与探测归因都对得上用户装的那个命令。
+ * `depth` 限制 CALL 转发层数，防自环 / 安装器异常导致的无限递归。
+ */
+function resolveShimContent(
+  content: string,
+  dir: string,
+  displayPath: string,
+  depth: number
+): LaunchTarget {
   const toAbs = (rel: string) => path.join(dir, rel.replace(/[\\/]/g, path.sep));
 
   // ---- A) 优先找 JS 入口 ----
@@ -433,7 +448,7 @@ export function resolveLaunchTarget(binPath: string): LaunchTarget {
       //  见 nodeExecutable 的说明）
       const localNode = path.join(dir, 'node.exe');
       const command = isFile(localNode) ? localNode : nodeExecutable();
-      return { command, prefixArgs: [scriptPath], displayPath: binPath };
+      return { command, prefixArgs: [scriptPath], displayPath };
     }
   }
 
@@ -448,7 +463,7 @@ export function resolveLaunchTarget(binPath: string): LaunchTarget {
     if (!isFile(binPathAbs)) continue;
 
     const problem = checkNativeBinary(binPathAbs) ?? undefined;
-    return { command: binPathAbs, prefixArgs: [], displayPath: binPath, problem };
+    return { command: binPathAbs, prefixArgs: [], displayPath, problem };
   }
 
   // ---- A2) 无扩展名的 node 脚本入口 ----
@@ -471,12 +486,63 @@ export function resolveLaunchTarget(binPath: string): LaunchTarget {
     return {
       command,
       prefixArgs: [scriptPath],
-      displayPath: binPath,
+      displayPath,
       ...(needNodeMode ? { env: { ELECTRON_RUN_AS_NODE: '1' } } : {}),
     };
   }
 
-  return { command: binPath, prefixArgs: [], displayPath: binPath, ...missingRefProblem(content, dir) };
+  // ---- C) 双层 CALL 转发垫片（MiniMax Code 的 mcode.cmd 这类安装器包装）----
+  // 第一层本身不含 node/cli.js 入口，而是读版本指针再 CALL 下一层：
+  //   SET /P MCODE_RELEASE=<"%~dp0current"
+  //   CALL "%~dp0releases\%MCODE_RELEASE%\.mcode-launcher.cmd" %*
+  // 下一层才是 `"<node.exe>" "%~dp0node_modules\@minimax-ai\code\cli.js" %*`。
+  // 只追 CALL 到的真实 .cmd/.bat、只展开本文件 SET /P 定义的指针变量，
+  // 不猜任意环境变量（避免把 %WINDIR% 之类误当路径），且限深防环。
+  if (depth < 2) {
+    const nextCmd = resolveCmdCallForward(content, dir);
+    if (nextCmd && path.resolve(nextCmd) !== path.resolve(displayPath)) {
+      const nextContent = readTextFile(nextCmd);
+      if (nextContent) {
+        // 下一层可能用 `%~dp0`（自带尾斜杠）；归一成 `%dp0%\` 让它命中既有
+        // SHIM_JS_RE / SHIM_BIN_RE，A/B/A2 判据一字不改即可复用。
+        const normalized = nextContent.replace(/%~dp0\\?/gi, '%dp0%\\');
+        const forwarded = resolveShimContent(normalized, path.dirname(nextCmd), displayPath, depth + 1);
+        if (forwarded.command !== nextCmd) return forwarded;
+      }
+    }
+  }
+
+  return { command: displayPath, prefixArgs: [], displayPath, ...missingRefProblem(content, dir) };
+}
+
+/**
+ * 从「CALL 转发型」垫片里解析出下一层 .cmd/.bat 的绝对路径；解析不出返回 null。
+ *
+ * 只认两类只读信号，绝不用 shell 执行垫片内容：
+ *   1. `CALL "%~dp0releases\%MCODE_RELEASE%\.mcode-launcher.cmd" %*` 里的相对路径；
+ *   2. `SET /P MCODE_RELEASE=<"%~dp0current"` 定义的指针变量（读该文件首行作值）。
+ */
+function resolveCmdCallForward(content: string, dir: string): string | null {
+  const vars: Record<string, string> = {};
+  const setPtrRe = /\bSET\s+\/P\s+([A-Za-z_][A-Za-z0-9_]*)\s*=<\s*"?%~dp0([^"\r\n]+)"?/gi;
+  let m: RegExpExecArray | null;
+  while ((m = setPtrRe.exec(content)) !== null) {
+    const ptrFile = path.join(dir, m[2].trim().replace(/[\\/]/g, path.sep));
+    const ptr = readTextFile(ptrFile);
+    if (ptr) vars[m[1].toUpperCase()] = ptr.split(/\r?\n/)[0].trim();
+  }
+
+  const callRe = /\bCALL\s+"?%~dp0([^"\r\n]+?\.(?:cmd|bat))"?/i;
+  const call = content.match(callRe);
+  if (!call) return null;
+  const expanded = call[1].replace(/%([A-Za-z_][A-Za-z0-9_]*)%/g, (full, name: string) => {
+    const val = vars[name.toUpperCase()];
+    // 未定义 / 非法指针值（含路径分隔符或引号）一律放弃，不猜
+    if (!val || /[\\/"']/.test(val)) return full;
+    return val;
+  });
+  const next = path.join(dir, expanded.replace(/[\\/]/g, path.sep));
+  return isFile(next) ? next : null;
 }
 
 /**

@@ -33,8 +33,8 @@ import devecoLogo from './assets/agent-logos/deveco.png';
 import devinLogo from './assets/agent-logos/devin.svg';
 import copilotCliLogo from './assets/agent-logos/copilot-cli.svg';
 import codebuddyCodeLogo from './assets/agent-logos/codebuddy-code.svg';
-import mimoCodeLogo from './assets/agent-logos/mimo-code.png';
-import minimaxCodeLogo from './assets/agent-logos/minimax-code.png';
+import mimoCodeLogo from './assets/agent-logos/mimo-code.svg';
+import minimaxCodeLogo from './assets/agent-logos/minimax-code.svg';
 
 export interface AgentLogo {
   /** Vite 解析后的资源地址 */
@@ -199,10 +199,11 @@ export const AGENT_LOGOS: Record<string, AgentLogo> = {
   // 2026-12-24 四家 ACP Agent 转正（键名与 descriptor.icon / Agent id 一致）。
   'copilot-cli': {
     src: copilotCliLogo,
+    // 黑白/单色标（fill=black，含白色挖空细节）：经 <img> 渲染需浅色底衬才看得清
     tile: 'light',
     fit: 'contain',
     hex: '#6e40c9',
-    source: 'GitHub Copilot 标志（simple-icons 收录，路径同 github.com 官方图标）https://github.com/github/copilot-cli',
+    source: '用户提供：GitHub Copilot 黑白 logomark（E:\\aiapp\\LOGO\\github-copilot-logomark-black.svg）',
   },
   'codebuddy-code': {
     src: codebuddyCodeLogo,
@@ -213,17 +214,19 @@ export const AGENT_LOGOS: Record<string, AgentLogo> = {
   },
   'mimo-code': {
     src: mimoCodeLogo,
-    tile: 'none',
-    fit: 'cover',
+    // 黑白/单色标（fill=currentColor）：经 <img> 渲染落成黑色字形，需浅色底衬
+    tile: 'light',
+    fit: 'contain',
     hex: '#BA7517',
-    source: 'MiMo 官网 favicon（官方 32×32 ICO 内 BMP 无损转 PNG）https://mimo.xiaomi.com/mimocode',
+    source: '用户提供：Xiaomi MiMo 黑白 symbol（E:\\aiapp\\LOGO\\xiaomi-mimo-symbol-monochrome.svg）',
   },
   'minimax-code': {
     src: minimaxCodeLogo,
+    // 黑白/单色标（fill=currentColor）：经 <img> 渲染落成黑色字形，需浅色底衬
     tile: 'light',
     fit: 'contain',
     hex: '#993556',
-    source: 'MiniMax 官网 favicon（官方 32×32 ICO 内 BMP 无损转 PNG）https://www.minimaxi.com/',
+    source: '用户提供：MiniMax 黑白 symbol（E:\\aiapp\\LOGO\\minimax-symbol-monochrome.svg）',
   },
 };
 

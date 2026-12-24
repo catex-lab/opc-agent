@@ -57,6 +57,7 @@ import {
   deleteChannel,
 } from '../server/model-channels.js';
 import { __resetCredentialCache, agentSpawnEnv } from '../server/agent-credentials.js';
+import { resolveLaunchTarget, isUnresolvedShim, nodeExecutable } from '../server/agents/probe.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SELF = path.join('scripts', 'verify-four-acp-integration.ts');
@@ -392,6 +393,73 @@ if (WITH_PROBE) {
   const green = runGate();
   ok(green.status === 0, '4-3 恢复源码后子进程重跑全绿', String(green.stderr ?? '').slice(-300));
   eq(fs.readFileSync(target, 'utf8'), backup, '4-4 definitions.ts 已逐字节恢复（探针不留痕）');
+}
+
+/* ═════════════ [5] 双层 CALL 转发垫片（MiniMax mcode.cmd 真缺陷回归） ═════════════ */
+section('[5] 双层 CALL 转发垫片解析（mcode.cmd → .mcode-launcher.cmd → node cli.js）');
+{
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-call-shim-'));
+  try {
+    const rel = '0.8.2';
+    const nextDir = path.join(tmp, 'releases', rel);
+    const cliRel = path.join('node_modules', '@minimax-ai', 'code', 'cli.js');
+    const cliAbs = path.join(nextDir, cliRel);
+    fs.mkdirSync(path.dirname(cliAbs), { recursive: true });
+    fs.writeFileSync(cliAbs, '#!/usr/bin/env node\n');
+    fs.writeFileSync(path.join(tmp, 'current'), rel + '\n');
+    fs.writeFileSync(
+      path.join(nextDir, '.mcode-launcher.cmd'),
+      '@ECHO off\r\n"%~dp0node.exe" "%~dp0' + cliRel + '" %*\r\n'
+    );
+    const outer = path.join(tmp, 'mcode.cmd');
+    fs.writeFileSync(
+      outer,
+      '@ECHO off\r\nSET /P MCODE_RELEASE=<"%~dp0current"\r\nCALL "%~dp0releases\\%MCODE_RELEASE%\\.mcode-launcher.cmd" %*\r\n'
+    );
+
+    const target = resolveLaunchTarget(outer);
+    eq(target.command.toLowerCase(), nodeExecutable().toLowerCase(), '5-1 解析出 node 解释器（非原样 .cmd）');
+    eq(path.resolve(target.prefixArgs[0] ?? ''), path.resolve(cliAbs), '5-2 prefixArgs 指向下一层真实 cli.js');
+    eq(target.displayPath, outer, '5-3 displayPath 保留最外层 mcode.cmd');
+    ok(!isUnresolvedShim(target, outer), '5-4 isUnresolvedShim 为假（守卫放行）');
+
+    // 版本指针文件缺失 → 展开不出下一层 → 退回原样，不猜路径
+    fs.rmSync(path.join(tmp, 'current'));
+    const broken = resolveLaunchTarget(outer);
+    ok(isUnresolvedShim(broken, outer), '5-5 指针缺失时退回不可解析（不猜路径）');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/* ═════════════ [6] 反向探针（真退版本）：去掉 CALL 转发 → [5] 必须变红 ═════════════ */
+if (WITH_PROBE) {
+  section('[6] 反向探针：probe.ts 去掉 CALL 转发 → 闸门必须变红');
+  const target = path.join(ROOT, 'server', 'agents', 'probe.ts');
+  const backup = fs.readFileSync(target, 'utf8');
+  const ANCHOR = 'const nextCmd = resolveCmdCallForward(content, dir);';
+  const MUTANT = 'const nextCmd = null as string | null;';
+  eq(backup.split(ANCHOR).length - 1, 1, '6-0 变异锚点在 probe.ts 中恰好命中一次');
+
+  const runGate = () =>
+    spawnSync(process.execPath, [
+      path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'),
+      path.join(ROOT, SELF),
+      '--no-probe',
+    ], { cwd: ROOT, encoding: 'utf8', timeout: 120_000, env: { ...process.env, NODE_OPTIONS: '' } });
+
+  try {
+    fs.writeFileSync(target, backup.replace(ANCHOR, MUTANT), 'utf8');
+    const red = runGate();
+    const out = `${red?.stdout ?? ''}${red?.stderr ?? ''}`;
+    ok(red.status !== 0, '6-1 变异后闸门退出码非 0', `status=${red.status}`);
+    ok(out.includes('✗ 5-1'), '6-2 精确变红在 5-1 CALL 转发断言（不是别处误红）', out.slice(-400));
+  } finally {
+    fs.writeFileSync(target, backup, 'utf8');
+  }
+  const green = runGate();
+  ok(green.status === 0, '6-3 恢复源码后子进程重跑全绿', String(green.stderr ?? '').slice(-300));
+  eq(fs.readFileSync(target, 'utf8'), backup, '6-4 probe.ts 已逐字节恢复（探针不留痕）');
 }
 
 if (failures.length) {
