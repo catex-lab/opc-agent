@@ -1,6 +1,12 @@
 # OPC Agent
 
 [![CI](https://github.com/catex-lab/opc-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/catex-lab/opc-agent/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/catex-lab/opc-agent?color=blue)](https://github.com/catex-lab/opc-agent/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/catex-lab/opc-agent/total?color=brightgreen)](https://github.com/catex-lab/opc-agent/releases)
+[![Stars](https://img.shields.io/github/stars/catex-lab/opc-agent?color=yellow)](https://github.com/catex-lab/opc-agent/stargazers)
+[![License: MIT](https://img.shields.io/badge/License-MIT-orange.svg)](./LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](https://opcagent.download)
+[![Website](https://img.shields.io/badge/website-opcagent.download-purple)](https://opcagent.download)
 
 > **Language / 语言**：[简体中文](./README.md) | English
 >

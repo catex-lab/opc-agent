@@ -5,6 +5,12 @@
 > **官网 / Website**：[opcagent.download](https://opcagent.download) · [下载最新版](https://github.com/catex-lab/opc-agent/releases/latest)
 
 [![CI](https://github.com/catex-lab/opc-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/catex-lab/opc-agent/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/catex-lab/opc-agent?color=blue)](https://github.com/catex-lab/opc-agent/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/catex-lab/opc-agent/total?color=brightgreen)](https://github.com/catex-lab/opc-agent/releases)
+[![Stars](https://img.shields.io/github/stars/catex-lab/opc-agent?color=yellow)](https://github.com/catex-lab/opc-agent/stargazers)
+[![License: MIT](https://img.shields.io/badge/License-MIT-orange.svg)](./LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](https://opcagent.download)
+[![Website](https://img.shields.io/badge/website-opcagent.download-purple)](https://opcagent.download)
 
 > **暂用名说明**：`OPC` 是本项目当前的工作名，**不是正式名称**。正式名称确定后会统一更换，届时仓库中的产品名、包名与文案会一并更新。
 
