@@ -9,8 +9,18 @@
  *   · 对话流里只留 38px 高的一行状态：`● 上一轮指令未完成` + `[查看处理]`。
  *     它跟着消息流一起滚，滚动离开再回来、切走再切回、刷新后都还在，
  *     用户始终能看出「卡在哪一步、为什么停」。
- *   · 点「查看处理」才弹出轻量对话框，承载原有全文（判定依据、推荐依据、
- *     跳过假设、自由输入说明）与三决策。宽 420、限高 60vh、超出内部滚动。
+ *   · 点「查看处理」才弹出轻量对话框，承载决策。
+ *
+ * ## 2026-12-24：弹层极简化（默认只留三样）
+ *
+ * 用户反馈原弹层「一大堆文字、不分主次、喧宾夺主」：服务端拼好的整段
+ * `detail` 被 `pre-wrap` 原样铺开，六行正文同一字号同一颜色，加上底部
+ * 三段说明，一共十行字抢同一层注意力，真正要做的决定反而埋在下面。
+ *
+ * 现在默认态只留：标题、一张「未完成的指令」引用卡、两颗按钮（推荐项带
+ * 「推荐」徽章）、一行 `跳过 · 详情`。所有解释性文案（引导、推荐依据、
+ * 判定依据、模型/目录变化、安全承诺、跳过与关闭说明）收进「详情」折叠区，
+ * 默认不出现、一条不删；文案改为按结构化字段渲染，不再整段铺 `detail`。
  *
  * ## 关闭 ≠ 决策
  *
@@ -23,12 +33,12 @@
  *     （待决项另外按会话写进 localStorage，刷新也不会丢）。
  *
  * 所以这里选择「保持未决」，而不是「按推荐项执行 + 回写假设」。
- * 只有三个决策按钮会真正作答；跳过按钮的假设写在按钮正下方，完整不省略。
+ * 只有三个决策按钮会真正作答；跳过按钮的假设写在「详情」里，完整不省略。
  *
  * ## 自由输入出口
  *
  * 确认期间用户直接在下方输入框改写指令发送，按「新建会话」处理
- * （useChat 的 sendMessage 里已有这条规则），弹层正文里也写明了。
+ * （useChat 的 sendMessage 里已有这条规则）。
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -54,8 +64,8 @@ function labelOf(t: Translate, action: 'continue' | 'fresh' | 'skip'): string {
 /**
  * 处理对话框。
  *
- * 高度上限 60vh：正文再长也不把屏幕撑爆，超出的部分在内部滚动；
- * 底部三个决策不跟着滚，用户不需要先滚到底才能作答。
+ * 高度上限 60vh：详情展开后再长也不把屏幕撑爆，超出的部分在内部滚动；
+ * 底部按钮区不跟着滚，用户不需要先滚到底才能作答。
  */
 function ResumeDialog({
   info,
@@ -68,6 +78,7 @@ function ResumeDialog({
 }) {
   const { t } = useTranslation();
   const closeRef = useRef<HTMLButtonElement>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
 
   useEffect(() => {
     closeRef.current?.focus();
@@ -95,27 +106,64 @@ function ResumeDialog({
   const freshLabel = labelOf(t, 'fresh');
   const continueLabel = labelOf(t, 'continue');
 
+  /** 推荐徽章：长在实心按钮内部（混 on-brand 淡底），不再拼进按钮文字里 */
+  const badge = (
+    <span className="tc-resume-badge" data-resume-recommended>
+      {t('chat.resume.recommended')}
+    </span>
+  );
+
   /** 推荐项用主按钮（品牌色实心），另一项是描边按钮 —— 两者都保留，不藏 */
   const freshButton = (
     <TcButton
       key="fresh"
       intent={recommendedFresh ? 'primary' : 'secondary'}
+      className="w-full"
       onClick={() => onChoose('fresh')}
     >
       {freshLabel}
-      {recommendedFresh && t('chat.resume.recommended')}
+      {recommendedFresh && badge}
     </TcButton>
   );
   const continueButton = (
     <TcButton
       key="continue"
       intent={recommendedFresh ? 'secondary' : 'primary'}
+      className="w-full"
       onClick={() => onChoose('continue')}
     >
       {continueLabel}
-      {!recommendedFresh && t('chat.resume.recommended')}
+      {!recommendedFresh && badge}
     </TcButton>
   );
+
+  /**
+   * 「详情」折叠区：默认不出现，展开后是原来那段全文的全部信息 ——
+   * 一条不删，只是按字段拆成短行，不再和主决策抢注意力。
+   */
+  const detailLines: string[] = [
+    info.askTool ? t('chat.resume.leadAskFailed') : t('chat.resume.lead'),
+  ];
+  if (info.recommendReason) {
+    detailLines.push(`${t('chat.resume.recommendBasis')}${info.recommendReason}`);
+  }
+  if (info.reason) {
+    detailLines.push(`${t('chat.resume.basis')}${info.reason}`);
+  }
+  if (info.modelChanged && info.fromModel && info.toModel) {
+    detailLines.push(t('chat.resume.modelChanged', { from: info.fromModel, to: info.toModel }));
+  }
+  if (info.cwdMismatch) {
+    detailLines.push(
+      t('chat.resume.cwdMismatch', {
+        token: info.cwdMismatch.tokenCwd,
+        session: info.cwdMismatch.sessionCwd,
+      })
+    );
+  }
+  detailLines.push(t('chat.resume.safety'));
+  detailLines.push(t('chat.resume.skipHint'));
+  detailLines.push(t('chat.resume.closeHint'));
 
   return createPortal(
     <div
@@ -132,10 +180,15 @@ function ResumeDialog({
         aria-modal="true"
         aria-labelledby="tc-resume-title"
         data-resume-dialog
-        className="tc-dialog flex w-full max-w-[420px] flex-col rounded-xl"
+        className="tc-dialog flex w-full max-w-[400px] flex-col rounded-xl"
         style={{ maxHeight: '60vh' }}
       >
-        <header className="flex items-start justify-between gap-3 px-5 pt-4">
+        <header className="flex items-center gap-2 px-5 pt-4">
+          <span
+            aria-hidden="true"
+            className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+            style={{ background: 'var(--td-warning-color)' }}
+          />
           <h2
             id="tc-resume-title"
             className="min-w-0 flex-1 text-title-lg font-semibold"
@@ -156,43 +209,79 @@ function ResumeDialog({
           </button>
         </header>
 
-        {/* 正文：原有全部信息都在这里，不因为进弹层而删减 */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-2 pt-2">
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-2 pt-3">
+          {/* 全屏唯一的视觉锚点：卡在哪条指令上，一眼就能认出 */}
           <div
-            className="whitespace-pre-wrap text-body leading-relaxed"
-            style={{ color: 'var(--td-text-color-primary)' }}
+            data-resume-quote
+            className="rounded-lg px-3 py-2.5"
+            style={{
+              backgroundColor: 'var(--td-bg-color-secondarycontainer)',
+              borderLeft: '2px solid var(--td-warning-color)',
+            }}
           >
-            {info.detail}
+            <div className="text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
+              {t('chat.resume.unfinished')}
+            </div>
+            <div
+              className="mt-0.5 whitespace-pre-wrap break-words text-body-lg"
+              style={{ color: 'var(--td-text-color-primary)' }}
+            >
+              {info.userText}
+            </div>
           </div>
-          <p className="mt-2 text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
-            {t('chat.resume.recommendBasis')}{info.recommendReason}
-          </p>
+
+          {detailOpen && (
+            <div
+              data-resume-details
+              className="mt-3 rounded-lg px-3 py-2.5 text-caption"
+              style={{
+                backgroundColor: 'var(--td-bg-color-secondarycontainer)',
+                color: 'var(--td-text-color-secondary)',
+                lineHeight: 1.7,
+              }}
+            >
+              {detailLines.map((line, i) => (
+                <p key={i} className="m-0">
+                  {line}
+                </p>
+              ))}
+            </div>
+          )}
         </div>
 
         <footer
           className="shrink-0 border-t px-5 py-3"
           style={{ borderColor: 'var(--td-component-stroke)' }}
         >
-          <div className="flex flex-wrap items-center gap-2">
-            {/* 推荐项在前：安全默认先被看到；两项都是显式决策 */}
+          {/* 推荐项在前：安全默认先被看到；两项都是显式决策 */}
+          <div className="flex flex-col gap-2">
             {recommendedFresh ? [freshButton, continueButton] : [continueButton, freshButton]}
+          </div>
+
+          <div className="mt-2 flex items-center justify-center gap-1.5 text-caption">
             <button
               type="button"
-              className="inline-flex h-8 shrink-0 items-center rounded px-2 text-caption"
-              style={{ color: 'var(--td-text-color-secondary)' }}
+              data-resume-skip
               onClick={() => onChoose('skip')}
+              className="inline-flex h-7 items-center rounded px-1.5 text-caption"
+              style={{ color: 'var(--td-text-color-secondary)' }}
             >
               {labelOf(t, 'skip')}
             </button>
+            <span aria-hidden="true" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              ·
+            </span>
+            <button
+              type="button"
+              data-resume-detail-toggle
+              aria-expanded={detailOpen}
+              onClick={() => setDetailOpen(v => !v)}
+              className="inline-flex h-7 items-center rounded px-1.5 text-caption"
+              style={{ color: 'var(--td-text-color-secondary)' }}
+            >
+              {detailOpen ? t('chat.resume.detailCollapse') : t('chat.resume.detail')}
+            </button>
           </div>
-
-          {/* 「跳过」的假设当面说清：不藏菜单、不被省略号截断，整段可读 */}
-          <p className="mt-2 text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
-            {t('chat.resume.skipHint')}
-          </p>
-          <p className="mt-1 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
-            {t('chat.resume.closeHint')}
-          </p>
         </footer>
       </div>
     </div>,

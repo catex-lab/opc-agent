@@ -5130,6 +5130,18 @@ html[data-opc-glass='1'] [data-composer-send] {
   color: var(--td-text-color-primary);
 }
 
+/* 「上一轮指令未完成」弹窗的推荐徽章：长在实心主按钮内部。
+   底色用 on-brand 混 16% —— 浅色主按钮是深底白字、深色是亮底深字，
+   同一个混色在两种主题下都是「按钮字色的淡底」，不用再分一套深色值。 */
+.tc-resume-badge {
+  padding: 3px 6px;
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--tc-on-brand) 16%, transparent);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: 1;
+}
+
 /* ── 应用 Logo（彩色徽章）在深色主题下的微调 ───────────────────────
  *
  * 2026-10-29：Logo 由「黑白同人卦」换成彩色徽章位图，`--tc-logo-tile` /
