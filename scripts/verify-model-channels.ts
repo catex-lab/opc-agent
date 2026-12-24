@@ -146,16 +146,19 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// [1] 分档表契约：17 家、协议筛选、置灰原因
+// [1] 分档表契约：21 家、协议筛选、置灰原因
 // ══════════════════════════════════════════════════════════════════
 {
   const PHASE1 = ['workbuddy', 'codex', 'claude'];
-  const PHASE2 = ['opencode', 'deveco', 'hermes', 'deepseek-harness', 'pi', 'antigravity', 'kimicli', 'grok', 'qwen'];
+  const PHASE2 = [
+    'opencode', 'deveco', 'hermes', 'deepseek-harness', 'pi', 'antigravity', 'kimicli', 'grok', 'qwen',
+    'copilot-cli', 'codebuddy-code', 'mimo-code', 'minimax-code',
+  ];
   const PHASE0 = ['cursor', 'qoder', 'qoder-cn', 'zcode', 'devin-cli'];
 
   const ids = CHANNEL_AGENT_TARGETS.map(t => t.agentId);
-  eq(ids.length, 17, '分档表：共 17 家');
-  eq(new Set(ids).size, 17, '分档表：agentId 不重复');
+  eq(ids.length, 21, '分档表：共 21 家');
+  eq(new Set(ids).size, 21, '分档表：agentId 不重复');
   eq(
     ids,
     allAgentDefs().filter(d => !isRetiredAgentId(d.descriptor.id)).map(d => d.descriptor.id),
@@ -199,9 +202,14 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
     eq(agentChannelEligibility(antigravity, ['chat', 'anthropic', 'responses']).reason, 'gemini-only', 'Antigravity：只认 Gemini 格式');
     eq(agentChannelEligibility(antigravity, ['chat']).selectable, false, 'Antigravity：任何通用协议都不可勾');
 
-    for (const id of ['opencode', 'deveco', 'hermes', 'deepseek-harness', 'pi', 'kimicli', 'grok', 'qwen']) {
+    for (const id of ['opencode', 'deveco', 'hermes', 'deepseek-harness', 'pi', 'kimicli', 'grok', 'qwen', 'copilot-cli', 'codebuddy-code', 'mimo-code']) {
       eq(agentChannelEligibility(channelTarget(id)!, ['chat']).reason, 'write-file-phase2', `写配置类：${id} 第一期置灰写明第二期`);
     }
+    eq(agentChannelEligibility(channelTarget('minimax-code')!, ['anthropic']).reason, 'write-file-phase2', '写配置类：minimax-code 对 anthropic 第一期置灰写明第二期');
+    eq(agentChannelEligibility(channelTarget('minimax-code')!, ['chat'], 2).reason, 'protocol-mismatch', '协议筛选：minimax-code 只认 anthropic，chat 通道第二期报 protocol-mismatch');
+    eq(agentChannelEligibility(channelTarget('minimax-code')!, ['anthropic'], 2).selectable, true, '协议匹配：anthropic 通道在第二期可勾 MiniMax Code');
+    eq(agentChannelEligibility(channelTarget('copilot-cli')!, ['responses'], 2).selectable, true, '协议匹配：responses 通道在第二期可勾 Copilot CLI');
+    eq(agentChannelEligibility(channelTarget('codebuddy-code')!, ['responses'], 2).reason, 'protocol-mismatch', '协议筛选：codebuddy-code 只认 chat，responses 通道第二期报 protocol-mismatch');
     eq(agentChannelEligibility(channelTarget('cursor')!, ['chat']).reason, 'no-byok', '不支持类：Cursor CLI 无 BYOK');
     eq(agentChannelEligibility(channelTarget('qoder')!, ['chat']).reason, 'own-wizard', '不支持类：Qoder 走自家向导');
     eq(agentChannelEligibility(channelTarget('qoder-cn')!, ['chat']).reason, 'own-wizard', '不支持类：Qoder CN 走自家向导');
@@ -541,8 +549,11 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
   // 注入仍只给原来的两家（见下面 channelEnvFor 断言），写文件路另走授权确认。
   eq(
     allCh.effectiveAgents,
-    ['workbuddy', 'opencode', 'deveco', 'hermes', 'deepseek-harness', 'pi', 'kimicli', 'qwen', 'grok'],
-    '作用域 all：当前阶段放出所有协议匹配的 Agent（含写配置类）'
+    [
+      'workbuddy', 'opencode', 'deveco', 'hermes', 'deepseek-harness', 'pi', 'kimicli', 'qwen', 'grok',
+      'copilot-cli', 'codebuddy-code', 'mimo-code',
+    ],
+    '作用域 all：当前阶段放出所有协议匹配的 Agent（含写配置类；minimax-code 只认 anthropic 故不在 chat 里）'
   );
   eq(channelEnvFor('workbuddy').CODEBUDDY_API_KEY, KEY_ALL, '作用域 all：WorkBuddy 生效（后保存的通道优先）');
   ok(channelEnvFor('qwen').OPENAI_API_KEY === undefined, '作用域 all：Qwen 转写配置后不再注入 OPENAI_*');

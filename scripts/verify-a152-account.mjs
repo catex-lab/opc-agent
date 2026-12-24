@@ -251,6 +251,9 @@ try {
     await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
     const goContacts = page.getByRole('button', { name: '打开通讯录' });
     if (await goContacts.count()) await goContacts.click();
+    // 与 a153 同理：本机安全中心拦 reg.exe/sc.exe 会让探测轮次永不落定、行卡骨架；
+    // 探测不是本闸门被测对象，取消后骨架让位真实行（账号数据走 API 路由）。
+    await page.locator('[data-contacts-probe-cancel]').first().click({ timeout: 10000 }).catch(() => {});
     await page.waitForSelector(`[data-agent-row="${agentId}"]`, { timeout: 60000 });
     await page.locator(`[data-agent-row="${agentId}"]`).click();
     await page.waitForSelector('[data-agent-detail-page]', { timeout: 20000 });

@@ -447,8 +447,10 @@ ok((await panel.count()) === 1, '群设置面板已打开');
 console.log('\n[3] 设置页：Agent API Key');
 
 await go('/settings');
-// 切到「登录配置」分区
-await page.getByRole('button', { name: /登录配置/ }).first().click();
+// 方案 B：「登录配置」并入「模型与连接」，凭据列表在其 login 分段
+await page.locator('[data-settings-section="connection"]').first().click();
+await page.waitForTimeout(400);
+await page.locator('[data-connection-tab="login"]').first().click();
 await page.waitForTimeout(500);
 
 ok((await page.locator('[data-agent-credentials-section]').count()) === 1, '登录配置里有「Agent API Key」分区');

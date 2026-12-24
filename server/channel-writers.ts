@@ -2,8 +2,10 @@
  * 模型通道 · 写配置文件框架（第二期，设计文档 §三/§四/§五）。
  *
  * 五条硬规矩（缺一即假功能）：
- *   1. Key 本体永不落对方文件：只写变量名引用 `OPC_CHANNEL_KEY_<SHORTID>`，
+ *   1. Key 本体默认不落对方文件：只写变量名引用 `OPC_CHANNEL_KEY_<SHORTID>`，
  *      明文 Key 仅存于 OPC 加密存储 + 作用域内 Agent 子进程 env；
+ *      唯二经二进制/真机双向核实的明文特例是 Qwen Code 与 MiniMax Code
+ *      （两家 CLI 的 apiKey 均只认字面量、拒绝 env 占位符，且目录本就是其凭据目录）；
  *   2. 写前备份：目标文件已存在则整文件复制到 `.opc-channel-backups/`，
  *      并记录写后快照；删除时若未被用户改动，直接整文件回滚备份（一字节不动）；
  *   3. 只写受管区：TOML 走 `# >>> OPC MODEL CHANNEL <id> BEGIN/END` 标记段，
@@ -60,7 +62,10 @@ export interface WriterSpec {
     | 'yaml-dollar-brace'
     | 'yaml-apiKeyEnv'
     | 'gemini-env'
-    | 'qwen-literal';
+    | 'qwen-literal'
+    | 'copilot-apikey-cmd'
+    | 'codebuddy-models-file'
+    | 'minimax-literal';
 }
 
 /**
@@ -118,6 +123,27 @@ export const CHANNEL_WRITER_SPECS: readonly WriterSpec[] = [
     winRoot: 'userprofile', posixRoot: 'home', format: 'json',
     protocols: ['chat'], refStyle: 'qwen-literal',
   },
+  // 2026-12-24 四家 ACP 转正新增写配置（路径均本机实测；override 环境变量均为对方原生覆盖变量）
+  {
+    agentId: 'copilot-cli', configPath: '.copilot/providers.json', overridePath: 'providers.json', homeEnv: 'COPILOT_HOME',
+    winRoot: 'userprofile', posixRoot: 'home', format: 'json',
+    protocols: ['chat', 'responses'], refStyle: 'copilot-apikey-cmd',
+  },
+  {
+    agentId: 'codebuddy-code', configPath: '.codebuddy/models.json', overridePath: 'models.json', homeEnv: 'CODEBUDDY_CONFIG_DIR',
+    winRoot: 'userprofile', posixRoot: 'home', format: 'json',
+    protocols: ['chat'], refStyle: 'codebuddy-models-file',
+  },
+  {
+    agentId: 'mimo-code', configPath: '.config/mimocode/mimocode.jsonc', overridePath: 'config/mimocode.jsonc', homeEnv: 'MIMOCODE_HOME',
+    winRoot: 'userprofile', posixRoot: 'home', format: 'jsonc',
+    protocols: ['chat'], refStyle: 'jsonc-brace-env',
+  },
+  {
+    agentId: 'minimax-code', configPath: '.minimax/config.yaml', overridePath: 'config.yaml', homeEnv: 'MINIMAX_DATA_DIR',
+    winRoot: 'userprofile', posixRoot: 'home', format: 'yaml',
+    protocols: ['anthropic'], refStyle: 'minimax-literal',
+  },
 ];
 
 const SPEC_BY_ID = new Map(CHANNEL_WRITER_SPECS.map(s => [s.agentId, s]));
@@ -153,9 +179,17 @@ export function channelModelRefOf(agentId: string, channelId: string, model: str
     case 'deveco':
     case 'kimicli':
     case 'qwen':
+    case 'copilot-cli':
+    case 'mimo-code':
       return `${key}/${model}`;
     case 'grok':
       return `${key}-${model}`;
+    case 'codebuddy-code':
+      // CodeBuddy ACP 的 model 选项值 = `custom-local:<models.json 的 id>`（本机实测）
+      return `custom-local:${model}`;
+    case 'minimax-code':
+      // MiniMax Code ACP 的 model 选项值 = `m:<provider>:<model>:u`（本机实测）
+      return `m:${key}:${model}:u`;
     default:
       return model;
   }
@@ -377,6 +411,7 @@ export function renderManagedContent(
     }
     case 'opencode':
     case 'deveco':
+    case 'mimo-code':
       return {
         patch: obj => {
           const providers =
@@ -393,9 +428,9 @@ export function renderManagedContent(
             models,
           };
           obj.provider = providers;
-          // DevEco 用严格 schema（实测拒绝任何额外顶层键），只能靠 `opc-<id>` 独有键归属；
-          // OpenCode 兼容顶层元数据，便于更精确地判断归属。
-          if (spec.agentId !== 'deveco') stampMeta(obj, refEnvName);
+          // DevEco 与 MiMo Code 都用严格 schema（MiMo 实测拒绝 __opcChannels 顶层键，报 Unrecognized key），
+          // 只能靠 `opc-<id>` 独有键归属；OpenCode 兼容顶层元数据，便于更精确地判断归属。
+          if (spec.agentId !== 'deveco' && spec.agentId !== 'mimo-code') stampMeta(obj, refEnvName);
         },
       };
     case 'pi':
@@ -472,6 +507,96 @@ export function renderManagedContent(
           stampMeta(obj, refEnvName);
         },
       };
+    case 'copilot-cli':
+      // 2026-12-23 实测（copilot 1.0.129）：
+      // - providers[].apiKeyCommand 会真正被执行，`node -e "console.log(process.env.VAR)"` 跨平台取到 Key；
+      // - 文件里只写变量名引用，不含明文 Key；顶层 `__opcChannels` 元数据被容忍（probe4 实测）；
+      // - 注意 `apiKeyCommand` 运行时的环境变量由 `channelWriteFileEnvFor` 注入子进程（OPC_CHANNEL_KEY_*）。
+      return {
+        patch: obj => {
+          const prevProviders = Array.isArray(obj.providers)
+            ? obj.providers.filter(
+                p => !(p && typeof p === 'object' && (p as Record<string, unknown>).name === key)
+              )
+            : [];
+          prevProviders.push({
+            name: key,
+            type: 'openai',
+            baseUrl: channel.baseUrl,
+            wireApi: channel.protocols.includes('chat') ? 'completions' : 'responses',
+            apiKeyCommand: `node -e "console.log(process.env.${refEnvName})"`,
+          });
+          obj.providers = prevProviders;
+          const prevModels = Array.isArray(obj.models)
+            ? obj.models.filter(
+                m => !(m && typeof m === 'object' && (m as Record<string, unknown>).provider === key)
+              )
+            : [];
+          for (const m of channel.models) {
+            prevModels.push({
+              id: m,
+              provider: key,
+              name: m,
+              wireModel: m,
+              capabilities: { supports: { toolCalls: true, streaming: true } },
+            });
+          }
+          obj.models = prevModels;
+          stampMeta(obj, refEnvName);
+        },
+      };
+    case 'codebuddy-code':
+      // 2026-12-23 实测（codebuddy 2.191.1）：models.json 只声明模型清单（字面量 apiKey/url 无效），
+      // 鉴权只认子进程环境变量 CODEBUDDY_API_KEY / CODEBUDDY_BASE_URL（由 channelEnvFor 合并注入）。
+      // 条目上的 `opcChannel` 标记字段与顶层 `__opcChannels` 均已实测被容忍；ACP 模型值为 `custom-local:<id>`。
+      return {
+        patch: obj => {
+          const prevModels = Array.isArray(obj.models)
+            ? (obj.models as Array<Record<string, unknown>>).filter(
+                m => !(m && typeof m === 'object' && m.opcChannel === channel.id)
+              )
+            : [];
+          for (const m of channel.models) {
+            prevModels.push({ id: m, name: m, vendor: 'OPC', opcChannel: channel.id });
+          }
+          obj.models = prevModels;
+          const prevAvail = Array.isArray(obj.availableModels)
+            ? obj.availableModels.filter(v => typeof v !== 'string' || !v.startsWith('custom-local:'))
+            : [];
+          const managedAvail = prevModels
+            .filter(m => m && typeof m === 'object' && typeof m.opcChannel === 'string')
+            .map(m => `custom-local:${String((m as Record<string, unknown>).id)}`);
+          obj.availableModels = [...new Set([...prevAvail.map(String), ...managedAvail])];
+          stampMeta(obj, refEnvName);
+        },
+      };
+    case 'minimax-code':
+      // 2026-12-23 实测（mcode 0.8.2）：
+      // - options.apiKey 只认字面量（{env:}/${} 占位均 Authentication required）→ 与 qwen 同类明文特例，
+      //   ~/.minimax/ 本就是 mcode 自家凭据目录（auth.json 明文同目录），泄露面与官方配置一致；
+      // - 必须写 defaultModel（`opc-<id>/<model>`）才能通过未订阅登录态的会话初始化；
+      // - npm 用 '@ai-sdk/anthropic'，baseURL 走 /v1/messages，请求头 x-api-key 实测鉴权通过；
+      // - 顶层 `__opcChannels` 元数据实测被容忍 → 走标准 stampMeta。
+      return {
+        patch: obj => {
+          const providers =
+            (obj.provider && typeof obj.provider === 'object' ? obj.provider : {}) as Record<string, unknown>;
+          const models: Record<string, unknown> = {};
+          for (const m of channel.models) models[m] = { name: m, tool_call: true };
+          providers[key] = {
+            name: channel.name,
+            npm: '@ai-sdk/anthropic',
+            options: {
+              apiKey: channel.apiKey.trim(),
+              baseURL: channel.baseUrl,
+            },
+            models,
+          };
+          obj.provider = providers;
+          if (channel.models[0]) obj.defaultModel = `${key}/${channel.models[0]}`;
+          stampMeta(obj, refEnvName);
+        },
+      };
     default:
       throw new Error(`尚未实现写配置适配器：${spec.agentId}`);
   }
@@ -529,21 +654,24 @@ export function verifyWrittenText(
   written: string
 ): { ok: true } | { ok: false; error: string } {
   const ref = channelRefEnvName(channel.id);
-  const literalKeyOk = spec.agentId === 'qwen';
+  const literalKeyOk = spec.agentId === 'qwen' || spec.agentId === 'minimax-code';
   if (!literalKeyOk && written.includes(channel.apiKey.trim()) && channel.apiKey.trim().length >= 8) {
     return { ok: false, error: '明文 Key 落进了对方配置文件（已回滚）' };
   }
   if (!literalKeyOk && !written.includes(ref)) {
     return { ok: false, error: '写后文件里找不到变量名引用（已回滚）' };
   }
-  if (!written.includes(channel.baseUrl)) return { ok: false, error: '写后文件里找不到接口地址（已回滚）' };
+  // CodeBuddy Code 的地址走运行时环境变量 CODEBUDDY_BASE_URL 注入（models.json 字面量 url 实测无效）
+  if (spec.agentId !== 'codebuddy-code' && !written.includes(channel.baseUrl)) {
+    return { ok: false, error: '写后文件里找不到接口地址（已回滚）' };
+  }
   if (spec.format === 'toml') {
     const has = hasMarkedSection(written, channel.id);
     return has ? { ok: true } : { ok: false, error: 'TOML 标记段缺失（已回滚）' };
   }
   try {
     const obj = parseStructured(spec, written);
-    if (spec.agentId === 'deveco') {
+    if (spec.agentId === 'deveco' || spec.agentId === 'mimo-code') {
       // 严格 schema：不写元数据，靠受管键本身判断归属
       const provider = obj.provider;
       const hit =
@@ -552,7 +680,14 @@ export function verifyWrittenText(
           : undefined;
       return hit
         ? { ok: true }
-        : { ok: false, error: 'DevEco 受管 provider 键缺失（已回滚）' };
+        : { ok: false, error: `${spec.agentId} 受管 provider 键缺失（已回滚）` };
+    }
+    if (spec.agentId === 'codebuddy-code') {
+      const arr = Array.isArray(obj.models) ? (obj.models as Array<Record<string, unknown>>) : [];
+      const allPresent = channel.models.every(m =>
+        arr.some(item => item && item.id === m && item.opcChannel === channel.id)
+      );
+      if (!allPresent) return { ok: false, error: 'CodeBuddy 受管模型条目缺失（已回滚）' };
     }
     const meta = readOpcMeta(obj);
     if (meta[channel.id]?.refEnvName !== ref) {

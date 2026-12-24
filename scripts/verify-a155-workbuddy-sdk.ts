@@ -146,9 +146,12 @@ console.log('\n[2] 源码契约：适配器与 HTTP 路由都走同一份 runtim
      要跟随官方当前活跃版本，定义表三项退为兜底快照。
      这里钉**不变量**（构造器确实做了 profile 派生）而不是整行字面量；
      匹配的是剥过注释的代码行，注释里的示例不会让它假绿。 */
-  const ctorRuntimeLine = sdk.find(l => /this\.runtime\s*=\s*resolveSdkRuntime\(/.test(l)) ?? '';
-  ok(/resolveSdkRuntime\(\s*applyWorkbuddyProfile\(\s*def\.sdk/.test(ctorRuntimeLine),
-    '★ 适配器构造器把 def.sdk 先过 applyWorkbuddyProfile 再展开运行参数');
+  // 现行为按需 getter（避免构造器死快照）：构造器只存 this.runtimeDef = def.sdk，
+  // 每次取 runtime 时走 resolveSdkRuntime(applyWorkbuddyProfile(this.runtimeDef, ...))。
+  const ctorRuntimeLine = sdk.find(l => /return resolveSdkRuntime\(/.test(l) && l.includes('applyWorkbuddyProfile(')) ?? '';
+  ok(sdk.some(l => /this\.runtimeDef\s*=\s*def\.sdk\s*\?\?\s*\{\}/.test(l)) &&
+     /resolveSdkRuntime\(\s*applyWorkbuddyProfile\(\s*this\.runtimeDef/.test(ctorRuntimeLine),
+    '★ 适配器 runtime 派生把 def.sdk 先过 applyWorkbuddyProfile 再展开运行参数');
   ok(idx.some(l => /resolveSdkRuntime\(applyWorkbuddyProfile\(findDef\(agentId\)\?\.sdk/.test(l)),
     '★ index.ts 的 sdkRuntimeFor 与构造器共用同一套 profile 派生（不会两处再分叉）');
   // 反向探针：把实现退回「直接用 def.sdk」的坏版本，新断言必须变红。

@@ -199,7 +199,7 @@ section('[1] 静态契约：定义表里的 devin-cli');
 section('[2] 转正：comingSoon 移除 + AGENT_DEFS 恰好一条 + 图标登记');
 {
   ok(!comingSoonIds().includes('devin-cli'), '2-1 comingSoon 占位清单不再含 devin-cli（已转正）');
-  eq(COMING_SOON_AGENTS.length, 6, '2-2 占位清单剩 6 家（从 7 减到 6）');
+  eq(COMING_SOON_AGENTS.length, 2, '2-2 占位清单剩 2 家（2026-12-24 四家 ACP 转正后从 6 减到 2，只剩 kiro-cli / comate-cli）');
   eq(
     AGENT_DEFS.filter(x => x.descriptor.id === 'devin-cli').length,
     1,

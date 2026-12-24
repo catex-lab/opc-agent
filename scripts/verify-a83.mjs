@@ -252,7 +252,10 @@ if (preview) {
 console.log('\n[2] 输入框聚焦：阴影抬升，边框不动');
 
 await go('/settings');
-await page.getByRole('button', { name: /登录配置/ }).first().click();
+// 方案 B：「登录配置」并入「模型与连接」，凭据输入框在其 login 分段
+await page.locator('[data-settings-section="connection"]').first().click();
+await page.waitForTimeout(400);
+await page.locator('[data-connection-tab="login"]').first().click();
 await page.waitForTimeout(500);
 await page.locator('[data-credential-toggle="doubao"]').click();
 await page.waitForTimeout(250);

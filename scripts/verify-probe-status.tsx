@@ -1024,7 +1024,8 @@ async function main() {
     ok(hasLine(hook, /const cancelAllProbes = useCallback\(/), 'hook 暴露 cancelAllProbes');
 
     const contacts = code('src/components/ContactsPanel.tsx');
-    ok(hasLine(contacts, /t\('contacts\.probing'\)/), '通讯录保留既有探测中文案');
+    ok(hasLine(contacts, /t\('contacts\.probingCount'/), '通讯录保留既有探测中文案（轮次进度）');
+    ok(hasLine(contacts, /t\('contacts\.probingShort'\)/), '通讯录保留既有探测中文案（单行短提示）');
     ok(hasLine(contacts, /data-contacts-probe-round/), '通讯录轮次进度容器锚点');
     ok(hasLine(contacts, /data-contacts-probe-cancel/), '通讯录取消探测按钮锚点');
     ok(hasLine(contacts, /data-contacts-probe-progress/), '通讯录轮次进度文案锚点');

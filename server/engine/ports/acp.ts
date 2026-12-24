@@ -365,6 +365,32 @@ export class AcpPort implements AgentPort {
           ...(optionValue ? { value: optionValue } : {}),
         });
       }
+
+      /* 2026-12-24 CodeBuddy Code / MiniMax Code：这两家的 ACP model 选项值含冒号
+         （`custom-local:<model>` / `m:<provider>:<model>:u`），`parseModelRouteValue`
+         会把它解析成无 providerId 的裸模型名而进不了上面的 provider 分支。
+         这里仅在这两家、且值精确出现在 `session/new` 列出的选项里时按原值下发
+         （两家均已本机实测 set_config_option 后请求 model 变为目标模型）。 */
+      if (
+        !ctx.modelRoute?.providerId &&
+        (this.agentId === 'codebuddy-code' || this.agentId === 'minimax-code') &&
+        typeof ctx.model === 'string' &&
+        ctx.model.trim()
+      ) {
+        const wanted = ctx.model.trim();
+        if (String(this.modelConfig?.currentValue ?? '') !== wanted) {
+          const optionValue = pickAcpModelOptionValue(this.modelConfig, { modelId: wanted, origin: 'user' });
+          if (optionValue) {
+            const modelConfigId = String(this.modelConfig?.id ?? 'model');
+            await wire.request('session/set_config_option', {
+              sessionId,
+              configId: modelConfigId,
+              value: optionValue,
+            });
+            this.modelConfig = { ...(this.modelConfig ?? {}), currentValue: optionValue };
+          }
+        }
+      }
     } catch (err) {
       // 握手失败（含模型路由归属闸拒绝）：进程必须跟着收掉。
       // 只抛错不 kill 会留下孤儿进程——下一次 open 又拉起一个，越堆越多。

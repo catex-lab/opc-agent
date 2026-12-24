@@ -245,7 +245,8 @@ if (await clickIf('button[title="通讯录"]')) {
   if (await clickIf('button[title^="查看 "]')) await sweepSurface('通讯录资料页', '基本信息');
 }
 await clickIf('button[title="聊天"]');
-if (await clickIf('button[title="设置"]')) await sweepSurface('设置页', '登录配置');
+// 方案 B 后登录配置并入「模型与连接」，文案易随分区改名漂移；按本文件约定改用设置页关闭按钮钩子。
+if (await clickIf('button[title="设置"]')) await sweepSurface('设置页', '[data-settings-close]', '[data-settings-close]');
 
 const rgb = s => s && s.startsWith('#') ? s.toLowerCase() : s;
 

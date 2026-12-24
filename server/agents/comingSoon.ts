@@ -55,22 +55,14 @@ export const COMING_SOON_STATUS_LABEL: Record<ComingSoonAgent['status'], string>
 };
 
 /**
- * 精选 6 家：全部来自 2026-11-12 生态调研中**有第一方证据**的条目。
- * （原 10 家中 deepseek-harness、grok-build/qwen-code、devin-cli 已分别于
- * 11-24、12-01、12-21 转正并从本清单移除，见下方对应注释。）
- * 不含项目已接入的 21 条（含 4 条下架保留），不含「只有 IDE 插件 / 只有云 API / 无流式输出」
+ * 精选 2 家：全部来自 2026-11-12 生态调研中**有第一方证据**的条目。
+ * （原 10 家中 deepseek-harness、grok-build/qwen-code、devin-cli、
+ * copilot-cli/codebuddy-code/mimo-code/minimax-code 已分别于
+ * 11-24、12-01、12-21、12-24 转正并从本清单移除，见下方对应注释。）
+ * 不含项目已接入的 25 条（含 4 条下架保留），不含「只有 IDE 插件 / 只有云 API / 无流式输出」
  * 的厂商（那些放进来等于承诺一个做不到的形态）。
  */
 export const COMING_SOON_AGENTS: readonly ComingSoonAgent[] = [
-  {
-    id: 'copilot-cli',
-    name: 'GitHub Copilot CLI',
-    vendor: 'GitHub · Microsoft',
-    tier: 'acp',
-    status: 'soon',
-    reason: '官方 public preview：copilot --acp --stdio，NDJSON 会话更新',
-    color: '#185FA5',
-  },
   {
     id: 'kiro-cli',
     name: 'Kiro CLI',
@@ -83,21 +75,9 @@ export const COMING_SOON_AGENTS: readonly ComingSoonAgent[] = [
   // deepseek-harness 已于 2026-11-24 转正（AGENT_DEFS，kind: 'acp'）——
   // 按本文件「真接入时用同一个 id 转正」的口径从占位清单移除。
   //
-  // grok-build / qwen-code 于 2026-12-01 接入（AGENT_DEFS 的 id 分别是
-  // `grok` / `qwen`，非同 id）：grok -p --output-format streaming-json，
-  // qwen -p -o stream-json。两条占位描述的正是已交付的 CLI 形态，
-  // 留在「即将接入 / 规划中」里会与通讯录的在线状态直接矛盾，
-  // 按同一口径移除。
+  // copilot-cli / codebuddy-code / mimo-code / minimax-code 四家已于 2026-12-24
+  // 全部以 ACP 方式真机接入（AGENT_DEFS，kind: 'acp'，id 沿用占位期命名）并移出本清单。
 
-  {
-    id: 'codebuddy-code',
-    name: 'CodeBuddy Code',
-    vendor: '腾讯',
-    tier: 'stream-json',
-    status: 'planned',
-    reason: 'CLI/ACP 形态，与现有 SDK 通道不同账号',
-    color: '#1D9E75',
-  },
   {
     id: 'comate-cli',
     name: 'Comate CLI',
@@ -106,24 +86,6 @@ export const COMING_SOON_AGENTS: readonly ComingSoonAgent[] = [
     status: 'planned',
     reason: 'comatecli -d delta-stream|event-stream，需另写解析器',
     color: '#993C1D',
-  },
-  {
-    id: 'mimo-code',
-    name: 'MiMo Code',
-    vendor: '小米',
-    tier: 'acp',
-    status: 'planned',
-    reason: 'mimo acp；无 -p，流式格式与 Claude Code 不同构',
-    color: '#BA7517',
-  },
-  {
-    id: 'minimax-code',
-    name: 'MiniMax Code',
-    vendor: 'MiniMax',
-    tier: 'acp',
-    status: 'planned',
-    reason: 'mcode acp；另有官方 SDK 可 stream/resume',
-    color: '#993556',
   },
   // devin-cli 已于 2026-12-21 转正（AGENT_DEFS，kind: 'acp'，走 `devin acp`）——
   // 按本文件「真接入时用同一个 id 转正」的口径从占位清单移除。

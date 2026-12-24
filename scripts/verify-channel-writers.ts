@@ -112,17 +112,20 @@ function writeInitial(file: string, text: string): void {
 }
 
 // ════════════════════════════════════════════════════════════════
-// [1] 九家规格与协议筛选
+// [1] 十四家规格与协议筛选
 // ════════════════════════════════════════════════════════════════
 {
   const ids = CHANNEL_WRITER_SPECS.map(s => s.agentId);
-  eq(ids.length, 10, '规格：十家写配置目标');
+  eq(ids.length, 14, '规格：十四家写配置目标');
   eq(
     ids,
-    ['codex', 'opencode', 'deveco', 'pi', 'kimicli', 'hermes', 'deepseek-harness', 'grok', 'antigravity', 'qwen'],
-    '规格：agentId 与分档表顺序一致'
+    [
+      'codex', 'opencode', 'deveco', 'pi', 'kimicli', 'hermes', 'deepseek-harness', 'grok', 'antigravity', 'qwen',
+      'copilot-cli', 'codebuddy-code', 'mimo-code', 'minimax-code',
+    ],
+    '规格：agentId 与预期顺序一致（原 10 家 + 2026-12-24 四家 ACP）'
   );
-  for (const id of ids) ok(Boolean(channelTarget(id)), `规格：${id} 在 17 家分档表里存在`);
+  for (const id of ids) ok(Boolean(channelTarget(id)), `规格：${id} 在 21 家分档表里存在`);
   for (const spec of CHANNEL_WRITER_SPECS) {
     const target = channelTarget(spec.agentId)!;
     eq([...spec.protocols], [...(target.protocols ?? [])], `规格：${spec.agentId} 协议与分档表一致`);
@@ -134,25 +137,31 @@ function writeInitial(file: string, text: string): void {
 
   eq(
     channelEligibleAgents(['chat'], CURRENT_CHANNEL_PHASE),
-    ['workbuddy', 'opencode', 'deveco', 'hermes', 'deepseek-harness', 'pi', 'kimicli', 'qwen', 'grok'],
-    '第二阶段：chat 通道开放写配置类 8 家，不含 Codex / Claude / Antigravity'
+    [
+      'workbuddy', 'opencode', 'deveco', 'hermes', 'deepseek-harness', 'pi', 'kimicli', 'qwen', 'grok',
+      'copilot-cli', 'codebuddy-code', 'mimo-code',
+    ],
+    '第二阶段：chat 通道开放写配置类 11 家 + WorkBuddy 注入（不含 Codex / Claude / Antigravity / MiniMax）'
   );
   eq(
     channelEligibleAgents(['anthropic'], CURRENT_CHANNEL_PHASE),
-    ['opencode', 'claude', 'hermes', 'deepseek-harness', 'pi', 'kimicli'],
-    '第二阶段：anthropic 通道按各家协议筛选'
+    ['opencode', 'claude', 'hermes', 'deepseek-harness', 'pi', 'kimicli', 'minimax-code'],
+    '第二阶段：anthropic 通道按各家协议筛选（新增 MiniMax Code 写配置）'
   );
   eq(
     channelEligibleAgents(['responses'], CURRENT_CHANNEL_PHASE),
-    ['codex', 'grok'],
-    '第二阶段：responses 通道只放 Codex 与 Grok'
+    ['codex', 'grok', 'copilot-cli'],
+    '第二阶段：responses 通道放 Codex、Grok 与 Copilot CLI'
   );
   eq(
     writableTargets({ protocols: ['chat'] }).map(s => s.agentId),
-    ['opencode', 'deveco', 'pi', 'kimicli', 'hermes', 'deepseek-harness', 'grok', 'qwen'],
-    '写配置目标：chat 协议下八家'
+    [
+      'opencode', 'deveco', 'pi', 'kimicli', 'hermes', 'deepseek-harness', 'grok', 'qwen',
+      'copilot-cli', 'codebuddy-code', 'mimo-code',
+    ],
+    '写配置目标：chat 协议下十一家'
   );
-  eq(writableTargets({ protocols: ['anthropic', 'chat'] }).length, 8, '写配置目标：多协议取并集不重复');
+  eq(writableTargets({ protocols: ['anthropic', 'chat'] }).length, 12, '写配置目标：多协议取并集不重复（11 家 chat + minimax-code）');
   ok(!writableTargets({ protocols: ['chat'] }).some(s => s.agentId === 'antigravity'), 'Antigravity：通用协议下不可写，不做假同步');
 
   eq(channelRefEnvName('ch-A1B2C3D4E5F6'), 'OPC_CHANNEL_KEY_A1B2C3D4E5F6', '引用变量名：小写 id 归一化为大写');
@@ -163,7 +172,9 @@ function writeInitial(file: string, text: string): void {
 // [2] 九家受管内容渲染：只写变量名引用，不含明文 Key
 // ════════════════════════════════════════════════════════════════
 {
-  for (const spec of CHANNEL_WRITER_SPECS.filter(s => s.agentId !== 'antigravity' && s.agentId !== 'qwen')) {
+  for (const spec of CHANNEL_WRITER_SPECS.filter(
+    s => !['antigravity', 'qwen', 'minimax-code', 'codebuddy-code'].includes(s.agentId)
+  )) {
     const channel = channelFor(spec);
     const rendered = renderManagedContent(spec, channel as never, channelRefEnvName(channel.id));
     const ref = channelRefEnvName(channel.id);
@@ -180,13 +191,52 @@ function writeInitial(file: string, text: string): void {
       const obj: Record<string, unknown> = {};
       rendered.patch!(obj);
       ok(JSON.stringify(obj).includes(channel.baseUrl), `渲染 ${spec.agentId}：地址存在`);
-      if (spec.agentId === 'deveco') {
-        ok(!JSON.stringify(obj).includes('__opcChannels'), '渲染 deveco：严格 schema 不放顶层元数据');
-        ok(JSON.stringify(obj).includes(`opc-${channel.id}`), '渲染 deveco：靠受管键标识归属');
+      if (spec.agentId === 'deveco' || spec.agentId === 'mimo-code') {
+        ok(!JSON.stringify(obj).includes('__opcChannels'), `渲染 ${spec.agentId}：严格 schema 不放顶层元数据`);
+        ok(JSON.stringify(obj).includes(`opc-${channel.id}`), `渲染 ${spec.agentId}：靠受管键标识归属`);
       } else {
         ok(JSON.stringify(obj).includes('__opcChannels'), `渲染 ${spec.agentId}：写了受管元数据`);
       }
     }
+  }
+  // 2026-12-24 minimax-code 明文特例（同 qwen 先例，但走 YAML provider + defaultModel）
+  {
+    const spec = writerSpecOf('minimax-code')!;
+    const channel = channelFor(spec);
+    const obj: Record<string, unknown> = {};
+    renderManagedContent(spec, channel as never, channelRefEnvName(channel.id)).patch!(obj);
+    const key = `opc-${channel.id}`;
+    const providers = obj.provider as Record<string, Record<string, unknown>> | undefined;
+    const managed = providers?.[key] as Record<string, unknown> | undefined;
+    const opts = managed?.options as Record<string, unknown> | undefined;
+    ok(Boolean(managed), '渲染 minimax-code：受管 provider 键存在');
+    eq(managed?.npm, '@ai-sdk/anthropic', '渲染 minimax-code：npm 适配器为 @ai-sdk/anthropic');
+    eq(opts?.apiKey, FAKE_KEY, '渲染 minimax-code：apiKey 为明文特例（该 CLI 只认字面量）');
+    eq(opts?.baseURL, channel.baseUrl, '渲染 minimax-code：baseURL 字段');
+    eq(obj.defaultModel, `${key}/model-a`, '渲染 minimax-code：写 defaultModel（实测缺失会报 Authentication required）');
+    ok(JSON.stringify(obj).includes('__opcChannels'), '渲染 minimax-code：写了受管元数据');
+    throwsWithError(
+      () => renderManagedContent(spec, channelFor(spec, { protocols: ['chat'] }) as never, 'OPC_CHANNEL_KEY_TEST'),
+      '不适合',
+      '渲染：chat 通道进不了 minimax-code（只认 anthropic）'
+    );
+  }
+  // 2026-12-24 codebuddy-code：models.json 只写模型清单，地址/Key 走运行时 env 注入
+  {
+    const spec = writerSpecOf('codebuddy-code')!;
+    const channel = channelFor(spec);
+    const obj: Record<string, unknown> = {};
+    renderManagedContent(spec, channel as never, channelRefEnvName(channel.id)).patch!(obj);
+    const ref = channelRefEnvName(channel.id);
+    const modelsArr = obj.models as Array<Record<string, unknown>>;
+    eq(modelsArr.length, 2, '渲染 codebuddy-code：写全量两个模型');
+    ok(!JSON.stringify(obj).includes(FAKE_KEY), '渲染 codebuddy-code：models.json 不含明文 Key');
+    ok(!JSON.stringify(obj).includes(channel.baseUrl), '渲染 codebuddy-code：models.json 不写 baseUrl（实测只认 env）');
+    eq(obj.availableModels, ['custom-local:model-a', 'custom-local:model-b'], '渲染 codebuddy-code：availableModels 用 custom-local 引用');
+    ok(JSON.stringify(obj).includes(ref), '渲染 codebuddy-code：归属元数据含 refEnvName');
+    const target = channelTarget('codebuddy-code')!;
+    eq(target.envKeys, ['CODEBUDDY_API_KEY'], '契约：codebuddy-code 分档声明 CODEBUDDY_API_KEY 注入');
+    eq(target.baseUrlEnv, 'CODEBUDDY_BASE_URL', '契约：codebuddy-code 分档声明 CODEBUDDY_BASE_URL 注入');
   }
   // qwen 明文特例：apiKey 写字面量（该 CLI 无 env 引用解析，见 renderManagedContent qwen 分支），
   // 其余纪律（baseUrl、全量模型、受管键、归属元数据）与 JSON 家一致。
@@ -227,6 +277,10 @@ function writeInitial(file: string, text: string): void {
   eq(channelModelRefOf('kimicli', CHANNEL_ID, 'model-a'), `${key}/model-a`, '契约：Kimi 完整引用 provider/model');
   eq(channelModelRefOf('qwen', CHANNEL_ID, 'model-a'), `${key}/model-a`, '契约：Qwen 完整引用 provider/model（真机 --list-models 实测）');
   eq(channelModelRefOf('grok', CHANNEL_ID, 'model-a'), `${key}-model-a`, '契约：Grok 完整引用 provider-model');
+  eq(channelModelRefOf('copilot-cli', CHANNEL_ID, 'model-a'), `${key}/model-a`, '契约：Copilot 完整引用 provider/model');
+  eq(channelModelRefOf('mimo-code', CHANNEL_ID, 'model-a'), `${key}/model-a`, '契约：MiMo 完整引用 provider/model');
+  eq(channelModelRefOf('codebuddy-code', CHANNEL_ID, 'model-a'), 'custom-local:model-a', '契约：CodeBuddy 完整引用 custom-local:<id>');
+  eq(channelModelRefOf('minimax-code', CHANNEL_ID, 'model-a'), `m:${key}:model-a:u`, '契约：MiniMax 完整引用 m:provider:model:u');
   eq(channelModelRefOf('workbuddy', CHANNEL_ID, 'model-a'), 'model-a', '契约：WorkBuddy 注入类仍用裸名');
   for (const id of ['deveco', 'opencode']) {
     const spec = writerSpecOf(id)!;
@@ -263,9 +317,9 @@ function writeInitial(file: string, text: string): void {
     const twice = renderWriterText(spec, channel as never, once, env);
     eq(twice, once, `幂等 ${spec.agentId}：同一通道写两次结果一致`);
     ok(once.includes('user'), `受管 ${spec.agentId}：用户原有内容保留`);
-    // qwen 是唯一明文特例（apiKey 字面量），其余家文件里绝不出现明文 Key
-    if (spec.agentId === 'qwen') {
-      ok(once.includes(FAKE_KEY), `受管 qwen：明文特例生效（apiKey 字面量落盘）`);
+    // qwen / minimax-code 是明文特例（apiKey 字面量），其余家文件里绝不出现明文 Key
+    if (spec.agentId === 'qwen' || spec.agentId === 'minimax-code') {
+      ok(once.includes(FAKE_KEY), `受管 ${spec.agentId}：明文特例生效（apiKey 字面量落盘）`);
     } else {
       ok(!once.includes(FAKE_KEY), `受管 ${spec.agentId}：文件里没有明文 Key`);
     }
@@ -273,13 +327,20 @@ function writeInitial(file: string, text: string): void {
     const check = verifyWrittenText(spec, channel as never, once);
     ok(check.ok, `回读 ${spec.agentId}：正常写入校验通过`, check.ok ? '' : check.error);
 
-    // 反向探针：qwen 明文本就合法，改用「归属元数据被篡改」判红；
+    // 反向探针：qwen / minimax-code 明文本就合法，改用「归属元数据被篡改」判红；
     // 其余家把变量名替换成明文 Key 必须判红。
     if (spec.agentId === 'qwen') {
       const tampered = once.replace(`"refEnvName": "${channelRefEnvName(channel.id)}"`, '"refEnvName": "OPC_CHANNEL_KEY_OTHER"');
       ok(!verifyWrittenText(spec, channel as never, tampered).ok, `反向探针 qwen：归属元数据被篡改被抓到`);
       const noMeta = once.replace(/,\s*"__opcChannels"[\s\S]*?\}/, '}');
       ok(!verifyWrittenText(spec, channel as never, noMeta).ok, `反向探针 qwen：归属元数据丢失被抓到`);
+    } else if (spec.agentId === 'minimax-code') {
+      const ref = channelRefEnvName(channel.id);
+      const tampered = once.replace(ref, 'OPC_CHANNEL_KEY_OTHER');
+      ok(!verifyWrittenText(spec, channel as never, tampered).ok, `反向探针 minimax-code：归属元数据被篡改被抓到`);
+      const parsedYaml = YAML.parse(once) as Record<string, unknown>;
+      delete parsedYaml.__opcChannels;
+      ok(!verifyWrittenText(spec, channel as never, YAML.stringify(parsedYaml)).ok, `反向探针 minimax-code：归属元数据丢失被抓到`);
     } else {
       const leaked = once.replace(channelRefEnvName(channel.id), FAKE_KEY);
       const leakCheck = verifyWrittenText(spec, channel as never, leaked);
@@ -292,6 +353,14 @@ function writeInitial(file: string, text: string): void {
     if (spec.agentId === 'qwen') {
       ok(!stripped.includes(`"opc-${channel.id}"`), `摘除 qwen：受管 provider 键被清掉`);
       ok(!stripped.includes(FAKE_KEY), `摘除 qwen：明文 Key 随受管键一起清掉`);
+    }
+    if (spec.agentId === 'minimax-code') {
+      ok(!stripped.includes(FAKE_KEY), `摘除 minimax-code：明文 Key 随受管 provider 一起清掉`);
+      ok(!stripped.includes('defaultModel'), `摘除 minimax-code：指向受管 provider 的 defaultModel 被清掉`);
+    }
+    if (spec.agentId === 'mimo-code') {
+      ok(!stripped.includes(`opc-${channel.id}`), `摘除 mimo-code：受管 provider 键被清掉`);
+      ok(stripped.includes('$schema') === false || stripped.includes('user'), `摘除 mimo-code：用户内容保留`);
     }
     if (spec.format !== 'toml') {
       ok(!stripped.includes('__opcChannels'), `摘除 ${spec.agentId}：元数据条目被清掉`);
@@ -330,7 +399,7 @@ function hasMarkFor(text: string, id: string): boolean {
   initCredentialCrypto({ key: TEST_KEY_HEX, backend: 'test' });
   __resetModelChannelCache();
   __resetCredentialCache();
-  for (const id of ['codex', 'opencode', 'pi', 'hermes', 'qwen']) {
+  for (const id of ['codex', 'opencode', 'pi', 'hermes', 'qwen', 'copilot-cli', 'codebuddy-code', 'mimo-code', 'minimax-code']) {
     const spec = writerSpecOf(id)!;
     const env = sandboxEnv(spec, `apply-${id}`);
     const file = resolveWriterFile(spec, env);
@@ -340,9 +409,9 @@ function hasMarkFor(text: string, id: string): boolean {
     const results = applyChannelWrites(channel as never, [spec.agentId], env);
     eq(results.map(r => r.status), ['written'], `落盘 ${id}：写入成功`);
     const written = fs.readFileSync(file, 'utf8');
-    if (id === 'qwen') {
-      ok(written.includes(FAKE_KEY), `落盘 qwen：明文特例 apiKey 落盘`);
-      ok(written.includes(`"opc-${channel.id}"`), `落盘 qwen：受管 provider 键落盘`);
+    if (id === 'qwen' || id === 'minimax-code') {
+      ok(written.includes(FAKE_KEY), `落盘 ${id}：明文特例 apiKey 落盘`);
+      ok(written.includes(`opc-${channel.id}`), `落盘 ${id}：受管 provider 键落盘`);
     } else {
       ok(written.includes(channelRefEnvName(channel.id)), `落盘 ${id}：只写变量名引用`);
       ok(!written.includes(FAKE_KEY), `落盘 ${id}：磁盘没有明文 Key`);

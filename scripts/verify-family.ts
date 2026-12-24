@@ -86,6 +86,11 @@ const FROZEN_IDS = [
   // 2026-12-21：Devin CLI（Cognition），走 `devin acp`。独立 family + 独立账号体系
   // （credentials.toml 里的 windsurf_api_key），不与既有条目共享 authScope。
   'devin-cli',
+  // 2026-12-24：四家 ACP-first 转正（全部独立 family / 独立 authScope，id 沿用占位期命名）
+  'copilot-cli',
+  'codebuddy-code',
+  'mimo-code',
+  'minimax-code',
 ];
 
 /** kind（我们怎么接）→ 允许的 surface（产品形态）。

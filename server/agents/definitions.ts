@@ -2833,6 +2833,186 @@ cli: {
     // 登录态：devin auth login 写 %APPDATA%\devin\credentials.toml（含 windsurf_api_key）。
     authFiles: ['AppData/Roaming/devin/credentials.toml'],
   },
+  // ── 2026-12-24 四家 comingSoon 占位转正（全部 ACP-first，id 沿用占位期命名）──
+  // GitHub Copilot CLI（2026-12-23 本机 A 级实测 1.0.129，npm @github/copilot）：
+  // - ACP 入口 `copilot --acp --stdio`；initialize.authMethods[0]._meta['terminal-auth'].args = ['login']；
+  // - BYOK：$COPILOT_HOME/providers.json（默认 ~/.copilot/providers.json），
+  //   provider `apiKeyCommand` 实测可执行 `node -e "console.log(process.env.OPC_CHANNEL_KEY_...)"` 取到密钥；
+  // - 模型选项值是 `opc-<provider>/<model>`（即 provider/model 形式），`set_config_option` 切模型生效 ——
+  //   前提是不传 `--model` 启动参数（2026-12-23 实测：传了 --model 会把模型钉死，set_config_option 返回 ok 但 current 不变）；
+  //   所以这里绝不往 acp.args 写死 `--model`，模型统一走 v2 会话内 `set_config_option` 下发。
+  // - 权限 mode 取值是 URL（.../session-modes#agent|#plan|#autopilot），`pickAcpModeValue` 不强行猜；
+  // - 事件流实测：agent_message_chunk / tool 系列 / usage_update（含 token 用量）均正常回 end_turn。
+  {
+    descriptor: {
+      id: 'copilot-cli',
+      name: 'GitHub Copilot CLI',
+      vendor: 'GitHub · Microsoft',
+      kind: 'acp',
+      family: 'github-copilot',
+      familyName: 'GitHub Copilot',
+      surface: 'acp',
+      region: 'intl',
+      regionName: '国际站',
+      authScope: 'github-copilot',
+      authScopeName: 'GitHub 账号（Copilot 订阅或 BYOK 通道）',
+      capabilities: ['chat', 'code', 'write', 'tools'],
+      eventCapabilities: ['tool', 'usage'],
+      description: 'GitHub 官方终端编码 Agent，走 copilot --acp --stdio 接入；支持 Copilot 订阅登录或自定义模型通道 BYOK',
+      icon: 'copilot-cli',
+      color: '#6e40c9',
+      command: 'copilot',
+      installHint:
+        '官方仓库 github.com/github/copilot-cli 提供安装脚本与安装包（@github/copilot）；本机若装 VS Code，注意避免误用其 copilot-shim 垫片',
+    },
+    acp: { args: ['--acp', '--stdio'] },
+    login: {
+      command: 'copilot',
+      args: ['login'],
+      ptyRequired: true,
+      note: '在终端里按提示完成 GitHub 授权；也可直接用「模型与连接 → 模型通道」写 BYOK provider（providers.json）',
+      checkedAt: '2026-12-23',
+      checkedFrom:
+        '本机 copilot --help 含 login 子命令（Authenticate with Copilot）；ACP initialize authMethods[0]._meta.terminal-auth.args=["login"]（1.0.129 实测）',
+    },
+    // 标准 npm 全局目录；resolveAcpBin 对该 id 额外跳过 VS Code 的 copilot-shim 目录
+    extraPaths: ['%APPDATA%\\npm', '%USERPROFILE%\\.copilot\\bin'],
+    // 凭据存系统钥匙串或 ~/.copilot（providers.json 是配置不是凭据），不拿 config 文件冒充登录态
+    modelSelection: 'client',
+    probeBudgetMs: 45000,
+  },
+  // CodeBuddy Code（2026-12-23 本机实测 2.191.1）：
+  // - ACP 入口 `codebuddy --acp`；与 workbuddy（SDK 内置通道）共用 codebuddy 系二进制，但配置根
+  //   是 ~/.codebuddy（CODEBUDDY_CONFIG_DIR 可覆盖），账号体系与登录入口独立 → 按 A68 独立成 Agent；
+  // - BYOK 实测只认环境变量 CODEBUDDY_API_KEY + CODEBUDDY_BASE_URL（models.json 写 apiKey/url 字面量
+  //   会报 Authentication required）；models.json 只负责声明模型 `{id,name,vendor}`，ACP 模型值是 `custom-local:<id>`；
+  // - set_config_option(model, 'custom-local:<id>') 实测切换生效，请求 model 字段为裸 `<id>`；
+  // - --help 无 login 子命令（authMethods 为 iOA/external/internal/selfhosted）→ 不写未核实的 login 字段。
+  {
+    descriptor: {
+      id: 'codebuddy-code',
+      name: 'CodeBuddy Code',
+      vendor: 'Tencent',
+      kind: 'acp',
+      family: 'codebuddy-code',
+      familyName: 'CodeBuddy Code',
+      surface: 'acp',
+      region: 'cn',
+      regionName: '中国站',
+      authScope: 'codebuddy-code',
+      authScopeName: 'CodeBuddy Code 账号或 CODEBUDDY_API_KEY',
+      capabilities: ['chat', 'code', 'write', 'tools'],
+      // 实测有 agent_message_chunk / config_option_update / session_info_update，无 usage_update
+      eventCapabilities: ['tool'],
+      description:
+        '腾讯 CodeBuddy Code 独立 CLI（~/.codebuddy 配置根），走 codebuddy --acp 接入；与 WorkBuddy 内置 SDK 通道账号与模型清单独立',
+      icon: 'codebuddy-code',
+      color: '#1D9E75',
+      command: 'codebuddy',
+      installHint:
+        'CodeBuddy 官网 www.codebuddy.cn 或官方仓库 cnb.cool/codebuddy/codebuddy-code 获取 CLI（命令 codebuddy / cbc）',
+    },
+    acp: { args: ['--acp'] },
+    authEnvs: ['CODEBUDDY_API_KEY'],
+    credential: {
+      keyEnv: ['CODEBUDDY_API_KEY'],
+      baseUrlEnv: 'CODEBUDDY_BASE_URL',
+      hint: 'BYOK 模型通道会同时写入 models.json 模型清单并注入这两个变量；单独填写 Key 时请一并填 API 地址',
+    },
+    extraPaths: ['%LOCALAPPDATA%\\codebuddy\\bin'],
+    modelSelection: 'client',
+    probeBudgetMs: 45000,
+  },
+  // MiMo Code（2026-12-23 本机实测 0.1.18）：
+  // - ACP 入口 `mimo acp`；默认配置 ~/.config/mimocode/mimocode.jsonc（MIMOCODE_HOME 覆盖时读
+  //   $MIMOCODE_HOME/config/mimocode.jsonc，本机 probe4 已实测两条路径）；
+  // - provider 写 `{ npm:'@ai-sdk/openai-compatible', options:{ baseURL, apiKey:'{env:VAR}' }, models }`，
+  //   模型引用 `opc-<id>/<model>`，set_config_option 切换实测生效；
+  // - 严格 schema：顶层多 `__opcChannels` 直接报 Configuration is invalid，故通道写入不写元数据（仿 DevEco）；
+  // - 事件流实测有 agent_message_chunk / usage_update / end_turn + usage。
+  {
+    descriptor: {
+      id: 'mimo-code',
+      name: 'MiMo Code',
+      vendor: '小米',
+      kind: 'acp',
+      family: 'xiaomi-mimo',
+      familyName: 'MiMo',
+      surface: 'acp',
+      region: 'cn',
+      regionName: '中国站',
+      authScope: 'mimo-code',
+      authScopeName: 'MiMo Code 登录凭据（~/.local/share/mimocode/auth.json）',
+      capabilities: ['chat', 'code', 'write', 'tools'],
+      eventCapabilities: ['tool', 'usage'],
+      description: '小米 MiMo 终端编码 Agent，走 mimo acp 接入；支持官方登录与 OpenAI 兼容模型通道写配置',
+      icon: 'mimo-code',
+      color: '#BA7517',
+      command: 'mimo',
+      installHint:
+        '小米 MiMo 官方安装脚本（mimo.xiaomi.com/mimocode）默认装到 %USERPROFILE%\\.mimocode\\bin，装好后运行 mimo auth login',
+    },
+    acp: { args: ['acp'] },
+    login: {
+      command: 'mimo',
+      args: ['auth', 'login'],
+      ptyRequired: true,
+      note: '可选追加服务商地址 url（mimo auth login [url]）；登录态写入 ~/.local/share/mimocode/auth.json',
+      checkedAt: '2026-12-23',
+      checkedFrom: '本机 mimo auth login --help（0.1.18）：Usage: mimo auth login [url]；mimo auth list 显示凭据路径',
+    },
+    authFiles: ['.local/share/mimocode/auth.json'],
+    extraPaths: ['%USERPROFILE%\\.mimocode\\bin'],
+    modelSelection: 'client',
+    probeBudgetMs: 45000,
+  },
+  // MiniMax Code（2026-12-23 本机实测 0.8.2，包 @minimax-ai/code）：
+  // - ACP 入口 `mcode acp`；数据根 ~/.minimax（MINIMAX_DATA_DIR 覆盖），配置 config.yaml；
+  // - BYOK provider 用 npm '@ai-sdk/anthropic'（实测打 /v1/messages，x-api-key 鉴权），
+  //   options.apiKey 只认明文（{env:}/${} 占位均 Authentication required，与 Qwen 同类明文特例），
+  //   且 config.yaml 必须写 `defaultModel: opc-<id>/<model>` 才能通过未登录态初始化；
+  // - 顶层 `__opcChannels` 元数据实测被容忍 → 走标准 stampMeta 归属；
+  // - ACP 模型选项值是 `m:opc-<id>:<model>:u`，set_config_option 切到该值实测生效；
+  // - 权限配置项 id 为 permissionMode（category `_permission`）而非 `mode`，当前权限档不会下发（如实不写强制承诺）；
+  // - 事件流实测有 agent_message_chunk / config_option_update / session_info_update，end_turn 带 usage。
+  {
+    descriptor: {
+      id: 'minimax-code',
+      name: 'MiniMax Code',
+      vendor: 'MiniMax',
+      kind: 'acp',
+      family: 'minimax-code',
+      familyName: 'MiniMax Code',
+      surface: 'acp',
+      region: 'cn',
+      regionName: '中国站',
+      authScope: 'minimax-code',
+      authScopeName: 'MiniMax Code 账号（mcode login，--region cn/global）',
+      capabilities: ['chat', 'code', 'write', 'tools'],
+      eventCapabilities: ['tool'],
+      description:
+        'MiniMax 官方编码 Agent，走 mcode acp 接入；支持 mcode login 订阅登录或 Anthropic 协议模型通道写配置（config.yaml）',
+      icon: 'minimax-code',
+      color: '#993556',
+      command: 'mcode',
+      installHint: 'MiniMax Code 官方包 @minimax-ai/code（官网 www.minimaxi.com）；装好后运行 mcode login 完成登录',
+    },
+    acp: { args: ['acp'] },
+    login: {
+      command: 'mcode',
+      args: ['login'],
+      ptyRequired: true,
+      note: '可加 --region cn 或 --region global 指定站点，加 --no-browser 走终端授权码',
+      checkedAt: '2026-12-23',
+      checkedFrom: '本机 mcode login --help（0.8.2）：Usage: mcode login [options] --region <cn|global> --no-browser',
+    },
+    authFiles: ['.minimax/auth/prod/cn/mcode-public/auth.json'],
+    authFileBaseEnv: 'MINIMAX_DATA_DIR',
+    authFileBaseDir: '.minimax',
+    extraPaths: ['%USERPROFILE%\\.minimax-code'],
+    modelSelection: 'client',
+    probeBudgetMs: 45000,
+  },
 ];
 
 /**
@@ -3086,6 +3266,45 @@ const INSTALL_INFO: Record<string, AgentInstall> = {
     checkedFrom:
       '官方文档安装段 + 本机 PowerShell 实跑（devin 3000.17.27 已装且 devin auth status = Logged in）；脚本 URL 直连核实',
   },
+  // 2026-12-24 四家 ACP Agent 的 install 统一标 installer（官方页 + 说明）：
+  // verify:install-meta 规则禁止 kind:'acp' 标 npm，而四家官方主安装方式均为 npm 全局包
+  // 或脚本（跨平台形态不一），标 installer 并给已核实 200 的官方页 + 完整安装/登录说明最诚实。
+  'copilot-cli': {
+    method: 'installer',
+    url: 'https://github.com/github/copilot-cli',
+    requires: 'none',
+    note: '官方安装方式：npm 全局包 @github/copilot（bin 名 copilot），官方仓库 README 另附各平台安装脚本。装完运行 copilot login 登录 GitHub；也可在模型通道写 BYOK（~/.copilot/providers.json）免订阅登录。注意：VS Code 的 copilot-shim 目录可能抢占 PATH，本应用已自动跳过它。',
+    checkedAt: '2026-12-23',
+    checkedFrom:
+      'npm view @github/copilot（1.0.129，bin copilot=npm-loader.js，homepage github.com/github/copilot-cli）；官方页 https://github.com/github/copilot-cli 直连 200；本机已实装到 E:\\AI\\copilot-cli 并跑通 ACP',
+  },
+  'codebuddy-code': {
+    method: 'installer',
+    url: 'https://www.codebuddy.cn/',
+    requires: 'none',
+    note: '官方 npm 包 @tencent-ai/codebuddy-code（提供 codebuddy / cbc / codebuddy-code 多个 bin），官网亦提供安装器。本机 ~/.codebuddy 配置根独立；登录可用应用内 Key 配置（CODEBUDDY_API_KEY + CODEBUDDY_BASE_URL）或模型通道 BYOK（自动写 models.json 并注入环境变量）。',
+    checkedAt: '2026-12-23',
+    checkedFrom:
+      'npm view @tencent-ai/codebuddy-code（2.191.6，homepage cnb.cool/codebuddy/codebuddy-code）；官网 https://www.codebuddy.cn/ 与仓库页直连 200；本机 codebuddy.exe 2.191.1 实测 --acp 跑通 BYOK',
+  },
+  'mimo-code': {
+    method: 'installer',
+    url: 'https://mimo.xiaomi.com/mimocode',
+    requires: 'none',
+    note: '小米官方安装脚本默认把 mimo.exe 装到 %USERPROFILE%\\.mimocode\\bin 并加入 PATH（可用 MIMOCODE_INSTALL_DIR 改目录）。装完运行 mimo auth login 完成登录；也可在模型通道写 BYOK（~/.config/mimocode/mimocode.jsonc，走环境变量引用密钥）。',
+    checkedAt: '2026-12-23',
+    checkedFrom:
+      '官网 https://mimo.xiaomi.com/mimocode 直连 200（页面含官方安装说明与 mimo.ico）；本机按官方脚本实装 0.1.18 到 E:\\AI\\mimocode 并跑通 ACP BYOK',
+  },
+  'minimax-code': {
+    method: 'installer',
+    url: 'https://www.minimaxi.com/',
+    requires: 'none',
+    note: '官方 npm 包 @minimax-ai/code（bin 名 mcode；本机官方安装器落在 ~/.minimax-code 并自带 mcode.cmd）。装完运行 mcode login（可加 --region cn|global）登录；BYOK 用 Anthropic 协议模型通道写 ~/.minimax/config.yaml（apiKey 为其 CLI 要求的明文特例）。',
+    checkedAt: '2026-12-23',
+    checkedFrom:
+      'npm view @minimax-ai/code（bin mcode=cli.js，MIT）；官网 https://www.minimaxi.com/ 直连 200；本机 ~/.minimax-code 0.8.2 实测 mcode login --help 与 mcode acp BYOK 全链路',
+  },
 };
 
 /**
@@ -3157,6 +3376,10 @@ export const INSTALL_HOSTS = [
   // 2026-12-21 接入 Devin CLI 时新增：Cognition 官方安装脚本所在域
   // （https://static.devin.ai/cli/setup.ps1），不是第三方下载站。
   'static.devin.ai',
+  // 2026-12-24 四家 ACP 转正新增的官方域名（均已直连核实 200）
+  'www.codebuddy.cn',
+  'mimo.xiaomi.com',
+  'www.minimaxi.com',
 ] as const;
 
 /** 按 id 快速查找 */

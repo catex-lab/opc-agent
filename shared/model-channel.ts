@@ -1,9 +1,9 @@
 /**
- * 「模型通道」契约：协议、作用域、17 家 Agent 的同步分档与资格判定。
+ * 「模型通道」契约：协议、作用域、21 家 Agent 的同步分档与资格判定。
  *
  * 纯类型 + 纯函数，不 import server/ 或 src/，供服务端注入、前端界面与离线闸门共用。
  *
- * 设计依据：`API-KEY-CHANNEL-DESIGN-V2-2026-12-22.md` §四 17 家分档表。
+ * 设计依据：`API-KEY-CHANNEL-DESIGN-V2-2026-12-22.md` §四 17→21 家分档表（2026-12-24 四家 ACP 转正并入）。
  * 三条硬规矩：
  *   1. 作用域即白名单：没勾选的 Agent 拿不到通道的 Key 与 base_url；
  *   2. 协议是筛选器：通道声明的协议决定它能喂给谁，不匹配就置灰并写明原因；
@@ -95,13 +95,14 @@ export interface ChannelAgentTarget {
 }
 
 /**
- * 17 家分档（顺序与定义表一致）。
+ * 21 家分档（顺序与定义表一致）。
  *
  * 第一期可用（3 家）：
  *   - WorkBuddy / Claude Code：环境变量注入，仅 OPC 内
  *   - Codex：启动参数（`-c openai_base_url`），仅 OPC 内；写配置让 CLI 也能用放第二期
- * 第二期落地（9 家写配置文件）：OpenCode / DevEco Code / Hermes / DeepSeek Harness /
- *   Pi / Antigravity / Kimi Code CLI / Grok Build / Qwen Code
+ * 第二期落地（9+4=13 家写配置文件目标，其中 Antigravity 仅 Gemini 不开放通用协议）：OpenCode / DevEco Code /
+ *   Hermes / DeepSeek Harness / Pi / Antigravity / Kimi Code CLI / Grok Build / Qwen Code，
+ *   2026-12-24 新增 Copilot CLI / CodeBuddy Code / MiMo Code / MiniMax Code 四家
  *   （Qwen Code 原第一期走 OPENAI_* 注入，实测 1.0.0-preview.2 完全忽略这些
  *   env —— 改写 `~/.qwen/settings.json` 受管 `providers` 段；apiKey 为全体系
  *   唯一明文特例，见 channel-writers qwen 分支注释）
@@ -237,6 +238,41 @@ export const CHANNEL_AGENT_TARGETS: readonly ChannelAgentTarget[] = [
     method: 'unsupported',
     phase: 0,
     reason: 'managed-models',
+  },
+  // 2026-12-24 四家 ACP-first 接入并进分档表（顺序与定义表一致）：
+  // - Copilot CLI：写 ~/.copilot/providers.json，apiKeyCommand 引用 OPC_CHANNEL_KEY_*（支持 chat/responses）
+  // - CodeBuddy Code：写 ~/.codebuddy/models.json 声明模型 + 运行时注入 CODEBUDDY_API_KEY/BASE_URL
+  // - MiMo Code：写 ~/.config/mimocode/mimocode.jsonc，{env:VAR} 引用（严格 schema 不放顶层元数据）
+  // - MiniMax Code：写 ~/.minimax/config.yaml，仅 anthropic 协议（其 apiKey 明文只认字面量，同 qwen 特例）
+  {
+    agentId: 'copilot-cli',
+    name: 'GitHub Copilot CLI',
+    method: 'write-file',
+    protocols: ['chat', 'responses'],
+    phase: 2,
+  },
+  {
+    agentId: 'codebuddy-code',
+    name: 'CodeBuddy Code',
+    method: 'write-file',
+    protocols: ['chat'],
+    phase: 2,
+    envKeys: ['CODEBUDDY_API_KEY'],
+    baseUrlEnv: 'CODEBUDDY_BASE_URL',
+  },
+  {
+    agentId: 'mimo-code',
+    name: 'MiMo Code',
+    method: 'write-file',
+    protocols: ['chat'],
+    phase: 2,
+  },
+  {
+    agentId: 'minimax-code',
+    name: 'MiniMax Code',
+    method: 'write-file',
+    protocols: ['anthropic'],
+    phase: 2,
   },
 ];
 

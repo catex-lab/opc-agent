@@ -81,6 +81,11 @@ const EXPECTED_HOST: Record<string, string> = {
   deveco: 'gitcode.com',
   // 2026-12-21：Devin CLI 的官方安装脚本在 static.devin.ai（Cognition 自有域）。
   'devin-cli': 'static.devin.ai',
+  // 2026-12-24：四家 ACP-first 转正（安装方式统一 installer，指向各自官网/官方仓库）
+  'copilot-cli': 'github.com',
+  'codebuddy-code': 'www.codebuddy.cn',
+  'mimo-code': 'mimo.xiaomi.com',
+  'minimax-code': 'www.minimaxi.com',
 };
 
 // ============= [1] 字段齐全 + method 合法 =============
@@ -245,7 +250,11 @@ const count = (m: InstallMethod) => defs.filter(d => d.install?.method === m).le
 eq(count('npm'), 7, 'npm 类条数（2026-12-01 加 qwen；2026-12-13 加 deveco）');
 eq(count('script'), 5, 'script 类条数（2026-12-21 加 devin-cli：static.devin.ai 官方 PowerShell 脚本）');
 // 这里数的是**定义总数**（含下架保留项），不是可选名册；下架名单由 a150 单独钉。
-eq(count('installer'), 3, 'installer 类条数（deepseek-harness / zcode / trae）');
+eq(
+  count('installer'),
+  7,
+  'installer 类条数（deepseek-harness / zcode / trae + 2026-12-24 copilot-cli/codebuddy-code/mimo-code/minimax-code 四家 ACP）'
+);
 eq(count('key'), 3, 'key 类条数');
 eq(
   count('unknown'),
@@ -254,8 +263,8 @@ eq(
 );
 eq(
   defs.length,
-  21,
-  '内置定义总数（含下架保留项；A76 qoder-cn + A210 deepseek-harness + 2026-12-01 qwen/grok + 2026-12-13 deveco + 2026-12-21 devin-cli）'
+  25,
+  '内置定义总数（含下架保留项；A76 qoder-cn + A210 deepseek-harness + 2026-12-01 qwen/grok + 2026-12-13 deveco + 2026-12-21 devin-cli + 2026-12-24 四家 ACP）'
 );
 
 // ============= 结果 =============

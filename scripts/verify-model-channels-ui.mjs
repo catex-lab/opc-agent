@@ -246,7 +246,7 @@ const shots = {};
   });
 
   ok(form.hasForm, '表单：点「添加通道」后展开');
-  ok(form.cards.length === 17, '表单：作用域列出 17 家 Agent', String(form.cards.length));
+  ok(form.cards.length === 21, '表单：作用域列出 21 家 Agent', String(form.cards.length));
   const byId = Object.fromEntries(form.cards.map(c => [c.id, c]));
   ok(byId.workbuddy?.disabled === '0', '默认 chat 协议：WorkBuddy 可勾选');
   ok(byId.qwen?.disabled === '0', '默认 chat 协议：Qwen Code 可勾选');
@@ -264,6 +264,12 @@ const shots = {};
     'Qoder：置灰并写明去自家向导', byId.qoder?.reason || '');
   ok(byId['devin-cli']?.disabled === '1' && /托管/.test(byId['devin-cli']?.reason || ''),
     'Devin CLI：置灰并写明模型全托管', byId['devin-cli']?.reason || '');
+  // 2026-12-24 四家 ACP 新入表：默认 chat 下三家可勾、MiniMax（仅 anthropic）置灰
+  for (const id of ['copilot-cli', 'codebuddy-code', 'mimo-code']) {
+    ok(byId[id]?.disabled === '0', `新增四家：${id} 在默认 chat 协议下可勾选`, JSON.stringify(byId[id]));
+  }
+  ok(byId['minimax-code']?.disabled === '1' && /Anthropic/.test(byId['minimax-code']?.reason || ''),
+    '新增四家：minimax-code 默认 chat 下因协议不匹配置灰写明 Anthropic', byId['minimax-code']?.reason || '');
   ok(form.warn === false, '「全部 Agent」默认关（无风险横幅）');
 
   // 空表单点保存：不静默提交，明确报错且表单保持打开

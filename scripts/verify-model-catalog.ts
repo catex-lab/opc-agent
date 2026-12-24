@@ -1174,6 +1174,12 @@ function honestEmptySummary(catalogSrc: string): boolean {
     // （实测 Free 档只给 swe-2-flash-medium / swe-1-6-slow），切换走 set_config_option，
     // 不走 CLI --model 静态目录 ⇒ 不接 CATALOG_SOURCES，按 session-config 来源处理。
     'devin-cli': 'devin 走 ACP，无 CLI --model、无枚举命令；模型由 session/new 的 configOptions 给出并在会话内 set_config_option 切换（2026-12-21 实测）',
+    // 2026-12-24 四家 ACP-first 转正：模型均来自 session/new 的 configOptions（写配置后含受管 BYOK 模型），
+    // 并在会话内用 set_config_option 切换（四家均已本机实测），不接静态 CLI 目录。
+    'copilot-cli': 'copilot 走 ACP（--acp --stdio）；BYOK 模型写进 providers.json 后由 session/new configOptions 给出并 set_config_option 切换（2026-12-23 实测，勿传 --model 钉死）',
+    'codebuddy-code': 'codebuddy 走 ACP（--acp）；自定义模型由 models.json 声明并经 session/new configOptions 以 custom-local:<id> 给出，set_config_option 切换（2026-12-23 实测）',
+    'mimo-code': 'mimo 走 ACP（mimo acp）；模型来自 session/new configOptions（含 mimocode.jsonc 的 provider 模型），set_config_option 切换（2026-12-23 实测）',
+    'minimax-code': 'mcode 走 ACP（mcode acp）；模型来自 session/new configOptions（m:provider:model:u 格式）与 config.yaml defaultModel，set_config_option 切换（2026-12-23 实测）',
   };
 
   const declared = [...defsSrc.matchAll(/^ {6}id: '([a-z][a-z0-9-]*)',$/gm)].map(m => m[1] as string);

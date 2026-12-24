@@ -176,6 +176,35 @@ export function findExecutable(
   return null;
 }
 
+/**
+ * 与 `findExecutable` 相同，但跳过路径中含 `skipDirSegment` 的目录。
+ *
+ * 为什么单独一个函数（不改缓存键）：2026-12-23 实测 VS Code 会在 PATH 更靠前的位置放
+ * `.../Microsoft VS Code/bin/copilot-shim/copilot.exe`（真 `copilot` 装在 npm 全局目录时排在它后面），
+ * 这个垫片在找不到 Copilot 扩展内置二进制时只打印「GitHub Copilot CLI was not found」。
+ * 跳过该目录后按正常顺序继续找 npm 全局目录里的真 `copilot.cmd`，不影响其它 Agent。
+ */
+export function findExecutableSkippingDir(
+  cmd: string,
+  extraDirs: string[] = [],
+  skipDirSegment: string
+): string | null {
+  const needle = skipDirSegment.toLowerCase();
+  const dirs = [
+    ...(process.env.PATH || '').split(isWindows ? ';' : ':'),
+    ...extraDirs,
+  ]
+    .filter(Boolean)
+    .filter(dir => !dir.replace(/\\/g, '/').toLowerCase().includes(needle));
+  for (const dir of dirs) {
+    for (const ext of pathExts([])) {
+      const candidate = path.join(dir, cmd + ext);
+      if (isFile(candidate)) return path.resolve(candidate);
+    }
+  }
+  return null;
+}
+
 function findOneExecutable(cmd: string, extraDirs: string[], extraExts: string[]): string | null {
   // 已带路径分隔符，直接检查
   if (cmd.includes('/') || cmd.includes('\\')) {

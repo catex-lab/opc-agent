@@ -27,6 +27,7 @@ import path from 'path';
 import { AsyncQueue, linkAbort } from '../channel.js';
 import {
   findExecutable,
+  findExecutableSkippingDir,
   resolveAnyLaunchTarget,
   isUnresolvedShim,
   isIdeLauncher,
@@ -743,7 +744,13 @@ export function resolveAcpBin(def: AgentDefinition): string | null {
     const filled = root && cand.includes('{root}') ? cand.replace('{root}', root) : cand;
     dirs.push(path.dirname(expandPath(filled)));
   }
-  const hit = findExecutable(def.descriptor.command || 'hermes-acp', dirs);
+  const cmd = def.descriptor.command || 'hermes-acp';
+  /* Copilot 特例：VS Code 的 `copilot-shim` 目录排在 PATH 前面时会给出一个
+     「not found」占位启动器，跳过它去找真正的 npm 全局 `copilot`（见 probe.ts）。 */
+  const hit =
+    def.descriptor.id === 'copilot-cli'
+      ? findExecutableSkippingDir(cmd, dirs, 'copilot-shim')
+      : findExecutable(cmd, dirs);
   if (hit) return hit;
   for (const file of acpEngineFiles(def)) {
     try {

@@ -866,6 +866,22 @@ export function channelEnvFor(agentId: string): Record<string, string> {
       .filter(ch => channelAppliesTo(ch, agentId))
       .sort((a, b) => b.updatedAt - a.updatedAt);
     if (candidates[0]) Object.assign(out, targetEnv(target, candidates[0]));
+    /* 写配置 + 运行时环境变量混合路（2026-12-24 CodeBuddy Code）：
+       models.json 只声明模型清单（字面量 url/apiKey 实测无效），Key 与地址必须经
+       CODEBUDDY_API_KEY / CODEBUDDY_BASE_URL 在 spawn 时注入。只对真正授权写过配置的
+       当前阶段通道注入，避免「文件没写却改了环境变量」的半生效状态。 */
+    if (target.method === 'write-file' && (target.envKeys?.length || target.baseUrlEnv)) {
+      const writtenCandidates = store.channels
+        .filter(
+          ch =>
+            ch.apiKey.trim() &&
+            ch.baseUrl.trim() &&
+            channelAppliesTo(ch, agentId, CURRENT_CHANNEL_PHASE) &&
+            Boolean(writtenTargetsOf(ch.id)[agentId])
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      if (writtenCandidates[0]) Object.assign(out, targetEnv(target, writtenCandidates[0]));
+    }
   }
   Object.assign(out, channelWriteFileEnvFor(agentId));
   const keys = store.toolKeys

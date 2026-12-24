@@ -144,9 +144,9 @@ for (const spec of CHANNEL_WRITER_SPECS) {
       continue;
     }
     const written = fs.readFileSync(file, 'utf8');
-    // qwen 是唯一明文特例（providers.apiKey 只认字面量，见 channel-writers qwen 分支）；
-    // 其余家写入文件里出现明文 Key 即判红。ref 通用检查保留（qwen 的 __opcChannels 里也有）。
-    const literalOk = spec.agentId === 'qwen';
+    // qwen 与 minimax-code 是明文特例（两家 CLI 的 apiKey 都只认字面量，见 channel-writers 分支注释）；
+    // 其余家写入文件里出现明文 Key 即判红。ref 通用检查保留（meta 里带 refEnvName）。
+    const literalOk = spec.agentId === 'qwen' || spec.agentId === 'minimax-code';
     if ((!literalOk && written.includes(FAKE_KEY)) || !written.includes(ref)) {
       rows.push({ agentId: spec.agentId, verdict: '不过', detail: '明文 Key 落盘或变量名引用缺失' });
       continue;

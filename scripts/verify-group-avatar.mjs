@@ -343,14 +343,14 @@ const BROKEN = '/api/avatars/' + 'c'.repeat(40) + '.png';
 const AGENTS = [
   { id: 'workbuddy', name: 'WorkBuddy', vendor: '腾讯', kind: 'sdk', icon: 'workbuddy', color: '#0EC8A9', description: 'x', capabilities: ['chat'], status: { availability: 'ready', version: '1' } },
   { id: 'claude', name: 'Claude Code', vendor: 'Anthropic', kind: 'cli', icon: 'claude', color: '#D97757', description: 'x', capabilities: ['chat'], status: { availability: 'ready', version: '1' } },
-  { id: 'gemini', name: 'Gemini', vendor: 'Google', kind: 'cli', icon: 'gemini', color: '#5B8DEF', description: 'x', capabilities: ['chat'], status: { availability: 'ready', version: '1' } },
+  { id: 'opencode', name: 'OpenCode', vendor: 'OpenCode', kind: 'cli', icon: 'opencode', color: '#5B8DEF', description: 'x', capabilities: ['chat'], status: { availability: 'ready', version: '1' } },
   { id: 'cursor', name: 'Cursor', vendor: 'Anysphere', kind: 'cli', icon: 'cursor', color: '#9CA3AF', description: 'x', capabilities: ['chat'], status: { availability: 'ready', version: '1' } },
 ];
 const MODELS = [{ modelId: 'm', name: 'Sonnet 4.5' }];
 
 /** 服务端状态：成员清单随场景翻转（「删掉一个成员自动重排」靠它） */
 const state = {
-  memberIds: ['workbuddy', 'claude', 'gemini', 'cursor'],
+  memberIds: ['workbuddy', 'claude', 'opencode', 'cursor'],
   avatarPosts: [],
   groupDeletes: [],
   // 2026-12-05：群头像事实来源是 sessions 表；夹具必须把种子值放进
@@ -516,7 +516,7 @@ console.log('\n[B1] 4 人拼贴：4 格、2×2、圆形裁切、无状态点');
   ok(!!live && live.statusDots === 0, '拼贴里不渲染状态点（showStatus=false 的 DOM 证据）');
   if (live && live.cells.length === 4) {
     const byId = Object.fromEntries(live.cells.map(c => [c.id, c]));
-    const [m1, m2, m3, m4] = [byId.workbuddy, byId.claude, byId.gemini, byId.cursor];
+    const [m1, m2, m3, m4] = [byId.workbuddy, byId.claude, byId.opencode, byId.cursor];
     ok(near(m1.y, m2.y) && m1.x < m2.x, '第 1/2 格同排在上（左 / 右）', `y ${m1.y.toFixed(1)}≈${m2.y.toFixed(1)}`);
     ok(near(m3.x, m1.x) && m3.y > m1.y, '第 3 格在左下（与第 1 格同列）', `x ${m3.x.toFixed(1)}≈${m1.x.toFixed(1)}`);
     ok(near(m4.x, m2.x) && near(m4.y, m3.y), '第 4 格在右下（与第 3 格同排）');
@@ -531,7 +531,7 @@ console.log('\n[B1] 4 人拼贴：4 格、2×2、圆形裁切、无状态点');
 
   // ── B2：删掉一个成员 → 自动重排为 3 格（左大右二）──
   console.log('\n[B2] 成员变动自动重排：4 → 3（左大右二）');
-  state.memberIds = ['workbuddy', 'claude', 'gemini'];
+  state.memberIds = ['workbuddy', 'claude', 'opencode'];
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForSelector(`[data-conversation-item="${GID}"]`, { timeout: 10000 });
   await page.waitForTimeout(400);
@@ -542,7 +542,7 @@ console.log('\n[B1] 4 人拼贴：4 格、2×2、圆形裁切、无状态点');
     const byId = Object.fromEntries(live3.cells.map(c => [c.id, c]));
     const big = byId.workbuddy;
     const tb = byId.claude;
-    const bb = byId.gemini;
+    const bb = byId.opencode;
     ok(near(big.h, tb.h * 2 + 1, 1.6), '左格高度 ≈ 右格两倍 + 1px 格隙（左大）', `${big.h.toFixed(1)} ≈ 2×${tb.h.toFixed(1)}+1`);
     ok(big.x < tb.x && near(tb.x, bb.x) && tb.y < bb.y, '右列上下各一格');
     ok(near(big.w, tb.w, 1.2), '左右列等宽（areas 只换行分配）', `${big.w.toFixed(1)} ≈ ${tb.w.toFixed(1)}`);
@@ -588,7 +588,7 @@ console.log('\n[B3/B4] 2 人上下均分；1 人独占');
 
 // ── B5：优先级链 image > 预设 > 拼贴；坏图落回拼贴 ──────────────────
 console.log('\n[B5] 优先级链与坏图回落');
-state.memberIds = ['workbuddy', 'claude', 'gemini', 'cursor'];
+state.memberIds = ['workbuddy', 'claude', 'opencode', 'cursor'];
 {
   // a) 图 + 预设同时在 → 图赢
   const a = await newPage({ flags: { [GID]: { avatar: 'panda', avatarImage: UPLOADED } } });
@@ -643,7 +643,7 @@ state.memberIds = ['workbuddy', 'claude', 'gemini', 'cursor'];
 // ── B6：群设置上传流程（展开动作 → 选文件 → 裁剪 → POST → 三处变 cover → 移除回拼贴）──
 console.log('\n[B6] 群设置：设置行展开 → 上传 → 三处生效 → 移除');
 {
-  state.memberIds = ['workbuddy', 'claude', 'gemini', 'cursor'];
+  state.memberIds = ['workbuddy', 'claude', 'opencode', 'cursor'];
   state.avatarPosts.length = 0;
   state.groupDeletes.length = 0;
   const SAMPLE_PNG = join(OUT, 'group-avatar-sample.png');

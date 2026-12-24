@@ -184,6 +184,34 @@ export function stripManagedFromJson(obj: Record<string, unknown>, channelId: st
       if (k.startsWith(`${key}-`) || k.startsWith(`${key}/`)) delete (models as Record<string, unknown>)[k];
     }
   }
+  // 2026-12-24 数组型受管条目（Copilot providers/models 数组、CodeBuddy models 数组）：
+  // Copilot 按 provider.name / model.provider === opc-<id> 摘除；CodeBuddy 按条目上的 opcChannel 标记摘除。
+  const arrProviders = obj.providers;
+  if (Array.isArray(arrProviders)) {
+    obj.providers = arrProviders.filter(
+      p => !(p && typeof p === 'object' && (p as Record<string, unknown>).name === key)
+    );
+  }
+  if (Array.isArray(models)) {
+    const removedCustomRefs = new Set<string>();
+    const kept = (models as Array<Record<string, unknown>>).filter(m => {
+      if (!m || typeof m !== 'object') return true;
+      const byProvider = m.provider === key;
+      const byChannel = m.opcChannel === channelId;
+      if (byChannel && m.id !== undefined) removedCustomRefs.add(`custom-local:${String(m.id)}`);
+      return !(byProvider || byChannel);
+    });
+    obj.models = kept;
+    if (removedCustomRefs.size > 0 && Array.isArray(obj.availableModels)) {
+      obj.availableModels = (obj.availableModels as unknown[]).filter(
+        v => typeof v !== 'string' || !removedCustomRefs.has(v)
+      );
+    }
+  }
+  // MiniMax Code 的 defaultModel 指向被摘除的受管 provider 时必须一并清掉，避免留下悬空默认模型
+  if (typeof obj.defaultModel === 'string' && obj.defaultModel.startsWith(`${key}/`)) {
+    delete obj.defaultModel;
+  }
   // DeepSeek Harness 的 provider 藏在 `llm-pi-ai.providers` 下
   const llm = obj['llm-pi-ai'];
   if (llm && typeof llm === 'object' && !Array.isArray(llm)) {

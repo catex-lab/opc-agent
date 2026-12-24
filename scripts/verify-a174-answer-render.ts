@@ -453,7 +453,8 @@ section('接线：主进程 / preload / 装饰 / 设置项');
   ok(/\.tc-answer-table-scroll[\s\S]*?overflow: auto/.test(cssBlock), '滚动容器双向可滚');
   ok(/data-align='right'/.test(cssBlock), '数值列右对齐有样式落点');
   ok(/th:first-child[\s\S]*?white-space: nowrap/.test(cssBlock), '首列不换行');
-  ok(/rgb\(var\(--color-/.test(cssBlock), '表格/图表卡颜色全部走 --color-* 令牌');
+  ok(/\.tc-answer-table\s*\{[\s\S]*?background-color:\s*var\(--tc-/.test(cssBlock) && !/var\(--color-/.test(cssBlock),
+    '表格/图表卡颜色全部走 --tc-* 令牌（旧 --color-* 层已清零，不许回退）');
   ok(!/#[0-9a-fA-F]{3,8}/.test(cssCode), '新增样式没有硬编码十六进制颜色（剥注释后判定）');
 }
 
