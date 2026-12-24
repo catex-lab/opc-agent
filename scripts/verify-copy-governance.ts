@@ -78,13 +78,18 @@ export function findBanned(text: string, banned: string[] = BANNED_WORDS): strin
  * 5 条刚过线（61 字）的英文提示各压缩 1–6 字回到 ≤60 字（appearanceHint /
  * answerLanguage.info / remote.securityHint / wbProfile.hint / wbProfile.badResponse），
  * 其余存量不动；基线维持 99。
+ *
+ * 2026-12-24 文案治理（99→81，降基线锁成果）：压缩中文侧全部 8 条非豁免 >60 字
+ * 文案与 28 条英文 >60 字提示（共净减 36 条），实测总数 117→81；安全类关键限定
+ * （如 cdp.activeWarning）未删条件。此后基线 81 只减不增。
  */
-const LONG_VALUE_BASELINE = 99;
+const LONG_VALUE_BASELINE = 81;
 /** 长度豁免前缀：关于页法务文案是特例 */
 const LENGTH_EXEMPT_PREFIXES = ['settings.about.'];
 
 let pass = 0;
 let fail = 0;
+const failedNames: string[] = [];
 function check(name: string, fn: () => void): void {
   try {
     fn();
@@ -92,6 +97,7 @@ function check(name: string, fn: () => void): void {
     if (!probe) console.log(`  ✓ ${name}`);
   } catch (e) {
     fail += 1;
+    failedNames.push(name);
     console.error(`  ✗ ${name}: ${(e as Error).message.split('\n')[0]}`);
   }
 }
@@ -212,16 +218,26 @@ function detailHeadings(): void {
 
 async function run(): Promise<void> {
   console.log(probe ? `UI 文案治理闸门（探针模式：${probe}）` : 'UI 文案治理闸门（AGENTS.md §10）');
-  const mutation = probe === 'no-blacklist' ? (list: string[]) => list.filter(w => w !== '本页面') : undefined;
+  // 删词探针必须传「真正的字符串数组」，不能传 filter 函数——否则 contracts 里
+  // banned.filter 抛 TypeError 也会被误判成「探针有效」（2026-12-24 修复的既有假探针）。
+  const mutatedBanned =
+    probe === 'no-blacklist' ? BANNED_WORDS.filter(w => w !== '本页面') : undefined;
   detailHeadings();
-  contracts(mutation);
+  contracts(mutatedBanned);
   console.log(`\n═══ 结果：${pass} 通过 / ${fail} 失败 ═══`);
   if (probe) {
-    if (fail === 0) {
-      console.error(`探针失败：变异（${probe}）后闸门仍然全绿——探针无效`);
+    // 只认「挂在预期的目标断言上」：无关断言变红或 TypeError 都不算探针有效。
+    const expectedFailures = ['自检：样本含禁词必须被抓到'];
+    const exactHit =
+      fail === expectedFailures.length &&
+      expectedFailures.every(name => failedNames.includes(name));
+    if (!exactHit) {
+      console.error(
+        `探针失败：变异（${probe}）后失败项不符合预期——实际变红 [${failedNames.join('、') || '无'}]，预期 [${expectedFailures.join('、')}]`
+      );
       process.exit(1);
     }
-    console.log(`探针有效：变异后 ${fail} 条变红（按预期）`);
+    console.log(`探针有效：删去「本页面」后精确命中 ${fail} 条目标断言（样本漏检）`);
     process.exit(0);
   }
   if (fail > 0) process.exit(1);
