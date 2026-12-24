@@ -200,9 +200,21 @@ async function newPage(viewport = { width: 1440, height: 900 }) {
     const url = route.request().url();
     const json = o => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
     if (url.includes('/api/runs/active')) {
-      // 另一个会话（s3）还在跑 → 后台任务 1 个；[7b] 会把它切成空
+      // 另一个会话（s3）还在跑 → 后台任务 1 个；[7b] 会把它切成空。
+      // 必须按服务端语义过滤 `sessionId=`（只要这个会话）与 `exclude=`（排除这个会话），
+      // 两者互斥：否则 `?sessionId=s1` 也会拿到 s3 的 run，useChat 会以为当前会话
+      // 有活跃 run 去接回，干扰消息态 —— 表现为侧栏预览停在「还没有消息」（假红）。
       if (bgRunsEmpty) return json({ runs: [] });
-      return json({ runs: [{ runId: 'r-bg', sessionId: 's3', agentId: 'workbuddy', startedAt: Date.now() - 60000 }] });
+      const all = [{ runId: 'r-bg', sessionId: 's3', agentId: 'workbuddy', startedAt: Date.now() - 60000 }];
+      const only = url.match(/[?&]sessionId=([^&]+)/);
+      const excl = url.match(/[?&]exclude=([^&]+)/);
+      return json({
+        runs: all.filter(
+          r =>
+            (!only || r.sessionId === decodeURIComponent(only[1])) &&
+            (!excl || r.sessionId !== decodeURIComponent(excl[1]))
+        ),
+      });
     }
     if (url.includes('/api/chat')) return route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: {"type":"done"}\n' });
     if (url.includes('/api/permission-response')) return json({ ok: true });
