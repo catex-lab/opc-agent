@@ -1,6 +1,8 @@
 # OPC Agent
 
 > **语言 / Language**：简体中文 | [English](./README.en.md)
+>
+> **官网 / Website**：[opcagent.download](https://opcagent.download) · [下载最新版](https://github.com/catex-lab/opc-agent/releases/latest)
 
 [![CI](https://github.com/catex-lab/opc-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/catex-lab/opc-agent/actions/workflows/ci.yml)
 
