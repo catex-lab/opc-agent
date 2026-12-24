@@ -1699,3 +1699,58 @@ html[data-opc-glass='1'].dark {
 .num-tabular {
   font-variant-numeric: tabular-nums;
 }
+
+/* ── 登录终端 xterm 专用面与 ANSI 16 色调色板（--tc-term-*）──────────────────
+ *
+ * 背景与默认前景直接对齐统一令牌语义（content 面 + text-color-primary 级文字，
+ * 深色前景 #f9fafb 对 #151517 约 17:1，不再用偏灰的 secondary 显示终端输出）。
+ * 16 色按「各自主题底色上文字对比度 ≥4.5:1」单独定值，并在 xterm 开
+ * minimumContrastRatio=4.5 兜底；TSX 通过 getComputedStyle 读取，不写裸色值。
+ */
+:root {
+  --tc-term-bg: #ffffff;
+  --tc-term-input-bg: #f5f6f7;
+  --tc-term-fg: #0f1115;
+  --tc-term-cursor: #0f1115;
+  --tc-term-selection: #dbe2ea;
+  --tc-term-black: #24292e;
+  --tc-term-red: #c92a35;
+  --tc-term-green: #1f7a36;
+  --tc-term-yellow: #8a5a00;
+  --tc-term-blue: #0958b8;
+  --tc-term-magenta: #9e2a9b;
+  --tc-term-cyan: #0b7285;
+  --tc-term-white: #495057;
+  --tc-term-bright-black: #5f6368;
+  --tc-term-bright-red: #b8252f;
+  --tc-term-bright-green: #1b6e2e;
+  --tc-term-bright-yellow: #7a4f00;
+  --tc-term-bright-blue: #084a99;
+  --tc-term-bright-magenta: #8a1f87;
+  --tc-term-bright-cyan: #095f70;
+  --tc-term-bright-white: #2b3035;
+}
+
+:root.dark {
+  --tc-term-bg: #151517;
+  --tc-term-input-bg: #151517;
+  --tc-term-fg: #f9fafb;
+  --tc-term-cursor: #f9fafb;
+  --tc-term-selection: #3d3d3f;
+  --tc-term-black: #2b2f36;
+  --tc-term-red: #f47067;
+  --tc-term-green: #57ab5a;
+  --tc-term-yellow: #daaa3f;
+  --tc-term-blue: #6cb6ff;
+  --tc-term-magenta: #d38eea;
+  --tc-term-cyan: #56d4dd;
+  --tc-term-white: #d7dae0;
+  --tc-term-bright-black: #a5abb5;
+  --tc-term-bright-red: #ff8f85;
+  --tc-term-bright-green: #7ee2a8;
+  --tc-term-bright-yellow: #f5d67b;
+  --tc-term-bright-blue: #9bd0ff;
+  --tc-term-bright-magenta: #e7b3f8;
+  --tc-term-bright-cyan: #8ae8ef;
+  --tc-term-bright-white: #ffffff;
+}

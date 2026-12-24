@@ -7189,3 +7189,47 @@ html[data-opc-glass='1'] [data-composer-send] {
   line-height: 1.5;
   color: var(--td-text-color-primary);
 }
+
+/* ── 登录代管真终端（xterm）与可辨识输入栏 ── */
+.tc-term-host {
+  border: 1px solid var(--tc-edge);
+  border-radius: var(--td-radius-default);
+  background-color: var(--tc-term-bg);
+  outline: none;
+  transition: border-color var(--duration-fast) var(--ease-tencent),
+    box-shadow var(--duration-fast) var(--ease-tencent);
+}
+.tc-term-host:focus-within {
+  border-color: var(--tc-edge-strong);
+  box-shadow: var(--tc-focus-shadow);
+}
+.tc-term-host .xterm {
+  height: 100%;
+}
+.tc-term-host .xterm-viewport {
+  background-color: var(--tc-term-bg) !important;
+}
+
+/* 手动输入壳：弹窗玻璃底在深色下是 #2c2c2e（raised 档），输入壳必须再下沉一档到
+   --tc-surface-content（#151517）才有明确「凹进去的输入井」层次；配 --tc-edge-strong
+   （控件级描边）与左侧「>」前缀、显式「手动输入」标签，肉眼一眼可辨「这里能打字」；
+   聚焦只加 --tc-focus-shadow，沿用 .tc-input 的承诺（不加粗不变品牌色）。 */
+.tc-term-input-shell {
+  background-color: var(--tc-term-input-bg);
+  border: 1px solid var(--tc-edge-strong);
+  border-radius: var(--td-radius-default);
+  outline: none;
+  transition: box-shadow var(--duration-fast) var(--ease-tencent);
+}
+.tc-term-input-shell:focus-within {
+  border-color: var(--tc-edge-strong);
+  box-shadow: var(--tc-focus-shadow);
+}
+.tc-term-input-shell input {
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+.tc-term-input-shell input::placeholder {
+  color: var(--td-text-color-placeholder);
+}

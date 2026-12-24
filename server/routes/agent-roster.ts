@@ -15,7 +15,16 @@ import { isValidAgentId, registry } from '../agents/registry.js';
 import { runHub } from '../run-hub.js';
 import { COMING_SOON_AGENTS } from '../agents/comingSoon.js';
 import { runCanary, scheduleAutoCanaries } from '../agents/canary.js';
-import { getLoginState, startLogin, stopLogin, writeLogin } from '../agents/loginRunner.js';
+import {
+  getLoginRawTail,
+  getLoginState,
+  resizeLogin,
+  startLogin,
+  stopLogin,
+  subscribeLoginRaw,
+  writeLogin,
+} from '../agents/loginRunner.js';
+import { startSseHeartbeat } from '../sse-heartbeat.js';
 // 升级代管（2026-11-29 用户拍板）：与登录代管同构的可见终端管线
 import {
   getUpgradeState,
@@ -129,11 +138,54 @@ export function registerAgentRosterRoutes(app: Express): void {
     res.json(getLoginState());
   });
 
+  // xterm 实时终端流：先发「原始历史快照」再接「未剥 ANSI 的增量」。
+  // 订阅先于快照发送（增量先暂存到 pending），保证快照与增量之间既不丢字节也不重放。
+  app.get("/api/agents/login-terminal/stream", (_req, res) => {
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    });
+    const stopHeartbeat = startSseHeartbeat(res);
+    const send = (payload: unknown) => {
+      if (!res.writableEnded && !res.destroyed) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+    let snapshotSent = false;
+    const pending: string[] = [];
+    const unsubscribe = subscribeLoginRaw(chunk => {
+      if (!snapshotSent) pending.push(chunk);
+      else send({ type: "data", data: chunk });
+    });
+    send({ type: "snapshot", data: getLoginRawTail(), state: getLoginState() });
+    snapshotSent = true;
+    for (const chunk of pending.splice(0)) send({ type: "data", data: chunk });
+
+    res.on("close", () => {
+      unsubscribe();
+      stopHeartbeat();
+    });
+  });
+
   app.post("/api/agents/login-terminal/write", (req, res) => {
     const raw = (req.body ?? {}).data;
     if (typeof raw !== 'string') return res.status(400).json({ error: '缺少 data' });
-    // 空串 = 回车：交互式菜单（如 agy 的登录方式选择）要按回车确认默认项
-    writeLogin(raw.includes('\n') ? raw : raw + '\r');
+    if (raw.length > 64 * 1024) return res.status(400).json({ error: '单次输入过长' });
+    // raw=true：xterm 原样键流（方向键转义序列、回车 \r、Ctrl+C 等），绝不补 \r，
+    // 否则方向键会变成「移动一下立刻误确认」。不带 raw 的旧调用保持原行式语义。
+    const isRaw = (req.body ?? {}).raw === true;
+    writeLogin(isRaw ? raw : raw.includes('\n') ? raw : raw + '\r');
+    res.json({ ok: true });
+  });
+
+  app.post("/api/agents/login-terminal/resize", (req, res) => {
+    const cols = Number((req.body ?? {}).cols);
+    const rows = Number((req.body ?? {}).rows);
+    if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 10 || cols > 500 || rows < 4 || rows > 200) {
+      return res.status(400).json({ error: '非法终端尺寸' });
+    }
+    resizeLogin(cols, rows);
     res.json({ ok: true });
   });
 

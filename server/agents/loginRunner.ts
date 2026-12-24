@@ -40,6 +40,8 @@ import { agentSpawnEnv } from '../agent-credentials.js';
 declare const __filename: string | undefined;
 
 const OUTPUT_TAIL_BYTES = 64 * 1024;
+/** xterm 需要未剥 ANSI 的原始字节流；留更大的尾巴供晚连上的 SSE 快照回放。 */
+const RAW_OUTPUT_TAIL_BYTES = 256 * 1024;
 
 /**
  * PTY 输出里的终端控制序列（颜色、光标定位、清行、OSC 标题…）。
@@ -69,11 +71,14 @@ let current: {
   kind: 'pty' | 'pipe';
   // pty 进程与管道子进程的并集操作面
   write(data: string): void;
+  resize?(cols: number, rows: number): void;
   kill(): void;
 } | null = null;
 
 const listeners = new Set<(chunk: string) => void>();
+const rawListeners = new Set<(chunk: string) => void>();
 let outputTail = '';
+let rawOutputTail = '';
 let state: LoginRunnerState = {
   agentId: null,
   running: false,
@@ -84,6 +89,10 @@ let state: LoginRunnerState = {
 };
 
 function pushOutput(text: string): void {
+  // 原始流（含光标移动 / 重绘 / 颜色控制码）原样推给 xterm 做终端仿真；
+  // 下面剥 ANSI 的拼接版只留给旧 /state 轮询字段兼容使用。
+  rawOutputTail = (rawOutputTail + text).slice(-RAW_OUTPUT_TAIL_BYTES);
+  for (const cb of rawListeners) cb(text);
   const clean = stripTerminalAnsi(text);
   if (!clean) return;
   outputTail = (outputTail + clean).slice(-OUTPUT_TAIL_BYTES);
@@ -106,8 +115,21 @@ export function subscribeLoginOutput(cb: (chunk: string) => void): () => void {
   return () => listeners.delete(cb);
 }
 
+export function getLoginRawTail(): string {
+  return rawOutputTail;
+}
+
+export function subscribeLoginRaw(cb: (chunk: string) => void): () => void {
+  rawListeners.add(cb);
+  return () => rawListeners.delete(cb);
+}
+
 export function writeLogin(data: string): void {
   current?.write(data);
+}
+
+export function resizeLogin(cols: number, rows: number): void {
+  current?.resize?.(cols, rows);
 }
 
 export function stopLogin(): void {
@@ -136,6 +158,7 @@ export function startLogin(
   // %LOCALAPPDATA%\agy\bin，不一定在服务进程的 PATH 里；解析不到就退回原名交给 spawn 报错。
   const resolvedCommand = findExecutable(command, (def.extraPaths ?? []).map(expandPath)) ?? command;
   outputTail = '';
+  rawOutputTail = '';
   setState({
     agentId,
     running: true,
@@ -168,6 +191,7 @@ export function startLogin(
         onData(cb: (chunk: string) => void): void;
         onExit(cb: (e: { exitCode: number }) => void): void;
         write(data: string): void;
+        resize(cols: number, rows: number): void;
         kill(): void;
       };
     };
@@ -186,6 +210,9 @@ export function startLogin(
       agentId,
       kind: 'pty',
       write: d => proc.write(d),
+      resize: (cols, rows) => {
+        try { proc.resize(cols, rows); } catch { /* 进程刚退出 */ }
+      },
       kill: () => proc.kill(),
     };
     setState({ pty: true });
