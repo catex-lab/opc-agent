@@ -327,6 +327,13 @@ const SHIM_ANY_REF_RE = /%dp0%[\\/]([^"%]+)/gi;
 /** 已在 JS 入口 / 原生二进制两支里处理过的扩展名，无扩展名分支不再重复认 */
 const SHIM_KNOWN_EXT_RE = /\.(?:exe|com|js|mjs|cjs|bat|cmd)$/i;
 /**
+ * 垫片正文里**显式写死的绝对 node.exe 路径**（如 MiniMax 官方启动器
+ * `"C:\Users\...\hermes\node\node.exe" "%~dp0...\cli.js" %*` 里的那一个）。
+ * 先匹配带引号的（路径可含空格），再兜底不带引号的。
+ */
+const SHIM_ABS_NODE_RE =
+  /"([A-Za-z]:[\\/][^"]+\\[nN]ode\.exe)"|([A-Za-z]:[\\/][^\s"]*\\[nN]ode\.exe)/g;
+/**
  * 「这确实是一个文件引用」的判据（用于判断垫片指向的东西缺失）。
  *
  * 不含 `.bat/.cmd`：垫片不会 spawn 另一个 `.bat`；含 `.exe/.com/.js/.mjs/.cjs`
@@ -424,6 +431,36 @@ export function resolveLaunchTarget(binPath: string): LaunchTarget {
 }
 
 /**
+ * 从垫片正文里挖出「显式写死的绝对 node.exe 解释器」。
+ *
+ * 为什么需要（2026-12-24 打包版 MiniMax Code 实测）：
+ *   MiniMax 官方启动器 `.mcode-launcher.cmd` 是
+ *     `"C:\Users\...\hermes\node\node.exe" "%~dp0node_modules\@minimax-ai\code\cli.js" %*`
+ *   它把 node 解释器**钉死**在 hermes 自带的 Node 22（ABI 127）—— 与包内
+ *   `better_sqlite3.node` 的编译目标严格配套。A 支过去只看 `%dp0%\...cli.js`，
+ *   把前面这个绝对路径的 node.exe 丢了，退回 `nodeExecutable()`（PATH 第一个 node）。
+ *   开发态 PATH 第一个恰好也是 Node 22（ABI 127），所以一直没暴露；
+ *   打包版是独立 Electron 进程，PATH 第一个变成系统 Node 26（ABI 147），
+ *   于是 `better_sqlite3.node ... NODE_MODULE_VERSION 127` 报错。
+ *
+ * 判据收得很紧，只为不误伤既有 Agent：
+ *   1. 只认 JS 入口**同一行、且在它之前**的绝对 `X:\...\node.exe` 引用；
+ *   2. 文件必须真实存在；
+ *   3. 找不到返回 null，交回 A 支原有的 localNode / nodeExecutable 逻辑。
+ */
+function explicitNodeInShim(content: string, jsIndex: number): string | null {
+  const lineStart = content.lastIndexOf('\n', jsIndex - 1) + 1;
+  const head = content.slice(lineStart, jsIndex);
+  SHIM_ABS_NODE_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = SHIM_ABS_NODE_RE.exec(head)) !== null) {
+    const candidate = m[1] ?? m[2];
+    if (candidate && isFile(candidate)) return path.resolve(candidate);
+  }
+  return null;
+}
+
+/**
  * 垫片正文解析内核（A / B / A2 / C 四支，判据与历史版本逐字一致）。
  *
  * `displayPath` 始终是最外层用户配置的 `.cmd` 路径（如 `mcode.CMD`），
@@ -443,11 +480,14 @@ function resolveShimContent(
   if (jsMatch) {
     const scriptPath = toAbs(jsMatch[1]);
     if (isFile(scriptPath)) {
-      // 垫片同目录自带 node.exe 就用它；否则退回 PATH 里的 node
-      // （**不能**直接用 process.execPath：打包后它是 Electron 主程序，
-      //  见 nodeExecutable 的说明）
+      // 解释器优先级：① 垫片里显式写死的绝对 node.exe（如 MiniMax 钉死 hermes
+      // Node 22，与原生 .node 模块的 ABI 配套）→ ② 垫片同目录自带 node.exe →
+      // ③ PATH 里的 node。**不能**直接用 process.execPath：打包后它是 Electron
+      // 主程序，见 nodeExecutable 的说明。
       const localNode = path.join(dir, 'node.exe');
-      const command = isFile(localNode) ? localNode : nodeExecutable();
+      const command =
+        (jsMatch.index !== undefined ? explicitNodeInShim(content, jsMatch.index) : null) ??
+        (isFile(localNode) ? localNode : nodeExecutable());
       return { command, prefixArgs: [scriptPath], displayPath };
     }
   }
