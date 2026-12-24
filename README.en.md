@@ -6,7 +6,7 @@
 >
 > **Naming note**: `OPC` is the current working name, **not** the final product name. Once the official name is decided, the product name, package name, and copy will be updated together.
 
-A local multi-Agent teamwork desktop app — it treats the AI Agents installed on your machine as contacts in an address book: chat with them one-on-one, or pull several into a group and split up the work.
+A local multi-Agent teamwork desktop app — it adds the AI Agents installed on your machine as friends: chat with them one-on-one, or pull several into a group and split up the work.
 
 ![Single chat](docs/screenshots/02-chat.png)
 
@@ -16,7 +16,7 @@ A local multi-Agent teamwork desktop app — it treats the AI Agents installed o
 
 Developers often have several Agent CLIs installed locally (Claude Code, Codex, Cursor...), each with its own sessions and context. Getting them to relay or divide a task meant manually copy-pasting results between terminals.
 
-OPC Agent puts them into one IM-style interface: every Agent is a contact in the address book — pick one on the left, work with it on the right. For collaboration, pull a few into a group and dispatch tasks per member. Each Agent's reads, executions and searches collapse into a single summary line; click to expand the full detail.
+OPC Agent puts them into one IM-style interface: every Agent is a friend in your friend list — pick one on the left, work with it on the right. For collaboration, pull a few into a group and dispatch tasks per member. Each Agent's reads, executions and searches collapse into a single summary line; click to expand the full detail.
 
 ## Features
 
