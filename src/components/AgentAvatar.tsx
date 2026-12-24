@@ -1,6 +1,15 @@
+import { createContext, useContext } from 'react';
 import { getAgentLogo, fallbackColor } from '../agentLogos';
 import { AVAILABILITY_META, type AgentAvailability, type StatusDotShape } from '../types';
 import { StatusDot } from './StatusDot';
+
+/**
+ * 由 AgentHoverCard 在其触发区提供：名片内已有完整的「名字 + ● 在线」文字，
+ * 头像再挂浏览器原生 title（`名字 · 在线`）会延迟弹出并盖住名片卡头，
+ * 且信息与名片 100% 重复。名片内置 true 关掉原生 title，其余场景仍保留。
+ * Context 穿透 portal，触发区头像与名片内大头像一并生效。
+ */
+export const AgentAvatarNoTitleContext = createContext(false);
 
 /**
  * Agent 头像。
@@ -65,6 +74,7 @@ export function AgentAvatar({
   statusView,
   showStatus = true,
 }: AgentAvatarProps) {
+  const noTitle = useContext(AgentAvatarNoTitleContext);
   const customSrc = src?.trim();
   const logo = getAgentLogo(icon);
   const initial = (name || '?').trim().charAt(0).toUpperCase();
@@ -110,7 +120,7 @@ export function AgentAvatar({
     <div
       className="relative shrink-0 select-none"
       style={{ width: size, height: size }}
-      title={`${name}${meta ? ` · ${meta.label}` : ''}`}
+      title={noTitle ? undefined : `${name}${meta ? ` · ${meta.label}` : ''}`}
     >
       <div
         className="h-full w-full overflow-hidden rounded-full"

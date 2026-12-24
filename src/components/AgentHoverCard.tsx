@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { IdCard, Info } from 'lucide-react';
-import { AgentAvatar } from './AgentAvatar';
+import { AgentAvatar, AgentAvatarNoTitleContext } from './AgentAvatar';
 import { StatusDot } from './StatusDot';
 import { useAgentRemarks } from '../agentRemarks';
 import {
@@ -140,15 +140,39 @@ export function AgentHoverCard({ agent, onViewDetail, children }: AgentHoverCard
     };
   }, [open]);
 
+  // 名片打开期间临时摘掉触发区祖先链上的原生 title，关闭时还原。
+  // 头像自身的 `名字 · 在线` title 已由 AgentAvatarNoTitleContext 关掉，
+  // 但外层（如通讯录整行 button 的「查看 ×× 的资料」）仍带 title ——
+  // 浏览器原生提示会挑鼠标下最内层带 title 的元素，停久一点照样弹出来
+  // 盖住名片。名片自带完整信息与「查看资料」按钮，此时这些 title 全是噪声；
+  // 摘掉后不影响未悬停时的整行提示，关闭即恢复。
+  useEffect(() => {
+    if (!open) return;
+    const saved: Array<[HTMLElement, string]> = [];
+    let node: HTMLElement | null = anchorRef.current?.parentElement ?? null;
+    while (node && node !== document.body) {
+      const t = node.getAttribute('title');
+      if (t) {
+        saved.push([node, t]);
+        node.removeAttribute('title');
+      }
+      node = node.parentElement;
+    }
+    return () => {
+      for (const [el, t] of saved) el.setAttribute('title', t);
+    };
+  }, [open]);
+
   // 卸载时清掉计时器，避免「组件没了还 setState」
   useEffect(() => clearTimers, []);
 
   const meta = agentStatusViewOf(agent);
 
   return (
-    <span
-      ref={anchorRef}
-      className="inline-flex shrink-0"
+    <AgentAvatarNoTitleContext.Provider value>
+      <span
+        ref={anchorRef}
+        className="inline-flex shrink-0"
       onMouseEnter={scheduleShow}
       onMouseLeave={scheduleHide}
       // 键盘用户：聚焦到触发区也能看卡片（Tab 到行内按钮时触发）
@@ -306,6 +330,7 @@ export function AgentHoverCard({ agent, onViewDetail, children }: AgentHoverCard
           </div>,
           document.body
         )}
-    </span>
+      </span>
+    </AgentAvatarNoTitleContext.Provider>
   );
 }
