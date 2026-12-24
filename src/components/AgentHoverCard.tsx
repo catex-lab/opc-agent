@@ -197,6 +197,10 @@ export function AgentHoverCard({ agent, onViewDetail, children }: AgentHoverCard
                 size={56}
                 availability={agent.status.availability}
                 statusView={meta}
+                /* A124 判据：名片卡头已有完整的「● 在线」文字状态行，头像右下角
+                   再挂一颗同源角标点就是同一状态画两遍（与详情页一致地去掉）。
+                   列表 / 头部那些没有文字状态行的小头像仍保留角标点。 */
+                showStatus={false}
               />
               <div className="min-w-0 flex-1 pt-0.5">
                 <div
