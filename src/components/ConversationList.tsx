@@ -42,6 +42,9 @@ import { countFor, usePermissionSnapshot } from '../permissions/permissionStore'
 import { permissionWaitingDetail } from './PermissionCard';
 import { useTranslation } from '../i18n';
 import { OPC_SESSION_DND } from '../lib/chatLayoutDnd';
+import { formatElapsed } from '../lib/formatElapsed';
+import { useTicker } from '../hooks/useTicker';
+import type { BackgroundTask } from '../hooks/useBackgroundTasks';
 import { agentStatusViewOf, availabilityLabelOf, type RegisteredAgent, type Session } from '../types';
 
 const LAST_READ_KEY = 'opc:lastRead';
@@ -87,6 +90,14 @@ interface ConversationListProps {
    * 让「哪个 Agent 还在干活」不点进会话也一眼可见。
    */
   runningIds: string[];
+  /**
+   * 别的会话仍在跑的 run（`/api/runs/active?exclude=<当前会话>`）。
+   *
+   * 与 `runningIds` 取并集作为「正在跑」的完整口径：`runningIds` 只记本客户端
+   * 发起的轮次，服务端恢复出来、本机没发起的 run 只有这里才有；顺带提供
+   * `startedAt` 用于显示「运行中 · 1:42」的时长。
+   */
+  backgroundRuns?: BackgroundTask[];
   getAgent: (id: string | undefined) => RegisteredAgent | undefined;
   /** 点「+」菜单里的「重新探测」：去通讯录（那里才是发现 / 探测 Agent 的地方） */
   onAddContacts: () => void;
@@ -127,6 +138,7 @@ export function ConversationList({
   sessions,
   currentSessionId,
   runningIds,
+  backgroundRuns = [],
   getAgent,
   onAddContacts,
   onSelect,
@@ -175,6 +187,25 @@ export function ConversationList({
   /** 免打扰 / 手动标记未读（本地标记，见 sessionFlags.ts） */
   const flags = useSessionFlags();
   const { t } = useTranslation();
+  /**
+   * 「正在跑」的完整口径：本客户端发起的（runningIds）∪ 服务端仍活跃的
+   * run（backgroundRuns，排除当前会话）。后者补齐了刷新/重启后恢复出来、
+   * 本客户端没发起的 run，也带来 `startedAt` 供行上显示时长。
+   */
+  const runBySession = useMemo(() => {
+    const map = new Map<string, BackgroundTask>();
+    for (const run of backgroundRuns) {
+      if (run.sessionId && !map.has(run.sessionId)) map.set(run.sessionId, run);
+    }
+    return map;
+  }, [backgroundRuns]);
+  const runningSet = useMemo(() => {
+    const set = new Set<string>(runningIds);
+    for (const id of runBySession.keys()) set.add(id);
+    return set;
+  }, [runningIds, runBySession]);
+  /** 秒级时钟：只在真有会话在跑时才挂定时器 */
+  const now = useTicker(runningSet.size > 0);
   // A132：「等授权」角标。**必须调这个 hook** —— `countFor()` 只是普通函数，
   // 光调它组件不会订阅 store，角标会永久停在旧值（切走会话前是 0 就永远是 0）。
   // 2026-11-18（P-5）：预览也吃同一份快照 —— 有待授权的会话不再显示「还没有消息」，
@@ -255,7 +286,7 @@ export function ConversationList({
     const ids = new Set<string>();
     for (const item of items) {
       if (ids.size >= CANVAS_ORB_BUDGET) break;
-      if (runningIds.includes(item.session.id)) ids.add(item.session.id);
+      if (runningSet.has(item.session.id)) ids.add(item.session.id);
     }
     return ids;
   })();
@@ -475,6 +506,7 @@ export function ConversationList({
                 // A132：给列表项一个稳定锚点。以前只能靠 `.tc-list-item` 序号选，
                 // 排序一变断言就指向别的会话 —— 那种「点了但不是它」的假绿最难查。
                 data-conversation-item={session.id}
+                data-session-running={runningSet.has(session.id) ? '1' : undefined}
               >
                 {/* 头像悬停出名片：扫列表时想确认「这是谁」不必点进会话。
                     未注册的 Agent（后端已下线）没有资料可看，就不挂名片。 */}
@@ -538,7 +570,7 @@ export function ConversationList({
                     {/* 「正在跑」角标：16px 星轨粒子环（12 颗稀疏尺寸）。
                         超出 CANVAS_ORB_BUDGET 的并发会话降级为 CSS 旋转圆环，
                         注释见上方 canvasOrbIds。纯状态指示，title 即无障碍名。 */}
-                    {runningIds.includes(session.id) && (
+                    {runningSet.has(session.id) && (
                       <ParticleStatusOrb
                         state="working"
                         size={16}
@@ -546,10 +578,30 @@ export function ConversationList({
                         title={t('chat.status.turnRunning')}
                       />
                     )}
+                    {/* 运行态是独立的一维状态：预览位照旧显示「最近一条消息」，
+                        这里只在运行时多一段「运行中 · 1:42」，结束即消失、不留痕。
+                        时长取 backgroundRuns 的 startedAt；本客户端刚发起、还没进
+                        服务端活跃表的那几秒只显示「运行中」。 */}
+                    {runningSet.has(session.id) && (
+                      <span
+                        className="shrink-0 text-caption"
+                        data-session-running-label={session.id}
+                        style={{ color: 'var(--td-text-color-secondary)' }}
+                      >
+                        {(() => {
+                          const run = runBySession.get(session.id);
+                          const label = t('chat.bgTasks.runningLabel');
+                          return run?.startedAt
+                            ? `${label} · ${formatElapsed(now - run.startedAt)}`
+                            : label;
+                        })()}
+                      </span>
+                    )}
                     <span
                       // flex 子项默认 min-width:auto，没有 min-w-0 时 truncate
                       // 不会生效 —— 多屏拉宽窗口后长预览会顶出列表栏。
                       className="min-w-0 truncate text-secondary"
+                      data-session-preview={session.id}
                       style={{ color: 'var(--td-text-color-secondary)' }}
                     >
                       {preview}

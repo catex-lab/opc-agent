@@ -1,84 +1,140 @@
 /**
- * 后台任务胶囊（A36）。
+ * 后台运行胶囊（窄屏 / 侧栏不可见时的兜底入口）。
  *
- * 参考图左下角那颗「1 个后台任务运行中」：它不是装饰，而是**唯一**能告诉
- * 用户「你切走了，但那边还在跑」的入口。在此之前，切到别的会话后原来那轮
- * 是死是活，界面上没有任何痕迹 —— 用户只能靠「等它自己冒出来」来猜。
+ * ## 为什么不在大屏出现
  *
- * 两个来源合并成一个数：
- *   · `tasks`     —— RunHub 里还在跑的 run（别的会话）
- *   · `lingering` —— 本轮已结束、但工具调用没收到完成事件的那些（见 trace.ts）
- * 后者在「用户中止」和「适配器漏发 tool_result」两种情况下都会出现，
- * 它和前者一样，都是「有东西没结束」，放在一起说才不会让人以为漏了。
+ * 「哪个会话在跑」在大屏由左侧会话行直接表达（运行中 · 时长），那里天然带会话名、
+ * 位置固定、点行即切换。再在输入区上方挂一颗只会重复同一个数字，所以本组件
+ * 只在 `sidebarVisible === false`（窄屏单栏、侧栏收起、独立窗口等）时由 ChatPage 挂载。
  *
- * 只在**当前会话**的消息列表底部出现一次。每条消息都挂一颗的话，
- * 同一个数字会在屏幕上重复十遍。
+ * ## 交互（对齐 WorkBuddy 的后台任务胶囊）
+ *
+ * 收起态：「N 个会话运行中」；点击原地展开成列表（不跳走）。
+ * 每条：会话名（Agent 名）+ 运行中 · 时长 + 停止按钮；点行才切到那个会话。
+ * 全部结束后自动收起（list 为空时组件本身也返回 null）。
+ *
+ * 数据来自 `useAppState` 的 `backgroundRuns`（`/api/runs/active?exclude=当前会话`），
+ * 与侧栏会话行同一份口径，不会出现两个数字。
+ *
+ * 注：文件沿用 `BackgroundTasksPill.tsx` 这个名字（不删/移已有文件），
+ * 导出已改为 `BackgroundRunsCapsule`。
  */
 
+import { useEffect, useState } from 'react';
 import type { BackgroundTask } from '../hooks/useBackgroundTasks';
+import type { RegisteredAgent } from '../types';
+import { useTicker } from '../hooks/useTicker';
+import { formatElapsed } from '../lib/formatElapsed';
 import { useTranslation } from '../i18n';
 
-export function BackgroundTasksPill({
-  tasks,
-  lingering = 0,
+interface BackgroundRunsCapsuleProps {
+  /** 别的会话仍在跑的 run（已排除当前会话） */
+  runs: BackgroundTask[];
+  getAgent: (id: string) => RegisteredAgent | undefined;
+  /** 点某一行：切到那个会话 */
+  onOpen: (sessionId: string) => void;
+  /** 点某一行右侧「停止」：中止那一轮 */
+  onStop: (runId: string) => void;
+}
+
+export function BackgroundRunsCapsule({
+  runs,
+  getAgent,
   onOpen,
-}: {
-  tasks: BackgroundTask[];
-  /** 本轮未收到完成事件的工具调用数 */
-  lingering?: number;
-  /** 点击跳到那个还在跑的会话 */
-  onOpen?: (sessionId: string) => void;
-}) {
+  onStop,
+}: BackgroundRunsCapsuleProps) {
   const { t } = useTranslation();
-  const total = tasks.length + (lingering ?? 0);
-  if (total <= 0) return null;
+  const [open, setOpen] = useState(false);
+  // 没有 sessionId 的 run 无处可跳，不进入列表（正常链路不会出现）
+  const list = runs.filter(run => !!run.sessionId);
+  const now = useTicker(list.length > 0);
 
-  /**
-   * 文案必须按来源分档：「运行中」只能用在**真的还有 run 在跑**的时候。
-   *
-   * `lingering` 里最多的是 `interrupted` 块 —— 本轮已经正常结束，只是那个
-   * 工具调用没收到结果（适配器漏发、进程退出）。这些块会落库，刷新后还在，
-   * 所以如果统一说「N 个后台任务运行中」，用户会看到一条**永远消不掉**的
-   * 「有任务在跑」，而他其实什么都没在跑 —— 点「查看」也无处可去。
-   */
-  const label =
-    lingering === 0
-      ? t('chat.bgTasks.running', { n: total })
-      : tasks.length === 0
-        ? t('chat.bgTasks.lingering', { n: total })
-        : t('chat.bgTasks.unfinished', { n: total });
+  // 全部结束 → 收起面板（组件随后会因 list 为空整体不渲染）
+  useEffect(() => {
+    if (list.length === 0) setOpen(false);
+  }, [list.length]);
 
-  const target = tasks.find(t => t.sessionId);
-  const clickable = !!(target?.sessionId && onOpen);
+  if (list.length === 0) return null;
+
+  const liveDot = (
+    <span className="tc-live-dot" aria-hidden="true">
+      <span className="tc-live-core" style={{ backgroundColor: 'var(--td-brand-color)' }} />
+      <span className="tc-live-ring" style={{ borderColor: 'var(--td-brand-color)' }} />
+    </span>
+  );
+
+  if (!open) {
+    return (
+      <div className="tc-bg-runs-wrap">
+        <button
+          type="button"
+          className="tc-bg-runs"
+          data-bg-runs-capsule
+          data-bg-runs={list.length}
+          aria-expanded={false}
+          onClick={() => setOpen(true)}
+        >
+          {liveDot}
+          <span>{t('chat.bgTasks.capsule', { n: list.length })}</span>
+        </button>
+      </div>
+    );
+  }
 
   return (
-    <div className="tc-bg-tasks-wrap">
-      <button
-        type="button"
-        className="tc-bg-tasks"
-        data-bg-tasks={total}
-        data-bg-tasks-runs={tasks.length}
-        data-bg-tasks-lingering={lingering}
-        onClick={clickable ? () => onOpen!(target!.sessionId!) : undefined}
-        disabled={!clickable}
-        title={
-          [
-            tasks.length ? t('chat.bgTasks.sessionsRunning', { n: tasks.length }) : '',
-            lingering ? t('chat.bgTasks.toolsNoResult', { n: lingering }) : '',
-          ]
-            .filter(Boolean)
-            .join('\n') || undefined
-        }
-      >
-        <span className="tc-live-dot" aria-hidden="true">
-          <span className="tc-live-core" style={{ backgroundColor: 'var(--td-brand-color)' }} />
-          <span className="tc-live-ring" style={{ borderColor: 'var(--td-brand-color)' }} />
-        </span>
-        <span>{label}</span>
-        {clickable && <span className="tc-bg-tasks-go">{t('chat.bgTasks.view')}</span>}
-      </button>
+    <div className="tc-bg-runs-wrap">
+      <div className="tc-bg-runs-panel" data-bg-runs-panel>
+        <div className="tc-bg-runs-head">
+          <div className="tc-bg-runs-title">
+            {liveDot}
+            <span className="truncate">{t('chat.bgTasks.capsule', { n: list.length })}</span>
+          </div>
+          <button
+            type="button"
+            className="tc-bg-runs-close"
+            data-bg-runs-close
+            aria-label={t('chat.bgTasks.collapse')}
+            onClick={() => setOpen(false)}
+          >
+            {t('chat.bgTasks.collapse')}
+          </button>
+        </div>
+        <div className="tc-bg-runs-list">
+          {list.map(run => {
+            const sessionId = run.sessionId as string;
+            const name =
+              (run.agentId ? getAgent(run.agentId)?.name : undefined) ??
+              t('chat.bgTasks.otherSession');
+            return (
+              <div className="tc-bg-runs-row" key={run.runId} data-bg-run-row={sessionId}>
+                <button
+                  type="button"
+                  className="tc-bg-runs-row-main"
+                  onClick={() => {
+                    setOpen(false);
+                    onOpen(sessionId);
+                  }}
+                >
+                  <span className="tc-bg-runs-name">{name}</span>
+                  <span className="tc-bg-runs-time">
+                    {t('chat.bgTasks.runningLabel')} · {formatElapsed(now - run.startedAt)}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="tc-bg-runs-stop"
+                  data-bg-run-stop={run.runId}
+                  onClick={() => onStop(run.runId)}
+                >
+                  {t('chat.bgTasks.stop')}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
 
-export default BackgroundTasksPill;
+export default BackgroundRunsCapsule;

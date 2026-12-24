@@ -202,6 +202,7 @@ function AppContent({
     resolveResumeConfirm,
     resumePrompt,
     runningIds,
+    backgroundRuns,
     sendMessage,
     sessions,
     setInputValue,
@@ -497,6 +498,7 @@ function AppContent({
                 sessions={sessions}
                 currentSessionId={currentSessionId}
                 runningIds={runningIds}
+                backgroundRuns={backgroundRuns}
                 getAgent={registry.getAgent}
                 onAddContacts={handleAddContacts}
                 onSelect={id => {
@@ -817,6 +819,18 @@ function AppContent({
                       >
                       <ChatPage
                         currentSession={currentSession}
+                        // 后台运行态：侧栏会话行与窄屏胶囊共用同一份（useAppState 的
+                        // backgroundRuns，已排除当前会话）；sidebarVisible=false 时
+                        // 输入区上方才出现胶囊。
+                        backgroundRuns={backgroundRuns}
+                        sidebarVisible={
+                          !embedded &&
+                          !popout &&
+                          showColumn &&
+                          !collapsedSidebar &&
+                          !compact &&
+                          nav === 'chats'
+                        }
                         // C4：群设置里的工作区徽标与单聊头部共用同一条 PATCH 链
                         onGroupWorkspaceChange={cwd => void setSessionCwd(currentSession.id, cwd)}
                         currentSessionId={currentSessionId}

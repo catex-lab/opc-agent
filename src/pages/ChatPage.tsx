@@ -39,6 +39,8 @@ import { AgentDetailModal } from '../components/AgentDetailModal';
 import { WorkflowDialog } from '../components/WorkflowDialog';
 import { PlanConfirmDialog } from '../components/PlanConfirmDialog';
 import { DanglingNotice } from '../components/DanglingNotice';
+import { BackgroundRunsCapsule } from '../components/BackgroundTasksPill';
+import { notifyRunsChanged, type BackgroundTask } from '../hooks/useBackgroundTasks';
 import { ResumeNotice } from '../components/ResumeNotice';
 import { useGroupChat } from '../hooks/useGroupChat';
 import { useGroupOrchestration } from '../hooks/useGroupOrchestration';
@@ -176,6 +178,18 @@ interface ChatPageProps {
   /** 单栏（窄屏）模式下返回列表；宽屏不传 */
   onBack?: () => void;
   /**
+   * 别的会话仍在跑的 run（`/api/runs/active?exclude=<当前会话>`）。
+   * 与侧栏会话行同一份数据；仅当 `sidebarVisible === false` 时用于输入区胶囊。
+   */
+  backgroundRuns?: BackgroundTask[];
+  /**
+   * 左侧会话列表此刻是否可见。
+   * 可见时运行态由会话行表达（运行中 · 时长），输入区上方不再重复挂胶囊；
+   * 窄屏单栏、侧栏收起、独立窗口等看不见侧栏的场景传 false，胶囊才出现。
+   * 缺省 true（保守：不重复显示）。
+   */
+  sidebarVisible?: boolean;
+  /**
    * A207 补充：待确认的「上一轮指令未完成」。
    *
    * 卡片长在消息流里（不是模态弹窗），用户能边看上下文边答；
@@ -249,11 +263,20 @@ export function ChatPage({
   onCheckpointRollback,
   onRebindAgent,
   onBack,
+  backgroundRuns = [],
+  sidebarVisible = true,
   resumeConfirm,
   onResolveResume,
 }: ChatPageProps) {
   const navigate = useNavigate();
   const { t } = useTranslation();
+  /** 停止某个后台会话当前这一轮：走现成的 run 停止接口，成功后立即广播重拉 */
+  const stopBackgroundRun = useCallback((runId: string) => {
+    void api
+      .post(`/api/runs/${runId}/stop`)
+      .then(() => notifyRunsChanged())
+      .catch(() => undefined);
+  }, []);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -1348,8 +1371,6 @@ export function ChatPage({
                 onQuote={handleQuote}
                 // A49：用户消息下方的「编辑」→ 内容填回输入框
                 onEditMessage={handleEditMessage}
-                // A36：后台任务胶囊点「查看」时跳到那个还在跑的会话
-                onOpenSession={sessionId => navigate(`/chat/${sessionId}`)}
                 currentSessionId={currentSessionId}
                 // 审批卡卡头「{name} 请求」（2026-11-18 内嵌化）：卡片长在
                 // 消息流里，会话名由这里递下去
@@ -1454,6 +1475,20 @@ export function ChatPage({
               正文滚动区在它上沿结束，成员 chip / 附件行都坐在实底上，
               不再有「正文从缝隙透出来」的问题。底栏圆角由会话列统一裁切。 */}
           <div ref={inputWrapRef} className="relative shrink-0">
+          {/* 后台运行胶囊：只在侧栏看不见时出现（大屏由会话行表达，不重复）。
+              坐在输入区最上方，不随消息滚动；点击原地展开会话列表。 */}
+          {!sidebarVisible && backgroundRuns.length > 0 && (
+            <div className="px-4 pt-2">
+              <div className="tc-chat-column">
+                <BackgroundRunsCapsule
+                  runs={backgroundRuns}
+                  getAgent={getAgent}
+                  onOpen={sessionId => navigate(`/chat/${sessionId}`)}
+                  onStop={stopBackgroundRun}
+                />
+              </div>
+            </div>
+          )}
           {!isGroup &&
             currentSession?.dangling &&
             !loading &&

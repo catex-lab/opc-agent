@@ -2232,6 +2232,13 @@ export function useAppState(sessionIdOverride?: string | null) {
     resolveResumeConfirm,
     resumePrompt,
     runningIds,
+    /**
+     * 别的会话仍在跑的 run（`/api/runs/active?exclude=<当前会话>`）。
+     *
+     * 与 `runningIds` 一起构成「哪些会话在跑」的完整口径：侧栏会话行用它
+     * 补时长与「服务端恢复、本客户端没发起」的 run；窄屏输入区胶囊也吃这一份。
+     */
+    backgroundRuns: backgroundTasks,
     sendMessage,
     sessions,
     setInputValue,

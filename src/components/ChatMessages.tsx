@@ -6,8 +6,6 @@ import { Message, Model, RegisteredAgent, Block, ThinkingBlock } from '../types'
 import { runActivity, textOfBlocks, type CapabilityBlock, type KbCitationRef } from '../../shared/blocks';
 import { partitionMessageBlocks } from '../../shared/partition';
 import { ExecutionTrace } from './trace/ExecutionTrace';
-import { BackgroundTasksPill } from './BackgroundTasksPill';
-import { useBackgroundTasks } from '../hooks/useBackgroundTasks';
 import { formatHandledDurationText, hasFileEdits, lingeringToolBlocks } from '../../shared/trace';
 import { RoundAudit } from './RoundAudit';
 import { useVerifications } from '../hooks/useVerifications';
@@ -1760,11 +1758,9 @@ interface ChatMessagesProps {
    */
   onEditMessage?: (message: Message) => void;
   /**
-   * 点「N 个后台任务运行中」跳到那个还在跑的会话（A36）。
-   * 不传时胶囊只显示数量、不可点。
+   * 当前会话 id：审批卡等按会话过滤的组件要用（运行态已不再从这里派生 ——
+   * 后台运行态在侧栏会话行与窄屏胶囊，数据源是 useAppState 的 backgroundRuns）。
    */
-  onOpenSession?: (sessionId: string) => void;
-  /** 当前会话 id：后台任务轮询要把它排除掉（眼前这一轮不算「后台」） */
   currentSessionId?: string | null;
   /**
    * 当前会话显示名：审批卡卡头「{name} 请求」一行用它（2026-11-18 内嵌化，
@@ -1798,7 +1794,6 @@ export function ChatMessages({
   onBranch,
   onQuote,
   onEditMessage,
-  onOpenSession,
   currentSessionId,
   sessionTitle,
   sessionCwd,
@@ -1856,8 +1851,6 @@ export function ChatMessages({
     if (!root) return;
     return installAnswerLinkDecor(root);
   }, []);
-  /** 后台任务（A36）：别的会话还在跑的轮次 */
-  const backgroundTasks = useBackgroundTasks(currentSessionId);
   /**
    * 兜底复制：正文在 Shadow DOM 里时，浏览器默认的 copy 偶尔拿不到选区。
    * 这里在消息区捕获 copy 事件，若剪贴板还没有 text/plain，就手动填入选区文本。
@@ -2597,14 +2590,19 @@ export function ChatMessages({
       <PermissionDock currentSessionId={currentSessionId ?? null} sessionLabel={sessionTitle} />
 
       <div ref={messagesEndRef} />
-      {/* 后台任务胶囊（A36）：整条列表只挂一颗 —— 每条消息都挂的话，
-          同一个数字会在屏幕上重复十遍。放在消息末尾、输入框上方，
-          视线正好落在「刚看完的内容」和「准备输入的地方」之间。 */}
-      <BackgroundTasksPill
-        tasks={backgroundTasks}
-        lingering={lingeringCount}
-        onOpen={onOpenSession}
-      />
+      {/* 未回结果的工具调用（A125）：只在当前会话消息流末尾留一行小字。
+          它不是「后台任务」—— 没有可跳转的目标，也不计入侧栏/胶囊的运行态；
+          说「运行中」是假的，而且这些块已落库、刷新后还在。
+          「别的会话还在跑」由侧栏会话行与窄屏胶囊承接，不再长在消息流里。 */}
+      {lingeringCount > 0 && (
+        <div
+          className="text-caption"
+          data-bg-lingering={lingeringCount}
+          style={{ color: 'var(--td-text-color-secondary)' }}
+        >
+          {t('chat.bgTasks.lingering', { n: lingeringCount })}
+        </div>
+      )}
       {/* 选区工具条：复制 / 引用。portal 到 body，避免被滚动容器裁掉 */}
       <SelectionToolbar rootRef={rootRef} onQuote={onQuote} resolveSource={resolveQuoteSource} />
     </div>

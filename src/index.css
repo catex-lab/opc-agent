@@ -4983,21 +4983,23 @@ html[data-opc-glass='1'] [data-composer-send] {
   word-break: break-word;
 }
 
-/* ── 后台任务胶囊 ─────────────────────────────────────────────────────
-   一颗胶囊，不是一条横幅：它描述的是「别处还在跑」，与当前这屏无关，
-   不该占据和消息同级的视觉重量。 */
-.tc-bg-tasks-wrap {
+/* ── 后台运行胶囊（窄屏 / 侧栏不可见时） ─────────────────────────────
+   与 WorkBuddy 的后台任务胶囊同构：收起态一颗胶囊，点击原地展开成会话
+   列表（不跳走），点行才切换、行右侧可停止。只表达「别的会话还在跑」；
+   未回结果的工具调用留在消息流末尾，不混进这颗胶囊。 */
+
+.tc-bg-runs-wrap {
   display: flex;
   justify-content: flex-start;
-  padding-top: 2px;
 }
 
-.tc-bg-tasks {
+.tc-bg-runs {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  height: 36px;
   max-width: 100%;
-  padding: 4px 10px 4px 8px;
+  padding: 0 16px;
   border: 1px solid var(--td-component-stroke);
   border-radius: 999px;
   background-color: var(--td-bg-color-container);
@@ -5010,22 +5012,122 @@ html[data-opc-glass='1'] [data-composer-send] {
     color var(--duration-fast) var(--ease-tencent);
 }
 
-.tc-bg-tasks:hover:not(:disabled) {
+.tc-bg-runs:hover {
   background-color: var(--tc-hover-chrome);
   color: var(--td-text-color-primary);
 }
 
-.tc-bg-tasks:disabled {
-  cursor: default;
-}
-
-.tc-bg-tasks:focus-visible {
+.tc-bg-runs:focus-visible,
+.tc-bg-runs-close:focus-visible,
+.tc-bg-runs-row-main:focus-visible,
+.tc-bg-runs-stop:focus-visible {
   outline: 2px solid var(--td-brand-color);
   outline-offset: 1px;
 }
 
-.tc-bg-tasks-go {
-  color: var(--td-brand-color);
+.tc-bg-runs-panel {
+  width: 100%;
+  padding: 12px 16px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--td-radius-large);
+  background-color: var(--td-bg-color-container);
+}
+
+.tc-bg-runs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tc-bg-runs-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--td-text-color-secondary);
+  font-size: var(--text-caption);
+}
+
+.tc-bg-runs-close {
+  flex: none;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--td-radius-default);
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+
+.tc-bg-runs-close:hover {
+  background-color: var(--tc-hover-chrome);
+  color: var(--td-text-color-primary);
+}
+
+.tc-bg-runs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 132px;
+  margin-top: 8px;
+  overflow-y: auto;
+}
+
+.tc-bg-runs-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--td-radius-default);
+}
+
+.tc-bg-runs-row:hover {
+  background-color: var(--tc-hover-chrome);
+}
+
+.tc-bg-runs-row-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--td-text-color-primary);
+  font-size: var(--text-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tc-bg-runs-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tc-bg-runs-time {
+  flex: none;
+  margin-left: auto;
+  color: var(--td-text-color-secondary);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.tc-bg-runs-stop {
+  flex: none;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--td-radius-default);
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+
+.tc-bg-runs-stop:hover {
+  color: var(--td-text-color-primary);
 }
 
 /* ── 应用 Logo（彩色徽章）在深色主题下的微调 ───────────────────────

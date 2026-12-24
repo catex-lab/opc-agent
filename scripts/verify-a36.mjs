@@ -7,7 +7,7 @@
  *   [4] 步骤行：动词 / 等宽内容 / diff / 耗时 / 行状态
  *   [5] 思考行：流内兄弟行，点开看原文（不再有「思考全文」面板）
  *   [6] 长步骤流：无分组、无限高容器（参考页形态）
- *   [7]/[7b] 后台任务胶囊（不变）
+ *   [7]/[7b] 后台运行态（大屏 = 侧栏会话行运行中·时长；窄屏 = 输入区胶囊展开列表）
  *   [8]/[8b] 群聊各自一条流程；未回传 / 已隐去
  *   [9] 改版接线（源码级）
  *
@@ -191,8 +191,8 @@ const errors = [];
  */
 let bgRunsEmpty = false;
 
-async function newPage() {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+async function newPage(viewport = { width: 1440, height: 900 }) {
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 });
   const page = await ctx.newPage();
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', e => errors.push(String(e)));
@@ -427,95 +427,90 @@ console.log('\n[6] 长步骤流：16 行全渲染，分组/限高容器随旧方
   await ctx.close();
 }
 
-// ============= [7] 后台任务胶囊 =============
-console.log('\n[7] 后台任务胶囊');
+// ============= [7] 后台运行态：侧栏会话行（大屏） =============
+console.log('\n[7] 后台运行态：侧栏会话行显示「运行中 · 时长」，大屏不挂胶囊');
 {
   const { ctx, page } = await newPage();
   await gotoReady(page, base + '/chat/s1');
   await page.waitForTimeout(1200);
 
-  const pill = page.locator('[data-bg-tasks]').first();
-  ok(await pill.count() > 0, '出现后台任务胶囊');
-  const text = (await pill.textContent().catch(() => '')) ?? '';
-  ok(text.includes('任务未结束'), '文案按来源分档（真 run + 未回结果混在一起时说「未结束」，不谎称「运行中」）', text.trim());
-  ok((await pill.getAttribute('data-bg-tasks-runs')) === '1', '来源一：别的会话还在跑的 run = 1');
-  ok((await pill.getAttribute('data-bg-tasks-lingering')) === '1', '来源二：本轮未收到完成事件的工具 = 1');
-  ok((await pill.getAttribute('data-bg-tasks')) === '2', '两者合并成 2', await pill.getAttribute('data-bg-tasks'));
+  const s3Row = page.locator('[data-conversation-item="s3"]');
+  ok((await s3Row.count()) > 0, '会话列表里有别的会话（s3）那一行');
+  ok((await s3Row.getAttribute('data-session-running')) === '1', '正在跑的会话行带运行态标记');
+  const runLabel = page.locator('[data-session-running-label="s3"]');
+  const runText = ((await runLabel.textContent().catch(() => '')) ?? '').trim();
+  ok(/^运行中 · \d+:\d{2}$/.test(runText), '运行行显示「运行中 · 时长」（时长来自 startedAt）', runText);
 
-  await pill.click();
-  await page.waitForTimeout(600);
-  ok(page.url().includes('/chat/s3'), '点「查看」跳到那个还在跑的会话', page.url().replace(base, ''));
+  // 预览位是独立元素、仍在行内（运行态是叠加的一维，不顶掉预览）
+  ok((await page.locator('[data-session-preview="s3"]').count()) === 1, '运行行仍有独立的预览位元素');
+  const s1Preview = ((await page.locator('[data-session-preview="s1"]').textContent().catch(() => '')) ?? '').trim();
+  ok(s1Preview.length > 0 && s1Preview !== '还没有消息', '非运行行的预览正常显示最后一条消息', s1Preview.slice(0, 30));
 
+  // 大屏侧栏可见 → 输入区上方不出现胶囊（不重复同一个数字）
+  ok((await page.locator('[data-bg-runs-capsule]').count()) === 0, '侧栏可见时输入区不挂胶囊');
+
+  // 未回结果的工具调用留在消息流末尾，一行小字，不算进运行态
+  const lingering = page.locator('[data-bg-lingering]');
+  ok((await lingering.count()) === 1, '消息流末尾保留 lingering 小字');
+  ok((await lingering.getAttribute('data-bg-lingering')) === '1', 'lingering 计数 = 1（s1 未回结果工具块）');
+  ok(((await lingering.innerText()) ?? '').includes('未回结果'), 'lingering 文案说「未回结果」，不谎称运行中');
+
+  await page.screenshot({ path: join(OUT, 'a36-bg-sidebar.png'), fullPage: false });
   await ctx.close();
 }
 
-// ============= [7b] 停止后 pill 立刻重拉 =============
-console.log('\n[7b] 停止后 pill 立即重拉（不等 5 秒轮询）');
+// ============= [7b] 后台运行态：窄屏胶囊（展开列表 / 停止后立即消失） =============
+console.log('\n[7b] 窄屏：输入区胶囊出现，点击原地展开会话列表；停止后立即消失');
 {
   bgRunsEmpty = false;
-  const { ctx, page } = await newPage();
+  const { ctx, page } = await newPage({ width: 820, height: 900 });
   await gotoReady(page, base + '/chat/s1');
-  await page.waitForTimeout(1000);
+  await page.waitForTimeout(1200);
 
-  const pill = page.locator('[data-bg-tasks]').first();
-  const runsAttr = async () => ((await pill.count()) ? await pill.getAttribute('data-bg-tasks-runs') : null);
-  const r0 = await runsAttr();
-  ok(r0 === '1', '初始：后台 run = 1（先证明有东西可减）', String(r0));
+  const capsule = page.locator('[data-bg-runs-capsule]');
+  ok((await capsule.count()) === 1, '窄屏侧栏不可见时出现后台运行胶囊');
+  ok((await capsule.getAttribute('data-bg-runs')) === '1', '胶囊计数 = 1（别的会话 s3）');
+  ok(((await capsule.innerText()) ?? '').includes('1 个会话运行中'), '胶囊文案「1 个会话运行中」', ((await capsule.innerText()) ?? '').trim());
 
-  bgRunsEmpty = true; // 服务端那边这条 run 已经结束（用户点了停止）
-
-  /* 这里原来是「不派发事件的 2 秒内数字必须还是 1」。删掉的原因：
-   *
-   * 那条断言的前提是错的 —— 后台任务**本来就会**每 5 秒轮询并拿到空列表，
-   * 所以「不通知就不更新」根本不成立。它能绿只是拿轮询相位赌运气
-   * （先等 5200ms 把下一次推到 4.5 秒后）。导航时序一变就假红。
-   *
-   * 原断言真正想保的是「后面那次快速变化确实是事件造成的」。改成**肯定式**：
-   * 确认轮询这条通路确实有效（把当前会话切走再切回，触发一次正常重拉拿到
-   * 空值），再在下面的 [7b] 后半段证明事件比它快得多。这样不依赖相位。 */
-  const pollSeen = page.waitForResponse(
-    r => r.url().includes('/api/runs/active'), { timeout: 8000 }
+  await capsule.click();
+  await page.waitForTimeout(300);
+  const panel = page.locator('[data-bg-runs-panel]');
+  ok((await panel.count()) === 1, '点击胶囊原地展开面板（不跳走）', page.url().replace(base, ''));
+  const row = page.locator('[data-bg-run-row="s3"]');
+  ok((await row.count()) === 1, '列表里有 s3 那一行');
+  const rowText = ((await row.innerText()) ?? '').replace(/\n/g, ' ');
+  ok(
+    rowText.includes('WorkBuddy') && /运行中 · \d+:\d{2}/.test(rowText),
+    '行上显示会话名 + 运行中 · 时长',
+    rowText
   );
-  await pollSeen;
-  await page.waitForTimeout(120);
-  const r1 = await runsAttr();
-  /* 轮询拿到空列表时 pill 会减到 0（s1 还有未回结果的工具块，胶囊本身仍在）。
-     0 或 1 都可能 —— 前者说明这次轮询已经拿到新快照，后者说明还没轮到。
-     两种都合法，只钉「不是异常值」。真正的行为断言在后半段。 */
-  ok(r1 === '0' || r1 === '1', '轮询通路有效：取到合法的任务数', String(r1));
+  ok((await page.locator('[data-bg-run-stop="r-bg"]').count()) === 1, '行上有「停止」按钮');
 
-  /* 先钉住「变化前确实是 1」——否则下面 waitForFunction 等到 0 可能是轮询
-     早已刷好的，dt 会接近 0，事件那条断言就成了假绿。
-     用 fixture 开关把服务端快照切回「有 1 个 run」，再等一次轮询恢复到 1。 */
+  // 点行才切到那个会话
+  await row.locator('.tc-bg-runs-row-main').click();
+  await page.waitForTimeout(600);
+  ok(page.url().includes('/chat/s3'), '点行切到那个还在跑的会话', page.url().replace(base, ''));
+
+  // 停止后立即重拉（不等 5 秒轮询）
   bgRunsEmpty = false;
-  await page.waitForFunction(
-    () => document.querySelector('[data-bg-tasks]')?.getAttribute('data-bg-tasks-runs') === '1',
-    { timeout: 8000 }
-  );
-  // 现在服务端已是空（切回真值），但界面还是 1 —— 只差一个事件
-  bgRunsEmpty = true;
+  await gotoReady(page, base + '/chat/s1');
+  await page.waitForTimeout(800);
+  const cap2 = page.locator('[data-bg-runs-capsule]');
+  ok((await cap2.count()) === 1, '回到 s1 时胶囊仍在（先证明有东西可减）');
+  bgRunsEmpty = true; // 服务端那边这条 run 已经结束（用户点了停止）
 
   const t0 = Date.now();
   await page.evaluate(() => window.dispatchEvent(new Event('opc:runs-changed')));
   let changed = true;
   await page
-    .waitForFunction(
-      () => document.querySelector('[data-bg-tasks]')?.getAttribute('data-bg-tasks-runs') === '0',
-      { timeout: 2000 }
-    )
+    .waitForFunction(() => !document.querySelector('[data-bg-runs-capsule]'), { timeout: 2000 })
     .catch(() => { changed = false; });
   const dt = Date.now() - t0;
 
-  ok(changed, '事件触发后立刻重拉到空列表', `${dt}ms`);
+  ok(changed, '事件触发后胶囊立刻消失', `${dt}ms`);
   ok(dt < 2000, '远早于 5s 轮询间隔（证明靠的是事件，不是轮询）', `${dt}ms`);
-  // 肯定式：胶囊本身还在（s1 还有 1 个未回结果的工具块），不是整块消失造成的假绿
-  ok((await pill.count()) > 0, '胶囊仍在（只有 run 那一项被减掉）');
-
-  /* 文案必须跟着来源变：此时 run 已经没了，只剩 interrupted 块。
-     还写「后台任务运行中」就是在说「有个任务还在跑」—— 而它早就结束了，
-     而且这个提示永久消不掉（块已落库）。 */
-  const onlyLingering = ((await pill.textContent()) ?? '').trim();
-  ok(onlyLingering.includes('未回结果'), '只剩工具块时改说「未回结果」，不谎称运行中', onlyLingering);
+  // 肯定式：lingering 小字仍在（它不属于运行态，不被一起抹掉）
+  ok((await page.locator('[data-bg-lingering]').count()) === 1, 'lingering 小字不受影响（仍在消息流末尾）');
 
   bgRunsEmpty = false;
   await ctx.close();
