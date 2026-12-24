@@ -5142,6 +5142,22 @@ html[data-opc-glass='1'] [data-composer-send] {
   line-height: 1;
 }
 
+/* 「上一轮指令未完成」弹窗遮罩（方案 A · 内容区居中）。
+   遮罩本身 fixed inset-0 铺满整窗，垂直方向始终窗口居中；水平方向当侧栏
+   会话列可见时，用 padding-left 把 flex 可用区右移到聊天区左边界，
+   justify-center 便把弹窗落在「导航条 + 会话列」右侧的聊天列中心，
+   不再压住消息左侧。padding 走令牌，拖拽侧栏宽度时弹窗自动跟随。
+   侧栏收起 / 窄屏 / 嵌入 / 弹出窗时 data-sidebar 不设，回退全窗居中。 */
+.tc-resume-mask {
+  padding: var(--space-4);
+}
+.tc-resume-mask[data-sidebar='1'] {
+  padding-left: calc(
+    var(--tc-rail-width) + var(--tc-sidebar-width) + 3 * var(--tc-column-gap)
+  );
+  padding-right: var(--tc-column-gap);
+}
+
 /* ── 应用 Logo（彩色徽章）在深色主题下的微调 ───────────────────────
  *
  * 2026-10-29：Logo 由「黑白同人卦」换成彩色徽章位图，`--tc-logo-tile` /

@@ -50,6 +50,8 @@ import { TcButton } from './TcButton';
 export interface ResumeNoticeProps {
   info: DanglingConfirmInfo;
   onChoose: (choice: 'continue' | 'fresh' | 'skip' | 'cancel') => void;
+  /** 左侧会话列是否可见（与 ChatPage 同一口径）；决定弹窗水平居中于聊天列还是全窗 */
+  sidebarVisible?: boolean;
 }
 
 /** 按钮文案固定按动作取本地化说法；服务端 label 是同义的兜底数据，不参与渲染 */
@@ -71,10 +73,12 @@ function ResumeDialog({
   info,
   onChoose,
   onClose,
+  sidebarVisible,
 }: {
   info: DanglingConfirmInfo;
   onChoose: ResumeNoticeProps['onChoose'];
   onClose: () => void;
+  sidebarVisible: boolean;
 }) {
   const { t } = useTranslation();
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -167,9 +171,11 @@ function ResumeDialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+      className="tc-resume-mask fixed inset-0 z-[60] flex items-center justify-center"
       /* 与 ConfirmDialog 同一档遮罩：面板是半透明玻璃，实色底会让整块变黑 */
       style={{ backgroundColor: 'var(--tc-mask-soft)' }}
+      /* 侧栏可见时弹窗水平对齐聊天列中心，否则回退全窗居中（见 .tc-resume-mask） */
+      data-sidebar={sidebarVisible ? '1' : undefined}
       onMouseDown={e => {
         // 只有点在遮罩本身才关闭；从面板里拖出来松手不该关
         if (e.target === e.currentTarget) onClose();
@@ -215,8 +221,8 @@ function ResumeDialog({
             data-resume-quote
             className="rounded-lg px-3 py-2.5"
             style={{
-              backgroundColor: 'var(--td-bg-color-secondarycontainer)',
-              borderLeft: '2px solid var(--td-warning-color)',
+              backgroundColor: 'var(--td-bg-color-container)',
+              border: '1px solid var(--td-component-stroke)',
             }}
           >
             <div className="text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
@@ -289,7 +295,7 @@ function ResumeDialog({
   );
 }
 
-export function ResumeNotice({ info, onChoose }: ResumeNoticeProps) {
+export function ResumeNotice({ info, onChoose, sidebarVisible = true }: ResumeNoticeProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
 
@@ -347,6 +353,7 @@ export function ResumeNotice({ info, onChoose }: ResumeNoticeProps) {
         <ResumeDialog
           info={info}
           onChoose={onChoose}
+          sidebarVisible={sidebarVisible}
           /* 关闭只收起弹层：待决项仍然挂着，状态行不消失 */
           onClose={() => setOpen(false)}
         />

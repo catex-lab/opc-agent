@@ -1386,7 +1386,11 @@ export function ChatPage({
                 滚动离开再回来、切走再切回、刷新后（useChat 落了 localStorage）
                 都仍然在，用户能看出 agent 卡在哪一步。群聊走另一条编排链路，不接。 */}
             {!isGroup && resumeConfirm && onResolveResume && (
-              <ResumeNotice info={resumeConfirm} onChoose={onResolveResume} />
+              <ResumeNotice
+                info={resumeConfirm}
+                onChoose={onResolveResume}
+                sidebarVisible={sidebarVisible}
+              />
             )}
           </div>
 
