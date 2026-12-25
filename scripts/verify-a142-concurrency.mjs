@@ -324,19 +324,20 @@ ok(bIdle.hasComposer, 'B 的输入框渲染出来了');
 ok(bIdle.hasStop === false, '**B 的输入区是发送态**（不是 A 的停止键）',
   bIdle.hasStop ? '仍是停止态 —— 这就是用户报的「发不出去」' : 'ok');
 
-// 胶囊该出现（它在提示「另一个会话还在跑」），但不能挡住输入。
-// 它是 5 秒轮询：切会话会立刻 tick 一次，但首帧不一定赶得上，给到 8 秒。
-let pill = '';
+// 后台运行态该出现（它在提示「另一个会话还在跑」），但不能挡住输入。
+// 4086ed2 改版后：大屏（侧栏可见）由侧栏会话行显示「运行中 · 时长」，窄屏才挂
+// 输入区胶囊。这里在桌面视口，断言侧栏 s1 行的运行态标签（数据源同为
+// /api/runs/active 的 5 秒轮询，切会话会立刻 tick 一次，给到 8 秒）。
+let runLabel = '';
 for (let i = 0; i < 16; i++) {
-  pill = await page.evaluate(`(() => {
-    const t = document.body.textContent || '';
-    const m = t.match(/(\\d+)\\s*个后台任务运行中/);
-    return m ? m[0] : '';
+  runLabel = await page.evaluate(`(() => {
+    const el = document.querySelector('[data-session-running-label="s1"]');
+    return el ? (el.textContent || '').trim() : '';
   })()`);
-  if (pill) break;
+  if (runLabel) break;
   await page.waitForTimeout(500);
 }
-ok(/1 个后台任务运行中/.test(pill), '后台任务胶囊如实提示「1 个在跑」', pill || '(8 秒内没出现)');
+ok(/^运行中/.test(runLabel), '后台运行态如实提示「s1 仍在跑」（侧栏会话行运行中）', runLabel || '(8 秒内没出现)');
 
 await send('B 的第一条');
 await page.waitForTimeout(1400);
