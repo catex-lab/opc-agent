@@ -30,6 +30,7 @@ OPC Agent puts them into one IM-style interface: every Agent is a friend in your
 ## Features
 
 - **Multi-Agent orchestration** — single chat and group dispatch on a unified event protocol and block model
+- **Model channels** — six built-in provider presets to connect your own model service; after authorization the config is written into the matching CLIs and channel models appear directly in the model menu (21 Agents covered)
 - **Faster first reply** — opening a session pre-warms that Agent's CLI in the background, so the first instruction doesn't wait on a cold start
 - **Cross-Agent knowledge base** — search past sessions by scope (this session / workspace / project / all), with source cards linking back to the original conversation; per-Agent proactive search can be toggled individually
 - **Execution trace** — a single summary in the message stream states the outcome and total elapsed time; expand it for step-by-step rows in event order, with tool calls and thinking interleaved natively and file changes shown as line-level diffs
@@ -42,7 +43,9 @@ OPC Agent puts them into one IM-style interface: every Agent is a friend in your
 - **Thinking process** — toggled per Agent capability, with a three-state visual
 - **Project view** — task board and per-project archiving
 - **Four-layer memory** — session / user / project / global, each with its own scope
-- **Account & entitlements** — read-only view of each Agent's own login state, current account and plan; no proxy login, no credential upload
+- **Account & entitlements** — read-only view of each Agent's own login state, current account and plan; sign-in runs in an in-app real terminal, with no credential stored or uploaded
+- **Login terminal** — an in-app real terminal for signing in, supporting re-login and account switching for 6 Agents with automatic completion detection
+- **Background tasks** — session rows in the sidebar show "running" and elapsed time, collapsing into a top pill on narrow screens
 - **Avatars & appearance** — user avatar and Agent logos are customizable; images stored by content hash with server-side sniffing
 - **UI details** — the settings page is re-arranged per reference mockups (copy rules, section titles, filled controls); dropdowns are custom panels with keyboard and screen-reader support; light/dark share one surface framework; typography collapses to four semantic tokens; focus is a unified 2px neutral ring; the nav rail is 56px with 20px icons and `non-scaling-stroke` for crisp edges
 
@@ -52,7 +55,7 @@ OPC Agent puts them into one IM-style interface: every Agent is a friend in your
 
 ## Built-in Agents
 
-17 built-in Agents available:
+21 built-in Agents available:
 
 | Agent | Agent | Agent | Agent |
 |---|---|---|---|
@@ -60,13 +63,14 @@ OPC Agent puts them into one IM-style interface: every Agent is a friend in your
 | Hermes | DeepSeek Harness | Cursor | Qoder |
 | Qoder CN | ZCode | Kimi Code CLI | Pi |
 | Antigravity CLI | DevEco Code | Qwen Code | Grok Build |
-| Devin CLI |  |  |  |
+| Devin CLI | Copilot CLI | CodeBuddy Code | MiMo Code |
+| MiniMax Code |  |  |  |
 
 Three integration paths, driven by a **fixed allowlist** — no free-form discovery:
 
 - **CLI probing**: only the command names hardcoded in the definitions, searched in `PATH` and per-Agent known directories. CLIs outside the list are deliberately not auto-discovered, to avoid mistaking IDE graphical launchers for CLIs.
 - **Official SDK direct (3: WorkBuddy / Claude Code / Codex)**: vendor SDKs ship their own platform binaries independent of `PATH`, so they work out of the box; the cost is installer size (see [THIRD-PARTY.md](./docs/THIRD-PARTY.md) for licensing).
-- **ACP (2: Hermes / DeepSeek Harness)**: native ACP session transport, with no vendor SDK bundled into the installer.
+- **ACP (8: Hermes / DeepSeek Harness / Kimi Code CLI / Devin CLI / Copilot CLI / CodeBuddy Code / MiMo Code / MiniMax Code)**: native ACP session transport, with no vendor SDK bundled into the installer.
 
 ![Contacts](docs/screenshots/01-contacts.png)
 
@@ -105,7 +109,7 @@ npm run electron:build # Artifacts in release/
 | Frontend | React 18 + TypeScript + Vite + TDesign |
 | Backend | Express, inlined into the main process at build time |
 | Database | `node:sqlite` (Node 22 built-in, **not** better-sqlite3) |
-| Agent access | Vendor SDKs (`@tencent-ai/agent-sdk` / `@anthropic-ai/claude-agent-sdk` / `@openai/codex-sdk`) and each Agent's own CLI, two channels |
+| Agent access | Vendor SDKs (`@tencent-ai/agent-sdk` / `@anthropic-ai/claude-agent-sdk` / `@openai/codex-sdk`), each Agent's own CLI, and native ACP sessions — three channels |
 | Terminal | `node-pty` |
 
 ## Project layout
@@ -114,7 +118,7 @@ npm run electron:build # Artifacts in release/
 opc-agent/
 ├── electron/          Main process: window, tray, CDP, terminal, updates
 ├── server/            Inlined backend: routes, Agent registry, database, run hub
-│   └── agents/        17 Agent definitions and probing logic
+│   └── agents/        21 Agent definitions and probing logic
 ├── shared/            Types and event protocols shared between frontend and backend
 ├── src/               Renderer (React)
 │   ├── components/    UI components

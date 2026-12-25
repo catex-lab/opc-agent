@@ -30,6 +30,7 @@ OPC Agent 把它们收进一个 IM 界面：每个 Agent 都是好友列表里�
 ## 功能
 
 - **多 Agent 编排** —— 单聊与群聊分派，统一事件协议与块模型
+- **模型通道** —— 内置 6 家常用服务商预设，接入自己的模型服务；授权后自动写入对应 CLI 配置，模型菜单直接选用（覆盖 21 家 Agent）
 - **首条更快** —— 打开会话即后台预热对应 Agent 的 CLI，首条指令不用再等冷启动
 - **跨 Agent 知识库** —— 按本会话 / 本工作区 / 本项目 / 全部范围检索历史会话，来源卡可回到原对话；每个 Agent 的主动检索可单独开关
 - **执行轨迹** —— 消息流里一条过程摘要写明结果与整轮耗时，点开是按事件顺序排列的逐行步骤；工具调用与思考过程原生交错，文件改动展开成行级 diff
@@ -42,7 +43,9 @@ OPC Agent 把它们收进一个 IM 界面：每个 Agent 都是好友列表里�
 - **思考过程展示** —— 按 Agent 能力开关，三态视觉区分
 - **项目视图** —— 任务面板与项目维度归档
 - **四层记忆** —— 会话 / 用户 / 项目 / 全局，各自独立作用域
-- **账号与权益** —— 只读本机 Agent 自己的登录态，显示当前账号与套餐；不代登录、不上传凭据
+- **账号与权益** —— 只读本机 Agent 自己的登录态，显示当前账号与套餐；登录在应用内真终端完成，不保存、不上传凭据
+- **登录终端** —— 应用内真终端登录窗口，支持 6 家 Agent 重新登录换号，并自动识别登录完成
+- **后台任务** —— 侧栏会话行显示「运行中」与耗时，窄窗收进顶部胶囊
 - **头像与外观** —— 用户头像与 Agent Logo 可自定义，图片按内容哈希落盘、服务端嗅探校验
 - **界面细节** —— 设置页按参考图重排（行文法、分区标题、填充式控件），设置项下拉为自绘面板并补齐键盘与读屏；亮暗两套色阶统一框架面，标题栏 / 导航 / 列表同底；排版收口为四档语义令牌，聚焦统一为 2px 中性环；导航栏 56px、图标 20px，边缘用 `non-scaling-stroke` 保住锐度
 
@@ -52,7 +55,7 @@ OPC Agent 把它们收进一个 IM 界面：每个 Agent 都是好友列表里�
 
 ## 内置 Agent
 
-当前可选 17 条内置 Agent：
+当前可选 21 条内置 Agent：
 
 | Agent | Agent | Agent | Agent |
 |---|---|---|---|
@@ -60,9 +63,10 @@ OPC Agent 把它们收进一个 IM 界面：每个 Agent 都是好友列表里�
 | Hermes | DeepSeek Harness | Cursor | Qoder |
 | Qoder CN | ZCode | Kimi Code CLI | Pi |
 | Antigravity CLI | DevEco Code | Qwen Code | Grok Build |
-| Devin CLI |  |  |  |
+| Devin CLI | Copilot CLI | CodeBuddy Code | MiMo Code |
+| MiniMax Code |  |  |  |
 
-接入以**写死的白名单**为准，不做自由发现：CLI 探测只认定义里写死的命令名，在 `PATH` 与各自约定目录里查找；另有官方 SDK 直连（WorkBuddy / Claude Code / Codex）与 ACP（Hermes / DeepSeek Harness）两类。名单外的 CLI 即使装了也不会被自动发现 —— 这是刻意的，避免把 IDE 的图形启动器误判成 CLI。SDK 自带平台二进制，不依赖本机 `PATH`；Claude / Codex 的本体改为按需安装，不随包分发（见 [THIRD-PARTY.md](./docs/THIRD-PARTY.md)）。
+接入以**写死的白名单**为准，不做自由发现：CLI 探测只认定义里写死的命令名，在 `PATH` 与各自约定目录里查找；另有官方 SDK 直连（WorkBuddy / Claude Code / Codex，3 家）与 ACP 原生会话（Hermes / DeepSeek Harness / Kimi Code CLI / Devin CLI / Copilot CLI / CodeBuddy Code / MiMo Code / MiniMax Code，8 家）两类。名单外的 CLI 即使装了也不会被自动发现 —— 这是刻意的，避免把 IDE 的图形启动器误判成 CLI。SDK 自带平台二进制，不依赖本机 `PATH`；Claude / Codex 的本体改为按需安装，不随包分发（见 [THIRD-PARTY.md](./docs/THIRD-PARTY.md)）。
 
 ![通讯录](docs/screenshots/01-contacts.png)
 
@@ -104,7 +108,7 @@ npm run electron:build # 产物在 release/
 | 前端 | React 18 + TypeScript + Vite + TDesign |
 | 后端 | Express，构建时内联进主进程 |
 | 数据库 | `node:sqlite`（Node 22 内置模块，**不是** better-sqlite3） |
-| Agent 接入 | 厂商 SDK（`@tencent-ai/agent-sdk` / `@anthropic-ai/claude-agent-sdk` / `@openai/codex-sdk`）与各 Agent 自有 CLI 两条通道 |
+| Agent 接入 | 厂商 SDK（`@tencent-ai/agent-sdk` / `@anthropic-ai/claude-agent-sdk` / `@openai/codex-sdk`）、各 Agent 自有 CLI 与 ACP 原生会话三条通道 |
 | 终端 | `node-pty` |
 
 ## 目录结构
@@ -113,7 +117,7 @@ npm run electron:build # 产物在 release/
 opc-agent/
 ├── electron/          主进程：窗口、托盘、CDP、终端、更新
 ├── server/            内联后端：路由、Agent 注册表、数据库、运行中枢
-│   └── agents/        17 条 Agent 定义与探测逻辑
+│   └── agents/        21 条 Agent 定义与探测逻辑
 ├── shared/            前后端共用的类型与事件协议
 ├── src/               渲染进程（React）
 │   ├── components/    界面组件
