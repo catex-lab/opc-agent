@@ -1133,21 +1133,21 @@ export const zh = {
   'settings.about.privacy': '隐私',
   'settings.about.privacyPromise': '对话内容留在你的设备上',
   'settings.about.tagline': '独立第三方 Agent 编排工具',
-  'settings.about.privacy1Body': '你的对话内容不会离开本机。没有遥测、埋点、崩溃上报，也没有安装 ID。',
+  'settings.about.privacy1Body': '你的对话内容不会离开本机。',
   'settings.about.privacy1Title': '不收集对话内容',
   'settings.about.privacy2Body': '对话内容只发给你配置的模型服务商，不经过中转；更新检查、模型目录、组件下载和生图会发起不含对话内容的请求。',
   'settings.about.privacy2Title': '只会发给你自己配置的模型服务商',
-  'settings.about.privacy3Body': '不收费、不投放广告，也没有付费墙；点星是唯一的外部支持入口。',
-  'settings.about.privacy3Title': '永久免费且无广告',
   'settings.about.repoHint': 'catex-lab/opc-agent · 源码与更新日志',
   'settings.about.repoLabel': 'GitHub 开源仓库',
   'settings.about.starCta': '去 GitHub 点星',
-  // T8-2（UI 优化 2026-11-18）：删与隐私卡 3 重复的「不收费/不投放广告/不收集数据」前缀，
-  // 支持段只留一句；starPrefix 键随之删除
+  // T8-2（UI 优化 2026-11-18）：支持段只留一句引导；starPrefix 键随之删除。
+  // 2026-12-25：原「永久免费且无广告」隐私卡已按用户要求整张删除，支持段文案不变。
   'settings.about.starLead': '如果它帮到了你，',
   'settings.about.starStrong': '点个星',
   'settings.about.starSuffix': '就是最实际的支持。',
   'settings.about.support': '支持',
+  'settings.about.websiteHint': 'opcagent.dev',
+  'settings.about.websiteLabel': '官方网站',
   // T7-1：与导航改名「自定义助手」同步；区顶加 1 行与通讯录 Agent 的区分说明
   'settings.agents.create': '新建自定义助手',
   'settings.agents.intro': '这里创建的是本地提示词助手，不是本机安装的 Agent；要接本机 Agent 去通讯录。',

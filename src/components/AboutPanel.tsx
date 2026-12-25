@@ -4,9 +4,9 @@
  * 这一页承担四件事，缺一不可：
  *   1. 告诉用户「这是什么东西、什么版本」—— 开源项目的支持成本，一半来自
  *      用户报 issue 时说不清自己装的哪一版。
- *   2. 给出官方入口 —— 源码、反馈。没有这些，用户只能去搜索引擎找，
+ *   2. 给出官方入口 —— 官网、源码、反馈。没有这些，用户只能去搜索引擎找，
  *      很容易装到改包。
- *      （2026-10-30：官网入口整条移除，详见文件末尾 LINKS 处的说明。）
+ *      （2026-10-30 曾移除官网入口；2026-12-25 按用户要求恢复，见 LINKS 处说明。）
  *   3. 把隐私讲清楚。A141 之后**应用本身不收集任何信息**：遥测模块
  *      （原 electron/analytics.ts）已整体删除，主进程没有任何出站上报，
  *      也没有安装 ID。所以这里不再需要「会发送 / 绝不会发送」两栏和一个
@@ -44,9 +44,9 @@
  * 单一焦点、Hermes 的分区 + 状态卡，改成三层递减：
  *   ① 状态层：居中身份焦点（Logo + 名称 + 版本 + 一句定位句），
  *      Electron/Node/平台收进「构建信息」details；更新区收成一张状态卡；
- *   ② 信任层：一句 16px 主承诺 + 三条**纵向**要点（合规三条仍常驻）；
+ *   ② 信任层：一句 16px 主承诺 + 纵向要点（合规卡仍常驻，2026-12-25 起两张）；
  *   ③ 附录层：支持 / 官方入口 / 法务 / 第三方许可（默认折叠）。
- * 硬约束一个没破：隐私三条始终可见、`data-about-*` 锚点全留、
+ * 硬约束一个没破：隐私要点始终可见、`data-about-*` 锚点全留、
  * `UpdateCard` 的状态机一行没碰（只加了一层 CSS 外框）。
  * 眉标文案仍保持「隐私 / 支持 / 官方入口」三条精确值 —— verify:a141
  * 按这三个文本找带图标的眉标，改字会红。
@@ -65,7 +65,7 @@ import {
   Star,
   ShieldCheck,
   Send,
-  Gift,
+  Globe,
   MessageSquare,
   ChevronRight,
   ChevronDown,
@@ -77,6 +77,7 @@ import UpdateCard from './UpdateCard';
 import { useTranslation, type MessageKey } from '../i18n';
 import { TcButton } from './TcButton';
 
+const SITE_URL = 'https://opcagent.dev';
 const REPO_URL = 'https://github.com/catex-lab/opc-agent';
 const ISSUE_URL = `${REPO_URL}/issues`;
 
@@ -100,14 +101,14 @@ function bridge(): AboutBridge | undefined {
 }
 
 /**
- * 隐私声明的三条合规文案。
+ * 隐私声明的两条合规文案（2026-12-25 用户要求删去原第 3 张卡「永久免费且无广告」）。
  *
- * 用户确认（2026-11-04）：这三条必须**始终可见**，每张卡一行标题 + 一句说明；
+ * 用户确认（2026-11-04）：隐私要点必须**始终可见**，每张卡一行标题 + 一句说明；
  * 不许收进 ⓘ 图标，也不许折叠成可展开区 —— 它们是这一页的合规底线。
  * 标题与正文都保持一句话，避免把「不收集」说成一段需要读完的长文。
  */
-/** 三条要点各配一枚单色图标：与眉标同一套 14px 线性图标，不引入色相。 */
-const PRIVACY_ICONS = [ShieldCheck, Send, Gift] as const;
+/** 要点各配一枚单色图标：与眉标同一套 14px 线性图标，不引入色相；与 PRIVACY 顺序一一对应。 */
+const PRIVACY_ICONS = [ShieldCheck, Send] as const;
 
 const PRIVACY: Array<{ titleKey: MessageKey; bodyKey: MessageKey }> = [
   {
@@ -117,10 +118,6 @@ const PRIVACY: Array<{ titleKey: MessageKey; bodyKey: MessageKey }> = [
   {
     titleKey: 'settings.about.privacy2Title', // secret-scan:ignore
     bodyKey: 'settings.about.privacy2Body', // secret-scan:ignore
-  },
-  {
-    titleKey: 'settings.about.privacy3Title', // secret-scan:ignore
-    bodyKey: 'settings.about.privacy3Body', // secret-scan:ignore
   },
 ];
 
@@ -145,12 +142,20 @@ function AboutGroupDivider() {
 /**
  * 外部入口。
  *
- * 2026-10-30：官网那条**整条移除**（用户口径是「暂时移除代码与远端仓库里关于
- * 官网域名的任何内容，只保留在本地」）。恢复办法与原始片段记在
- * `.tmp-audit/domain-removed-2026-10-30.md`（本地文件，`.tmp-*` 已 gitignore）。
- * 注意 `verify:a141` 的「入口」断言从两条变一条 —— 条数变少不是挂了。
+ * 2026-10-30：官网那条曾整条移除（用户口径是「暂时移除代码与远端仓库里关于
+ * 官网域名的任何内容，只保留在本地」）。
+ * 2026-12-25：用户明确要求恢复官网入口 → 放回「官方入口」列表第一行
+ * （官网 = 介绍与下载入口，GitHub = 源码与更新日志，反馈 = Issues）。
+ * 注意 `verify:a141` 的入口断言是精确清单（website + github 两条），改顺序会红。
  */
 const LINKS: Array<{ key: string; href: string; labelKey: MessageKey; hintKey: MessageKey; Icon: typeof Github }> = [
+  {
+    key: 'website',
+    href: SITE_URL,
+    labelKey: 'settings.about.websiteLabel',
+    hintKey: 'settings.about.websiteHint',
+    Icon: Globe,
+  },
   {
     key: 'github',
     href: REPO_URL,
@@ -291,8 +296,7 @@ export default function AboutPanel() {
         </div>
 
         {/* ── ④ 附录层：支持（点星改次要按钮，不抢主操作） ─────
-            T8-2：删掉与隐私卡 3 重复的「不收费/不投放广告/不收集数据」
-            前缀，支持段只留一句。`data-about-star` 与 `data-about-star-cta`
+            T8-2：支持段只留一句；`data-about-star` 与 `data-about-star-cta`
             锚点保留。 */}
         <section className="tc-about-zone tc-about-star-zone" data-about-star>
           <div className="tc-about-eyebrow">
@@ -414,7 +418,8 @@ export default function AboutPanel() {
 
       {/* ── 隐私组（T8-1 整组挪到页尾）──────────────────────────
           用户确认（2026-11-04）：合规文案必须一眼可见，不装进 ⓘ、
-          不做页签、不加开关。眉标「隐私」+ 主承诺 + 三条纵向要点。 */}
+          不做页签、不加开关。眉标「隐私」+ 主承诺 + 纵向要点卡
+          （2026-12-25 起两张）。 */}
       <AboutGroupDivider />
       <section className="tc-about-zone tc-about-zone--privacy" data-about-privacy>
         <div className="tc-about-eyebrow">

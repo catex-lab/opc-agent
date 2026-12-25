@@ -462,11 +462,12 @@ console.log('\n[5] 关于与隐私：无统计开关、有承诺、有入口、�
      承诺）。两种表述都回答了「数据在哪」，断言接受任一；卡片整个删掉仍会红。 */
   ok(/只存在本机|不会离开本机/.test(body), '给「数据在哪」一个明确答案');
 
-  /* 2026-11-04（用户确认）：隐私从「陈述句 + 三段块」改成三张条目卡。
+  /* 2026-11-04（用户确认）：隐私从「陈述句 + 三段块」改成条目卡。
      原期望：`.tc-about-keep li` 与 `.tc-about-block-body` 同字号
      （旧清单继承了 14px，比解释正文更响）。
-     新期望：三张卡的标题、正文**各自**同一档，且正文不大于标题 ——
-     结构换了，但「同一块说明里不许出现两个层级」的判据原样保留。 */
+     新期望：各卡的标题、正文**各自**同一档，且正文不大于标题 ——
+     结构换了，但「同一块说明里不许出现两个层级」的判据原样保留。
+     2026-12-25：用户要求删掉第 3 张卡「永久免费且无广告」，卡数 3 → 2。 */
   const typeScale = await page.evaluate(() => {
     const cards = [...document.querySelectorAll('[data-about-privacy-card]')];
     const size = el => (el ? parseFloat(getComputedStyle(el).fontSize) : null);
@@ -476,11 +477,11 @@ console.log('\n[5] 关于与隐私：无统计开关、有承诺、有入口、�
       bodies: cards.map(c => size(c.querySelector('.tc-about-privacy-card-body'))),
     };
   });
-  ok(typeScale.count === 3, '隐私三卡都在（字号取样点存在）', `实测 ${typeScale.count} 张`);
+  ok(typeScale.count === 2, '隐私两卡都在（字号取样点存在）', `实测 ${typeScale.count} 张`);
   ok(
     typeScale.titles.every(s => s !== null && s === typeScale.titles[0]) &&
       typeScale.bodies.every(s => s !== null && s === typeScale.bodies[0]),
-    '三张卡的标题与正文各自同一档字号',
+    '两张卡的标题与正文各自同一档字号',
     `标题 ${typeScale.titles.join('/')} / 正文 ${typeScale.bodies.join('/')}`
   );
   ok(
@@ -573,12 +574,16 @@ console.log('\n[5] 关于与隐私：无统计开关、有承诺、有入口、�
     rel: el.getAttribute('rel'),
   })));
   const gh = links.find(l => l.key === 'github');
-  /* 2026-10-30：官网入口整条移除（用户要求把官网域名从代码与远端仓库里暂时清空）。
-     原断言是「官网入口指向某域名」，随链接一起删。
-     这里换成正面的**精确清单**断言，而不是「不含某字符串」的否定式 ——
-     否定式在「整块 LINKS 被删空」时照样为真，精确清单不会。 */
-  ok(links.length === 1 && links[0].key === 'github', '外链只剩 GitHub 一条（官网入口已移除）',
-    links.map(l => l.key).join(',') || '空');
+  const site = links.find(l => l.key === 'website');
+  /* 2026-10-30：官网入口曾整条移除；2026-12-25 用户明确要求恢复官网 opcagent.dev，
+     放回「官方入口」第一行。这里继续用**精确清单**断言（顺序 + 条数），
+     而不是「含某域名」的松散匹配 —— 整块 LINKS 被删空或顺序被换都会红。 */
+  ok(
+    links.length === 2 && links[0].key === 'website' && links[1].key === 'github',
+    '外链精确两条且顺序固定：官网第一、GitHub 第二',
+    links.map(l => l.key).join(',') || '空'
+  );
+  ok(!!site && site.href === 'https://opcagent.dev', '官网入口指向 opcagent.dev', site?.href || '缺失');
   ok(!!gh && gh.href === 'https://github.com/catex-lab/opc-agent', 'GitHub 入口指向真实仓库', gh?.href || '缺失');
   ok(links.every(l => l.target === '_blank'), '入口都在新窗口打开（交给系统浏览器）');
   ok(links.every(l => (l.rel || '').includes('noreferrer')), '外链带 rel=noreferrer');
@@ -588,11 +593,14 @@ console.log('\n[5] 关于与隐私：无统计开关、有承诺、有入口、�
   ok((await star.count()) === 1, '点星引导卡存在');
   const starText = (await star.count()) ? await star.innerText() : '';
   ok(/点个星|点星/.test(starText), '文案明确引导点星', starText.replace(/\s+/g, ' ').slice(0, 40));
-  /* T8-2（UI 优化 2026-11-18）：支持段删掉与隐私卡 3 重复的「不收费/不投放
-     广告/不收集数据」前缀，只留一句引导 —— 「为什么值得支持」由隐私组
-     第 3 张卡（永久免费且无广告）常驻承载。判据改查同一分区内的整页文本，
-     隐私组就渲染在关于组之后。 */
-  ok(/不收费|不收集/.test(body), '「为什么值得支持」由隐私卡常驻承载（T8-2 后支持段不再重复）');
+  /* 2026-12-25：用户要求删掉隐私卡 3「永久免费且无广告」及卡 1 的「没有遥测…」后半句。
+     支持段那句引导不变；这里改为钉「旧卡与旧后半句已下架」的否定式，
+     配上面 count===2 + 两张标题断言（肯定式），整组被删空时仍会红。 */
+  ok(/如果它帮到了你/.test(starText), '支持段仍保留「如果它帮到了你」引导句', starText.replace(/\s+/g, ' ').slice(0, 40));
+  ok(
+    !/永久免费且无广告|不收费、不投放广告|没有遥测、埋点|也没有安装 ID/.test(body),
+    '已删的隐私卡 3 与卡 1 旧后半句不再出现'
+  );
 
   /* 下面每条都先判「在不在」再取值。
      反向探针会把整张点星卡摘掉 —— 直接 getAttribute 会抛 30s 超时，

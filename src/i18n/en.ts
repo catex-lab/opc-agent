@@ -1136,21 +1136,21 @@ export const en: Record<MessageKey, string> = {
   'settings.about.privacy': 'Privacy',
   'settings.about.privacyPromise': 'Your chat content stays on your device',
   'settings.about.tagline': 'An independent third-party agent orchestrator',
-  'settings.about.privacy1Body': 'No telemetry, analytics, crash reports, or install ID. Your chat content stays local.',
+  'settings.about.privacy1Body': 'Your chat content stays local.',
   'settings.about.privacy1Title': 'No chat content collected',
   'settings.about.privacy2Body': 'Chat content goes only to your configured provider; updates, model catalog, component downloads and image generation make requests that carry no chat content.',
   'settings.about.privacy2Title': 'Goes only to the model provider you configure',
-  'settings.about.privacy3Body': 'No fees, no ads, no paywall; starring the repo is the only external support channel.',
-  'settings.about.privacy3Title': 'Free forever, no ads',
   'settings.about.repoHint': 'catex-lab/opc-agent · source and changelog',
   'settings.about.repoLabel': 'GitHub repository',
   'settings.about.starCta': 'Star on GitHub',
-  // T8-2 (UI polish 2026-11-18): dropped the “free / ad-free / no data” prefix that
-  // duplicated privacy card 3; starPrefix key removed with it
+  // T8-2 (UI polish 2026-11-18): support section keeps only the star line; starPrefix key removed.
+  // 2026-12-25: the former "Free forever, no ads" privacy card was removed per user request.
   'settings.about.starLead': 'If it has helped you, ',
   'settings.about.starStrong': 'a star',
   'settings.about.starSuffix': ' is the most practical way to support it.',
   'settings.about.support': 'Support',
+  'settings.about.websiteHint': 'opcagent.dev',
+  'settings.about.websiteLabel': 'Official website',
   // T7-1: matches the nav rename to “Custom agents”; top intro separates them from Contacts agents
   'settings.agents.create': 'New custom agent',
   'settings.agents.intro': 'These are local prompt-based assistants, not agents installed on this machine; to connect a local agent, go to Contacts.',

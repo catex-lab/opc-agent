@@ -622,8 +622,8 @@ ok(
 );
 ok(aboutSrc.includes("appInfo?.().then"), '版本仍取自 app.getVersion() 的桥（不改口径）');
 
-const privacyKeys = ['settings.about.privacy1Title', 'settings.about.privacy2Title', 'settings.about.privacy3Title'];
-const privacyTitles = ['不收集对话内容', '只会发给你自己配置的模型服务商', '永久免费且无广告'];
+const privacyKeys = ['settings.about.privacy1Title', 'settings.about.privacy2Title'];
+const privacyTitles = ['不收集对话内容', '只会发给你自己配置的模型服务商'];
 // i18n 后 PRIVACY 只存 key，正文落在 zh 语言包 —— 结构仍要钉住「三条、同一模板」，
 // 文案仍要逐条命中中文语言包，避免把「组件里找不到字面量」当成文案缺失。
 /* 2026-11-10 v3：页面新增了同前缀的 `const PRIVACY_ICONS`，且 PRIVACY 带类型标注。
@@ -636,11 +636,11 @@ ok(
   !!privacyDecl &&
     aboutSrc.includes('{PRIVACY.map(') &&
     (aboutSrc.match(/data-about-privacy-card/g) ?? []).length === 1 &&
-    (privacyBody.match(/titleKey:\s*'/g) ?? []).length === 3 &&
+    (privacyBody.match(/titleKey:\s*'/g) ?? []).length === 2 &&
     privacyKeys.every(k => privacyBody.includes(k)) &&
     privacyKeys.every(k => zhSource.includes(`'${k}':`)) &&
     privacyTitles.every(t => zhSource.includes(t)),
-  '隐私区由 PRIVACY 三条常量渲染成三张条目卡（同一个模板，不手写三份）'
+  '隐私区由 PRIVACY 两条常量渲染成两张条目卡（同一个模板，不手写两份）'
 );
 for (const title of privacyTitles) {
   ok(zhSource.includes(title), `合规文案命中：${title}`);
@@ -704,7 +704,7 @@ ok(
 ok(
   /\.tc-about-privacy-cards\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(css) &&
     !/grid-template-columns:\s*repeat\(3/.test(css),
-  'v3：隐私三条纵向排列（单列网格），三列写法已消失'
+  'v3：隐私条目纵向排列（单列网格），三列写法已消失'
 );
 ok(
   css.includes('@media (max-width: 760px)') && /\.tc-about-privacy-cards\s*\{[^}]*minmax\(0,\s*1fr\)/.test(css.split('@media (max-width: 760px)')[1] ?? ''),
