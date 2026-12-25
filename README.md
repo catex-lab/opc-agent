@@ -1,12 +1,21 @@
 # OPC Agent
 
 > **语言 / Language**：简体中文 | [English](./README.en.md)
+>
+> **官网 / Website**：[opcagent.dev](https://opcagent.dev) · [opcagent.download](https://opcagent.download) · [下载最新版](https://github.com/catex-lab/opc-agent/releases/latest)
 
 [![CI](https://github.com/catex-lab/opc-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/catex-lab/opc-agent/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/catex-lab/opc-agent?color=blue)](https://github.com/catex-lab/opc-agent/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/catex-lab/opc-agent/total?color=brightgreen)](https://github.com/catex-lab/opc-agent/releases)
+[![Stars](https://img.shields.io/github/stars/catex-lab/opc-agent?color=yellow)](https://github.com/catex-lab/opc-agent/stargazers)
+[![License: MIT](https://img.shields.io/badge/License-MIT-orange.svg)](./LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](https://opcagent.download)
+[![Website](https://img.shields.io/badge/website-opcagent.download-purple)](https://opcagent.download)
+[![Website](https://img.shields.io/badge/website-opcagent.dev-blueviolet)](https://opcagent.dev)
 
 > **暂用名说明**：`OPC` 是本项目当前的工作名，**不是正式名称**。正式名称确定后会统一更换，届时仓库中的产品名、包名与文案会一并更新。
 
-本机多 Agent 团队协作桌面应用 —— 把本机安装的各类 Agent 当作通讯录里的联系人，可以单聊，也可以拉群分派任务。
+本机多 Agent 团队协作桌面应用 —— 把本机安装的各类 Agent 添加为好友，可以单聊，也可以拉群分派任务。
 
 ![单聊界面](docs/screenshots/02-chat.png)
 
@@ -16,7 +25,7 @@
 
 本机往往同时装着好几个 Agent CLI（Claude Code、Codex、Cursor……），每个都有自己的会话与上下文。想让它们在同一个人物里接力或分工，过去只能手动复制粘贴结果。
 
-OPC Agent 把它们收进一个 IM 界面：通讯录里每个 Agent 是一个联系人，左边选人、右边干活，需要协作时把几个拉进一个群，任务按人分派。Agent 的读取、执行、搜索过程折叠成一行，点开是全部细节。
+OPC Agent 把它们收进一个 IM 界面：每个 Agent 都是好友列表里的一位好友，左边选人、右边干活，需要协作时把几个拉进一个群，任务按人分派。Agent 的读取、执行、搜索过程折叠成一行，点开是全部细节。
 
 ## 功能
 

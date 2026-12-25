@@ -1,12 +1,21 @@
 # OPC Agent
 
 [![CI](https://github.com/catex-lab/opc-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/catex-lab/opc-agent/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/catex-lab/opc-agent?color=blue)](https://github.com/catex-lab/opc-agent/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/catex-lab/opc-agent/total?color=brightgreen)](https://github.com/catex-lab/opc-agent/releases)
+[![Stars](https://img.shields.io/github/stars/catex-lab/opc-agent?color=yellow)](https://github.com/catex-lab/opc-agent/stargazers)
+[![License: MIT](https://img.shields.io/badge/License-MIT-orange.svg)](./LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](https://opcagent.download)
+[![Website](https://img.shields.io/badge/website-opcagent.download-purple)](https://opcagent.download)
+[![Website](https://img.shields.io/badge/website-opcagent.dev-blueviolet)](https://opcagent.dev)
 
 > **Language / 语言**：[简体中文](./README.md) | English
 >
+> **Website**: [opcagent.dev](https://opcagent.dev) · [opcagent.download](https://opcagent.download) · [Download latest](https://github.com/catex-lab/opc-agent/releases/latest)
+>
 > **Naming note**: `OPC` is the current working name, **not** the final product name. Once the official name is decided, the product name, package name, and copy will be updated together.
 
-A local multi-Agent teamwork desktop app — it treats the AI Agents installed on your machine as contacts in an address book: chat with them one-on-one, or pull several into a group and split up the work.
+A local multi-Agent teamwork desktop app — it adds the AI Agents installed on your machine as friends: chat with them one-on-one, or pull several into a group and split up the work.
 
 ![Single chat](docs/screenshots/02-chat.png)
 
@@ -16,7 +25,7 @@ A local multi-Agent teamwork desktop app — it treats the AI Agents installed o
 
 Developers often have several Agent CLIs installed locally (Claude Code, Codex, Cursor...), each with its own sessions and context. Getting them to relay or divide a task meant manually copy-pasting results between terminals.
 
-OPC Agent puts them into one IM-style interface: every Agent is a contact in the address book — pick one on the left, work with it on the right. For collaboration, pull a few into a group and dispatch tasks per member. Each Agent's reads, executions and searches collapse into a single summary line; click to expand the full detail.
+OPC Agent puts them into one IM-style interface: every Agent is a friend in your friend list — pick one on the left, work with it on the right. For collaboration, pull a few into a group and dispatch tasks per member. Each Agent's reads, executions and searches collapse into a single summary line; click to expand the full detail.
 
 ## Features
 
