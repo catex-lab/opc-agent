@@ -2050,6 +2050,15 @@ cli: {
     authEnvs: ['CURSOR_API_KEY'],
     // 登录态在 ~/.cursor 下（实测 apiKeySource="login" 时该目录有这两个文件）
     authFiles: ['.cursor/agent-cli-state.json', '.cursor/cli-config.json'],
+    login: {
+      // 2026-12-25 本机实测：`cursor-agent login --help` 存在（Authenticate with Cursor；
+      // 可设 NO_OPEN_BROWSER 禁用自动开浏览器）；另有 logout/status 子命令。
+      command: 'cursor-agent',
+      args: ['login'],
+      note: '浏览器授权完成登录；重新登录会覆盖 ~/.cursor 下旧凭据，可用 cursor-agent logout 退出',
+      checkedAt: '2026-12-25',
+      checkedFrom: '本机 cursor-agent login --help（Authenticate with Cursor；Commands: login/logout/status）',
+    },
   },
   {
     descriptor: {
@@ -2141,6 +2150,14 @@ cli: {
     authFileBaseEnv: 'QODER_CONFIG_DIR',
     authFileBaseDir: '.qoder',
     authFiles: ['.qoder/.auth/user'],
+    login: {
+      // 2026-12-25 本机实测：`qodercli login --help` = Sign in to your account。
+      command: 'qodercli',
+      args: ['login'],
+      note: '重新登录会覆盖 ~/.qoder/.auth/user 的账号；配置根可用 QODER_CONFIG_DIR 覆盖',
+      checkedAt: '2026-12-25',
+      checkedFrom: '本机 qodercli login --help（Sign in to your account）',
+    },
   },
   {
     /**
@@ -2238,6 +2255,14 @@ cli: {
     authEnvs: ['QODERCN_PERSONAL_ACCESS_TOKEN'],
     authFileFirst: true,
     authFiles: ['.qoder-cn/.auth/user'],
+    login: {
+      // 2026-12-25 本机实测：`qoderclicn login --help` = Sign in to your account。
+      command: 'qoderclicn',
+      args: ['login'],
+      note: '重新登录会覆盖 ~/.qoder-cn/.auth/user；本地凭据优先于环境变量（authFileFirst）',
+      checkedAt: '2026-12-25',
+      checkedFrom: '本机 qoderclicn login --help（Sign in to your account）',
+    },
   },
   {
     descriptor: {
@@ -2625,6 +2650,14 @@ cli: {
     // 本机实测：config.toml 在未登录/过期后仍可能存在，而真正的凭据文件
     // 带 `expires_at` 与 `refresh_token`，能直接判断「已过期」。
     authFiles: ['.kimi-code/credentials/kimi-code.json'],
+    login: {
+      // 2026-12-25 本机实测：`kimi login --help` = device-code flow，可加 --region。
+      command: 'kimi',
+      args: ['login'],
+      note: '设备码登录（可加 --region mainland-cn|global 指定站点）；重新登录覆盖 ~/.kimi-code/credentials/kimi-code.json',
+      checkedAt: '2026-12-25',
+      checkedFrom: '本机 kimi login --help（Authenticate via device-code flow；--region mainland-cn|global）',
+    },
   },
   // ── Qwen Code（2026-12-01 接入）──────────────────────────────────
   {
@@ -2711,6 +2744,16 @@ cli: {
     // 「已检测到凭据（未校验）」。缺任一不再把已登录用户误报成 needs-auth。
     extraPaths: ['%USERPROFILE%\\.qwen\\bin\\qwen', '%USERPROFILE%\\.qwen\\bin'],
     authFiles: ['.qwen/oauth_creds.json', '.qwen/qoder_oauth_creds.json'],
+    login: {
+      // 2026-12-25 本机实测（1.0.0-preview.2）：无 login/auth 子命令，无参交互
+      // 弹「Connect a Provider」TUI 菜单（6 种 provider），/auth 可重新认证换号。
+      command: 'qwen',
+      args: [],
+      ptyRequired: true,
+      note: '无参交互菜单选 provider（Qoder / Qwen Account / Qwen Cloud / ModelStudio / 其它 / 自定义）；已登录时敲 /auth 可换账号',
+      checkedAt: '2026-12-25',
+      checkedFrom: '本机 qwen 1.0.0-preview.2 PTY 实测（Connect a Provider 菜单 + 未登录报错 Run /auth to sign in again）',
+    },
   },
 
   // ── Grok Build（2026-12-01 接入）────────────────────────────────
@@ -2832,6 +2875,14 @@ cli: {
     extraPaths: ['%LOCALAPPDATA%\\devin\\cli\\bin'],
     // 登录态：devin auth login 写 %APPDATA%\devin\credentials.toml（含 windsurf_api_key）。
     authFiles: ['AppData/Roaming/devin/credentials.toml'],
+    login: {
+      // 2026-12-25 本机实测：`devin auth login --help` = Log in to Devin。
+      command: 'devin',
+      args: ['auth', 'login'],
+      note: '重新登录覆盖 %APPDATA%\\devin\\credentials.toml；远程会话可加 --force-manual-token-flow 手动粘贴 token',
+      checkedAt: '2026-12-25',
+      checkedFrom: '本机 devin auth login --help（Log in to Devin；--force-manual-token-flow）',
+    },
   },
   // ── 2026-12-24 四家 comingSoon 占位转正（全部 ACP-first，id 沿用占位期命名）──
   // GitHub Copilot CLI（2026-12-23 本机 A 级实测 1.0.129，npm @github/copilot）：
