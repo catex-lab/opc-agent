@@ -7,6 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-orange.svg)](./LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](https://opcagent.download)
 [![Website](https://img.shields.io/badge/website-opcagent.download-purple)](https://opcagent.download)
+[![Website](https://img.shields.io/badge/website-opcagent.dev-blueviolet)](https://opcagent.dev)
 
 > **Language / 语言**：[简体中文](./README.md) | English
 >
