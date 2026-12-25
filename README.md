@@ -2,7 +2,7 @@
 
 > **语言 / Language**：简体中文 | [English](./README.en.md)
 >
-> **官网 / Website**：[opcagent.download](https://opcagent.download) · [opcagent.dev](https://opcagent.dev) · [下载最新版](https://github.com/catex-lab/opc-agent/releases/latest)
+> **官网 / Website**：[opcagent.dev](https://opcagent.dev) · [opcagent.download](https://opcagent.download) · [下载最新版](https://github.com/catex-lab/opc-agent/releases/latest)
 
 [![CI](https://github.com/catex-lab/opc-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/catex-lab/opc-agent/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/catex-lab/opc-agent?color=blue)](https://github.com/catex-lab/opc-agent/releases/latest)
