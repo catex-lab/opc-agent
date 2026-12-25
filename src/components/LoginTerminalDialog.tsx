@@ -37,6 +37,13 @@ interface LoginTerminalDialogProps {
   onClose: () => void;
 }
 
+interface AutoNavState {
+  phase: 'running' | 'done' | 'abandoned' | 'cancelled';
+  stepIndex: number;
+  totalSteps: number;
+  currentLabel?: string;
+}
+
 interface LoginState {
   agentId: string | null;
   running: boolean;
@@ -44,6 +51,7 @@ interface LoginState {
   startedAt: string | null;
   exitCode: number | null;
   output: string;
+  auto?: AutoNavState;
 }
 
 function readTerminalTheme() {
@@ -92,6 +100,7 @@ export function LoginTerminalDialog({ agent, onClose }: LoginTerminalDialogProps
   const [exitCode, setExitCode] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [input, setInput] = useState('');
+  const [auto, setAuto] = useState<AutoNavState | undefined>(undefined);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const writeChainRef = useRef<Promise<unknown>>(Promise.resolve());
@@ -101,6 +110,13 @@ export function LoginTerminalDialog({ agent, onClose }: LoginTerminalDialogProps
 
   const stop = useCallback(() => {
     void api.post('/api/agents/login-terminal/stop').catch(() => undefined);
+  }, []);
+
+  /** 用户显式接管输入：停发自动导航键，不杀登录进程 */
+  const takeOver = useCallback(() => {
+    void api.post('/api/agents/login-terminal/auto-cancel').catch(() => undefined);
+    setAuto(undefined);
+    termRef.current?.focus();
   }, []);
 
   /** 所有写入串行排队：HTTP 并发不保证到达顺序，方向键连按必须保序。 */
@@ -196,6 +212,7 @@ export function LoginTerminalDialog({ agent, onClose }: LoginTerminalDialogProps
         setPty(s.pty);
         setRunning(s.running);
         setExitCode(s.exitCode);
+        setAuto(s.auto);
         if (!s.running) {
           afterExitPolls += 1;
           if (afterExitPolls > 10) return;
@@ -238,6 +255,7 @@ export function LoginTerminalDialog({ agent, onClose }: LoginTerminalDialogProps
               runningRef.current = Boolean(payload.state.running);
               setPty(Boolean(payload.state.pty));
               setRunning(Boolean(payload.state.running));
+              setAuto(payload.state.auto);
             }
           } else if (payload?.type === 'data' && payload.data) {
             term.write(String(payload.data));
@@ -297,6 +315,7 @@ export function LoginTerminalDialog({ agent, onClose }: LoginTerminalDialogProps
               {agent.login?.command} {agent.login?.note ?? ''}
               {agent.login?.ptyRequired ? ` · ${t('login.terminal.ptyRequired')}` : ''}
               {pty ? '' : ` · ${t('login.terminal.pipe')}`}
+              {agent.status.availability === 'ready' ? ` · ${t('login.terminal.reopenHint')}` : ''}
             </p>
           </div>
           <Button
@@ -320,6 +339,26 @@ export function LoginTerminalDialog({ agent, onClose }: LoginTerminalDialogProps
                 ? t('login.terminal.running')
                 : t('login.terminal.exited', { code: String(exitCode ?? '-') })}
             </span>
+            {running && auto?.phase === 'running' && (
+              <>
+                <span className="truncate" data-login-auto-nav>
+                  {t('login.terminal.autoNav', {
+                    step: String(auto.stepIndex + 1),
+                    total: String(auto.totalSteps),
+                  })}
+                  {auto.currentLabel ? ` · ${auto.currentLabel}` : ''}
+                </span>
+                <button
+                  type="button"
+                  className="ml-auto shrink-0 underline underline-offset-2"
+                  style={{ color: 'var(--td-brand-color)' }}
+                  onClick={takeOver}
+                  data-login-auto-takeover
+                >
+                  {t('login.terminal.takeOver')}
+                </button>
+              </>
+            )}
           </div>
           <div
             ref={hostRef}

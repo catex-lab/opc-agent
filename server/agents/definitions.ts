@@ -498,6 +498,47 @@ export type AgentUpdateSource =
       npmPkg: string;
     };
 
+/**
+ * 登录自动导航的一步（输出信号驱动）：看到 expect 再发非凭据导航键 send。
+ *
+ * 四条纪律（写死，与 login 的三条同源）：
+ *   1. **只发非凭据键流**（回车/方向键/Tab/斜杠命令/非敏感开关）；绝不代填
+ *      API Key / 密码 / 授权码——命中「paste the authorization code」这类提示
+ *      必须停手，把终端交还用户；
+ *   2. **单调游标防重放**：每步只从上一步命中位置之后的新输出里匹配，
+ *      不重复消费旧输出、不被 TUI 重绘误导；
+ *   3. **超时非致命**：超时/用户任意按键即停止自动导航，不杀登录进程；
+ *   4. **成功与否仍由 canary 说了算**，输出匹配只决定发哪个导航键。
+ */
+export interface LoginAutoStep {
+  /** 步骤 id，用于状态机去重、日志与断言锚点 */
+  id: string;
+  /**
+   * 输出匹配器（对剥 ANSI、换行归一后的增量输出从游标处匹配）。
+   * string = 忽略大小写子串；对象 = 自定义正则（默认 flags 'i'）。
+   */
+  expect: string | { pattern: string; flags?: string };
+  /** 命中后写入 PTY 的键流，语义等同 /write {raw:true}（\r / \x1b[B / \t …） */
+  send: string;
+  /** 等待本步 expect 的超时（ms），超时=非致命放弃并交还用户。默认 15000 */
+  timeoutMs?: number;
+  /** 命中后、发键前的静默稳定时间（ms），防 TUI 重绘未完抢发。默认 250 */
+  settleMs?: number;
+  /** 是否允许一次登录中重复触发。默认 false（每步最多发一次） */
+  repeatable?: boolean;
+  /** 可读阶段说明，仅用于日志与进度提示，绝不含凭据 */
+  label?: string;
+}
+
+/** 该 Agent 登录流程的输出驱动自动导航配置；不填 = 纯手动 */
+export interface LoginAutoInputs {
+  /** 仅真终端（PTY）启用；管道版无交互提示，绝不发键。默认 true */
+  ptyOnly?: boolean;
+  /** 全局自动导航总超时（ms），从 startLogin 起算。默认 60000 */
+  overallTimeoutMs?: number;
+  steps: LoginAutoStep[];
+}
+
 /** 一个 Agent 的完整定义 */
 export interface AgentDefinition {
   descriptor: AgentDescriptor;
@@ -572,6 +613,8 @@ export interface AgentDefinition {
      * PTY 起不来时 loginRunner 必须显式报错，不能静默降级成空白管道。
      */
     ptyRequired?: boolean;
+    /** 输出信号驱动的非凭据自动导航；不填 = 纯手动 */
+    autoInputs?: LoginAutoInputs;
     checkedAt: string;
     checkedFrom: string;
   };
@@ -2522,6 +2565,19 @@ cli: {
       args: [],
       note: '回车选 Google OAuth，粘贴浏览器里的授权码',
       ptyRequired: true,
+      // 2026-12-17 本机 PTY 实测的自动导航：只发一次回车选默认项 Google OAuth；
+      // 命中「paste the authorization code」即停手（凭据绝不代填，交还用户）。
+      autoInputs: {
+        ptyOnly: true,
+        steps: [
+          {
+            id: 'choose-google-oauth',
+            expect: 'Select login method',
+            send: '\r',
+            label: '选择 Google OAuth',
+          },
+        ],
+      },
       checkedAt: '2026-12-17',
       checkedFrom: '本机 agy 1.5.17 PTY 实测（登录方式菜单 + paste the authorization code 提示）',
     },

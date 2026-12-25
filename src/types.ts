@@ -791,6 +791,20 @@ export interface RegisteredAgent {
     note?: string;
     /** true = 必须交互式终端；无 TTY 时不能降级成空白管道 */
     ptyRequired?: boolean;
+    /** 输出信号驱动的非凭据自动导航；不填 = 纯手动 */
+    autoInputs?: {
+      ptyOnly?: boolean;
+      overallTimeoutMs?: number;
+      steps: Array<{
+        id: string;
+        expect: string | { pattern: string; flags?: string };
+        send: string;
+        timeoutMs?: number;
+        settleMs?: number;
+        repeatable?: boolean;
+        label?: string;
+      }>;
+    };
     checkedAt: string;
     checkedFrom: string;
   };

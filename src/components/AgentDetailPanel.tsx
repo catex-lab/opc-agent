@@ -278,9 +278,10 @@ export function AgentDetailPanel({
                   className="underline underline-offset-2"
                   style={{ color: 'var(--td-brand-color)' }}
                   data-agent-open-login
+                  title={canChat ? t('login.terminal.reopenHint') : undefined}
                   onClick={() => setLoginOpen(true)}
                 >
-                  {t('login.terminal.open')}
+                  {canChat ? t('login.terminal.reopen') : t('login.terminal.open')}
                 </button>
               )}
               <button

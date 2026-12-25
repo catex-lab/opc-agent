@@ -27,7 +27,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createRequire } from 'node:module';
 import os from 'node:os';
-import { findDef } from './definitions.js';
+import { findDef, type LoginAutoInputs, type LoginAutoStep } from './definitions.js';
 import { expandPath, findExecutable } from './probe.js';
 import { runCanary } from './canary.js';
 import { agentSpawnEnv } from '../agent-credentials.js';
@@ -55,6 +55,208 @@ function stripTerminalAnsi(text: string): string {
   return text.replace(ANSI_RE, '');
 }
 
+/** 自动导航状态机的可观测阶段 */
+export type AutoNavPhase = 'running' | 'done' | 'abandoned' | 'cancelled';
+
+export interface AutoNavState {
+  phase: AutoNavPhase;
+  stepIndex: number;
+  totalSteps: number;
+  currentLabel?: string;
+}
+
+/** 纯函数：在一段文本里从游标处匹配 expect，返回命中区间（相对 text）或 null */
+export function matchAutoExpect(
+  expect: LoginAutoStep['expect'],
+  text: string
+): { index: number; length: number } | null {
+  if (typeof expect === 'string') {
+    const idx = text.toLowerCase().indexOf(expect.toLowerCase());
+    return idx < 0 ? null : { index: idx, length: expect.length };
+  }
+  try {
+    const flags = expect.flags ?? 'i';
+    const m = new RegExp(expect.pattern, flags).exec(text);
+    return m ? { index: m.index, length: m[0].length } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 纯函数：发送前安全守卫——绝不代填凭据。
+ * 拒绝空键流、超长键流，以及疑似 API Key / 私钥 / 长令牌的 send。
+ */
+export function autoSendGuard(send: string): string | null {
+  if (typeof send !== 'string' || send.length === 0) return '空键流';
+  if (Buffer.byteLength(send, 'utf8') > 64) return '键流超长（>64 字节）';
+  // 常见凭据形态：sk- / ghp_ / github_pat_ / 长连续 base64url 串 / PEM 私钥
+  if (/(sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{16,}|github_pat_|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|[A-Za-z0-9+/_-]{40,}={0,2})/.test(send)) {
+    return '疑似凭据，拒绝代填';
+  }
+  return null;
+}
+
+export interface AutoDriverHooks {
+  /** 写键进 PTY（与 /write raw:true 同语义） */
+  write(data: string): void;
+  /** 往终端输出一行如实提示（非致命放弃/取消时） */
+  notice(line: string): void;
+  /** 状态变更回调 */
+  onState(patch: AutoNavState): void;
+  /** 可注入时钟/定时器，便于确定性单测 */
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+/**
+ * 输出信号驱动的自动导航状态机（单调游标 + 超时/取消 + 安全守卫）。
+ *
+ * 时序：start → 等当前步 expect（游标之后的新输出）→ 命中后 settleMs →
+ * send 导航键 → 推进下一步；全部完成 = done，超时/取消 = abandoned/cancelled，
+ * 均非致命且不杀登录进程。用户任意输入会调用 cancel() 立即停发键。
+ */
+export class AutoDriver {
+  private readonly config: LoginAutoInputs;
+  private readonly hooks: AutoDriverHooks;
+  private readonly steps: LoginAutoStep[];
+  private buffer = '';
+  private cursor = 0;
+  private stepIndex = 0;
+  private phase: AutoNavPhase = 'running';
+  private stepTimer: unknown = null;
+  private settleTimer: unknown = null;
+  private overallTimer: unknown = null;
+  private sent = new Set<string>();
+
+  constructor(config: LoginAutoInputs, hooks: AutoDriverHooks) {
+    this.config = config;
+    this.steps = config.steps ?? [];
+    this.hooks = hooks;
+  }
+
+  start(): void {
+    this.emitState();
+    if (this.steps.length === 0) {
+      this.finish('done');
+      return;
+    }
+    this.armStepTimer();
+    const overall = this.config.overallTimeoutMs ?? 60000;
+    this.overallTimer = this.hooks.setTimeout(() => this.abandon('总超时'), overall);
+  }
+
+  /** 喂入剥 ANSI 后的增量输出；仅从单调游标之后匹配，防重放/防旧输出误命中 */
+  feed(chunk: string): void {
+    if (this.phase !== 'running') return;
+    this.buffer = (this.buffer + chunk).slice(-RAW_OUTPUT_TAIL_BYTES);
+    if (this.cursor > this.buffer.length) this.cursor = this.buffer.length;
+    this.tryMatch();
+  }
+
+  private tryMatch(): void {
+    if (this.phase !== 'running') return;
+    const step = this.steps[this.stepIndex];
+    if (!step) {
+      this.finish('done');
+      return;
+    }
+    const slice = this.buffer.slice(this.cursor);
+    const hit = matchAutoExpect(step.expect, slice);
+    if (!hit) return;
+    // 命中：游标推进到本次命中末尾，防同一步重复消费
+    this.cursor += hit.index + hit.length;
+    this.clearStepTimer();
+    const settle = step.settleMs ?? 250;
+    const fire = () => {
+      if (this.phase !== 'running') return;
+      const bad = autoSendGuard(step.send);
+      if (bad) {
+        this.abandon(`安全守卫拒绝「${step.label ?? step.id}」：${bad}`);
+        return;
+      }
+      // 每步默认最多发一次（repeatable=true 才允许重复）
+      if (step.repeatable || !this.sent.has(step.id)) {
+        this.sent.add(step.id);
+        this.hooks.write(step.send);
+      }
+      if (step.repeatable) {
+        // 允许重复时，从当前缓冲末尾继续等下一次命中
+        this.cursor = this.buffer.length;
+      } else {
+        this.stepIndex += 1;
+        // 发键后跳过此前缓冲，下一步只看新输出
+        this.cursor = this.buffer.length;
+        if (this.stepIndex >= this.steps.length) {
+          this.finish('done');
+          return;
+        }
+        this.emitState();
+        this.armStepTimer();
+      }
+    };
+    if (settle <= 0) fire();
+    else this.settleTimer = this.hooks.setTimeout(fire, settle);
+  }
+
+  private armStepTimer(): void {
+    const step = this.steps[this.stepIndex];
+    if (!step) return;
+    this.stepTimer = this.hooks.setTimeout(
+      () => this.abandon(`等待「${step.label ?? step.id}」超时`),
+      step.timeoutMs ?? 15000
+    );
+  }
+
+  private abandon(reason: string): void {
+    this.hooks.notice(`\r\n[自动导航已停止：${reason}，请继续手动操作]\r\n`);
+    this.finish('abandoned');
+  }
+
+  /** 用户接管或进程退出：立即停发键，非致命 */
+  cancel(): void {
+    if (this.phase === 'done' || this.phase === 'cancelled') return;
+    this.phase = 'cancelled';
+    this.clearAllTimers();
+    this.emitState();
+  }
+
+  private finish(phase: AutoNavPhase): void {
+    this.phase = phase;
+    this.clearAllTimers();
+    this.emitState();
+  }
+
+  private emitState(): void {
+    const step = this.steps[this.stepIndex];
+    this.hooks.onState({
+      phase: this.phase,
+      stepIndex: Math.min(this.stepIndex, this.steps.length),
+      totalSteps: this.steps.length,
+      currentLabel: this.phase === 'running' ? step?.label : undefined,
+    });
+  }
+
+  private clearStepTimer(): void {
+    if (this.stepTimer !== null) {
+      this.hooks.clearTimeout(this.stepTimer);
+      this.stepTimer = null;
+    }
+    if (this.settleTimer !== null) {
+      this.hooks.clearTimeout(this.settleTimer);
+      this.settleTimer = null;
+    }
+  }
+
+  private clearAllTimers(): void {
+    this.clearStepTimer();
+    if (this.overallTimer !== null) {
+      this.hooks.clearTimeout(this.overallTimer);
+      this.overallTimer = null;
+    }
+  }
+}
+
 export interface LoginRunnerState {
   agentId: string | null;
   running: boolean;
@@ -64,6 +266,8 @@ export interface LoginRunnerState {
   exitCode: number | null;
   /** 输出尾巴（64KB），晚来的订阅者/轮询者读它 */
   output: string;
+  /** 输出驱动自动导航的可观测状态；未配置 autoInputs 时无此字段 */
+  auto?: AutoNavState;
 }
 
 let current: {
@@ -79,6 +283,7 @@ const listeners = new Set<(chunk: string) => void>();
 const rawListeners = new Set<(chunk: string) => void>();
 let outputTail = '';
 let rawOutputTail = '';
+let autoDriver: AutoDriver | null = null;
 let state: LoginRunnerState = {
   agentId: null,
   running: false,
@@ -95,6 +300,9 @@ function pushOutput(text: string): void {
   for (const cb of rawListeners) cb(text);
   const clean = stripTerminalAnsi(text);
   if (!clean) return;
+  // 自动导航只看剥 ANSI 后的可见文本；notice() 自身也走 pushOutput，
+  // 但那时 phase 已非 running，feed() 会直接返回，不会自激。
+  autoDriver?.feed(clean);
   outputTail = (outputTail + clean).slice(-OUTPUT_TAIL_BYTES);
   // ConPTY 清行（ESC[K\r\n）会在提示语后留下成片空行；不折叠的话 <pre> 自动滚底
   // 时用户看到的主要是空白，提示语反而被顶出可视区（agy 登录页实测）。
@@ -124,7 +332,12 @@ export function subscribeLoginRaw(cb: (chunk: string) => void): () => void {
   return () => rawListeners.delete(cb);
 }
 
+/**
+ * 用户按键/输入：先取消自动导航（用户接管即停），再写键。
+ * 自动导航自己发键走 drivers 的 write hook（不经此函数），避免自取消。
+ */
 export function writeLogin(data: string): void {
+  cancelAuto();
   current?.write(data);
 }
 
@@ -132,7 +345,33 @@ export function resizeLogin(cols: number, rows: number): void {
   current?.resize?.(cols, rows);
 }
 
+/** 用户接管或关窗：立即停发自动导航键，非致命、不杀登录进程 */
+export function cancelAuto(): void {
+  if (!autoDriver) return;
+  autoDriver.cancel();
+  autoDriver = null;
+  setState({ auto: undefined });
+}
+
+/** 按 def.login.autoInputs 启动自动导航；无配置或管道版（ptyOnly）不启动 */
+function maybeStartAuto(agentId: string, pty: boolean): void {
+  const def = findDef(agentId);
+  const inputs = def?.login?.autoInputs;
+  if (!inputs || inputs.steps.length === 0) return;
+  if (pty === false && inputs.ptyOnly !== false) return;
+  autoDriver?.cancel();
+  autoDriver = new AutoDriver(inputs, {
+    write: d => current?.write(d),
+    notice: line => pushOutput(line),
+    onState: patch => setState({ auto: patch }),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  });
+  autoDriver.start();
+}
+
 export function stopLogin(): void {
+  cancelAuto();
   current?.kill();
 }
 
@@ -152,6 +391,7 @@ export function startLogin(
     return { started: false, pty: state.pty };
   }
   if (current) stopLogin();
+  cancelAuto();
 
   const { command, args = [] } = def.login;
   // 登录命令按 Agent 自己的搜索路径解析（extraPaths 等）：agy 装在
@@ -168,6 +408,7 @@ export function startLogin(
   });
 
   const onExit = (code: number | null) => {
+    cancelAuto();
     setState({ running: false, exitCode: code });
     pushOutput(`\r\n[进程已退出（退出码 ${code ?? '未知'}），正在自动复检…]\r\n`);
     // 复检闭环：登录完成（无论成败）立刻跑 canary，名册自己更新
@@ -216,6 +457,7 @@ export function startLogin(
       kill: () => proc.kill(),
     };
     setState({ pty: true });
+    maybeStartAuto(agentId, true);
     return { started: true, pty: true };
   } catch (err) {
     ptyFailure = ((err as Error)?.message || String(err)).slice(0, 300);
@@ -263,6 +505,7 @@ export function startLogin(
       kill: () => child.kill(),
     };
     setState({ pty: false });
+    maybeStartAuto(agentId, false);
     return { started: true, pty: false };
   } catch (err) {
     setState({ running: false, exitCode: -1 });

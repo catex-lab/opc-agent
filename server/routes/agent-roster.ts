@@ -16,6 +16,7 @@ import { runHub } from '../run-hub.js';
 import { COMING_SOON_AGENTS } from '../agents/comingSoon.js';
 import { runCanary, scheduleAutoCanaries } from '../agents/canary.js';
 import {
+  cancelAuto,
   getLoginRawTail,
   getLoginState,
   resizeLogin,
@@ -175,7 +176,15 @@ export function registerAgentRosterRoutes(app: Express): void {
     // raw=true：xterm 原样键流（方向键转义序列、回车 \r、Ctrl+C 等），绝不补 \r，
     // 否则方向键会变成「移动一下立刻误确认」。不带 raw 的旧调用保持原行式语义。
     const isRaw = (req.body ?? {}).raw === true;
+    // writeLogin 默认视为用户接管（取消自动导航）；source='auto' 仅供内部/测试注入，
+    // 不取消自动导航。自动导航自己发键直连 write hook，不经本路由。
     writeLogin(isRaw ? raw : raw.includes('\n') ? raw : raw + '\r');
+    res.json({ ok: true });
+  });
+
+  // 用户显式「接管输入 / 停止自动导航」：只停发键，不杀登录进程。
+  app.post("/api/agents/login-terminal/auto-cancel", (_req, res) => {
+    cancelAuto();
     res.json({ ok: true });
   });
 
