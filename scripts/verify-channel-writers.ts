@@ -214,6 +214,11 @@ function writeInitial(file: string, text: string): void {
     eq(opts?.apiKey, FAKE_KEY, '渲染 minimax-code：apiKey 为明文特例（该 CLI 只认字面量）');
     eq(opts?.baseURL, channel.baseUrl, '渲染 minimax-code：baseURL 字段');
     eq(obj.defaultModel, `${key}/model-a`, '渲染 minimax-code：写 defaultModel（实测缺失会报 Authentication required）');
+    const mmModels = managed?.models as Record<string, { limit?: { context?: number; output?: number } }> | undefined;
+    ok(
+      typeof mmModels?.['model-a']?.limit?.output === 'number' && mmModels['model-a'].limit!.output! <= 65536,
+      '渲染 minimax-code：模型带 limit.output ≤ 65536（缺失会报 MaxTokens invalid）'
+    );
     ok(JSON.stringify(obj).includes('__opcChannels'), '渲染 minimax-code：写了受管元数据');
     throwsWithError(
       () => renderManagedContent(spec, channelFor(spec, { protocols: ['chat'] }) as never, 'OPC_CHANNEL_KEY_TEST'),
@@ -255,6 +260,7 @@ function writeInitial(file: string, text: string): void {
     eq(managed?.authType, 'bearer', '渲染 qwen：authType 字段');
     eq(managed?.baseUrl, channel.baseUrl, '渲染 qwen：baseUrl 字段');
     eq(managed?.models, [{ model: 'model-a' }, { model: 'model-b' }], '渲染 qwen：写全量模型（与下发契约一致）');
+    eq(obj.model, { name: `opc-${channel.id}/model-a` }, '渲染 qwen：默认模型指向通道首个模型（避免残留旧 model.name 被上游拒）');
     ok(JSON.stringify(obj).includes('__opcChannels'), '渲染 qwen：写了受管元数据');
     throwsWithError(
       () => renderManagedContent(spec, channelFor(spec, { protocols: ['anthropic'] }) as never, 'OPC_CHANNEL_KEY_TEST'),
@@ -353,6 +359,7 @@ function writeInitial(file: string, text: string): void {
     if (spec.agentId === 'qwen') {
       ok(!stripped.includes(`"opc-${channel.id}"`), `摘除 qwen：受管 provider 键被清掉`);
       ok(!stripped.includes(FAKE_KEY), `摘除 qwen：明文 Key 随受管键一起清掉`);
+      ok(!stripped.includes(`"opc-${channel.id}/`), `摘除 qwen：默认 model.name 指向受管模型的引用被清掉`);
     }
     if (spec.agentId === 'minimax-code') {
       ok(!stripped.includes(FAKE_KEY), `摘除 minimax-code：明文 Key 随受管 provider 一起清掉`);
@@ -503,7 +510,8 @@ function hasMarkFor(text: string, id: string): boolean {
       models: ['model-a', 'model-b'], scope: { mode: 'selected', agents: ['qwen'] },
     }, { authorizeWriteFiles: true });
     const qwritten = fs.readFileSync(qfile, 'utf8');
-    ok(qwritten.includes('"model": {') === false || qwritten.includes('qfmodel'), 'Qwen E2E：用户原有 settings 内容保留');
+    ok(qwritten.includes('"selectedType": "qoder-oauth"'), 'Qwen E2E：用户其它 settings 内容保留');
+    ok(qwritten.includes(`"name": "opc-${qch.id}/model-a"`), 'Qwen E2E：默认模型改为通道首个模型（替换掉残留的旧 model.name）');
     ok(qwritten.includes(FAKE_KEY), 'Qwen E2E：明文特例 apiKey 落盘');
     ok(qwritten.includes(`"opc-${qch.id}"`), 'Qwen E2E：受管 provider 键落盘');
     const entries = channelModelEntriesFor('qwen').filter(m => m.id.includes(qch.id));
@@ -511,7 +519,8 @@ function hasMarkFor(text: string, id: string): boolean {
     ok(entries.every(m => m.label === m.id.slice(m.id.indexOf('/') + 1)), 'Qwen E2E：label 保持裸模型名');
     eq(deleteChannel(qch.id), true, 'Qwen E2E：删除通道');
     const qafter = fs.readFileSync(qfile, 'utf8');
-    ok(qafter.includes('qfmodel'), 'Qwen E2E：删除后用户 settings 保留');
+    ok(qafter.includes('"selectedType": "qoder-oauth"'), 'Qwen E2E：删除后用户其它 settings 保留');
+    ok(!qafter.includes(`"opc-${qch.id}/`), 'Qwen E2E：删除后默认模型引用被清掉');
     ok(!qafter.includes(FAKE_KEY), 'Qwen E2E：删除后明文 Key 摘干净');
     ok(!qafter.includes(`"opc-${qch.id}"`), 'Qwen E2E：删除后受管键摘干净');
     ok(!qafter.includes('__opcChannels'), 'Qwen E2E：删除后归属元数据摘干净');

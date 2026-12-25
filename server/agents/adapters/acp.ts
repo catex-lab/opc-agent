@@ -387,7 +387,7 @@ export function extractAcpFailureNotice(update: Json): string | null {
     textOf(update.message) ||
     textOf(update);
   const suffix = inner ? `：${inner.slice(0, 300)}` : '';
-  return isRetry ? `ACP 上游正在重试退避${suffix}` : `ACP 上游返回错误${suffix}`;
+  return isRetry ? `ACP 上游正在重试${suffix}` : `ACP 上游返回错误${suffix}`;
 }
 
 /**

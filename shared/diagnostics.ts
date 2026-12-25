@@ -70,8 +70,11 @@ export const DIAGNOSTIC_META: Record<DiagnosticClass, DiagnosticMeta> = {
   network: { labelKey: 'diag.network.label', action: 'check_network' },
   binary_broken: { labelKey: 'diag.binary_broken.label', action: 'open_install' },
   not_installed: { labelKey: 'diag.not_installed.label', action: 'open_install' },
-  degraded: { labelKey: 'diag.degraded.label', action: 'view_details' },
-  unknown: { labelKey: 'diag.unknown.label', action: 'view_details' },
+  // degraded / unknown 是「没有结论」的中性档：没有可一步完成的修复动作。
+  // 以前挂的 view_details 在列表里是一颗点不开的假按钮（详情卡里也只是纯文本），
+  // 已去掉——整行本身可点进资料页，不需要再挂一个伪动作。
+  degraded: { labelKey: 'diag.degraded.label', action: null },
+  unknown: { labelKey: 'diag.unknown.label', action: null },
 };
 
 export function isDiagnosticClass(v: unknown): v is DiagnosticClass {

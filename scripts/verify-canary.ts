@@ -95,8 +95,8 @@ function contracts(mutate?: (src: string, file: string) => string): void {
       assert.match(S('server/agents/canary.ts'), /classifyErrorMessage\(/, 'canary 未调用分类器');
       assert.match(S('server/agents/canary.ts'), /authDiagnosticFor\(/, 'auth 细分缺失');
     });
-    check('自动触发必须吃总开关（canaryEnabled=false 时不跑）', () => {
-      assert.match(S('server/agents/canary.ts'), /canaryEnabled === false/, '缺少开关判定');
+    check('自动触发必须吃总开关（默认关：canaryEnabled !== true 时不跑）', () => {
+      assert.match(S('server/agents/canary.ts'), /canaryEnabled !== true/, '缺少开关判定');
     });
     check('GET /api/agents 必须触发自动补跑；手动端点必须存在', () => {
       // F0-02②：名册路由已迁 server/routes/agent-roster.ts，接线判据跟着搬；

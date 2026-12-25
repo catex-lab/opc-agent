@@ -113,12 +113,6 @@ export function AgentDetailModal({
 
   const meta = agentStatusViewOf(agent);
   const canChat = agent.status.availability === 'ready';
-  /**
-   * D1-1 / 共性 4：探测说 ready 但从未跑过真实检测 —— 状态降为「未验证」
-   * （灰），不写「在线」。与 AgentDetailSections 的「状态」行同一判定，
-   * 弹窗与资料页口径必须一致。
-   */
-  const unverifiedReady = canChat && !agent.status.lastCanary;
   const hasActions = !!(onStartChat || onVerify || onViewProfile);
 
   return createPortal(
@@ -148,12 +142,7 @@ export function AgentDetailModal({
             src={agent.logoUrl}
             color={agent.color}
             availability={agent.status.availability}
-            // 2026-12-21：未验证态圆点跟着胶囊一起变灰空心，不再沿用 availability 的绿点
-            statusView={
-              unverifiedReady
-                ? { dot: 'var(--td-text-color-placeholder)', dotShape: 'hollow', label: '未验证' }
-                : meta
-            }
+            statusView={meta}
             size={52}
           />
           <div className="min-w-0 flex-1">
@@ -164,41 +153,15 @@ export function AgentDetailModal({
             >
               {agent.name}
             </h2>
-            {unverifiedReady ? (
-              <div className="mt-1 flex min-w-0 items-center gap-1.5 text-secondary">
-                <span
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-caption"
-                  style={{
-                    color: 'var(--td-text-color-secondary)',
-                    backgroundColor: 'var(--td-bg-color-component)',
-                  }}
-                  data-agent-detail-unverified
-                >
-                  <StatusDot
-                    color="var(--td-text-color-placeholder)"
-                    shape="hollow"
-                    size={6}
-                    statusLabel={t('agentDetail.unverified')}
-                  />
-                  {t('agentDetail.unverified')}
+            <div className="mt-1 flex items-center gap-1.5 text-secondary">
+              <StatusDot color={meta.dot} shape={meta.dotShape} size={6} statusLabel={meta.label} />
+              <span style={{ color: meta.color }}>{availabilityLabelOf(agent)}</span>
+              {agent.vendor && (
+                <span className="truncate" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                  · {agent.vendor}
                 </span>
-                {agent.vendor && (
-                  <span className="truncate" style={{ color: 'var(--td-text-color-placeholder)' }}>
-                    · {agent.vendor}
-                  </span>
-                )}
-              </div>
-            ) : (
-              <div className="mt-1 flex items-center gap-1.5 text-secondary">
-                <StatusDot color={meta.dot} shape={meta.dotShape} size={6} statusLabel={meta.label} />
-                <span style={{ color: meta.color }}>{availabilityLabelOf(agent)}</span>
-                {agent.vendor && (
-                  <span className="truncate" style={{ color: 'var(--td-text-color-placeholder)' }}>
-                    · {agent.vendor}
-                  </span>
-                )}
-              </div>
-            )}
+              )}
+            </div>
           </div>
           <button
             ref={closeRef}

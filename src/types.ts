@@ -1097,7 +1097,7 @@ const DIAGNOSTIC_LABEL_ZH: Record<string, string> = {
   // 2026-11-15：unknown 的字面意思是「还没得出结论」，不是「坏了」。
   // 版本探测超时归到这一类，旧文案「存在异常」把整屏名册染成红色，
   // 用户会以为全线故障。真正的失败另有 binary_broken / network / quota 承担。
-  unknown: '未验证',
+  unknown: '未得出结论',
 };
 
 export function agentStatusViewOf(agent: {
@@ -1231,9 +1231,9 @@ export function diagnosticActionOf(agent: { diagnostic?: Diagnostic }): {
     network: 'diag.action.check_network',
     binary_broken: 'diag.action.open_install',
     not_installed: 'diag.action.open_install',
-    degraded: 'diag.action.view_details',
-    unknown: 'diag.action.view_details',
   };
+  // degraded / unknown 没有可一步完成的动作（契约里 action=null），不给伪按钮：
+  // 整行本来就能点进资料页，挂一个「查看详情」只会点不开。
   const labelKey = actions[cls];
   return labelKey ? { action: cls, labelKey } : null;
 }

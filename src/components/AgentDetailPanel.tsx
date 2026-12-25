@@ -8,8 +8,7 @@ import { AvatarCropDialog } from './AvatarCropDialog';
 import { removeAgentLogo, uploadAgentLogo } from '../avatarApi';
 import { LoginTerminalDialog } from './LoginTerminalDialog';
 import { AgentUpgradeDialog } from './AgentUpgradeDialog';
-import { agentStatusViewOf, availabilityLabelOf, diagnosticActionOf, type RegisteredAgent } from '../types';
-import { formatErrorDetailForUser } from '../../shared/diagnostics';
+import { agentStatusViewOf, availabilityLabelOf, type RegisteredAgent } from '../types';
 import type { AgentProbeFeedback, ProbeRoundSnapshot } from '../agentProbe';
 import { useTranslation } from '../i18n';
 import { api } from '../api';
@@ -96,14 +95,6 @@ export function AgentDetailPanel({
   const avail = agent.status.availability;
   const meta = agentStatusViewOf(agent);
   const canChat = avail === 'ready';
-  /**
-   * D1-1（审查报告）：「在线」与「还没做过真实检测」自相矛盾 ——
-   * 在线是未经验证的在线。从未跑过真实检测（lastCanary 为空）时，
-   * 即便探测说它 ready，状态也只写「未验证」（灰），不写「在线」（绿）；
-   * 点过「真实检测」之后才回到绿点「在线」。不是 ready 的条目
-   * （未登录 / 未安装…）状态词本来就诚实，不需要这层覆盖。
-   */
-  const unverifiedReady = canChat && !agent.status.lastCanary;
   // A114：自建 Agent 才有删除。内置条目是编译进应用的，只能从列表移除
   //（隐藏状态可恢复，可在「+ → 获取 Agent」里加回来）。
   const canDelete = !!agent.custom && !!onDeleteCustom;
@@ -236,31 +227,13 @@ export function AgentDetailPanel({
                 {agent.vendor}
               </p>
             )}
-            {/* D1-1：从未真实检测过时状态写「未验证」（灰），不写「在线」（绿） */}
-            {unverifiedReady ? (
-              <div
-                className="mt-2 flex items-center gap-1.5 rounded-full px-2 py-0.5 text-caption"
-                style={{
-                  color: 'var(--td-text-color-secondary)',
-                  backgroundColor: 'var(--td-bg-color-component)',
-                }}
-                data-agent-verify-badge="unverified"
-              >
-                <StatusDot
-                  color="var(--td-text-color-placeholder)"
-                  shape="hollow"
-                  size={8}
-                  statusLabel="未验证"
-                />
-                未验证
-              </div>
-            ) : (
-              <div className="mt-2 flex items-center gap-1.5 text-body" style={{ color: meta.color }}>
-                <StatusDot color={meta.dot} shape={meta.dotShape} size={8} statusLabel={meta.label} />
-                {/* P1：状态词以诊断事实为准（labelKey 优先），与通讯录同一口径 */}
-                {meta.labelKey ? t(meta.labelKey as never) : availabilityLabelOf(agent)}
-              </div>
-            )}
+            {/* 启动只做探测：探测 ready 即显示「在线」；手动「真实检测」的结论
+                由 agentStatusViewOf 统一裁决（见下方检测行），这里不再自造徽标。 */}
+            <div className="mt-2 flex items-center gap-1.5 text-body" style={{ color: meta.color }}>
+              <StatusDot color={meta.dot} shape={meta.dotShape} size={8} statusLabel={meta.label} />
+              {/* P1：状态词以诊断事实为准（labelKey 优先），与通讯录同一口径 */}
+              {meta.labelKey ? t(meta.labelKey as never) : availabilityLabelOf(agent)}
+            </div>
             {/* P1：真实检测——上次时间 + 手动触发。这是名册状态的唯一可信源 */}
             <div className="mt-2 flex items-center justify-center gap-2 text-caption" data-agent-canary>
               <span style={{ color: 'var(--td-text-color-placeholder)' }}>
@@ -305,31 +278,6 @@ export function AgentDetailPanel({
                 {canaryArmed ? t('canary.running') : t('canary.run')}
               </button>
             </div>
-            {/* 真实检测失败原因与可执行建议：直接露出 canary/最新诊断详情，不再只有抽象状态词 */}
-            {agent.status.lastCanary?.state === 'failed' && (
-              <div
-                className="mt-2 w-full max-w-xs rounded-md p-2 text-left text-caption leading-relaxed"
-                style={{
-                  color: 'var(--td-text-color-secondary)',
-                  backgroundColor: 'var(--td-bg-color-component)',
-                }}
-                data-agent-canary-error
-              >
-                <div style={{ color: 'var(--td-warning-color)' }}>{meta.label}</div>
-                {(agent.status.lastCanary.diagnostic?.detail || agent.diagnostic?.detail) && (
-                  <div className="mt-1 break-words">
-                    {formatErrorDetailForUser(
-                      agent.status.lastCanary.diagnostic?.detail || agent.diagnostic?.detail || ''
-                    )}
-                  </div>
-                )}
-                {diagnosticActionOf(agent) && (
-                  <div className="mt-1" style={{ color: 'var(--td-brand-color)' }}>
-                    {t(diagnosticActionOf(agent)!.labelKey as never)}
-                  </div>
-                )}
-              </div>
-            )}
             {/* A160：「恢复默认」只删映射，不改定义表，内置条目也能随时回到
                 官方 logo。D1-4 后它不再与「更换 Logo」并排 —— 上传入口已
                 收进头像角标，这里只留这条低调的文字链（有自定义图才出现）。 */}

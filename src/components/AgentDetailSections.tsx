@@ -117,13 +117,6 @@ export function AgentDetailSections({
     .map(cap => ({ key: cap, meta: CAPABILITY_META[cap] }))
     .filter((c): c is { key: typeof c.key; meta: NonNullable<typeof c.meta> } => !!c.meta);
 
-  /**
-   * D1-1：探测说 ready 但从未跑过真实检测（lastCanary 为空）——
-   * 状态显示降为「未验证」，不再声称「在线」。与 AgentDetailPanel
-   * 顶部徽标同一判定，两处口径必须一致（弹窗版共用本组件，随之统一）。
-   */
-  const unverifiedReady =
-    agent.status.availability === 'ready' && !agent.status.lastCanary;
   /** 状态文案统一走 token 层：主行只有结论，解释性文字只在必要时出现 */
   const statusCopy = agentStatusCopy(agent);
 
@@ -333,7 +326,7 @@ export function AgentDetailSections({
             // 状态词永远在第一位；结论与排查提示分层由 agentStatusCopy 统一裁定
             // —— 它是所有 Agent 共用的唯一出口，新增适配器不必再各自拼句子。
             value={
-              <span data-agent-unverified={unverifiedReady ? 'true' : undefined}>
+              <span>
                 {statusCopy.primary}
                 {statusCopy.detail && (
                   <span
@@ -347,10 +340,8 @@ export function AgentDetailSections({
               </span>
             }
           />
-          {/* D1-1（审查报告）：探测说 ready 但从未真实检测过 → 「状态」行同步为
-              「未验证」（由 agentStatusCopy 统一裁决），这里不再重复第二条说明行：
-              「还没做过真实检测」这句由状态行的次级提示承担，避免同一件事说两遍。
-              未验证时行上仍带 `data-agent-unverified`，闸门据此断言。 */}
+          {/* 启动只做探测：探测 ready 即「在线」，不再因为「还没做过真实检测」
+              而降级成「未验证」。手动「真实检测」的结论由 agentStatusCopy 统一裁决。 */}
           {/* 每个非 ready 的 Agent 都给一句「怎么恢复」：401/403 去重登、
               429 是额度/限流、ENOENT 是没装好。文案由后端按 id 下发，
               前端不做猜测（自建 Agent 也有兜底话术）。 */}

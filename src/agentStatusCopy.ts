@@ -46,15 +46,20 @@ export function agentStatusCopy(agent: {
       binary_broken: '需要修复',
       not_installed: '未安装',
       degraded: '部分受限',
+      // 超时 / 上游重试这类没有结论的情况：中性措辞，不冒充「检测未通过」
+      unknown: '未得出结论',
     };
-    const label = labelByClass[cls] ?? '检测未通过';
+    // 上游重试是厂商正常行为，直接说清楚，不让用户以为是自己的配置坏了
+    const label = /上游正在重试|上游重试/.test(rawDetail)
+      ? '上游重试中'
+      : (labelByClass[cls] ?? '检测未通过');
     const adviceByClass: Partial<Record<DiagnosticClass, string>> = {
       model_unavailable: '到「设置 → 模型通道」为该通道更换已开通的默认模型后再试',
       quota: '到「模型通道」换模型或补充额度后再试',
       auth_expired: '重新登录或更新 API Key 后再试',
       auth_missing: '先完成登录或配置 API Key 后再试',
       network: '检查网络/代理对该服务商接口的连通性',
-      unknown: '确认该 Agent 当前默认模型可用后，点「真实检测」重试',
+      unknown: '稍后可再点「真实检测」重试；若持续无回复，检查该 Agent 的默认模型或上游服务',
     };
     const detailText = rawDetail ? formatErrorDetailForUser(rawDetail) : '真实检测未通过（未返回具体原因）';
     const advice = adviceByClass[cls];
@@ -62,15 +67,15 @@ export function agentStatusCopy(agent: {
     return { primary: label, detail: fullDetail.slice(0, 420) };
   }
 
-  const unverified = status.availability === 'ready' && !status.lastCanary;
-  const label = unverified ? '未验证' : availabilityLabelOf(agent);
+  // 启动只做探测：探测 ready 即「在线」。真实 ping（canary）默认不自动跑，
+  // 用户手动点「真实检测」后的结论才作为附加事实覆盖展示。
+  const label = availabilityLabelOf(agent);
   const legacy = splitLegacy(status.message);
   const summary = (status.statusSummary ?? legacy.summary).trim();
 
   // 真实检测通过 => 探测期的「未校验 / 文件时间」一律不再是事实，统一收起。
   const canaryOk = status.lastCanary?.state === 'ok';
-  let detail = canaryOk ? undefined : status.statusDetail ?? legacy.detail;
-  if (unverified) detail = detail ? `${detail} · 还没做过真实检测，仅供参考` : '还没做过真实检测，状态仅供参考';
+  const detail = canaryOk ? undefined : status.statusDetail ?? legacy.detail;
 
   const primary =
     label && summary && !summary.includes(label)

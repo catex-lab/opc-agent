@@ -28,24 +28,32 @@ import { registry } from './registry.js';
 import { findDef } from './definitions.js';
 import { runCliAuthProbe } from './authProbe.js';
 import { loadPrefs } from '../preferences.js';
+import { resolveStoredModelForAgent } from '../model-routing.js';
+import { writerSpecOf } from '../channel-writers.js';
+import { channelModelEntriesFor } from '../model-channels.js';
 
 /** 自动检测的缓存期。TTL 内不重复烧用户的额度 */
 export const CANARY_TTL_MS = 30 * 60 * 1000;
 /** 自动检测的并发上限（与探测的 2 并发同一纪律，避免冷启动风暴） */
 const AUTO_CONCURRENCY = 2;
 
-/** 各通道的检测预算。SDK 冷启动慢（A214 首字护栏 120s），预算对齐防误报 */
+/**
+ * 各通道的检测预算。
+ *
+ * 尊重原生 Agent 的启动节奏：ACP/CLI 冷启动 + MCP 初始化 + 上游排队/重试
+ * 动辄几十秒，30s 会把「能用的慢启动」误判成「零产出」。SDK 仍对齐首字护栏
+ * 默认值（A214 120s）；HTTP 直连是单次请求，30s 足够。
+ */
 function budgetFor(kind: string): number {
   switch (kind) {
     case 'sdk':
       // H-04：显式对齐首字护栏默认值（shared/timing.ts）——护栏调参时这里跟着走
       return FIRST_TOKEN_TIMEOUT_DEFAULT_MS;
     case 'acp':
-      // ping 最小调用 30s 足够；不挂 kb-mcp、上游错误 fast-fail 后绝大多数几秒出结论
-      return 30_000;
-    case 'http':
-      return 30_000;
+      return 90_000;
     case 'cli':
+      return 90_000;
+    case 'http':
     default:
       return 30_000;
   }
@@ -128,15 +136,27 @@ export async function runCanary(
 
     const sessionId = `canary:${agentId}:${Date.now()}`;
     const ac = new AbortController();
-    // 预算可注入（闸门用短预算测超时路径，不真等 30s）
+    // 预算可注入（闸门用短预算测超时路径，不真等 90s）
     const budget = opts?.budgetMs ?? budgetFor(kind);
-    const timer = setTimeout(() => ac.abort(), budget);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ac.abort();
+    }, budget);
     timer.unref?.();
+
+    // 与聊天同路径：写配置类目标优先用模型通道下发给该 Agent 的首个模型（即模型菜单
+    // 里会选中的那条），其余交给 resolveStoredModelForAgent 按白名单/默认模型决定。
+    // 不传模型时 CLI/ACP 会落回各自配置文件里的默认值 —— 通道模型根本没被用上，
+    // 于是出现「聊天能用、真实检测却报 qfmodel disabled / 401 旧 Key」的假失败。
+    const channelModel = writerSpecOf(agentId) ? channelModelEntriesFor(agentId)[0]?.id : undefined;
+    const model = resolveStoredModelForAgent(agentId, channelModel);
 
     try {
       const stream = registry.stream(agentId, {
         sessionId,
         prompt: 'ping',
+        model,
         permissionMode: 'default',
         // ping 不需要任何工具：[] = 全部拒绝（SendContext 的排他语义）
         allowedTools: [],
@@ -153,6 +173,11 @@ export async function runCanary(
       let lastStopReason: string | undefined;
       for await (const ev of stream) {
         if (ev.type === 'error') {
+          // 厂商内部重试是正常行为，不是用户要修的失败：如实说「上游重试中」，
+          // 不归到 quota/network 等需要用户动手的失败类里。
+          if (/ACP 上游正在重试/.test(ev.message)) {
+            return finish(agentId, failure('unknown', ev.message.replace(/^ACP\s*/, '')));
+          }
           const cls = classifyErrorMessage(ev.message);
           const final = cls === 'auth_expired' ? authDiagnosticFor(wasReady) : cls;
           // ACP 的会话创建超时：握手已通过，只是对方 gateway 不回包 ——
@@ -172,17 +197,30 @@ export async function runCanary(
         }
         // init / usage / raw 等继续等
       }
-      // 流正常结束却没有任何内容事件：零产出（A217 的形态）——诚实记 unknown
+      // 流正常结束却没有任何内容事件：零产出（A217 的形态）——
+      // 只作「未得出结论」的中性结论，文案不出现内部预算数字。
+      if (timedOut) {
+        return finish(
+          agentId,
+          failure('unknown', '暂时没有收到模型回复，可能模型响应较慢或上游暂不可用')
+        );
+      }
       return finish(
         agentId,
         failure(
           'unknown',
           lastStopReason
-            ? `检测未产出任何内容（${Math.round(budget / 1000)}s 预算内流结束，stopReason=${lastStopReason}）：上游可能持续重试失败或模型拒绝/空回复`
-            : `检测超时或零产出（预算 ${Math.round(budget / 1000)}s）`
+            ? `没有收到模型回复（上游已结束本轮：${lastStopReason}），可能上游重试失败或模型返回为空`
+            : '没有收到模型回复，可能上游暂不可用或模型返回为空'
         )
       );
     } catch (err) {
+      if (timedOut) {
+        return finish(
+          agentId,
+          failure('unknown', '暂时没有收到模型回复，可能模型响应较慢或上游暂不可用')
+        );
+      }
       return finish(agentId, failure('unknown', (err as Error)?.message || '检测异常'));
     } finally {
       clearTimeout(timer);
@@ -219,12 +257,14 @@ export async function runCanary(
 /**
  * 自动触发一批 canary（打开名册 / 登录完成后调用）。
  *
- * 规则：总开关（prefs.canaryEnabled，默认开）→ 每 Agent TTL 内不重复 →
+ * 规则：总开关（prefs.canaryEnabled，**默认关**——启动只做探测，探测 ready 即
+ * 显示「在线」；真实 ping 只在用户手动点「真实检测」时跑，避免名册一打开就
+ * 给所有 Agent 烧额度、并把慢启动误标成失败）→ 每 Agent TTL 内不重复 →
  * 同 Agent 在跑不重复 → 未安装/不支持的跳过（没有可检测的真实调用）。
  * fire-and-forget：调用方（GET /api/agents）不等它，前端靠既有轮询收回结果。
  */
 export function scheduleAutoCanaries(agentIds: string[]): void {
-  if (loadPrefs().canaryEnabled === false) return;
+  if (loadPrefs().canaryEnabled !== true) return;
   // 与探测错峰：探测轮次/单探测正在跑时先不自动拉起真实 ping，下一轮名册轮询再补
   if (registry.isProbeBusy()) return;
   const now = Date.now();

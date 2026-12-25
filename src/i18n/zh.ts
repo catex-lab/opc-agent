@@ -459,7 +459,7 @@ export const zh = {
   'diag.not_installed.label': '未安装',
   'diag.degraded.label': '部分受限',
   'diag.model_unavailable.label': '模型不可用',
-  'diag.unknown.label': '未验证',
+  'diag.unknown.label': '未得出结论',
   // 缺 Key 不是失败，是待填的配置项
   'diag.needs_config.label': '待配置',
   'diag.action.open_login': '打开登录',

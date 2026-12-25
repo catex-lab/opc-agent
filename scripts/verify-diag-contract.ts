@@ -116,7 +116,7 @@ function contracts(mutate?: (src: string, file: string) => string): void {
     });
   }
   if (!probe || probe === 'no-action') {
-    check('契约完整性：九类各有 zh/en 文案键，除 ok 外必须有动作', () => {
+    check('契约完整性：九类各有 zh/en 文案键；除 ok / unknown / degraded 外必须有动作', () => {
       const diag = S('shared/diagnostics.ts');
       const classes = [...diag.matchAll(/(\w+): \{ labelKey: '(diag\.[\w.]+)', action: (.+?) \}/g)];
       assert.ok(classes.length >= 9, `分类元数据不足（${classes.length}）`);
@@ -125,7 +125,10 @@ function contracts(mutate?: (src: string, file: string) => string): void {
       for (const [, cls, labelKey, actionRaw] of classes) {
         assert.ok(zh.includes(`'${labelKey}':`), `zh 缺 ${labelKey}`);
         assert.ok(en.includes(`'${labelKey}':`), `en 缺 ${labelKey}`);
-        if (cls !== 'ok') {
+        if (cls === 'unknown' || cls === 'degraded') {
+          // 没有结论的中性档：不给伪动作（以前挂的「查看详情」点不开）
+          assert.ok(actionRaw.includes('null'), `${cls} 应为无动作（中性档不挂伪按钮）`);
+        } else if (cls !== 'ok') {
           assert.ok(!actionRaw.includes('null'), `${cls} 缺动作（有类无动作 = 有病无药）`);
         }
       }

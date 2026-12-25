@@ -502,6 +502,10 @@ export function renderManagedContent(
             models: channel.models.map(m => ({ model: m })),
           };
           obj.providers = providers;
+          // 默认模型必须指向通道模型：qwen 未显式传 -m 时会读 settings.json 的
+          // model.name，残留的旧名字（如被上游禁用的 qfmodel）会让整个通道报
+          // `Model 'qfmodel' is disabled.`。与 channelModelRefOf('qwen') 同口径用全引用。
+          if (channel.models[0]) obj.model = { name: `${key}/${channel.models[0]}` };
           // 真机验证过：qwen settings schema 容忍 __opcChannels 未知顶层键，
           // 走标准归属元数据（与 pi/hermes 同构），不用 deveco 那种键名归属。
           stampMeta(obj, refEnvName);
@@ -582,7 +586,12 @@ export function renderManagedContent(
           const providers =
             (obj.provider && typeof obj.provider === 'object' ? obj.provider : {}) as Record<string, unknown>;
           const models: Record<string, unknown> = {};
-          for (const m of channel.models) models[m] = { name: m, tool_call: true };
+          // limit 必填：缺失时 mcode 会发一个越界的 max_tokens，上游直接报
+          // `field MaxTokens invalid, should be in [1, 65536]`。output 取 32768（≤65536），
+          // context 取常见的 128k；模型实际窗口更小时由上游按请求校验。
+          for (const m of channel.models) {
+            models[m] = { name: m, tool_call: true, limit: { context: 128000, output: 32768 } };
+          }
           providers[key] = {
             name: channel.name,
             npm: '@ai-sdk/anthropic',

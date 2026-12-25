@@ -464,7 +464,7 @@ export const en: Record<MessageKey, string> = {
   'diag.not_installed.label': 'Not installed',
   'diag.degraded.label': 'Partially limited',
   'diag.model_unavailable.label': 'Model unavailable',
-  'diag.unknown.label': 'Unverified',
+  'diag.unknown.label': 'Inconclusive',
   'diag.needs_config.label': 'Needs setup',
   'diag.action.open_login': 'Open sign-in',
   'diag.action.open_install': 'Install guide',

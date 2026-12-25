@@ -10,7 +10,7 @@
  *   [1] 纯函数：statusSummary/statusDetail 优先；无新字段时按旧的 message 拆句，
  *       长解释不会渗进主行。
  *   [2] 真实检测通过（lastCanary.state === 'ok'）=> 探测期的未校验 / 文件时间一律收起。
- *   [3] 未做真实检测 => 状态词为「未验证」且次级提示为「仅供参考」，不冒充在线。
+ *   [3] 探测 ready 即「在线」（不要求先跑真实检测；手动检测结论才覆盖展示）。
  *   [4] 各适配器都填了新字段：sdk / acp / http / registry（探测超时）/ claude / codex。
  *       —— 新 Agent 只要走这套契约，详情页就不会再各拼各的。
  *   [5] 详情页：状态行读 token 层、接入方式下面不再挂 installHint 灰色散文、
@@ -69,7 +69,7 @@ section('[1] 结论与说明必须分层');
     statusSummary: '检测到本地登录态：catex',
     statusDetail: '未校验；keyblob 文件时间 2026-11-09 10:38（仅供参考）',
   });
-  ok(c.primary === '未验证 · 检测到本地登录态：catex', '主行 = 状态词 + 结论', c.primary);
+  ok(c.primary === '在线 · 检测到本地登录态：catex', '主行 = 状态词 + 结论', c.primary);
   ok(!/keyblob/.test(c.primary), '主行不许出现 keyblob 这类文件时间');
   ok(!!c.detail && /未校验/.test(c.detail), '文件时间/未校验降级到次级提示', c.detail ?? '(无)');
   ok(!!c.detail && /keyblob 文件时间/.test(c.detail), '文件时间只出现在次级提示里');
@@ -141,11 +141,32 @@ section('[2b] 真实检测失败不能退回「未验证」或含糊状态词');
   ok(!/未验证|仅供参考/.test(`${c.primary} ${c.detail ?? ''}`), '已有真实检测失败结论时不冒充「未验证」');
 
   const detailPanel = readFileSync(path.join(ROOT, 'src/components/AgentDetailPanel.tsx'), 'utf8');
-  ok(/data-agent-canary-error/.test(detailPanel), '详情面板有真实检测失败原因锚点 data-agent-canary-error');
+  ok(!/data-agent-canary-error/.test(detailPanel), '详情面板不再渲染丑卡片 data-agent-canary-error（失败原因归状态行）');
+
+  // 超时 / 上游重试是「未得出结论」，不冒充检测未通过
+  const timeout = copyOf({
+    availability: 'ready',
+    installed: true,
+    message: '检测到本地登录态',
+    statusSummary: '检测到本地登录态',
+    lastCanary: {
+      state: 'failed',
+      at: '2026-12-25T08:00:00.000Z',
+      diagnostic: {
+        class: 'unknown',
+        at: '2026-12-25T08:00:00.000Z',
+        detail: '暂时没有收到模型回复，可能模型响应较慢或上游暂不可用',
+        source: 'canary',
+      },
+    } as StatusLike['lastCanary'],
+  });
+  ok(timeout.primary === '未得出结论', '超时（unknown）主行为中性「未得出结论」', timeout.primary);
+  ok(!/预算\s*\d+\s*s|检测超时或零产出/.test(timeout.detail ?? ''), '文案不出现内部预算数字/术语', timeout.detail ?? '(无)');
+  ok(!/检测未通过|检测未通过/.test(`${timeout.primary} ${timeout.detail ?? ''}`), '超时不冒充「检测未通过」');
 }
 
-// ============= [3] 未做真实检测 => 未验证 + 最小提示 =============
-section('[3] 未做真实检测时不许冒充在线');
+// ============= [3] 探测 ready 即在线 =============
+section('[3] 探测 ready 即「在线」（不要求先跑真实检测）');
 {
   const c = copyOf({
     availability: 'ready',
@@ -154,8 +175,8 @@ section('[3] 未做真实检测时不许冒充在线');
     statusSummary: '检测到本地登录态',
     statusDetail: '未校验',
   });
-  ok(/^未验证/.test(c.primary), '状态词降为「未验证」', c.primary);
-  ok(!!c.detail && /仅供参考/.test(c.detail), '次级提示说明「仅供参考」', c.detail ?? '(无)');
+  ok(/^在线/.test(c.primary), '状态词为「在线」', c.primary);
+  ok(!/未验证|仅供参考/.test(`${c.primary} ${c.detail ?? ''}`), '不再出现「未验证 / 仅供参考」');
 }
 
 // ============= [4] 各适配器都填 token 字段 =============
@@ -194,7 +215,7 @@ section('[5] 详情页按 token 层渲染');
     !/agent\.installHint && !showInstallCard/.test(src),
     '接入方式下面不再挂 installHint 灰色散文'
   );
-  ok(/data-agent-unverified/.test(src), '未验证状态带锚点（D1-1 判据可复用）');
+  ok(!/data-agent-unverified/.test(src), '状态行不再挂「未验证」锚点（探测 ready 即在线）');
 
   // 主行必须还是 statusCopy.primary，且状态词由 token 层保证在第一位。
   const statusRow = src.slice(src.indexOf('label="状态"'), src.indexOf('label="状态"') + 900);

@@ -212,6 +212,14 @@ export function stripManagedFromJson(obj: Record<string, unknown>, channelId: st
   if (typeof obj.defaultModel === 'string' && obj.defaultModel.startsWith(`${key}/`)) {
     delete obj.defaultModel;
   }
+  // Qwen Code 的默认模型 model.name 若指向受管 provider 的模型引用（`opc-<id>/...`），摘除时一并清掉
+  const modelCfg = obj.model;
+  if (modelCfg && typeof modelCfg === 'object' && !Array.isArray(modelCfg)) {
+    const name = (modelCfg as Record<string, unknown>).name;
+    if (typeof name === 'string' && name.startsWith(`${key}/`)) {
+      delete (modelCfg as Record<string, unknown>).name;
+    }
+  }
   // DeepSeek Harness 的 provider 藏在 `llm-pi-ai.providers` 下
   const llm = obj['llm-pi-ai'];
   if (llm && typeof llm === 'object' && !Array.isArray(llm)) {
