@@ -2,9 +2,9 @@
  * 生成一份可以直接上传到 GitHub Release 的更新资产（本地与 CI 同一套脚本）。
  *
  * 产物（默认写到 `release/update/`）：
- *   · `app-<version>.asar`         —— 从 `release/win-unpacked/resources/app.asar` 拷出
- *   · `OPC-Agent-<version>-x64-full.zip` —— 完整包（win-unpacked 整目录）
- *   · `latest.json`                —— 已签名的清单
+ *   · `app-<version>.asar`                 —— 从 `release/win-unpacked/resources/app.asar` 拷出
+ *   · `OPC-Agent-<version>-windows-x64.zip` —— 完整包（win-unpacked 整目录）
+ *   · `latest.json`                        —— 已签名的清单
  *
  * 前置：先跑 `npm run electron:build`（或 CI 里 `node scripts/build-installer.mjs --dir`）
  * 让 `release/win-unpacked/` 存在。
@@ -39,6 +39,7 @@ import {
   type UpdateAsset,
   type UpdateManifest,
 } from '../shared/update.js';
+import { fullZipAssetName } from '../shared/release-assets.js';
 
 function arg(name: string, fallback?: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -88,7 +89,7 @@ const notes = (() => {
 /* ── 资产准备 ─────────────────────────────────────────────── */
 
 const asarName = `app-${version}.asar`;
-const fullName = `OPC-Agent-${version}-x64-full.zip`;
+const fullName = fullZipAssetName(version);
 const asarOut = path.join(outDir, asarName);
 const fullOut = path.join(outDir, fullName);
 

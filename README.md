@@ -79,7 +79,7 @@ OPC Agent 把它们收进一个 IM 界面：每个 Agent 都是好友列表里�
 1. **Node.js 22+** —— 数据库用的是 `node:sqlite`，低版本没有这个内置模块。
 2. **本机至少装一个 Agent CLI**。这个应用本身不含任何模型，它只是把你自己装好的 Agent 收进一个界面。一个 CLI 都没装的话，打开会是空通讯录。
 
-> **本仓库提供源码，GitHub Releases 另提供预编译完整包**（`*-full.zip`，可直接运行，也用于应用内更新）。
+> **本仓库提供源码，GitHub Releases 另提供预编译完整包**：Windows 为 `OPC-Agent-<版本>-windows-x64.zip`（可直接运行，也用于应用内更新）；macOS / Linux 为 `OPC-Agent-<版本>-macos.tar.gz`、`OPC-Agent-<版本>-linux.tar.gz`（CI 构建，未真机验证）。
 > 随包组件的许可与署名见 [THIRD-PARTY.md](./docs/THIRD-PARTY.md)；Claude Code、Codex 等组件不随包分发，
 > 改为首次使用时自行下载。也可自行 `npm run electron:build` 打包。
 >

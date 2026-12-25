@@ -196,7 +196,7 @@ npm run update:build -- --version 1.1.0 --notes-file release-notes.md \
   --key .tmp/update-signing-key.json
 ```
 
-产物在 `release/update/`：`app-<版本>.asar`、`OPC-Agent-<版本>-x64-full.zip`、
+产物在 `release/update/`：`app-<版本>.asar`、`OPC-Agent-<版本>-windows-x64.zip`、
 已签名的 `latest.json`。CI 把清单签名私钥放在 Secret `OPC_UPDATE_PRIVATE_KEY`
 （base64 PKCS#8），本地则用 `.tmp/` 下的密钥文件 —— `.tmp/` 已被 gitignore，
 私钥不要提交。闸门：`npm run verify:a171-update`。

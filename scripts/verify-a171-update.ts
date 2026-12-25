@@ -38,6 +38,13 @@ import {
 } from '../shared/update-manifest.js';
 import type { UpdateManifest } from '../shared/update.js';
 import { UPDATE_MANIFEST_URL, UPDATE_REPO_SLUG } from '../shared/update.js';
+import {
+  fullZipAssetName,
+  fullZipNameForVersion,
+  legacyFullZipAssetName,
+  linuxArchiveAssetName,
+  macosArchiveAssetName,
+} from '../shared/release-assets.js';
 import { UPDATE_PUBLIC_KEY_BASE64 } from '../electron/updater/config.js';
 import { parseUpdateNotes } from '../src/utils/updateNotes.js';
 
@@ -191,7 +198,51 @@ for (const [name, kind, label] of BAD_NAMES) {
 }
 
 ok(checkAssetName('app-1.0.0.asar', 'asar') === null, '合法 asar 名通过');
-ok(checkAssetName('OPC-Agent-1.0.0-x64-full.zip', 'full') === null, '合法 full 名通过');
+ok(checkAssetName('OPC-Agent-1.0.0-x64-full.zip', 'full') === null, '旧名 full 仍通过（兼容一个版本周期）');
+ok(checkAssetName(fullZipAssetName('1.0.35'), 'full') === null, '新名 full.zip 通过安全文件名校验');
+
+/* ══════════════ 资产命名与旧版升级兼容 ══════════════ */
+
+section('Release 资产命名（自下个版本起）与旧版应用内升级兼容');
+
+ok(fullZipAssetName('1.0.35') === 'OPC-Agent-1.0.35-windows-x64.zip', 'Windows 完整包新名一眼可辨');
+ok(macosArchiveAssetName('1.0.35') === 'OPC-Agent-1.0.35-macos.tar.gz', 'macOS 包新名不再出现 darwin');
+ok(linuxArchiveAssetName('1.0.35') === 'OPC-Agent-1.0.35-linux.tar.gz', 'Linux 包新名不再出现 unpacked');
+ok(fullZipNameForVersion('1.0.34') === legacyFullZipAssetName('1.0.34'), '兼容旧名：≤1.0.34 仍指向旧名');
+ok(fullZipNameForVersion('1.0.35') === fullZipAssetName('1.0.35'), '新版本起指向新名');
+ok(fullZipNameForVersion('not-a-version') === fullZipAssetName('not-a-version'), '非法版本号不猜旧名');
+
+// 旧版客户端（v1.0.34）读新版 latest.json：asar 名不变、full 换成新名，
+// 仍能验签并判为 available —— 证明「旧版应用内更新到新版」不依赖 full.zip 旧名。
+const nextVersion = '1.0.35';
+const nextFullName = fullZipAssetName(nextVersion);
+const nextManifest = makeManifest({
+  version: nextVersion,
+  assets: {
+    asar: {
+      name: `app-${nextVersion}.asar`,
+      url: `https://github.com/catex-lab/opc-agent/releases/download/v${nextVersion}/app-${nextVersion}.asar`,
+      sha512: dummyDigest,
+      size: dummyBytes.length,
+    },
+    full: {
+      name: nextFullName,
+      url: `https://github.com/catex-lab/opc-agent/releases/download/v${nextVersion}/${nextFullName}`,
+      sha512: dummyDigest,
+      size: dummyBytes.length,
+    },
+  },
+});
+const legacyClientDecision = evaluateManifest(nextManifest, {
+  currentVersion: '1.0.34',
+  runtimeVersion: '44.7.2',
+  publicKeyBase64,
+});
+ok(
+  legacyClientDecision.status === 'available' && !legacyClientDecision.requiresFull,
+  '旧版客户端（1.0.34）能验签并接受新命名清单（应用内更新成功）',
+  JSON.stringify(legacyClientDecision)
+);
 
 ok(checkAssetUrl('https://github.com/a/b/download/x.asar') === null, 'github.com 通过');
 ok(checkAssetUrl('https://objects.githubusercontent.com/x.asar') === null, 'objects 重定向域名通过');
@@ -446,6 +497,13 @@ ok(helperSource.includes('stagedSize'), 'helper 动旧 asar 之前先确认暂�
 const buildSource = read('scripts/build-update.ts');
 ok(buildSource.includes('canonicalManifestBody'), '发布脚本与客户端共用签名正文函数');
 ok(buildSource.includes('createPrivateKey'), '发布脚本从 base64 PKCS#8 读私钥');
+ok(buildSource.includes('fullZipAssetName(version)'), '发布脚本用共享命名函数生成 full.zip 名');
+ok(!buildSource.includes('-x64-full.zip'), '发布脚本不再硬编码旧 full.zip 名');
+ok(buildSource.includes('app-${version}.asar'), 'asar 信任锚命名不变');
+
+const updaterIndexSource = read('electron/updater/index.ts');
+ok(updaterIndexSource.includes('fullZipNameForVersion'), '更新器兜底直链走共享命名函数（兼容旧名一周期）');
+ok(!updaterIndexSource.includes('-x64-full.zip'), '更新器不再硬编码旧 full.zip 名');
 
 // full zip 的条目名不能带 `./` 前缀：Windows 资源管理器的 zip 处理器会枚举出
 // 0 个条目并报「压缩(zipped)文件夹无效」（v1.0.2 实测，见 build-update.ts 注释）。
@@ -486,7 +544,12 @@ if (fs.existsSync(workflowPath)) {
   ok(wf.includes('gh release'), '用 gh release 上传资产');
   ok(wf.includes('latest.json'), '上传 latest.json');
   ok(wf.includes('app-') && wf.includes('.asar'), '上传 asar 资产');
-  ok(wf.includes('.zip'), '上传全量 zip');
+  ok(wf.includes('OPC-Agent-$env:VERSION-windows-x64.zip'), '上传重命名后的 Windows 完整包');
+  ok(!wf.includes('OPC-Agent-$env:VERSION-x64-full.zip'), 'CI 不再上传旧名 full.zip');
+  ok(wf.includes("os_label='macos'") && wf.includes("os_label='linux'"), 'CI 按系统映射 macos/linux 标签');
+  ok(wf.includes('asset="OPC-Agent-${version}-${os_label}.tar.gz"'), 'CI 上传重命名后的 macOS/Linux 包');
+  ok(!wf.includes('-unpacked.tar.gz'), 'CI 不再产出 darwin-unpacked / linux-unpacked 名');
+  ok(wf.includes('app-$env:VERSION.asar') && wf.includes('latest.json'), 'asar 与 latest.json 信任锚不变');
   ok(
     wf.includes('--repo "${{ github.repository }}"'),
     'CI 用实际仓库拼资产 URL（不写死 slug，fork 也不会指错）',
@@ -510,6 +573,29 @@ if (fs.existsSync(workflowPath)) {
     'release-notes/v1.0.4.md 是完整说明而不是占位',
     '说明过短'
   );
+}
+
+/* ══════════════ 下载说明文案同步 ══════════════ */
+
+section('下载说明文案同步（README / 官网）');
+
+const readmeZh = read('README.md');
+const readmeEn = read('README.en.md');
+for (const [label, text] of [['README.md', readmeZh], ['README.en.md', readmeEn]] as const) {
+  ok(!text.includes('*-full.zip'), `${label} 不再引用旧名 *-full.zip`);
+  ok(text.includes('OPC-Agent-<版本>-windows-x64.zip') || text.includes('OPC-Agent-<version>-windows-x64.zip'), `${label} 写清新 Windows 完整包名`);
+  ok(text.includes('-macos.tar.gz') && text.includes('-linux.tar.gz'), `${label} 写清 macOS / Linux 包名`);
+}
+ok(/CI 构建，未真机验证/.test(readmeZh), 'README.md 保留 CI 构建、未真机验证标注');
+ok(/CI-built, not verified on real machines/.test(readmeEn), 'README.en.md 保留 CI 构建、未真机验证标注');
+
+const sitePath = path.join(ROOT, '..', 'opc-site', 'index.html');
+if (fs.existsSync(sitePath)) {
+  const site = fs.readFileSync(sitePath, 'utf8');
+  ok(!site.includes('OPC Agent-1.0.16'), '官网下载区不再显示过期 1.0.16 文件名');
+  ok(site.includes('OPC-Agent-&lt;版本&gt;-macos.tar.gz') && site.includes('OPC-Agent-&lt;版本&gt;-linux.tar.gz'), '官网下载区写清 macOS / Linux 新包名');
+  ok(site.includes('尚未在真机验证'), '官网下载区保留 macOS / Linux 未真机验证标注');
+  ok(site.includes('OPC-Agent-&lt;版本&gt;-windows-x64.zip'), '官网下载区写清 Windows 完整包新名');
 }
 
 /* ══════════════ Release 说明渲染 ══════════════ */

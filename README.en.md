@@ -83,7 +83,7 @@ Two prerequisites:
 1. **Node.js 22+** — the database uses `node:sqlite`; older versions lack this built-in module.
 2. **At least one Agent CLI installed locally**. This app contains no models itself — it brings the Agents you already installed into one interface. With no CLI installed, you'll see an empty address book.
 
-> **This repository provides the source; GitHub Releases also ships a prebuilt full package** (`*-full.zip`, runnable as-is and used for in-app updates).
+> **This repository provides the source; GitHub Releases also ships prebuilt full packages**: Windows `OPC-Agent-<version>-windows-x64.zip` (runnable as-is, also used for in-app updates); macOS / Linux `OPC-Agent-<version>-macos.tar.gz` and `OPC-Agent-<version>-linux.tar.gz` (CI-built, not verified on real machines).
 > See [THIRD-PARTY.md](./docs/THIRD-PARTY.md) for bundled component licenses and attribution; Claude Code, Codex and similar components are not bundled and are downloaded on first use. You can also build your own package with `npm run electron:build`.
 >
 > **Installers are not code-signed** (decided on 2026-11-26: no certificate purchase). Windows SmartScreen may warn about an "unknown publisher"; on macOS right-click → Open on first launch. The in-app update manifest `latest.json` is still signature-verified, which is separate from installer signing. Please download only from this repository's GitHub Releases, not from third-party mirrors.

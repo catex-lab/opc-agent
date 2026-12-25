@@ -42,6 +42,7 @@ import { join, dirname } from 'node:path';
 import { once } from 'node:events';
 import type { UpdateAsset, UpdateManifest, UpdateReleaseInfo, UpdateState } from '../../shared/update.js';
 import { checkAssetUrl, evaluateManifest, isLegacyPubkeyFailure, parseManifest } from '../../shared/update-manifest.js';
+import { fullZipNameForVersion } from '../../shared/release-assets.js';
 import {
   CHECK_DELAY_MS,
   CHECK_INTERVAL_MS,
@@ -302,15 +303,19 @@ async function downloadAsset(
 /* ══════════════ 控制器 ══════════════ */
 
 /**
- * 最新 Release 里的完整包直链。
+ * 最新 Release 里的完整包直链（仅用于 ≤1.0.0 旧公钥客户端的手动更新兜底）。
  *
  * 只有 `parseManifest` 通过（版本号已被校验为合法 SemVer）时才拼版本号；
  * 否则退回 Release 页面 —— 验签失败时清单正文不可信，不能拿它拼出一个
  * 可能 404 的地址当唯一出口。
+ *
+ * 正常更新不按文件名匹配 full.zip：直接读 `latest.json` 里的
+ * `assets.full.url`（新客户端面向旧版 Release 时同样兼容旧名）。
+ * 这里按目标版本选名，≤ v1.0.34 保留旧名一个版本周期，之后用新名。
  */
 function fullZipUrl(version?: string): string {
   return version
-    ? `${releasesPageUrl()}/download/OPC-Agent-${version}-x64-full.zip`
+    ? `${releasesPageUrl()}/download/${fullZipNameForVersion(version)}`
     : releasesPageUrl();
 }
 

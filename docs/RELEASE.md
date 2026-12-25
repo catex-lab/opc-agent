@@ -38,7 +38,9 @@ git push origin main          # 先合回 main（tag 可打功能分支，但发
 git push origin vX.Y.Z        # tag push 触发 release-update.yml 自动出三件套
 ```
 
-Release 三件套：`app-<version>.asar`、`OPC-Agent-<version>-x64-full.zip`、`latest.json`（已签名）。
+Release 三件套：`app-<version>.asar`、`OPC-Agent-<version>-windows-x64.zip`、`latest.json`（已签名）。
+跨平台资产：`OPC-Agent-<version>-macos.tar.gz`、`OPC-Agent-<version>-linux.tar.gz`（CI 构建，未真机验证）。
+命名由 `shared/release-assets.ts` 统一；`app-<version>.asar` 与 `latest.json` 是应用内更新信任锚，不随改名改动。
 `releases/latest` 必须指向本次 Release——客户端固定读这个地址。
 
 ### 版本文案的单一事实源

@@ -2,7 +2,7 @@ name: 发布更新资产
 
 # 打 tag `vX.Y.Z` 时构建三件套并挂到同一个 Release：
 #   · app-<version>.asar               —— 代码层替换用
-#   · OPC-Agent-<version>-x64-full.zip —— 运行时版本不一致时的完整包
+#   · OPC-Agent-<version>-windows-x64.zip —— 运行时版本不一致时的完整包
 #   · latest.json                      —— 已签名的更新清单
 #
 # 客户端固定读 `/releases/latest/download/latest.json`，因此这个 Release
@@ -230,7 +230,7 @@ jobs:
           Get-Content release-notes.md
           Write-Host '::endgroup::'
 
-      # 输出 release/update/{latest.json, app-<version>.asar, OPC-Agent-<version>-x64-full.zip}
+      # 输出 release/update/{latest.json, app-<version>.asar, OPC-Agent-<version>-windows-x64.zip}
       - name: 生成并签名更新清单
         shell: pwsh
         env:
@@ -252,7 +252,7 @@ jobs:
           $assets = @(
             'release/update/latest.json',
             "release/update/app-$env:VERSION.asar",
-            "release/update/OPC-Agent-$env:VERSION-x64-full.zip"
+            "release/update/OPC-Agent-$env:VERSION-windows-x64.zip"
           )
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
@@ -264,7 +264,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   # 多系统发版（2026-12-18 长期约定）：Windows 的更新三件套仍由 release job
-  # 产出；macOS / Linux 各产一份可直接运行的 unpacked 应用，挂到同一个 Release。
+  # 产出；macOS / Linux 各产一份可直接运行的 unpacked 应用，挂到同一个 Release
+  # （CI 构建，未真机验证）。资产名按系统一眼区分：macos.tar.gz / linux.tar.gz。
   # needs: release 不是形式主义 —— Release 必须先存在，否则 asset 上传会 404。
   platforms:
     name: 平台构建（${{ matrix.os }}）
@@ -328,8 +329,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="$VERSION"
-          os_name="$(uname -s | tr '[:upper:]' '[:lower:]')"
-          asset="OPC-Agent-${version}-${os_name}-unpacked.tar.gz"
+          case "$(uname -s)" in
+            Darwin) os_label='macos' ;;
+            Linux)  os_label='linux' ;;
+            *) echo "不支持的 CI 构建平台：$(uname -s)" >&2; exit 1 ;;
+          esac
+          asset="OPC-Agent-${version}-${os_label}.tar.gz"
           dir=""
           for candidate in release/mac release/mac-arm64 release/linux-unpacked release/linux; do
             if [ -d "$candidate" ]; then dir="$candidate"; break; fi
