@@ -10,7 +10,7 @@
 
 > **Language / 语言**：[简体中文](./README.md) | English
 >
-> **Website**: [opcagent.download](https://opcagent.download) · [Download latest](https://github.com/catex-lab/opc-agent/releases/latest)
+> **Website**: [opcagent.download](https://opcagent.download) · [opcagent.dev](https://opcagent.dev) · [Download latest](https://github.com/catex-lab/opc-agent/releases/latest)
 >
 > **Naming note**: `OPC` is the current working name, **not** the final product name. Once the official name is decided, the product name, package name, and copy will be updated together.
 
