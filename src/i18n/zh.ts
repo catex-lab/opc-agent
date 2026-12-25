@@ -252,6 +252,8 @@ export const zh = {
   'contacts.probeCanceled': '已取消探测',
   'contacts.probingCount': '正在探测本机 Agent {settled}/{total}',
   'contacts.probingShort': '正在探测本机 Agent…',
+  'contacts.queuedShort': '排队中',
+  'contacts.retryWaitShort': '等待重试 ({attempt}/{max})',
   'contacts.cancelProbe': '取消探测',
   'contacts.notReadyOne': '{n} 个 Agent 还没就绪',
   'contacts.notReadyMany': '{n} 个 Agent 还没就绪',
@@ -456,6 +458,7 @@ export const zh = {
   'diag.binary_broken.label': '需要修复',
   'diag.not_installed.label': '未安装',
   'diag.degraded.label': '部分受限',
+  'diag.model_unavailable.label': '模型不可用',
   'diag.unknown.label': '未验证',
   // 缺 Key 不是失败，是待填的配置项
   'diag.needs_config.label': '待配置',

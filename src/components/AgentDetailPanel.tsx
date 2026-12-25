@@ -8,7 +8,8 @@ import { AvatarCropDialog } from './AvatarCropDialog';
 import { removeAgentLogo, uploadAgentLogo } from '../avatarApi';
 import { LoginTerminalDialog } from './LoginTerminalDialog';
 import { AgentUpgradeDialog } from './AgentUpgradeDialog';
-import { agentStatusViewOf, availabilityLabelOf, type RegisteredAgent } from '../types';
+import { agentStatusViewOf, availabilityLabelOf, diagnosticActionOf, type RegisteredAgent } from '../types';
+import { formatErrorDetailForUser } from '../../shared/diagnostics';
 import type { AgentProbeFeedback, ProbeRoundSnapshot } from '../agentProbe';
 import { useTranslation } from '../i18n';
 import { api } from '../api';
@@ -304,6 +305,31 @@ export function AgentDetailPanel({
                 {canaryArmed ? t('canary.running') : t('canary.run')}
               </button>
             </div>
+            {/* 真实检测失败原因与可执行建议：直接露出 canary/最新诊断详情，不再只有抽象状态词 */}
+            {agent.status.lastCanary?.state === 'failed' && (
+              <div
+                className="mt-2 w-full max-w-xs rounded-md p-2 text-left text-caption leading-relaxed"
+                style={{
+                  color: 'var(--td-text-color-secondary)',
+                  backgroundColor: 'var(--td-bg-color-component)',
+                }}
+                data-agent-canary-error
+              >
+                <div style={{ color: 'var(--td-warning-color)' }}>{meta.label}</div>
+                {(agent.status.lastCanary.diagnostic?.detail || agent.diagnostic?.detail) && (
+                  <div className="mt-1 break-words">
+                    {formatErrorDetailForUser(
+                      agent.status.lastCanary.diagnostic?.detail || agent.diagnostic?.detail || ''
+                    )}
+                  </div>
+                )}
+                {diagnosticActionOf(agent) && (
+                  <div className="mt-1" style={{ color: 'var(--td-brand-color)' }}>
+                    {t(diagnosticActionOf(agent)!.labelKey as never)}
+                  </div>
+                )}
+              </div>
+            )}
             {/* A160：「恢复默认」只删映射，不改定义表，内置条目也能随时回到
                 官方 logo。D1-4 后它不再与「更换 Logo」并排 —— 上传入口已
                 收进头像角标，这里只留这条低调的文字链（有自定义图才出现）。 */}

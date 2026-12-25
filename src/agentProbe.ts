@@ -1,6 +1,7 @@
 import type { AgentStatus } from './types';
 import { api } from './api';
 import type { ProbeItemSnapshot, ProbeRoundSnapshot } from '../shared/probe-status';
+import type { Diagnostic } from '../shared/diagnostics';
 
 export type { ProbeItemSnapshot, ProbeRoundSnapshot };
 
@@ -31,6 +32,8 @@ export interface SingleProbeResponse {
   probedAt: string;
   reason?: AgentProbeOutcomeReason;
   error?: string;
+  /** 与列表 toAgentInfo 同源的诊断结论（含保留的 lastCanary / lastDiagnostic 合并结果） */
+  diagnostic?: Diagnostic;
 }
 
 /**

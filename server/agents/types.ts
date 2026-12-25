@@ -124,7 +124,7 @@ export type AgentEvent =
    * 曾经 ACP 把 token 数塞进 `cost`，于是「成本统计」把 12000 个 token
    * 显示成 $12000。同类字段必须各就各位，否则统计功能本身就是假数据。
    */
-  | { type: 'done'; durationMs?: number; cost?: number; tokens?: number }
+  | { type: 'done'; durationMs?: number; cost?: number; tokens?: number; stopReason?: string }
   | { type: 'error'; message: string }
   /**
    * 原生事件旁路（A111）。
@@ -805,6 +805,17 @@ export interface SendContext {
    * 只有声明了 `cli.customSubagents` 的条目会消费（当前 qwen），其余忽略。
    */
   customSubagents?: import('../../shared/agent-subagents.js').CustomSubagentDef[];
+  /**
+   * 本轮是轻量健康检测（canary）：不要拉起 kb-mcp 子进程（ping 不用工具，
+   * 挂 MCP 只会多起一个 Electron/Node 子进程并在启动时做一次全库备份）。
+   */
+  disableKbMcp?: boolean;
+  /**
+   * 本轮要求上游错误尽快透出（canary）：ACP 适配器收到 error/retry 通知或
+   * 异常 stopReason 时直接产出 error 事件，不等厂商内部无限退避到超时。
+   * 普通聊天不传此标记，保留厂商自身的重试与恢复机会。
+   */
+  failFastOnUpstreamError?: boolean;
 }
 
 // ============= Provider 接口 =============
@@ -817,6 +828,12 @@ export interface AgentProvider {
   send(ctx: SendContext): AsyncIterable<AgentEvent>;
   /** 中止某个会话正在进行的调用 */
   abort(sessionId: string): void;
+  /**
+   * 用完即弃地回收一个临时会话（如 canary）：在中止当前轮的基础上，尽力关闭
+   * 远端 ACP 会话并清理本地会话映射 / 常驻槽位，避免每次检测都漏一个会话或子进程。
+   * 未实现时注册表回退到 `abort(sessionId)`。
+   */
+  closeSession?(sessionId: string): void;
   /**
    * C1：会话控制能力声明（steer / rollback / fork / subagent / plan /
    * contextUsage / mode / mcp / injection）。
@@ -869,24 +886,20 @@ export type {
 
 // ============= 工具函数 =============
 
-/** 把一个 provider 的 descriptor + status 组装成 API 返回结构 */
-export function toAgentInfo(
-  descriptor: AgentDescriptor,
-  status: AgentStatus
-): AgentInfo {
-  const skills = descriptor.skills?.length
-    ? descriptor.skills
-    : descriptor.capabilities.map(capability => ({
-        id: capability,
-        ...SKILL_META[capability],
-        tags: [capability],
-        inputModes: ['text/plain'],
-        outputModes: capability === 'image' ? ['text/plain', 'image/*'] : ['text/plain'],
-      }));
-  // P0/P1：诊断契约的唯一出口。三条事实按 **at 取最新**：
-  //   canary（真实检测）> 运行期失败 > 探测派生——「最新」是唯一诚实的
-  //   优先级，任何固定顺序都会出现「真实调用刚失败，名册还挂着旧 OK」。
-  // canary OK 时顺手清掉比它旧的运行期坏消息（更新的好消息顶掉旧坏消息）。
+/**
+ * 诊断事实合并的唯一纯函数（toAgentInfo 与单探测响应共用，避免前后端两套口径）。
+ *
+ * 三条事实先按 **at 取最新**：
+ *   canary（真实检测）> 运行期失败 > 探测派生——「最新」是唯一诚实的优先级，
+ * 任何固定顺序都会出现「真实调用刚失败，名册还挂着旧 OK」。
+ * canary OK 时顺手清掉比它旧的运行期坏消息（更新的好消息顶掉旧坏消息）。
+ *
+ * 补充不变量：**启发式探测的 ready 不洗白真实调用失败**。探测只证明二进制和
+ * 本地凭据文件在，不证明模型/通道可用；因此 availability=ready 时若仍有非探测
+ * 来源的失败（canary 失败 / 运行期失败），优先展示那条失败原因。只有下一次
+ * 真实检测 OK（canary.state==='ok'）才把它清掉。
+ */
+export function deriveDiagnostic(status: AgentStatus): Diagnostic {
   const candidates: Diagnostic[] = [];
   const canary = status.lastCanary;
   if (canary && canary.state !== 'checking') {
@@ -908,7 +921,29 @@ export function toAgentInfo(
     ...(status.lastError ? { detail: status.lastError } : {}),
   });
   candidates.sort((a, b) => (b.at > a.at ? 1 : b.at < a.at ? -1 : 0));
-  const diagnostic = candidates[0]!;
+  const realCallFailure =
+    status.availability === 'ready'
+      ? candidates.find(c => c.source !== 'probe' && c.class !== 'ok')
+      : undefined;
+  return realCallFailure ?? candidates[0]!;
+}
+
+/** 把一个 provider 的 descriptor + status 组装成 API 返回结构 */
+export function toAgentInfo(
+  descriptor: AgentDescriptor,
+  status: AgentStatus
+): AgentInfo {
+  const skills = descriptor.skills?.length
+    ? descriptor.skills
+    : descriptor.capabilities.map(capability => ({
+        id: capability,
+        ...SKILL_META[capability],
+        tags: [capability],
+        inputModes: ['text/plain'],
+        outputModes: capability === 'image' ? ['text/plain', 'image/*'] : ['text/plain'],
+      }));
+  const diagnostic = deriveDiagnostic(status);
+  const canary = status.lastCanary;
   return {
     ...descriptor,
     skills,

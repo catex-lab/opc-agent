@@ -93,7 +93,15 @@ export function useAgentRegistry() {
         },
         onSuccess: (agentId, data) => {
           setAgents(prev =>
-            prev.map(agent => (agent.id === agentId ? { ...agent, status: data.status } : agent))
+            prev.map(agent =>
+              agent.id === agentId
+                ? {
+                    ...agent,
+                    status: data.status,
+                    ...(data.diagnostic ? { diagnostic: data.diagnostic } : {}),
+                  }
+                : agent
+            )
           );
           setProbeFeedback(prev => ({ ...prev, [agentId]: probeFeedbackFromResult(data) }));
           setProbingIds(prev => {

@@ -26,7 +26,7 @@ import type { MessageKind } from '../shared/message-kind.js';
 // B1：完整性检查与损坏隔离。纯函数模块，闸门可直接 import。
 import { checkIntegrity, listCorruptArchives, quarantineDatabase } from './db-safety.js';
 // P0-07：自动备份（VACUUM INTO 一致性快照 + 轮转）。纯 fs/sqlite 模块。
-import { backupDatabase } from './db-backup.js';
+import { backupDatabase, listBackups } from './db-backup.js';
 // B1：删除回收站（软删除）。表结构、保留期、清理都在那个模块。
 import * as trashStore from './trash.js';
 
@@ -66,11 +66,24 @@ const hadDbAtBoot = fs.existsSync(dbPath);
 let bootQuarantine: { dir: string; at: string; detail: string; moved: string[] } | null = null;
 
 if (hadDbAtBoot) {
-  const backup = backupDatabase(dbPath, dataDir, 'startup');
-  if (!backup.ok) {
-    console.error(`[DB] 启动备份失败（不阻断启动）：${backup.error}`);
+  // kb-mcp stdio 子进程每个会话都会拉起一个独立进程，此前每个都会做一遍
+  // 52MB 级 VACUUM INTO 全量备份（canary/并发会话下几分钟内反复写盘）。
+  // 只对子进程做 1 小时窗口去重：主进程启动与超过窗口的备份行为保持不变。
+  const isKbMcpChild = process.env.OPC_KB_MCP_CHILD === '1';
+  const recentStartupBackup =
+    isKbMcpChild &&
+    listBackups(dataDir).some(
+      b => b.reason === 'startup' && Date.now() - Date.parse(b.at) < 60 * 60 * 1000
+    );
+  if (recentStartupBackup) {
+    console.error('[DB] 1 小时内已有 startup 备份，kb-mcp 子进程跳过重复全量备份');
   } else {
-    console.error(`[DB] 已自动备份到 ${backup.backup.file}`);
+    const backup = backupDatabase(dbPath, dataDir, 'startup');
+    if (!backup.ok) {
+      console.error(`[DB] 启动备份失败（不阻断启动）：${backup.error}`);
+    } else {
+      console.error(`[DB] 已自动备份到 ${backup.backup.file}`);
+    }
   }
   const integrity = checkIntegrity(dbPath);
   if (!integrity.ok) {

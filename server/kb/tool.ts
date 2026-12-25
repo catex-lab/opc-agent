@@ -106,6 +106,8 @@ export function kbMcpServerSpec(sessionId?: string, agentId?: string): KbMcpServ
     OPC_DATA_DIR: dataDirPath,
     // Electron 二进制以 Node 模式跑脚本；普通 node 进程里该变量无副作用
     ELECTRON_RUN_AS_NODE: '1',
+    // 标记这是 kb-mcp stdio 子进程：db.ts 据此对 1 小时内的 startup 全量备份去重
+    OPC_KB_MCP_CHILD: '1',
     ...launch.env,
   };
   if (sessionId) env[KB_MCP_SESSION_ENV] = sessionId;

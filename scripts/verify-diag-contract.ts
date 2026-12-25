@@ -141,15 +141,23 @@ function contracts(mutate?: (src: string, file: string) => string): void {
       const samples: Array<[string, string]> = [
         ['429 Too Many Requests', 'quota'],
         ['401 Unauthorized', 'auth_expired'],
+        ['402 Payment Required: credits_exhausted', 'quota'],
         ['ENOENT: command not found', 'not_installed'],
         ['ECONNREFUSED 127.0.0.1:443', 'network'],
+        ['HTTP 503 NO_AVAILABLE_POOL', 'model_unavailable'],
+        ["Model 'qfmodel' is disabled.", 'model_unavailable'],
         ['宇宙射线导致未知错误', 'unknown'],
       ];
       const rec = S('server/agents/recovery.ts');
       const shared = S('shared/diagnostics.ts');
       for (const [text, expect] of samples) {
-        // recovery 侧：kind 集合较小（auth 不分 missing/expired），auth 系统称
-        const expectKind = expect === 'auth_expired' ? 'auth' : expect;
+        // recovery 侧：kind 集合较小（auth 不分 missing/expired，model 对应 model_unavailable）
+        const expectKind =
+          expect === 'auth_expired'
+            ? 'auth'
+            : expect === 'model_unavailable'
+              ? 'model'
+              : expect;
         assert.ok(
           shared.includes(expect) || expect === 'unknown',
           `shared 侧缺 ${expect} 分类`
@@ -160,7 +168,7 @@ function contracts(mutate?: (src: string, file: string) => string): void {
           assert.ok(m, `缺 ${name}_RE`);
           return new RegExp(m![1], 'i');
         };
-        for (const name of ['QUOTA', 'AUTH', 'MISSING', 'NETWORK']) {
+        for (const name of ['QUOTA', 'AUTH', 'MISSING', 'NETWORK', 'MODEL_UNAVAILABLE']) {
           const a = reOf(rec, name).test(text);
           const b = reOf(shared, name).test(text);
           assert.equal(a, b, `样本「${text}」在 ${name}_RE 上两侧口径不一致`);
@@ -174,8 +182,14 @@ function contracts(mutate?: (src: string, file: string) => string): void {
 async function units(): Promise<void> {
   if (probe) return;
   console.log('\n[U] 离线单元');
-  const { classifyErrorMessage, availabilityToDiagnostic, authDiagnosticFor, DIAGNOSTIC_CLASSES } =
-    await import('../shared/diagnostics.js');
+  const {
+    classifyErrorMessage,
+    availabilityToDiagnostic,
+    authDiagnosticFor,
+    DIAGNOSTIC_CLASSES,
+    unwrapErrorText,
+    formatErrorDetailForUser,
+  } = await import('../shared/diagnostics.js');
 
   check('classify：五类样本', () => {
     assert.equal(classifyErrorMessage('429 Too Many Requests'), 'quota');
@@ -187,6 +201,30 @@ async function units(): Promise<void> {
 
   check('classify：429 先于 401（限流时 CLI 也会打印 unauthorized）', () => {
     assert.equal(classifyErrorMessage('429 unauthorized, rate limited'), 'quota');
+  });
+
+  check('model_unavailable：商汤资源池/模型禁用不被 503 或包装壳误归 network/unknown', () => {
+    assert.equal(classifyErrorMessage('HTTP 503 NO_AVAILABLE_POOL'), 'model_unavailable');
+    assert.equal(
+      classifyErrorMessage(
+        'Turn execution failed; causes=[{"depth":0,"message":"ResourcePoolNoMatchingBinding: deepseek-v4-flash"}]'
+      ),
+      'model_unavailable'
+    );
+    assert.equal(
+      classifyErrorMessage('Turn execution failed {"responseStatus":400,"statusMessage":"Model \'qfmodel\' is disabled."}'),
+      'model_unavailable'
+    );
+    assert.equal(classifyErrorMessage('402 credits_exhausted'), 'quota');
+  });
+
+  check('unwrapErrorText / formatErrorDetailForUser：解出内层 cause 且内层排前面', () => {
+    const wrapped =
+      'Turn execution failed; causes=[{"depth":0,"message":"NO_AVAILABLE_POOL"}]';
+    assert.ok(unwrapErrorText(wrapped).includes('NO_AVAILABLE_POOL'));
+    const pretty = formatErrorDetailForUser(wrapped);
+    assert.ok(pretty.startsWith('NO_AVAILABLE_POOL'), `内层原因应在最前：${pretty}`);
+    assert.ok(!pretty.slice(0, 60).includes('depth'), `不应把原始 JSON 碎片拼进用户详情：${pretty}`);
   });
 
   check('availability 七档映射', () => {
@@ -247,6 +285,32 @@ async function units(): Promise<void> {
     });
     assert.equal(info.diagnostic.class, 'auth_expired');
     assert.equal(info.diagnostic.source, 'runtime');
+  });
+  check('B1：真实调用失败不被更新一次的探测 ready 洗白（canary/运行期失败保留）', () => {
+    const info = toAgentInfo(baseDescriptor, {
+      availability: 'ready',
+      installed: true,
+      probedAt: '2026-11-14T02:00:00Z',
+      lastCanary: {
+        state: 'failed',
+        at: '2026-11-14T01:00:00Z',
+        diagnostic: {
+          class: 'model_unavailable',
+          at: '2026-11-14T01:00:00Z',
+          detail: 'NO_AVAILABLE_POOL',
+          source: 'canary',
+        },
+      },
+      lastDiagnostic: {
+        class: 'model_unavailable',
+        at: '2026-11-14T01:00:00Z',
+        detail: 'NO_AVAILABLE_POOL',
+        source: 'canary',
+      },
+    });
+    assert.equal(info.diagnostic.class, 'model_unavailable');
+    assert.equal(info.diagnostic.source, 'canary');
+    assert.equal(info.status.lastCanary?.state, 'failed');
   });
 }
 

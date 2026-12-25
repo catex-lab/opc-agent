@@ -25,6 +25,7 @@ export type DiagnosticClass =
   | 'auth_missing'
   | 'auth_expired'
   | 'quota'
+  | 'model_unavailable'
   | 'network'
   | 'binary_broken'
   | 'not_installed'
@@ -36,6 +37,7 @@ export const DIAGNOSTIC_CLASSES = [
   'auth_missing',
   'auth_expired',
   'quota',
+  'model_unavailable',
   'network',
   'binary_broken',
   'not_installed',
@@ -64,6 +66,7 @@ export const DIAGNOSTIC_META: Record<DiagnosticClass, DiagnosticMeta> = {
   auth_missing: { labelKey: 'diag.auth_missing.label', action: 'open_login' },
   auth_expired: { labelKey: 'diag.auth_expired.label', action: 'open_login' },
   quota: { labelKey: 'diag.quota.label', action: 'switch_model' },
+  model_unavailable: { labelKey: 'diag.model_unavailable.label', action: 'switch_model' },
   network: { labelKey: 'diag.network.label', action: 'check_network' },
   binary_broken: { labelKey: 'diag.binary_broken.label', action: 'open_install' },
   not_installed: { labelKey: 'diag.not_installed.label', action: 'open_install' },
@@ -145,18 +148,71 @@ export function availabilityToDiagnostic(a: ProbeAvailability): DiagnosticClass 
  *     有得显示），「解析降级」是另一条独立的 DEGRADED 事实，不走文本归类。
  */
 const QUOTA_RE =
-  /(429|too many requests|rate.?limit|usage limit|quota|insufficient_quota|free usage limit|额度|限流|余额不足|配额)/i;
+  /(429|too many requests|rate.?limit|usage limit|quota|insufficient_quota|free usage limit|credits_exhausted|额度|限流|余额不足|配额)/i;
 const AUTH_RE =
   /(401|403|unauthorized|unauthenticated|not logged in|please log ?in|login required|authentication required|invalid api key|missing api key|no api key|token (?:expired|invalid)|credential|未登录|凭据(?:无效|失效)|认证失败|需要先登录)/i;
 const MISSING_RE =
   /(ENOENT|not found|未找到|未安装|CLI not found|找不到指定的文件|不在 PATH|command not found|is not recognized)/i;
 const NETWORK_RE =
   /(ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|502|503|504|network|proxy|代理|网络不可达|连接超时|tunnel)/i;
+/**
+ * 模型/资源池本身不可用（与 Key 失效、网络断开区分开）：
+ * 商汤 NO_AVAILABLE_POOL 会同时带 503（命中 NETWORK_RE）、400 ResourcePoolNoMatchingBinding、
+ * Model 'qfmodel' is disabled.、model_not_found 等。必须在 network 之前判，否则全被归成「网络不通」。
+ */
+const MODEL_UNAVAILABLE_RE =
+  /(NO_AVAILABLE_POOL|ResourcePoolNoMatchingBinding|Model ['"]?[^'"\n]+['"]? is disabled|model_not_found|model (?:is )?(?:not found|not available|not supported|disabled|unavailable)|model.*(?:is not available|is disabled)|invalid model|不支持的模型|模型不存在|模型未开通|模型已禁用|无可用(?:模型|资源)池)/i;
+
+/**
+ * 从外层包装错误里解出内层真实原因（如 ZCode 把商汤 400 `ResourcePoolNoMatchingBinding`
+ * 包成 `Turn execution failed` / `responseStatus: 400`）。
+ * 纯函数：只拼接原文里已有的 message/statusMessage/cause 字段，不编造内容。
+ */
+export function unwrapErrorText(message: string): string {
+  const raw = message ?? '';
+  const extra: string[] = [];
+  const push = (s?: string) => {
+    const t = s?.trim();
+    if (t && t.length >= 2 && !extra.includes(t)) extra.push(t);
+  };
+  for (const re of [
+    /"statusMessage"\s*:\s*"([^"\\]{2,200})"/g,
+    /"message"\s*:\s*"([^"\\]{2,300})"/g,
+    /\\"statusMessage\\"\s*:\s*\\"([^\\"]{2,200})\\"/g,
+    /\\"message\\"\s*:\s*\\"([^\\"]{2,200})\\"/g,
+  ]) {
+    for (const m of raw.matchAll(re)) push(m[1]);
+  }
+  // causes=[...] 若是 JSON 片段则已在上方提取出 message，不再把整段 JSON 拼进去；
+  // 非 JSON 纯文本 cause 原样保留。
+  for (const m of raw.matchAll(/causes=\[([^\]]{2,600})\]/g)) {
+    const seg = m[1]?.trim() ?? '';
+    if (seg && !seg.startsWith('{') && !seg.startsWith('[')) push(seg);
+  }
+  if (!extra.length) return raw;
+  const inner = extra.filter(s => !raw.trim().startsWith(s)).join('；');
+  return inner ? `${raw}\n${inner}` : raw;
+}
+
+/**
+ * 给界面展示的失败详情：去掉误导性的包装壳，保留原始关键信息。
+ * 有内层原因时内层放前面，外层截断放后面供排查。
+ */
+export function formatErrorDetailForUser(message: string): string {
+  const raw = (message ?? '').trim();
+  const full = unwrapErrorText(raw);
+  const inner = full.slice(raw.length).trim().replace(/^\n/, '');
+  if (inner) {
+    return `${inner}（原始信息：${raw.split('\n')[0]!.slice(0, 160)}）`;
+  }
+  return raw;
+}
 
 export function classifyErrorMessage(message: string): DiagnosticClass {
-  const text = message ?? '';
+  const text = unwrapErrorText(message ?? '');
   if (QUOTA_RE.test(text)) return 'quota';
   if (AUTH_RE.test(text)) return 'auth_expired';
+  if (MODEL_UNAVAILABLE_RE.test(text)) return 'model_unavailable';
   if (MISSING_RE.test(text)) return 'not_installed';
   if (NETWORK_RE.test(text)) return 'network';
   return 'unknown';

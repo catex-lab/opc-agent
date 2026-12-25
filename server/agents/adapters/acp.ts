@@ -342,6 +342,55 @@ export function formatAcpError(error: unknown): string {
 }
 
 /**
+ * 从 ACP `session/update` 里识别「上游错误 / 重试退避」通知（纯函数，闸门可直接测）。
+ *
+ * 背景：部分 ACP 实现遇到上游 503/限流时不发标准错误、而是发 retry/error 变体并
+ * 内部退避重试，`session/prompt` 一直不返回 —— canary 只能干等到预算超时，最后
+ * 得到一句「零产出」。本函数只认明确的 error/retry 信号，普通正文、工具调用、
+ * 计划、usage 一律返回 null；是否透出由调用方按 `failFastSessions` 决定（普通
+ * 聊天不因此打断厂商自身的重试）。
+ */
+export function extractAcpFailureNotice(update: Json): string | null {
+  if (!update || typeof update !== 'object') return null;
+  const kind = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : '';
+  // 工具失败不是模型/凭据失败，不触发 canary 提前判死
+  if (kind.startsWith('tool_call')) return null;
+
+  const part =
+    update.part && typeof update.part === 'object' && !Array.isArray(update.part)
+      ? (update.part as Json)
+      : update.content && typeof update.content === 'object' && !Array.isArray(update.content)
+        ? (update.content as Json)
+        : null;
+
+  const kindIsFailure = /(^|\/|_)(error|retry|session_error|turn_error)$/i.test(kind) || kind === 'error' || kind === 'retry';
+  const partIsFailure = !!part && (part.type === 'retry' || part.type === 'error');
+  const topIsRetry = !kind && update.type === 'retry';
+  const hasErrorField = update.error !== undefined && update.error !== null && update.error !== '';
+  if (!kindIsFailure && !partIsFailure && !topIsRetry && !hasErrorField) return null;
+
+  const isRetry = kind.toLowerCase().includes('retry') || part?.type === 'retry' || update.type === 'retry';
+  const textOf = (v: unknown): string => {
+    if (typeof v === 'string' && v.trim()) return v.trim();
+    if (v && typeof v === 'object') {
+      const o = v as Json;
+      for (const key of ['message', 'detail', 'details', 'text']) {
+        if (typeof o[key] === 'string' && (o[key] as string).trim()) return (o[key] as string).trim();
+      }
+    }
+    return '';
+  };
+  const inner =
+    textOf(update.error) ||
+    textOf(part?.message) ||
+    textOf(part) ||
+    textOf(update.message) ||
+    textOf(update);
+  const suffix = inner ? `：${inner.slice(0, 300)}` : '';
+  return isRetry ? `ACP 上游正在重试退避${suffix}` : `ACP 上游返回错误${suffix}`;
+}
+
+/**
  * 校验 `session/set_config_option` 的回包是否确认了目标值。
  *
  * 为什么必须校验：Hermes 的 `session/set_model` 对**任意** modelId（包括
@@ -881,6 +930,8 @@ export class AcpAdapter implements AgentProvider {
    * 所以必须在这里按会话存一份，否则白名单在 ACP 上无从判断。
    */
   private allowlists = new Map<string, ScenarioTool[] | undefined>();
+  /** 要求上游错误立即透出的 ACP sessionId 集合（canary 等轻量检测会话专用） */
+  private failFastSessions = new Set<string>();
   /** 待答复的权限请求：requestId → { rpcId, acpSessionId, options } */
   private pendingPerms = new Map<
     string,
@@ -1083,6 +1134,7 @@ export class AcpAdapter implements AgentProvider {
       // 留着它们，下次 send 会拿死 sessionId 去 prompt。
       this.acpSessions.clear();
       this.allowlists.clear();
+      this.failFastSessions.clear();
       this.pendingPerms.clear();
     };
 
@@ -1139,6 +1191,7 @@ export class AcpAdapter implements AgentProvider {
     this.streams.clear();
     this.acpSessions.clear();
     this.allowlists.clear();
+    this.failFastSessions.clear();
     this.pendingPerms.clear();
     // 清单本身先留着（菜单不能突然空掉），但必须说清它来自旧进程；
     // 下一次 session/new / config_option_update 会覆盖这条说明。
@@ -1172,6 +1225,17 @@ export class AcpAdapter implements AgentProvider {
 
     const queue = this.streams.get(sessionId);
     if (!queue) return;
+
+    // canary 等 failFast 会话：上游 error/retry 通知立即转成 error 事件提前收口，
+    // 不陪厂商内部退避到 45s 后只得到一句「零产出」。普通会话保持原重试逻辑。
+    if (this.failFastSessions.has(sessionId)) {
+      const notice = extractAcpFailureNotice(update);
+      if (notice) {
+        queue.push({ type: 'error', message: notice });
+        queue.close();
+        return;
+      }
+    }
 
     const ev = mapUpdate(update, this.flavor);
     if (Array.isArray(ev)) ev.forEach(item => queue.push(item));
@@ -1396,15 +1460,17 @@ export class AcpAdapter implements AgentProvider {
     if (!acpSessionId) {
       // A176：ACP 的 stdio MCP 配置（env 必须是 [{name,value}] 数组）。
       // 会话 id 随进程环境注入，工具侧不接受调用方传 sessionId。
-      const kbSpec = kbMcpServerSpec(ctx.sessionId, this.descriptor.id);
-      const mcpServers = [
-        {
-          name: KB_MCP_SERVER_NAME,
-          command: kbSpec.command,
-          args: kbSpec.args,
-          env: Object.entries(kbSpec.env).map(([name, value]) => ({ name, value })),
-        },
-      ];
+      const kbSpec = ctx.disableKbMcp ? null : kbMcpServerSpec(ctx.sessionId, this.descriptor.id);
+      const mcpServers = kbSpec
+        ? [
+            {
+              name: KB_MCP_SERVER_NAME,
+              command: kbSpec.command,
+              args: kbSpec.args,
+              env: Object.entries(kbSpec.env).map(([name, value]) => ({ name, value })),
+            },
+          ]
+        : [];
 
       // 超时自愈循环：第一次超时 → 杀整棵进程树 + 清映射 + 重建连接，再试一次
       //（预算 retryBudget=1，防死循环）。第二次仍超时才把诚实文案交给用户，
@@ -1567,6 +1633,7 @@ export class AcpAdapter implements AgentProvider {
     const queue = new AsyncQueue<AgentEvent>();
     this.streams.set(acpSessionId, queue);
     this.allowlists.set(acpSessionId, ctx.allowedTools);
+    if (ctx.failFastOnUpstreamError) this.failFastSessions.add(acpSessionId);
 
     const acpSession = acpSessionId;
     // ACP 的中止方式是发 session/cancel 通知（linkAbort 会处理「信号已中止」）
@@ -1588,12 +1655,28 @@ export class AcpAdapter implements AgentProvider {
         this.requestTimeoutMs
       )
       .then(res => {
-        const usage = (res as Json)?.usage as Json | undefined;
+        const body = (res ?? {}) as Json;
+        const usage = body.usage as Json | undefined;
+        const stopReason = typeof body.stopReason === 'string' ? body.stopReason : '';
+        if (this.failFastSessions.has(acpSessionId)) {
+          const badStop =
+            stopReason === 'refusal' || /error|fail/i.test(stopReason) || !!body.error;
+          if (badStop) {
+            const errText =
+              typeof body.error === 'string'
+                ? body.error
+                : body.error
+                  ? formatAcpError(body.error)
+                  : `ACP 会话异常结束但未产出正文（stopReason=${stopReason || '未知'}）`;
+            queue.push({ type: 'error', message: errText });
+          }
+        }
         queue.push({
           type: 'done',
           durationMs: Date.now() - started,
           // ACP 只给 token 数，不给钱 —— 放进 tokens，别塞进 cost
           tokens: typeof usage?.totalTokens === 'number' ? (usage.totalTokens as number) : undefined,
+          ...(stopReason ? { stopReason } : {}),
         });
         queue.close();
       })
@@ -1609,6 +1692,7 @@ export class AcpAdapter implements AgentProvider {
       unlinkAbort();
       this.streams.delete(acpSessionId);
       this.allowlists.delete(acpSessionId);
+      this.failFastSessions.delete(acpSessionId);
     }
   }
 
@@ -1618,6 +1702,37 @@ export class AcpAdapter implements AgentProvider {
       this.rpc.notify('session/cancel', { sessionId: acpSessionId });
       this.streams.get(acpSessionId)?.close();
     }
+  }
+
+  /**
+   * 回收临时会话（canary）：cancel 当前轮 + best-effort `session/close` 让远端
+   * 释放会话（含远端挂着的 MCP 子进程），再清本地队列/白名单/映射。
+   * **不** destroyConnection：同一常驻 ACP 连接上可能还有用户的其它聊天在跑。
+   */
+  closeSession(sessionId: string): void {
+    const acpSessionId = this.acpSessions.get(sessionId);
+    const rpc = this.rpc;
+    if (acpSessionId && rpc && !rpc.isClosed) {
+      try {
+        rpc.notify('session/cancel', { sessionId: acpSessionId });
+      } catch {
+        /* 进程已退出 */
+      }
+      try {
+        void rpc
+          .request('session/close', { sessionId: acpSessionId }, PROBE_CANCEL_TIMEOUT)
+          .catch(() => undefined);
+      } catch {
+        /* 不支持 session/close 的实现忽略 */
+      }
+    }
+    if (acpSessionId) {
+      this.streams.get(acpSessionId)?.close();
+      this.streams.delete(acpSessionId);
+      this.allowlists.delete(acpSessionId);
+      this.failFastSessions.delete(acpSessionId);
+    }
+    this.acpSessions.delete(sessionId);
   }
 
   resolvePermission(requestId: string, decision: PermissionDecision): boolean {

@@ -41,7 +41,8 @@ function budgetFor(kind: string): number {
       // H-04：显式对齐首字护栏默认值（shared/timing.ts）——护栏调参时这里跟着走
       return FIRST_TOKEN_TIMEOUT_DEFAULT_MS;
     case 'acp':
-      return 45_000;
+      // ping 最小调用 30s 足够；不挂 kb-mcp、上游错误 fast-fail 后绝大多数几秒出结论
+      return 30_000;
     case 'http':
       return 30_000;
     case 'cli':
@@ -59,11 +60,27 @@ export function shouldAutoCanary(
   return lastCanaryAt === undefined || now - lastCanaryAt >= ttlMs;
 }
 
+/**
+ * 自动 canary 连续失败后的退避间隔（纯函数）：
+ *   第 1 次失败 → 30 分钟；第 2 次 → 2 小时；第 3 次及以上 → 6 小时。
+ * 成功一次立即清零。防止坏上游 + 30 分钟 TTL 每半小时拉起一轮 ACP/CLI 进程空烧。
+ * 手动点「真实检测」走 runCanary，不受此退避限制。
+ */
+export function autoCanaryFailureBackoffMs(streak: number): number {
+  if (!Number.isFinite(streak) || streak < 1) return 0;
+  if (streak === 1) return 30 * 60 * 1000;
+  if (streak === 2) return 2 * 60 * 60 * 1000;
+  return 6 * 60 * 60 * 1000;
+}
+
 /** 正在跑的 canary（agentId → promise）。防同 Agent 重入 */
 const inflight = new Map<string, Promise<Diagnostic>>();
 
 /** 上次自动触发时刻（频控）。手动触发不写这里 */
 const lastAutoAt = new Map<string, number>();
+/** 连续失败次数与下次允许自动触发的时刻（失败指数退避；成功清零） */
+const failStreak = new Map<string, number>();
+const nextAutoAllowedAt = new Map<string, number>();
 
 /**
  * 跑一次真实检测。失败不抛——结论（含失败）就是返回值，调用方只管呈现。
@@ -123,12 +140,17 @@ export async function runCanary(
         permissionMode: 'default',
         // ping 不需要任何工具：[] = 全部拒绝（SendContext 的排他语义）
         allowedTools: [],
+        // ping 不用 kb.search：不挂 kb-mcp（避免每轮多起 MCP 子进程 + 全量备份）
+        disableKbMcp: true,
+        // 上游错误立即透传，不陪厂商内部无限重试干等预算
+        failFastOnUpstreamError: true,
         answerLanguage: 'auto',
         signal: ac.signal,
       });
       if (!stream) {
         return finish(agentId, failure('binary_broken', '通道不可用（provider 未注册或已下架）'));
       }
+      let lastStopReason: string | undefined;
       for await (const ev of stream) {
         if (ev.type === 'error') {
           const cls = classifyErrorMessage(ev.message);
@@ -143,17 +165,30 @@ export async function runCanary(
         if (ev.type === 'text' || ev.type === 'thinking' || ev.type === 'tool') {
           return finish(agentId, { class: 'ok', at: new Date().toISOString(), source: 'canary' });
         }
+        // ACP 整轮结束但没正文时带上 stopReason，便于区分正常空回复与重试耗尽
+        if (ev.type === 'done') {
+          if (typeof ev.stopReason === 'string' && ev.stopReason) lastStopReason = ev.stopReason;
+          continue;
+        }
         // init / usage / raw 等继续等
       }
       // 流正常结束却没有任何内容事件：零产出（A217 的形态）——诚实记 unknown
-      return finish(agentId, failure('unknown', `检测超时或零产出（预算 ${Math.round(budget / 1000)}s）`));
+      return finish(
+        agentId,
+        failure(
+          'unknown',
+          lastStopReason
+            ? `检测未产出任何内容（${Math.round(budget / 1000)}s 预算内流结束，stopReason=${lastStopReason}）：上游可能持续重试失败或模型拒绝/空回复`
+            : `检测超时或零产出（预算 ${Math.round(budget / 1000)}s）`
+        )
+      );
     } catch (err) {
       return finish(agentId, failure('unknown', (err as Error)?.message || '检测异常'));
     } finally {
       clearTimeout(timer);
-      // 无论结论如何都要收尸：abort 该 canary 会话的子进程/连接
+      // 无论结论如何都要收尸并回收会话映射 / MCP / SDK 常驻槽位（不杀共享连接）
       try {
-        registry.abort(agentId, sessionId);
+        registry.closeSession(agentId, sessionId);
       } catch {
         /* 已退出 */
       }
@@ -190,9 +225,12 @@ export async function runCanary(
  */
 export function scheduleAutoCanaries(agentIds: string[]): void {
   if (loadPrefs().canaryEnabled === false) return;
+  // 与探测错峰：探测轮次/单探测正在跑时先不自动拉起真实 ping，下一轮名册轮询再补
+  if (registry.isProbeBusy()) return;
   const now = Date.now();
   const runnable = agentIds.filter(id => {
     if (inflight.has(id)) return false;
+    if ((nextAutoAllowedAt.get(id) ?? 0) > now) return false;
     const info = registry.get(id);
     if (!info) return false;
     // 从未探测过的不自动 canary（2026-11-16 seg39 归因）：名册冷启动时探测
@@ -210,12 +248,21 @@ export function scheduleAutoCanaries(agentIds: string[]): void {
   const queue = [...runnable];
   const workers = Array.from({ length: Math.min(AUTO_CONCURRENCY, queue.length) }, async () => {
     for (;;) {
+      if (registry.isProbeBusy()) return;
       const id = queue.shift();
       if (!id) return;
       if (!shouldAutoCanary(lastAutoAt.get(id), Date.now())) continue;
       lastAutoAt.set(id, Date.now());
       try {
-        await runCanary(id);
+        const result = await runCanary(id);
+        if (result.class === 'ok') {
+          failStreak.delete(id);
+          nextAutoAllowedAt.delete(id);
+        } else {
+          const streak = (failStreak.get(id) ?? 0) + 1;
+          failStreak.set(id, streak);
+          nextAutoAllowedAt.set(id, Date.now() + autoCanaryFailureBackoffMs(streak));
+        }
       } catch {
         /* runCanary 不抛；这里兜一层防御 */
       }
@@ -234,4 +281,6 @@ function parseAt(iso?: string): number | undefined {
 export function resetCanaryForTest(): void {
   inflight.clear();
   lastAutoAt.clear();
+  failStreak.clear();
+  nextAutoAllowedAt.clear();
 }

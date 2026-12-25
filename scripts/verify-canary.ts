@@ -108,17 +108,42 @@ function contracts(mutate?: (src: string, file: string) => string): void {
       assert.ok(idx.includes('registerAgentRosterRoutes('), '名册路由接线缺失');
     });
   }
+  if (!probe) {
+    check('B1/B3/C2：探测写回保留 lastCanary/lastDiagnostic；canary 不挂 KB MCP、用完回收会话并与探测错峰', () => {
+      const reg = S('server/agents/registry.ts');
+      assert.match(reg, /private commitProbeStatus\(id: string, status: AgentStatus\): AgentStatus/);
+      assert.match(reg, /merged\.lastCanary = prev\.lastCanary/);
+      assert.match(reg, /merged\.lastDiagnostic = prev\.lastDiagnostic/);
+      assert.match(reg, /this\.probedOnce\s*\|\|\s*this\.probeRoundRunning/);
+      assert.match(reg, /closeSession\(id: string, sessionId: string\): void/);
+      assert.match(reg, /isProbeBusy\(\): boolean/);
+      const canary = S('server/agents/canary.ts');
+      assert.match(canary, /disableKbMcp: true/);
+      assert.match(canary, /failFastOnUpstreamError: true/);
+      assert.match(canary, /registry\.closeSession\(agentId, sessionId\)/);
+      assert.match(canary, /registry\.isProbeBusy\(\)/);
+      assert.match(canary, /nextAutoAllowedAt\.get\(id\)/);
+    });
+  }
 }
 
 async function units(): Promise<void> {
   if (probe) return;
   console.log('\n[U] 离线单元');
-  const { shouldAutoCanary, CANARY_TTL_MS } = await import('../server/agents/canary.js');
+  const { shouldAutoCanary, CANARY_TTL_MS, autoCanaryFailureBackoffMs } = await import('../server/agents/canary.js');
   const now = 1_000_000_000;
   check('TTL：没有记录 → 要跑；TTL 内 → 不跑；过期 → 要跑', () => {
     assert.equal(shouldAutoCanary(undefined, now), true);
     assert.equal(shouldAutoCanary(now - 1000, now), false);
     assert.equal(shouldAutoCanary(now - CANARY_TTL_MS - 1, now), true);
+  });
+  check('C2：自动 canary 连续失败退避（30m / 2h / 6h 封顶；0 次失败退避为 0）', () => {
+    assert.equal(autoCanaryFailureBackoffMs(0), 0);
+    assert.equal(autoCanaryFailureBackoffMs(-1), 0);
+    assert.equal(autoCanaryFailureBackoffMs(1), 30 * 60 * 1000);
+    assert.equal(autoCanaryFailureBackoffMs(2), 2 * 60 * 60 * 1000);
+    assert.equal(autoCanaryFailureBackoffMs(3), 6 * 60 * 60 * 1000);
+    assert.equal(autoCanaryFailureBackoffMs(8), 6 * 60 * 60 * 1000);
   });
 }
 

@@ -1528,15 +1528,16 @@ export function useAppState(sessionIdOverride?: string | null) {
   /**
    * 会话栏「+」菜单里的「重新探测」。
    * 这个应用里没有「加好友」——联系人就是本机已装、能被探测到的 Agent。
-   * 所以「重新探测」的正确落点是**通讯录 + 重新探测**：新装一个 Agent
+   * 所以「重新探测」的正确落点是**通讯录**：新装一个 Agent
    * 之后，用户点这里就能让它出现在名单里，而不是给一个填 ID 的空表单。
+   * 只跳通讯录，不隐式触发全量强探（强探由通讯录顶部手动「全部探测」按钮触发；
+   * 后台补缺由服务端非阻塞探测队列负责，避免一点「+」就顶掉正在跑的轮次）。
    */
   const handleAddContacts = useCallback(() => {
     setNav('contacts');
     setCurrentSessionId(null);
     navigate('/');
-    registry.probe();
-  }, [navigate, registry.probe, setCurrentSessionId]);
+  }, [navigate, setCurrentSessionId]);
 
   /**
    * 从通讯录发起一对一对话：先建一个空的本地会话，首条消息发出时后端落库。

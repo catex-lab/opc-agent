@@ -1093,6 +1093,7 @@ const DIAGNOSTIC_LABEL_ZH: Record<string, string> = {
   binary_broken: '需要修复',
   not_installed: '未安装',
   degraded: '部分受限',
+  model_unavailable: '模型不可用',
   // 2026-11-15：unknown 的字面意思是「还没得出结论」，不是「坏了」。
   // 版本探测超时归到这一类，旧文案「存在异常」把整屏名册染成红色，
   // 用户会以为全线故障。真正的失败另有 binary_broken / network / quota 承担。
@@ -1144,6 +1145,7 @@ export function agentStatusViewOf(agent: {
       auth_missing: 'needs-auth',
       auth_expired: 'needs-auth',
       quota: 'needs-auth',
+      model_unavailable: 'needs-auth',
       network: 'needs-auth',
       degraded: 'needs-auth',
       unknown: 'unknown',
@@ -1225,6 +1227,7 @@ export function diagnosticActionOf(agent: { diagnostic?: Diagnostic }): {
     auth_missing: 'diag.action.open_login',
     auth_expired: 'diag.action.open_login',
     quota: 'diag.action.switch_model',
+    model_unavailable: 'diag.action.switch_model',
     network: 'diag.action.check_network',
     binary_broken: 'diag.action.open_install',
     not_installed: 'diag.action.open_install',

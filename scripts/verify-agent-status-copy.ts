@@ -115,6 +115,35 @@ section('[2] 真实检测通过后不显示陈旧提示');
   ok(timeout.detail === '已等待 60 秒仍未返回', '等待秒数降到次级提示', timeout.detail ?? '(无)');
 }
 
+// ============= [2b] 真实检测失败：露出原因、解包详情与可执行建议 =============
+section('[2b] 真实检测失败不能退回「未验证」或含糊状态词');
+{
+  const c = copyOf({
+    availability: 'ready',
+    installed: true,
+    message: '检测到本地登录态（未校验）',
+    statusSummary: '检测到本地登录态',
+    lastCanary: {
+      state: 'failed',
+      at: '2026-12-25T08:00:00.000Z',
+      diagnostic: {
+        class: 'model_unavailable',
+        at: '2026-12-25T08:00:00.000Z',
+        detail: 'Turn execution failed; causes=[{"depth":0,"message":"NO_AVAILABLE_POOL"}]',
+        source: 'canary',
+      },
+    } as StatusLike['lastCanary'],
+  });
+  ok(c.primary === '模型不可用', 'lastCanary failed + model_unavailable → 主行「模型不可用」', c.primary);
+  ok(!!c.detail && /NO_AVAILABLE_POOL/.test(c.detail), '次级提示露出真实失败原因', c.detail ?? '(无)');
+  ok(!!c.detail && !c.detail.startsWith('Turn execution failed'), '详情先给内层原因而非包装壳', c.detail ?? '(无)');
+  ok(!!c.detail && /模型通道/.test(c.detail), '次级提示带可执行建议', c.detail ?? '(无)');
+  ok(!/未验证|仅供参考/.test(`${c.primary} ${c.detail ?? ''}`), '已有真实检测失败结论时不冒充「未验证」');
+
+  const detailPanel = readFileSync(path.join(ROOT, 'src/components/AgentDetailPanel.tsx'), 'utf8');
+  ok(/data-agent-canary-error/.test(detailPanel), '详情面板有真实检测失败原因锚点 data-agent-canary-error');
+}
+
 // ============= [3] 未做真实检测 => 未验证 + 最小提示 =============
 section('[3] 未做真实检测时不许冒充在线');
 {

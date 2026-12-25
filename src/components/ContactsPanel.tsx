@@ -40,7 +40,7 @@ import { useGroupAvatar, useGroupAvatarImage } from '../sessionFlags';
 import { MENU_ITEM_CLASS } from './menuItem';
 import { agentStatusViewOf, diagnosticActionOf, type ComingSoonAgent, type RegisteredAgent, type Session } from '../types';
 import { agentReadyOf, sortAgents } from '../agentSort';
-import type { ProbeRoundSnapshot } from '../agentProbe';
+import { probeRoundItemOf, type ProbeItemSnapshot, type ProbeRoundSnapshot } from '../agentProbe';
 import { useTranslation, type MessageKey } from '../i18n';
 import { api } from '../api';
 
@@ -288,23 +288,9 @@ export function ContactsPanel({
     if (probeActive) setProbeCanceled(false);
   }, [probeActive]);
   /**
-   * 方案 A：探测中的条目用骨架行占位，已出结果的条目正常渲染。
-   * 阶段以服务端轮次快照为准；没有逐项快照（刚发起、尚未返回）时视为全部待探测。
+   * C3：探测期间保留真实行（头像、名称、备注与可点性都不丢），只在行尾显示
+   * 排队 / 探测中 / 等待重试的过程态；不再把未出结果的行滤掉只画匿名骨架。
    */
-  const pendingAgentIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (!probeActive) return ids;
-    if (probeRound && probeRound.running && probeRound.items.length > 0) {
-      for (const item of probeRound.items) {
-        if (item.phase === 'queued' || item.phase === 'running' || item.phase === 'retry-wait') {
-          ids.add(item.agentId);
-        }
-      }
-    } else {
-      for (const a of agents) ids.add(a.id);
-    }
-    return ids;
-  }, [probeActive, probeRound, agents]);
   const probeRoundText =
     probeRound && probeRound.total > 0
       ? t('contacts.probingCount', { settled: probeRound.settled, total: probeRound.total })
@@ -800,10 +786,11 @@ export function ContactsPanel({
               />
             ) : (
             <div className="flex flex-col gap-0.5">
-              {visibleAgents.filter(agent => !pendingAgentIds.has(agent.id)).map(agent => (
+              {visibleAgents.map(agent => (
                 <ContactRow
                   key={agent.id}
                   agent={agent}
+                  probeItem={probeActive ? probeRoundItemOf(probeRound, agent.id) : undefined}
                   onViewDetail={() => onViewDetail(agent.id)}
                   onOpenLogin={() => setLoginTerminalAgent(agent)}
                   {...(() => {
@@ -820,16 +807,6 @@ export function ContactsPanel({
                       }
                     : hideMenuOf(agent))}
                 />
-              ))}
-              {/* 方案 A：未出结果的条目用骨架行占位（最多 5 行），
-                  不再逐行重复「探测中… 查看详情」 */}
-              {Array.from({
-                length: Math.min(
-                  5,
-                  visibleAgents.filter(agent => pendingAgentIds.has(agent.id)).length
-                ),
-              }).map((_, index) => (
-                <ContactRowSkeleton key={`contact-skel-${index}`} />
               ))}
             </div>
           )}
@@ -982,6 +959,8 @@ interface ContactRowProps {
    */
   pinned?: boolean;
   onTogglePin?: () => void;
+  /** C3：本轮探测中该 Agent 的逐项快照（仅轮次 running 时传入） */
+  probeItem?: ProbeItemSnapshot;
 }
 
 /**
@@ -1003,23 +982,7 @@ interface ContactRowProps {
  * 悬停有底色反馈，箭头在 300px 的窄栏里只是把名称的可读宽度又切掉一截，
  * 属于「解释一个已经说清楚的事」。可点性靠 hover 态和 `title` 承担。
  */
-/**
- * 探测中的占位行（方案 A）：形状贴近真实行（42px 圆头像 + 名称条），
- * 真实结果到达时不会出现结构跳一下。不可点、不进无障碍树。
- */
-function ContactRowSkeleton() {
-  return (
-    <div className="tc-contact-skel-row" data-contact-skeleton aria-hidden="true">
-      <span className="tc-contact-skel-avatar" />
-      <span className="tc-contact-skel-lines">
-        <span className="tc-contact-skel-line" />
-        <span className="tc-contact-skel-line is-short" />
-      </span>
-    </div>
-  );
-}
-
-function ContactRow({ agent, onViewDetail, onEdit, onRemove, onHide, onOpenLogin, pinned, onTogglePin }: ContactRowProps) {
+function ContactRow({ agent, probeItem, onViewDetail, onEdit, onRemove, onHide, onOpenLogin, pinned, onTogglePin }: ContactRowProps) {
   const { t } = useTranslation();
   const remarks = useAgentRemarks();
   const remark = remarks[agent.id] ?? '';
@@ -1028,6 +991,19 @@ function ContactRow({ agent, onViewDetail, onEdit, onRemove, onHide, onOpenLogin
   // P1：状态词与动作都以诊断事实为准（canary > 运行期 > 探测，服务端已合并）
   const view = agentStatusViewOf(agent);
   const diagAction = diagnosticActionOf(agent);
+  const phase = probeItem?.phase;
+  const probePhaseActive =
+    phase === 'queued' || phase === 'running' || phase === 'retry-wait';
+  const probePhaseLabel = !probePhaseActive
+    ? ''
+    : phase === 'queued'
+      ? t('contacts.queuedShort')
+      : phase === 'running'
+        ? t('status.probe-probing')
+        : t('contacts.retryWaitShort', {
+            attempt: probeItem?.attempt ?? 0,
+            max: probeItem?.maxAttempts ?? 0,
+          });
   // S3-3（审查报告）：「未登录」行内必须有登录入口。
   // agent.login 存在 → 按钮就是「登录」，直开登录终端；不存在（本应用
   // 替不了它登录）→ 「查看登录指引」，进资料页 —— 而不是什么都不给。
@@ -1069,16 +1045,26 @@ function ContactRow({ agent, onViewDetail, onEdit, onRemove, onHide, onOpenLogin
           「可用」。而底层 7 档状态一直是够的，缺的只是把词铺出来。
           文字比颜色可靠（色觉障碍、深浅色主题下都读得到），颜色只是**附加**线索；
           配色走 `--tc-status-*`，浅深两档都过了 4.5:1（见 index.css 那段注释）。 */}
-      <span
-        className="shrink-0 text-caption"
-        style={{ color: view.color }}
-        data-agent-status={view.key}
-      >
-        {/* P1：诊断事实带 labelKey（canary/运行期/探测），优先于 availability 口径 */}
-        {view.labelKey ? (t(view.labelKey as MessageKey)) : (t(`status.${view.key}` as MessageKey))}
-      </span>
+      {probePhaseActive ? (
+        <span
+          className="shrink-0 text-caption"
+          style={{ color: 'var(--td-brand-color)' }}
+          data-agent-probe-phase={phase}
+        >
+          {probePhaseLabel}
+        </span>
+      ) : (
+        <span
+          className="shrink-0 text-caption"
+          style={{ color: view.color }}
+          data-agent-status={view.key}
+        >
+          {/* P1：诊断事实带 labelKey（canary/运行期/探测），优先于 availability 口径 */}
+          {view.labelKey ? (t(view.labelKey as MessageKey)) : (t(`status.${view.key}` as MessageKey))}
+        </span>
+      )}
       {/* P1：诊断动作——有病给药，一步进资料页（登录配置/安装指引都在那里） */}
-      {diagAction && (
+      {!probePhaseActive && diagAction && (
         <button
           type="button"
           onClick={e => {

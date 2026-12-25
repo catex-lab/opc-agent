@@ -440,6 +440,37 @@ async function main() {
     eq(flakyItem.nextRetryAt, null, 'done 清掉 nextRetryAt');
     eq(registry.get('flaky')?.status.version, 'flaky-ok', '最终结论为第 3 次结果');
 
+    // —— C2：退避不占 worker 并发槽（慢条目集体 retry-wait 时，后续快条目立即跑完）——
+    const nbSpecs: Record<string, ProviderSpec> = {};
+    const slowIds = ['nb-slow-1', 'nb-slow-2', 'nb-slow-3', 'nb-slow-4', 'nb-slow-5', 'nb-slow-6'];
+    const fastIds = ['nb-fast-1', 'nb-fast-2', 'nb-fast-3', 'nb-fast-4'];
+    for (const id of slowIds) {
+      nbSpecs[id] = { probe: async n => (n === 1 ? timeoutStatus() : readyStatus(`${id}-ok`)) };
+    }
+    for (const id of fastIds) {
+      nbSpecs[id] = { probe: async () => readyStatus(`${id}-ok`) };
+    }
+    const nbCalls = installProviders(nbSpecs);
+    R.probeRetryDelays = [400]; // 400ms 退避窗口，足够暴露「抱着槽睡 1s/3s」的旧行为
+    const nbStart = Date.now();
+    const nbRun = registry.probeAll(false);
+    await waitFor(() => fastIds.every(id => roundItem(id)?.phase === 'done'), '退避期间快条目全部完成', 2000);
+    const fastDoneMs = Date.now() - nbStart;
+    ok(
+      slowIds.every(id => roundItem(id)?.phase === 'retry-wait'),
+      '快条目跑完时慢条目仍在 retry-wait（worker 未被退避占用）',
+      `fastDoneMs=${fastDoneMs}`
+    );
+    ok(
+      fastDoneMs < 380 && slowIds.every(id => nbCalls[id] === 1),
+      `快条目在慢条目退避到期前完成（耗时 ${fastDoneMs}ms < 380ms，慢条目尚未第 2 次尝试）`
+    );
+    await nbRun;
+    ok(
+      [...slowIds, ...fastIds].every(id => roundItem(id)?.phase === 'done'),
+      '退避调度结束后快慢条目全部 done'
+    );
+
     // —— 重试用尽：failed + retryable=true（明确的手动重试状态）——
     const deadCalls = installProviders({
       dead: {
@@ -1029,6 +1060,15 @@ async function main() {
     ok(hasLine(contacts, /data-contacts-probe-round/), '通讯录轮次进度容器锚点');
     ok(hasLine(contacts, /data-contacts-probe-cancel/), '通讯录取消探测按钮锚点');
     ok(hasLine(contacts, /data-contacts-probe-progress/), '通讯录轮次进度文案锚点');
+    ok(
+      !hasLine(contacts, /ContactRowSkeleton|data-contact-skeleton|pendingAgentIds/),
+      'C3：通讯录探测中不再用匿名骨架替换真实行'
+    );
+    ok(hasLine(contacts, /data-agent-probe-phase=\{phase\}/), 'C3：通讯录行内探测阶段锚点');
+    ok(
+      hasLine(hook, /data\.diagnostic \? \{ diagnostic: data\.diagnostic \} : \{\}/),
+      'B1：单探测响应把同源 diagnostic 合并进目标 Agent'
+    );
 
     const sections = code('src/components/AgentDetailSections.tsx');
     ok(hasLine(sections, /data-agent-probe-cancel/), '资料页取消探测按钮锚点');

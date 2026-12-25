@@ -12,6 +12,7 @@
  *      跑不通的 `xxx login`。
  */
 import { workbuddyState } from './wbProductProfile.js';
+import { unwrapErrorText } from '../../shared/diagnostics.js';
 
 /** 每个 Agent 的「怎么恢复」一句话。键与定义表 id 一致。 */
 const RECOVERY_HINTS: Record<string, string> = {
@@ -86,16 +87,18 @@ function workbuddyRecoveryHint(): string {
   return parts.join('；');
 }
 
-export type FailureKind = 'auth' | 'quota' | 'not-installed' | 'network' | 'unknown';
+export type FailureKind = 'auth' | 'quota' | 'model' | 'not-installed' | 'network' | 'unknown';
 
 const QUOTA_RE =
-  /(429|too many requests|rate.?limit|usage limit|quota|insufficient_quota|free usage limit|额度|限流|余额不足|配额)/i;
+  /(429|too many requests|rate.?limit|usage limit|quota|insufficient_quota|free usage limit|credits_exhausted|额度|限流|余额不足|配额)/i;
 const AUTH_RE =
-  /(401|403|unauthorized|unauthenticated|not logged in|please log ?in|login required|authentication required|invalid api key|invalid api key|missing api key|no api key|token (?:expired|invalid)|credential|未登录|凭据(?:无效|失效)|认证失败|需要先登录)/i;
+  /(401|403|unauthorized|unauthenticated|not logged in|please log ?in|login required|authentication required|invalid api key|missing api key|no api key|token (?:expired|invalid)|credential|未登录|凭据(?:无效|失效)|认证失败|需要先登录)/i;
 const MISSING_RE =
   /(ENOENT|not found|未找到|未安装|CLI not found|找不到指定的文件|不在 PATH|command not found|is not recognized)/i;
 const NETWORK_RE =
   /(ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|502|503|504|network|proxy|代理|网络不可达|连接超时|tunnel)/i;
+const MODEL_UNAVAILABLE_RE =
+  /(NO_AVAILABLE_POOL|ResourcePoolNoMatchingBinding|Model ['"]?[^'"\n]+['"]? is disabled|model_not_found|model (?:is )?(?:not found|not available|not supported|disabled|unavailable)|model.*(?:is not available|is disabled)|invalid model|不支持的模型|模型不存在|模型未开通|模型已禁用|无可用(?:模型|资源)池)/i;
 
 /**
  * 把错误文本归类。顺序是**刻意**的：
@@ -103,9 +106,10 @@ const NETWORK_RE =
  * 先判登录会把用户引去重登一个额度用尽的账号。
  */
 export function classifyFailure(message: string): FailureKind {
-  const text = message ?? '';
+  const text = unwrapErrorText(message ?? '');
   if (QUOTA_RE.test(text)) return 'quota';
   if (AUTH_RE.test(text)) return 'auth';
+  if (MODEL_UNAVAILABLE_RE.test(text)) return 'model';
   if (MISSING_RE.test(text)) return 'not-installed';
   if (NETWORK_RE.test(text)) return 'network';
   return 'unknown';
@@ -134,6 +138,8 @@ export function failureAdvice(id: string, message: string): string | undefined {
       return `重新登录：${hint}`;
     case 'not-installed':
       return `未安装或不在 PATH：${hint}`;
+    case 'model':
+      return '当前默认模型在服务商处不可用（无可用资源池/模型被禁用/未开通），不是登录问题：请到「设置 → 模型通道」为该 Agent 或该通道更换已开通的默认模型后再试';
     case 'network':
       return `先检查网络/代理（凭据本身可能没问题）。${hint}`;
     default:

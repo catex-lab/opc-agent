@@ -1161,8 +1161,8 @@ ok(
   'key 类就地展开凭据编辑器（取/存/清 + 连通性 + 模型）'
 );
 
-// ============= [3g] 方案 A：探测中单行进度 + 骨架行，结束后才出引导 =============
-console.log('\n[3g] 探测进行中：单行进度条 + 骨架行 + 不叠引导横幅');
+// ============= [3g] C3：探测中保留真实行 + 行内阶段状态，结束后才出引导 =============
+console.log('\n[3g] 探测进行中：单行进度条 + 真实行保留（行内排队/探测中/等待重试） + 不叠引导横幅');
 {
   const probingAgents = ['antigravity', 'claude', 'codex', 'cursor', 'opencode'].map((id, i) => ({
     id,
@@ -1176,6 +1176,7 @@ console.log('\n[3g] 探测进行中：单行进度条 + 骨架行 + 不叠引导
     status: { availability: 'unknown', probeState: 'probing' },
   }));
   CURRENT_AGENTS = probingAgents;
+  const phaseForIndex = i => (i === 0 ? 'running' : i === 1 ? 'retry-wait' : 'queued');
   CURRENT_PROBE_ROUND = {
     round: 1,
     running: true,
@@ -1183,19 +1184,19 @@ console.log('\n[3g] 探测进行中：单行进度条 + 骨架行 + 不叠引导
     finishedAt: null,
     total: probingAgents.length,
     settled: 0,
-    queued: probingAgents.length,
-    runningCount: 0,
-    retrying: 0,
+    queued: 3,
+    runningCount: 1,
+    retrying: 1,
     failed: 0,
-    items: probingAgents.map(a => ({
+    items: probingAgents.map((a, i) => ({
       agentId: a.id,
-      phase: 'queued',
-      attempt: 0,
+      phase: phaseForIndex(i),
+      attempt: i === 0 ? 1 : i === 1 ? 1 : 0,
       maxAttempts: 3,
-      startedAt: null,
+      startedAt: i === 0 ? Date.now() : null,
       finishedAt: null,
-      nextRetryAt: null,
-      retryable: false,
+      nextRetryAt: i === 1 ? Date.now() + 2000 : null,
+      retryable: i === 1,
     })),
   };
 
@@ -1206,6 +1207,7 @@ console.log('\n[3g] 探测进行中：单行进度条 + 骨架行 + 不叠引导
   const probing = await page.evaluate(() => {
     const round = document.querySelector('[data-contacts-probe-round]');
     const bar = round?.querySelector('[role="progressbar"]');
+    const badges = [...document.querySelectorAll('[data-agent-probe-phase]')];
     return {
       roundVisible: !!round,
       progressText: (document.querySelector('[data-contacts-probe-progress]')?.textContent || '').trim(),
@@ -1218,6 +1220,8 @@ console.log('\n[3g] 探测进行中：单行进度条 + 骨架行 + 不叠引导
         : null,
       skeletons: document.querySelectorAll('[data-contact-skeleton]').length,
       rows: document.querySelectorAll('.tc-list-item[data-agent-row]').length,
+      badgePhases: badges.map(el => el.getAttribute('data-agent-probe-phase')).sort(),
+      badgeTexts: badges.map(el => (el.textContent || '').trim()),
       banner: document.querySelectorAll('[data-get-agents-banner]').length,
       listText: (document.querySelector('[data-contacts-list]')?.innerText || ''),
     };
@@ -1227,9 +1231,18 @@ console.log('\n[3g] 探测进行中：单行进度条 + 骨架行 + 不叠引导
   ok(probing.progressText === '正在探测本机 Agent 0/5', '探测中：进度文案为计数形式（无「约需 20 秒 / 排队」）', probing.progressText);
   ok(probing.cancel, '探测中：有取消入口');
   ok(probing.bar?.now === '0' && probing.bar?.max === '5', '探测中：进度条带 aria-valuenow / max', JSON.stringify(probing.bar));
-  ok(probing.skeletons === 5, '探测中：未出结果的条目用骨架行占位', `skeletons=${probing.skeletons}`);
-  ok(probing.rows === 0, '探测中：未出结果的条目不渲染成可点行');
-  ok(!/探测中…/.test(probing.listText), '探测中：列表不再逐行重复「探测中…」', probing.listText.replace(/\n/g, ' ').slice(0, 60));
+  ok(probing.skeletons === 0, '探测中：不再用匿名骨架行替换真实 Agent 行', `skeletons=${probing.skeletons}`);
+  ok(probing.rows === 5, '探测中：5 个真实 Agent 行全部保留且可点', `rows=${probing.rows}`);
+  ok(
+    JSON.stringify(probing.badgePhases) === JSON.stringify(['queued', 'queued', 'queued', 'retry-wait', 'running']),
+    '探测中：5 行各自显示对应阶段（3 排队 / 1 探测中 / 1 等待重试）',
+    JSON.stringify(probing.badgePhases)
+  );
+  ok(
+    probing.listText.includes('排队中') && probing.listText.includes('等待重试') && probing.listText.includes('探测中…'),
+    '探测中：行内文案含排队中 / 等待重试 / 探测中…',
+    probing.badgeTexts.join(' | ')
+  );
   ok(probing.banner === 0, '探测中：不显示「都还没就绪 · 查看怎么获取」引导（避免两块横幅叠加）');
 
   await page.locator('[data-contacts-probe-cancel]').click();
@@ -1239,11 +1252,13 @@ console.log('\n[3g] 探测进行中：单行进度条 + 骨架行 + 不叠引导
     canceledVisible: !!document.querySelector('[data-contacts-probe-canceled]'),
     canceledText: (document.querySelector('[data-contacts-probe-canceled]')?.textContent || '').trim(),
     reprobe: !!document.querySelector('[data-contacts-probe-reprobe]'),
+    rows: document.querySelectorAll('.tc-list-item[data-agent-row]').length,
     banner: document.querySelectorAll('[data-get-agents-banner]').length,
   }));
   ok(!canceled.roundVisible, '取消后：探测进度条收起');
   ok(canceled.canceledVisible && /已取消探测/.test(canceled.canceledText), '取消后：出现「已取消探测」可恢复提示', canceled.canceledText);
   ok(canceled.reprobe, '取消后：提供「重新探测」入口');
+  ok(canceled.rows === 5, '取消后：真实行仍完整保留（不回退成空列表）', `rows=${canceled.rows}`);
   ok(canceled.banner === 1, '探测结束后仍 0 就绪：这时才出现「都还没就绪」引导（恰好一条）');
 }
 
