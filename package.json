@@ -1,6 +1,6 @@
 {
   "name": "opc-agent",
-  "version": "1.0.33",
+  "version": "1.0.34",
   "description": "本机多 Agent 团队协作桌面应用 —— 把本机安装的各类 Agent 添加为好友，可单聊也可拉群分派任务",
   "author": "OPC Agent contributors",
   "license": "MIT",
