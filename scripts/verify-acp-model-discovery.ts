@@ -193,13 +193,17 @@ console.log('\n[4] 服务端透出：状态、只读清单、溯源互不混用'
 console.log('\n[5] 前端展示：Hermes 可见但不可切，刷新按钮不伪装 ACP 刷新');
 {
   const uiSrc = stripComments(read('src/components/ModelCatalogSettings.tsx'));
-  ok(uiSrc.includes('ACP_CATALOG_AGENTS'), '5-1 设置页有 ACP 现场发现行');
+  ok(uiSrc.includes('data?.acpDiscovery?.[id]') && uiSrc.includes("'settings.models.sourceAcp'"),
+    '5-1 设置页按后端名单渲染 ACP 现场发现状态');
   ok(uiSrc.includes('data-catalog-discovery={discoveryState}'), '5-2 ACP 状态有稳定测试钩子');
 
-  const fallback = 'json.discovery?.models ?? json.models';
-  ok(uiSrc.includes(fallback), '5-3 展开明细优先读 ACP 只读清单');
-  const mutant = uiSrc.replace(fallback, 'json.models');
-  ok(mutant !== uiSrc && !mutant.includes(fallback), '★ 5-3 反向探针：删掉兜底真的会变红');
+  // 钉不变量：ACP 只读清单必须排在 json.models 之前（后面还接了 configured 兜底，
+  // 所以不钉一整行字面量）。删掉这一级优先级，反向探针必须变红。
+  const discoveryFirst = /json\.discovery\?\.models\s*\?\?[\s\S]{0,120}?json\.models/.test(uiSrc);
+  ok(discoveryFirst, '5-3 展开明细优先读 ACP 只读清单');
+  const mutant = uiSrc.replace('json.discovery?.models ??', '');
+  ok(mutant !== uiSrc && !/json\.discovery\?\.models\s*\?\?/.test(mutant),
+    '★ 5-3 反向探针：删掉兜底真的会变红');
 
   ok(
     stripComments(read('src/i18n/zh.ts')).includes("'settings.models.sourceAcp'") &&

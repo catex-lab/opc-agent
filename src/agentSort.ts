@@ -19,18 +19,22 @@ import { agentStatusViewOf, type RegisteredAgent } from './types';
 export interface AgentSortOptions<T> {
   /** 展示名（备注优先等由调用方在访问器里处理） */
   nameOf: (item: T) => string;
-  /** 是否就绪（状态词为「在线」） */
-  readyOf: (item: T) => boolean;
+  /** 是否就绪（状态词为「在线」）；给了 rankOf 时可不传 */
+  readyOf?: (item: T) => boolean;
+  /** 更细的分档（数字越小越靠前）；模型清单用「已取到 → 尚未枚举 → 枚举失败」 */
+  rankOf?: (item: T) => number;
   /** 同名时的稳定兜底键 */
   idOf: (item: T) => string;
 }
 
-/** 就绪优先 → 名称 A–Z（不区分大小写、中文按拼音）→ id 兜底。 */
+/** 就绪/分档优先 → 名称 A–Z（不区分大小写、中文按拼音）→ id 兜底。 */
 export function sortAgents<T>(items: readonly T[], opts: AgentSortOptions<T>): T[] {
-  const { nameOf, readyOf, idOf } = opts;
+  const { nameOf, rankOf, idOf } = opts;
+  const rank = (item: T): number =>
+    rankOf ? rankOf(item) : opts.readyOf ? (opts.readyOf(item) ? 0 : 1) : 1;
   return [...items].sort((a, b) => {
-    const ra = readyOf(a) ? 0 : 1;
-    const rb = readyOf(b) ? 0 : 1;
+    const ra = rank(a);
+    const rb = rank(b);
     if (ra !== rb) return ra - rb;
     const byName = nameOf(a).localeCompare(nameOf(b), 'zh-Hans-CN', { sensitivity: 'base' });
     if (byName !== 0) return byName;

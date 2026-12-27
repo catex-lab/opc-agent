@@ -1497,6 +1497,11 @@ export function getModelContextLimit(agentId: string, modelId: string): number |
   return undefined;
 }
 
+/** 哪些 Agent 有真正的 CLI 枚举命令（设置页清单的来源标签取自这里，不在 UI 里手写名单） */
+export function catalogCliAgentIds(): readonly string[] {
+  return Object.keys(CATALOG_SOURCES);
+}
+
 /**
  * 目录概况：给「设置 → 模型清单」那一屏用。
  *

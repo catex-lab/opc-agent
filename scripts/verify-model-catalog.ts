@@ -856,6 +856,22 @@ function honestEmptySummary(catalogSrc: string): boolean {
     panelSrc.includes('data-model-catalog-refresh'),
     '刷新：按钮需要稳定的测试钩子'
   );
+  // 2026-12-27：清单行数 = 接入 Agent 数，新 Agent 只改 definitions.ts 即自动出现
+  const rosterRouteSrc = read('server/routes/model-catalog.ts');
+  ok(
+    rosterRouteSrc.includes('allAgentDefs()') &&
+      rosterRouteSrc.includes('RETIRED_AGENT_IDS') &&
+      (rosterRouteSrc.match(/agents: catalogAgentRoster\(\)/g) ?? []).length === 2,
+    '行数契约：后端 GET/POST 都从定义表下发全部接入 Agent（排除下架）'
+  );
+  ok(
+    !/const CATALOG_AGENTS/.test(panelSrc) &&
+      !/const ACP_CATALOG_AGENTS/.test(panelSrc) &&
+      panelSrc.includes('data?.agents') &&
+      panelSrc.includes('rankOf: catalogTier') &&
+      panelSrc.includes('data-catalog-tier={catalogTier(row)}'),
+    '行数契约：前端不维护硬编码名单，按后端名单渲染且已取到优先、失败垫底'
+  );
   // T6-1 后续：CLI 类行展开也要能看到真实模型名，不再只给条数。
   // 钉行为：① 走与聊天菜单同源的 /api/agents/:id/models（WorkBuddy 例外走 /api/models）；
   // ② 名字列表有稳定钩子；③ 刷新后展开区缓存被作废，不能拿旧名字冒充新结果。
@@ -868,9 +884,13 @@ function honestEmptySummary(catalogSrc: string): boolean {
     panelSrc.includes('data-catalog-model'),
     '展开：模型名列表需要稳定的测试钩子'
   );
+  // 清单行数来自定义表，不再钉 UI 里的字面量名单：守「qoder-cn 在定义表且未下架」，
+  // 它就会随 roster 自动出现在设置页模型清单里（独立账号，不能只列国际版）。
+  const defsSrc = read('server/agents/definitions.ts');
+  const retiredBlock = defsSrc.slice(defsSrc.indexOf('export const RETIRED_AGENT_IDS'));
   ok(
-    /id:\s*['"]qoder-cn['"]/.test(panelSrc),
-    '目录：qoder-cn 必须出现在设置页模型清单里（独立账号，不能只列国际版）'
+    /id:\s*['"]qoder-cn['"]/.test(defsSrc) && !/['"]qoder-cn['"]/.test(retiredBlock),
+    '目录：qoder-cn 必须在定义表里且未下架（自动进入设置页模型清单，独立账号不能只列国际版）'
   );
   ok(
     /detailEpoch\.current\s*\+=\s*1/.test(panelSrc) && /setDetails\(\{\}\)/.test(panelSrc),

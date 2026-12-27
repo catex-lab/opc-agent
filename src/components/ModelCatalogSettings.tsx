@@ -10,28 +10,25 @@ import { sortAgents } from '../agentSort';
 /**
  * 「模型清单」设置分区。
  *
- * ## 为什么需要这个入口
+ * ## 行数 = 接入的 Agent 数（统一设计，2026-12-27）
  *
- * 模型菜单不是一张内置表 —— 它是运行时从各 Agent 自己的 CLI/SDK 枚举出来的，
- * 结果在内存 + `data/model-catalog.json` 里缓存 **24 小时**。
- * 官方上新模型后，最坏情况下用户要等一天才能看见，而界面上**没有任何地方**
- * 能说明这件事、也没有任何办法催它一下。
+ * 后端 `/api/model-catalog` 的 `agents` 字段直接取自定义表（内置 + 自建、排除下架），
+ * 本组件**只按这份名单渲染行**，不再维护任何 `CATALOG_AGENTS` / `ACP_CATALOG_AGENTS`
+ * 硬编码表。以后每接入一个 Agent，清单自动多一行，不需要再改这里。
  *
- * 这一屏补三件事：
- *   1. **可见** —— 每个 Agent 枚举到几条、上次是什么时候枚举的；
- *   2. **可看** —— 行可展开：所有 Agent 都显示与聊天菜单同源的模型名
- *      （WorkBuddy 走 /api/models，其余走 /api/agents/:id/models，只读），
- *      枚举来源折在展开区，不占主表列；
- *   3. **可催** —— 一个「刷新」按钮，作废两套缓存后重新枚举。
+ * ## 排序口径
  *
- * ## 交互取舍
+ * **已取到模型（count > 0）→ 尚未枚举 / 手动填 / 需登录 → 枚举失败 / 探测不到**，
+ * 每一档内按显示名 A–Z（与通讯录、启动探测共用 `sortAgents`）。
+ * 用户明确要求「探测不到、枚举不出来的放在下方」。
  *
- * - **打开不触发枚举**：`GET /api/model-catalog` 只读内存状态。设置页一打开
- *   就跑一遍 `qodercli`（7.5s）会让人以为界面卡死。真枚举只在点按钮时发生。
- * - **必须给 loading**：刷新要跑三个 CLI + 建一次 SDK 会话，实测 10~15s。
- *   没有 loading 的话用户会连点，或者以为按钮坏了。
- * - **如实显示「尚未枚举」**：WorkBuddy 走 SDK，没取过就是「尚未枚举」，
- *   不写成「0 个模型」——那会被读成「这个 Agent 没有模型」。
+ * ## 其它既有契约
+ *
+ * - 模型菜单是运行时枚举出来的（CLI / SDK / ACP），缓存 24 小时；这一屏把
+ *   「枚举到几条、上次什么时候、从哪来」摆出来，并给一个手动刷新。
+ * - 打开不触发枚举：`GET /api/model-catalog` 只读内存状态；真枚举只在点按钮时发生。
+ * - 展开行时走与聊天菜单同源的只读接口 `/api/agents/:id/models`（WorkBuddy 走
+ *   `/api/models`），连没有枚举命令的 Agent 也能看到本机配置 / 模型通道里的模型。
  */
 
 interface AcpDiscoveryView {
@@ -52,6 +49,8 @@ interface CatalogSummary {
   counts: Record<string, number>;
   /** agentId → 本轮枚举失败原因（脱敏后的展示文本；成功重试后为空） */
   issues?: Record<string, { reason: string; at: number }>;
+  /** 接入的全部 Agent（id + 显示名 + 枚举来源），单一事实源 = definitions.ts */
+  agents?: Array<{ id: string; name: string; source?: 'cli' | 'sdk' | 'acp' | 'manual' }>;
   /** WorkBuddy 的 SDK 清单条数（0 表示还没取过，不是「没有模型」） */
   workbuddyCount?: number;
   /** ACP 现场发现：与 CLI 目录平级，打开本页不触发会话 */
@@ -62,47 +61,8 @@ interface CatalogSummary {
   tookMs?: number;
 }
 
-/** 固定顺序。来源原文（命令行 / SDK 方法名）不占主表列 —— 收进展开区的
- * 悬停 title，界面只显示人话（sourceKey）。 */
-const CATALOG_AGENTS: Array<{
-  id: string;
-  label: string;
-  source: string;
-  sourceKey: MessageKey;
-}> = [
-  { id: 'opencode', label: 'OpenCode', source: 'opencode models', sourceKey: 'settings.models.sourceCli' },
-  { id: 'qoder', label: 'Qoder', source: 'qodercli --list-models', sourceKey: 'settings.models.sourceCli' },
-  { id: 'qoder-cn', label: 'Qoder CN', source: 'qoderclicn --list-models', sourceKey: 'settings.models.sourceCli' },
-  { id: 'codex', label: 'Codex', source: 'codex debug models', sourceKey: 'settings.models.sourceCli' },
-  { id: 'cursor', label: 'Cursor', source: 'cursor-agent models', sourceKey: 'settings.models.sourceCli' },
-  { id: 'pi', label: 'Pi', source: 'pi --list-models', sourceKey: 'settings.models.sourceCli' },
-];
-
-/**
- * ACP 现场发现不是 CLI 枚举：清单来自真实 session/new / config_option_update，
- * 所以打开本页不会为它起进程；没建立过会话时如实显示「尚未枚举」。
- */
-const ACP_CATALOG_AGENTS: Array<{
-  id: string;
-  label: string;
-  source: string;
-  sourceKey: MessageKey;
-}> = [
-  {
-    id: 'hermes',
-    label: 'Hermes',
-    source: 'ACP session/new / config_option_update（只读展示）',
-    sourceKey: 'settings.models.sourceAcp',
-  },
-  {
-    id: 'deepseek-harness',
-    label: 'DeepSeek Harness',
-    source: 'ACP session/new / config_option_update（可切换）',
-    sourceKey: 'settings.models.sourceAcp',
-  },
-];
-
-const LABELS: Record<string, string> = {
+/** 仅在后端没下发 agents 时用于美化 id（老夹具兼容），**不是行名单**。 */
+const FALLBACK_LABELS: Record<string, string> = {
   opencode: 'OpenCode',
   qoder: 'Qoder',
   'qoder-cn': 'Qoder CN',
@@ -114,8 +74,8 @@ const LABELS: Record<string, string> = {
   'deepseek-harness': 'DeepSeek Harness',
 };
 
-function labelOf(id: string): string {
-  return LABELS[id] ?? id;
+function fallbackLabel(id: string): string {
+  return FALLBACK_LABELS[id] ?? id;
 }
 
 /** 相对时间：只说到「分钟/小时/天」，不显示精确时刻（那需要时区与格式化的取舍） */
@@ -145,6 +105,92 @@ interface DetailState {
   models: ModelNameEntry[] | null;
 }
 
+interface CatalogRow {
+  id: string;
+  label: string;
+  count?: number;
+  issue?: { reason: string; at: number };
+  needsLogin: boolean;
+  source: string;
+  sourceKey: MessageKey;
+}
+
+/** 已取到 → 尚未枚举/手动填 → 枚举失败/探测不到；同档内 A–Z */
+function catalogTier(row: CatalogRow): number {
+  if (typeof row.count === 'number' && row.count > 0) return 0;
+  if (row.issue || row.needsLogin) return 2;
+  return 1;
+}
+
+/** 从后端概况里拼出每一行的状态，不预设任何 Agent 名单 */
+function buildRows(data: CatalogSummary | null): CatalogRow[] {
+  const names = new Map<string, string>();
+  const sources = new Map<string, 'cli' | 'sdk' | 'acp' | 'manual'>();
+  if (data?.agents?.length) {
+    for (const a of data.agents) {
+      names.set(a.id, a.name || a.id);
+      if (a.source) sources.set(a.id, a.source);
+    }
+  } else {
+    // 老夹具没下发 agents 时，仍从目录结果里反推行，保证既有闸门可用
+    const ids = new Set([
+      ...Object.keys(data?.counts ?? {}),
+      ...Object.keys(data?.issues ?? {}),
+      ...Object.keys(data?.acpDiscovery ?? {}),
+    ]);
+    if (data?.workbuddyCount || data?.workbuddy) ids.add('workbuddy');
+    for (const id of ids) names.set(id, fallbackLabel(id));
+  }
+
+  return [...names].map(([id, label]): CatalogRow => {
+    const acp = data?.acpDiscovery?.[id];
+    const declaredSource = sources.get(id);
+    if (id === 'workbuddy') {
+      const wb = data?.workbuddy;
+      return {
+        id, label,
+        count: wb ? (wb.error ? undefined : wb.count) : data?.workbuddyCount,
+        issue: wb?.error ? { reason: wb.error, at: data?.fetchedAt ?? 0 } : undefined,
+        needsLogin: false,
+        source: 'SDK getAvailableModelsRaw()',
+        sourceKey: 'settings.models.sourceSdk',
+      };
+    }
+    if (acp) {
+      const needsLogin = acp.state === 'auth_required';
+      return {
+        id, label,
+        count: acp.state === 'not-yet' || needsLogin ? undefined : acp.count,
+        issue:
+          acp.state === 'error' || acp.state === 'empty'
+            ? { reason: acp.note ?? acp.state, at: acp.probedAt }
+            : undefined,
+        needsLogin,
+        source: acp.source,
+        sourceKey: 'settings.models.sourceAcp',
+      };
+    }
+    if (declaredSource === 'cli' || id in (data?.counts ?? {}) || id in (data?.issues ?? {})) {
+      return {
+        id, label,
+        count: data?.counts?.[id],
+        issue: data?.issues?.[id],
+        needsLogin: false,
+        source: 'CLI 枚举',
+        sourceKey: 'settings.models.sourceCli',
+      };
+    }
+    return {
+      id, label,
+      count: undefined,
+      issue: undefined,
+      needsLogin: false,
+      source: '手动填写 / 固定清单',
+      sourceKey: 'settings.models.sourceManual',
+    };
+  });
+}
+
 export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps) {
   const { t } = useTranslation();
   const [data, setData] = useState<CatalogSummary | null>(null);
@@ -153,9 +199,8 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
   const [error, setError] = useState<string | null>(null);
   // T6-1（b 方案）：行可展开。展开的行 id（null = 全部收起）。
   const [expanded, setExpanded] = useState<string | null>(null);
-  // 目录接口只报条数，模型名走与聊天菜单同源的接口：WorkBuddy 用 /api/models，
-  // 其余 Agent 用 /api/agents/:id/models（都是只读，不会触发枚举）。
-  // 展开时才拉一次，刷新后整块作废；epoch 防止刷新后旧请求写回新状态。
+  // 目录接口只报条数，模型名走与聊天菜单同源的接口；展开时才拉一次，
+  // 刷新后整块作废；epoch 防止刷新后旧请求写回新状态。
   const [details, setDetails] = useState<Record<string, DetailState>>({});
   const detailEpoch = useRef(0);
 
@@ -189,14 +234,14 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
       setDetails({});
 
       const parts = Object.entries(json.counts ?? {}).map(
-        ([id, n]) => `${labelOf(id)} ${n}`
+        ([id, n]) => `${FALLBACK_LABELS[id] ?? id} ${n}`
       );
       if (json.workbuddy && !json.workbuddy.error) {
         parts.push(`WorkBuddy ${json.workbuddy.count}`);
       }
       // 失败项必须进 toast：只把「没取到」显示成 0 个，用户会以为刷新成功。
       const failed = Object.entries(json.issues ?? {}).map(
-        ([id, issue]) => `${labelOf(id)}：${issue.reason}`
+        ([id, issue]) => `${FALLBACK_LABELS[id] ?? id}：${issue.reason}`
       );
       MessagePlugin.success(
         failed.length
@@ -216,64 +261,11 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
     }
   };
 
-  /**
-   * WorkBuddy 的条数有两种来源，字段名不一样：
-   *   - `GET  /api/model-catalog`         → `workbuddyCount`（只报缓存里已有的）
-   *   - `POST /api/model-catalog/refresh` → `workbuddy: { count }`（真的重取了）
-   * 只认前一个的话，点完刷新这一行会从「30 个」变成「—」，看起来像刷新把数据弄丢了。
-   */
-  const workbuddyCount = data?.workbuddy
-    ? data.workbuddy.error
-      ? undefined
-      : data.workbuddy.count
-    : data?.workbuddyCount;
-
-  const acpRows = ACP_CATALOG_AGENTS.map(a => {
-    const info = data?.acpDiscovery?.[a.id];
-    // "尚未建立会话" / "需要登录" 都不能显示成 "0 个模型"：
-    // 前者是没聊过，后者是没登录，只有真上报了空清单才是 0。
-    const count =
-      info?.state === 'not-yet' || info?.state === 'auth_required' ? undefined : info?.count;
-    const issue =
-      info && (info.state === 'error' || info.state === 'empty')
-        ? { reason: info.note ?? info.state, at: info.probedAt }
-        : undefined;
-    // auth_required 单独一档：它不是失败，是「差一步登录」——
-    // 和「枚举失败」共用红色会让用户去查网络，方向完全错。
-    const needsLogin = info?.state === 'auth_required';
-    return { ...a, count, issue, needsLogin };
+  const rows = sortAgents(buildRows(data), {
+    nameOf: row => row.label,
+    rankOf: catalogTier,
+    idOf: row => row.id,
   });
-
-  /* 2026-12-21（设计走查 P1）：行顺序不再沿用硬编码表序，与通讯录 / 启动探测
-     共用同一套排序口径（就绪优先 → 名称 A–Z）。这里没有可用性字段，
-     全部落在同一档，实际按显示名 A–Z 排。 */
-  const rows = sortAgents(
-    [
-      ...CATALOG_AGENTS.map(a => ({
-        ...a,
-        count: data?.counts?.[a.id],
-        issue: data?.issues?.[a.id],
-        needsLogin: false,
-      })),
-      // WorkBuddy 不走 CLI 枚举，走 SDK（官方接口）；0 = 还没取过，不是「没有模型」
-      {
-        id: 'workbuddy',
-        label: 'WorkBuddy',
-        source: 'SDK getAvailableModelsRaw()',
-        sourceKey: 'settings.models.sourceSdk' as MessageKey,
-        count: workbuddyCount,
-        // WorkBuddy 走 SDK，不参与 CLI 枚举；它的失败另走 workbuddy.error。
-        issue: undefined,
-        needsLogin: false,
-      },
-      ...acpRows,
-    ],
-    {
-      nameOf: row => row.label,
-      readyOf: () => false,
-      idOf: row => row.id,
-    }
-  );
 
   const loadDetail = useCallback((agentId: string) => {
     const epoch = detailEpoch.current;
@@ -292,15 +284,24 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
           models?: Array<{ modelId?: string; name?: string; verified?: boolean }>;
           /** ACP 只读发现：Hermes 不会把它放进聊天可选菜单，但设置页要看得到 */
           discovery?: { models?: Array<{ modelId?: string; name?: string; verified?: boolean }> };
+          /** 手填 / 固定清单 / 模型通道 / 本机配置提供的模型（平级可选组） */
+          configured?: Array<{ id?: string; label?: string; name?: string; source?: string }>;
         };
         // ACP 行优先读 discovery.models：Hermes 的 models 数组刻意为空（不可切），
         // 直接读它会把「Agent 看到了 60 条」错显示成「尚未枚举」。
-        const sourceModels = json.discovery?.models ?? json.models;
+        // 都没有枚举清单时，退回聊天菜单同源的配置模型（Claude / DevEco 等）。
+        const sourceModels =
+          json.discovery?.models ??
+          (json.models?.length ? json.models : undefined) ??
+          (json.configured ?? []).map(m => ({
+            modelId: m.id ?? '',
+            name: m.label ?? m.name ?? m.id ?? '',
+          }));
         const list: ModelNameEntry[] = Array.isArray(sourceModels)
           ? sourceModels
               .filter(
                 (m): m is { modelId: string; name?: string; verified?: boolean } =>
-                  !!m && typeof m.modelId === 'string'
+                  !!m && typeof m.modelId === 'string' && !!m.modelId.trim()
               )
               .map(m => ({
                 modelId: m.modelId,
@@ -311,7 +312,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
         if (epoch !== detailEpoch.current) return;
         setDetails(prev => ({
           ...prev,
-          [agentId]: { loading: false, error: list.length === 0, models: list.length ? list : null },
+          [agentId]: { loading: false, error: false, models: list.length ? list : [] },
         }));
       })
       .catch(() => {
@@ -323,16 +324,11 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
       });
   }, []);
 
-  // 展开哪一行才拉哪一行的名字；尚未枚举过就不发无意义的请求。
+  // 展开哪一行才拉哪一行的名字，连「没有枚举命令」的 Agent 也能看配置模型
   useEffect(() => {
     if (!expanded || details[expanded]) return;
-    const count =
-      expanded === 'workbuddy'
-        ? workbuddyCount
-        : (data?.counts?.[expanded] ?? data?.acpDiscovery?.[expanded]?.count);
-    if (!count) return;
     loadDetail(expanded);
-  }, [expanded, details, data, workbuddyCount, loadDetail]);
+  }, [expanded, details, loadDetail]);
 
   return (
     <div className="space-y-3" data-model-catalog>
@@ -374,7 +370,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
             border: '1px solid var(--tc-edge)',
           }}
         >
-          {/* 表头两列：Agent 名 + 模型数；枚举来源折叠在展开明细里。末格留出展开箭头。 */}
+          {/* 表头两列：Agent 名 + 模型状态；枚举来源折叠在展开区。末格留出展开箭头。 */}
           <div
             className="flex items-center gap-3 px-3 py-2"
             data-catalog-header
@@ -384,16 +380,15 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
             }}
           >
             <span
-              className="w-32 shrink-0 text-caption"
+              className="w-44 shrink-0 text-caption"
               style={{ color: 'var(--td-text-color-secondary)' }}
             >
               {t('settings.models.colAgent')}
             </span>
-            {/* 2026-12-21：错误摘要独占中间弹性列，条数固定定宽右对齐 —— 各行的
-                「N 个」落在同一条竖线上，不再被长报错推来推去。 */}
+            {/* 错误摘要独占中间弹性列，状态列固定定宽右对齐 —— 各行落在同一条竖线上 */}
             <span className="min-w-0 flex-1" aria-hidden />
             <span
-              className="w-32 shrink-0 text-right text-caption"
+              className="w-36 shrink-0 text-right text-caption"
               style={{ color: 'var(--td-text-color-secondary)' }}
             >
               {t('settings.models.colModels')}
@@ -410,6 +405,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                 style={i > 0 ? { borderTop: '1px solid var(--tc-edge)' } : undefined}
                 data-catalog-row={row.id}
                 data-catalog-discovery={discoveryState}
+                data-catalog-tier={catalogTier(row)}
               >
                 {/* 整行可点展开。展开只是「看」，不改任何枚举行为 ——
                     T6-1 的 (b) 方案：让用户在这里就能看到模型明细。 */}
@@ -419,21 +415,15 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                   aria-expanded={isExpanded}
                   onClick={() => setExpanded(prev => (prev === row.id ? null : row.id))}
                 >
-                  {/* 列宽按最长的内置名（DeepSeek Harness 实测 106px）留足；
-                      万一将来加入更长的名字，悬停仍能看到全文。 */}
                   <span
-                    className="w-32 shrink-0 truncate text-body"
+                    className="w-44 shrink-0 truncate text-body"
                     style={{ color: 'var(--td-text-color-primary)' }}
                     title={row.label}
                     data-catalog-agent={row.id}
                   >
                     {row.label}
                   </span>
-                  {/* 枚举失败就地可见：失败原因脱敏后来自服务端，不猜、不吞。
-                      「0 个 / 尚未枚举」不等于「没有模型」，旁边必须说清失败。
-                      2026-12-21（设计走查 P0）：错误摘要挪到独立的中间弹性列（超出省略，
-                      title 可看全；完整原因展开区也有），条数改成固定定宽列 ——
-                      不再出现长报错把「0 个」挤歪、各行数字列对不齐的问题。 */}
+                  {/* 枚举失败就地可见：失败原因脱敏后来自服务端，不猜、不吞。 */}
                   {row.issue ? (
                     <span
                       className="min-w-0 flex-1 truncate text-right text-caption"
@@ -447,7 +437,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                     <span className="min-w-0 flex-1" aria-hidden />
                   )}
                   <span
-                    className="w-32 shrink-0 truncate text-right text-body tabular-nums"
+                    className="w-36 shrink-0 truncate text-right text-body tabular-nums"
                     style={{
                       color: row.needsLogin
                         ? 'var(--td-warning-color)'
@@ -465,7 +455,9 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                       ? t('settings.models.authRequired')
                       : typeof row.count === 'number'
                         ? t('settings.models.count', { n: row.count })
-                        : t('settings.models.never')}
+                        : row.sourceKey === 'settings.models.sourceManual'
+                          ? t('settings.models.manualEntry')
+                          : t('settings.models.never')}
                   </span>
                   <ChevronDown
                     size={14}
@@ -503,9 +495,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                         {t('settings.models.enumFailed', { reason: row.issue.reason })}
                       </p>
                     )}
-                    {typeof row.count !== 'number' || row.count === 0 ? (
-                      <p className="tc-hint">{t('settings.models.never')}</p>
-                    ) : (() => {
+                    {(() => {
                       const detail = details[row.id];
                       if (!detail || detail.loading) {
                         return <p className="tc-hint">{t('settings.models.loading')}</p>;
@@ -516,6 +506,9 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                             {t('settings.models.loadFailedShort')}
                           </p>
                         );
+                      }
+                      if (detail.models.length === 0) {
+                        return <p className="tc-hint">{t('settings.models.noModels')}</p>;
                       }
                       return (
                         <ul className="m-0 list-none p-0">

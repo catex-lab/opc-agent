@@ -109,7 +109,7 @@ const server = createServer(async (req, res) => {
     }
     if (p === '/api/model-catalog') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ fetchedAt: 0, counts: {} }));
+      return res.end(JSON.stringify({ fetchedAt: 0, counts: {}, agents: [{ id: 'opencode', name: 'OpenCode', source: 'cli' }] }));
     }
     if (p === '/api/models' || p === '/api/models/probe') {
       calls.push({ method: 'GET', kind: 'platform-models-refetch', url: p });

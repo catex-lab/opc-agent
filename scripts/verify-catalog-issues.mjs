@@ -41,6 +41,18 @@ const ISSUES = {
 const COUNTS = {
   opencode: 12, qoder: 0, 'qoder-cn': 0, codex: 3, cursor: 0, pi: 0,
 };
+// 后端现在按定义表下发全部接入 Agent；夹具也必须下发 agents，否则清单行数会少
+const ROSTER = [
+  { id: 'opencode', name: 'OpenCode' },
+  { id: 'qoder', name: 'Qoder' },
+  { id: 'qoder-cn', name: 'Qoder CN' },
+  { id: 'codex', name: 'Codex' },
+  { id: 'cursor', name: 'Cursor' },
+  { id: 'pi', name: 'Pi' },
+  { id: 'workbuddy', name: 'WorkBuddy' },
+  { id: 'hermes', name: 'Hermes' },
+  { id: 'deepseek-harness', name: 'DeepSeek Harness' },
+];
 let issuesOn = true;
 let refreshCalls = 0;
 
@@ -50,14 +62,14 @@ const server = createServer(async (req, res) => {
     const issues = issuesOn ? ISSUES : {};
     if (url === '/api/model-catalog') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ fetchedAt: 1700000000000, counts: COUNTS, issues, workbuddyCount: 2 }));
+      res.end(JSON.stringify({ fetchedAt: 1700000000000, counts: COUNTS, issues, agents: ROSTER, workbuddyCount: 2 }));
       return;
     }
     if (url === '/api/model-catalog/refresh') {
       refreshCalls++;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
-        fetchedAt: Date.now(), counts: COUNTS, issues, workbuddy: { count: 2 }, tookMs: 12,
+        fetchedAt: Date.now(), counts: COUNTS, issues, agents: ROSTER, workbuddy: { count: 2 }, tookMs: 12,
       }));
       return;
     }

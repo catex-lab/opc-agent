@@ -7,9 +7,36 @@
  */
 
 import type { Express } from 'express';
-import { getCatalogSummary, loadCatalog } from '../agents/modelCatalog.js';
+import { allAgentDefs, RETIRED_AGENT_IDS } from '../agents/definitions.js';
+import { catalogCliAgentIds, getCatalogSummary, loadCatalog } from '../agents/modelCatalog.js';
 import { invalidateAllModelCaches } from '../model-cache.js';
 import type { AcpModelDiscoveryInfo } from '../agents/adapters/acp.js';
+
+/**
+ * 模型清单的行集合 = 当前接入的全部 Agent（内置 + 自建，排除下架）。
+ *
+ * 单一事实源是定义表：以后新增 / 接入一个 Agent，只需改 definitions.ts，
+ * 设置页清单会自动多出一行，不需要在这里或前端维护任何名单。
+ */
+export function catalogAgentRoster(): Array<{
+  id: string;
+  name: string;
+  source: 'cli' | 'sdk' | 'acp' | 'manual';
+}> {
+  const retired = new Set(RETIRED_AGENT_IDS);
+  const cliIds = new Set(catalogCliAgentIds());
+  return allAgentDefs()
+    .filter(d => !retired.has(d.descriptor.id))
+    .map(d => {
+      const id = d.descriptor.id;
+      const source =
+        id === 'workbuddy' ? 'sdk'
+          : d.descriptor.kind === 'acp' ? 'acp'
+          : cliIds.has(id) ? 'cli'
+          : 'manual';
+      return { id, name: d.descriptor.name || id, source };
+    });
+}
 
 export interface ModelCatalogRoutesDeps {
   /** 已缓存的 WorkBuddy（SDK）模型条数；0 表示「还没取过」，不是「没有模型」 */
@@ -37,6 +64,8 @@ export function registerModelCatalogRoutes(app: Express, deps: ModelCatalogRoute
       await loadCatalog();
       res.json({
         ...getCatalogSummary(),
+        // 设置页行数与接入 Agent 数严格一致（单一事实源 = 定义表）
+        agents: catalogAgentRoster(),
         // WorkBuddy 走 SDK，不在 catalog 里。0 表示「还没取过」，不是「没有模型」
         workbuddyCount: deps.cachedModelCount(),
         // ACP 现场发现不是 CLI 目录的一部分；单独平级下发，绝不混进 counts。
@@ -101,6 +130,7 @@ export function registerModelCatalogRoutes(app: Express, deps: ModelCatalogRoute
 
       res.json({
         ...summary,
+        agents: catalogAgentRoster(),
         workbuddy,
         // 探测后的最新快照（含 auth_required / empty 等状态）
         acpDiscovery: deps.acpModelDiscovery(),
