@@ -827,6 +827,8 @@ export interface RegisteredAgent {
    * 绝不渲染成「已是最新」。
    */
   update?: AgentUpdateCheck;
+  /** 同一命令在 PATH 里的全部安装路径（仅多于一份时下发；npm 来源的 CLI） */
+  installPaths?: string[];
 
   /* ── 产品族元数据（A68）：与 server/agents/types.ts 的 AgentDescriptor 同源，
    * 由 /api/agents 原样下发。全部可选 —— 老后端 / 老夹具没有这些字段时，

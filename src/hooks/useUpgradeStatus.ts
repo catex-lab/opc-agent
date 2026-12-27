@@ -143,12 +143,27 @@ export function useUpgradeStatus() {
     }
   }, [poll]);
 
+  /** 中止某个 Agent 的后台升级（服务端会杀进程树并清会话；不写失败站内信） */
+  const stopUpgrade = useCallback(async (agentId: string) => {
+    try {
+      await api.post('/api/agents/upgrade-terminal/stop', {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agentId }),
+      });
+      await poll();
+    } catch {
+      /* 下次轮询会回来 */
+    }
+  }, [poll]);
+
   const upgradingAgentIds = Object.keys(sessions).filter(id => sessions[id]?.running);
   const unreadCount = notices.filter(n => !n.read).length;
 
   return {
     /** 按 agentId 查：正在升级返回 true */
     isUpgrading: (agentId: string) => !!sessions[agentId]?.running,
+    /** 升级输出尾巴（版本行显示最近一行进度） */
+    outputFor: (agentId: string) => sessions[agentId]?.output ?? '',
     upgradingAgentIds,
     notices,
     unreadCount,
@@ -156,6 +171,7 @@ export function useUpgradeStatus() {
     setNoticePanelOpen,
     markRead,
     clearAll,
+    stopUpgrade,
     refresh: poll,
     /** 注入「某 Agent 升级结束」回调（重拉名册）；引用稳定，可安全放依赖数组 */
     setOnSettled: useCallback((fn: (agentId: string, exitCode: number | null) => void) => {

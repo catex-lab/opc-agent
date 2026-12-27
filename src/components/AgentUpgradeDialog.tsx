@@ -31,6 +31,7 @@ export function AgentUpgradeDialog({ agent, onClose, onStarted }: AgentUpgradeDi
   const dialogRef = useModalA11y({ open: true, onClose });
   const [command, setCommand] = useState('');
   const [confirmToken, setConfirmToken] = useState('');
+  const [installPrefix, setInstallPrefix] = useState('');
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
 
@@ -43,6 +44,7 @@ export function AgentUpgradeDialog({ agent, onClose, onStarted }: AgentUpgradeDi
         const d = (await r.json().catch(() => ({}))) as {
           command?: string;
           confirmToken?: string;
+          installPrefix?: string;
           error?: string;
         };
         if (cancelled) return;
@@ -50,6 +52,7 @@ export function AgentUpgradeDialog({ agent, onClose, onStarted }: AgentUpgradeDi
         else {
           setCommand(String(d.command ?? ''));
           setConfirmToken(String(d.confirmToken ?? ''));
+          setInstallPrefix(String(d.installPrefix ?? ''));
         }
       })
       .catch(() => undefined);
@@ -136,6 +139,15 @@ export function AgentUpgradeDialog({ agent, onClose, onStarted }: AgentUpgradeDi
           >
 {command || 'npm i -g <pkg>@<version>'}
           </pre>
+          {installPrefix && (
+            <p
+              className="break-all text-caption"
+              style={{ color: 'var(--td-text-color-placeholder)' }}
+              data-upgrade-prefix
+            >
+              {t('upgrade.terminal.prefix', { path: installPrefix })}
+            </p>
+          )}
           <p className="flex items-start gap-1.5 text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
             <AlertTriangle size={13} className="mt-0.5 shrink-0" style={{ color: 'var(--td-warning-color)' }} />
             {t('upgrade.terminal.confirmNoteSilent')}

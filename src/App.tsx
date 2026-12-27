@@ -674,6 +674,8 @@ function AppContent({
                     onAvatarChanged={registry.load}
                     onRequestRefresh={registry.load}
                     upgrading={upgradeStatus.isUpgrading(detailAgent.id)}
+                    upgradeOutput={upgradeStatus.outputFor(detailAgent.id)}
+                    onCancelUpgrade={id => void upgradeStatus.stopUpgrade(id)}
                     onUpgradeStarted={upgradeStatus.refresh}
                   />
                 ) : currentSession ? (

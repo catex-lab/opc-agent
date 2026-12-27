@@ -17,6 +17,7 @@ import './lib/temp-data-dir.js';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
@@ -24,11 +25,15 @@ import {
   __resetUpgradeRunnerForTest,
   __setUpgradeClockForTest,
   __setUpgradeSpawnerForTest,
+  __setUpgradeTimeoutForTest,
   getUpgradeState,
+  inferNpmPrefix,
   previewUpgrade,
   setUpgradeExitHook,
   startUpgrade,
   stopUpgrade,
+  verifyUpgradeOutcome,
+  type UpgradeExitMeta,
 } from '../server/agents/upgradeRunner.js';
 
 const failures: string[] = [];
@@ -271,6 +276,100 @@ console.log('\n[1b] 确认令牌 / 版本锁定 / env 收口');
     }
     resetRunner();
   }
+}
+
+// ================= [1c] 安装前缀 / 退出核对 / 超时 / 中止 =================
+console.log('\n[1c] 安装前缀与探测对齐 / 退出核对 / 超时 / 中止');
+{
+  // 反推 npm 前缀：Windows 前缀根有 node_modules；无 node_modules 推不出 → null
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-prefix-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'node_modules'));
+    const fakeBin = path.join(tmp, 'pi.cmd');
+    fs.writeFileSync(fakeBin, '');
+    eq(inferNpmPrefix(fakeBin), tmp, '有 node_modules 的前缀根可反推');
+    const other = path.join(tmp, 'other');
+    fs.mkdirSync(other);
+    const otherBin = path.join(other, 'pi.cmd');
+    fs.writeFileSync(otherBin, '');
+    eq(inferNpmPrefix(otherBin), null, '无 node_modules 的目录推不出前缀');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  ok(verifyUpgradeOutcome({ targetVersion: '1.12.0', afterVersion: '1.12.0' }).ok, '版本达到目标 → 成功');
+  ok(!verifyUpgradeOutcome({ targetVersion: '1.12.0', afterVersion: '1.10.0' }).ok, '版本未变 → 失败');
+  ok(verifyUpgradeOutcome({ targetVersion: '1.12.0', afterVersion: '1.12.1' }).ok, '超过目标 → 成功');
+  ok(!verifyUpgradeOutcome({ targetVersion: '1.12.0', afterVersion: undefined }).ok, '无版本号 → 失败');
+
+  // prefix 进命令原文与 spawn 参数（与探测到的 binaryPath 对齐）
+  resetRunner();
+  const pfx = 'C:\\Users\\demo\\hermes\\node';
+  const pvP = previewUpgrade('pi', '1.10.0', '1.12.0', pfx);
+  ok(
+    'command' in pvP && pvP.command === `npm i -g --prefix ${pfx} @earendil-works/pi-coding-agent@1.12.0`,
+    'preview 带 --prefix 命令原文',
+    'command' in pvP ? pvP.command : ''
+  );
+  const pvNull = previewUpgrade('pi', '1.10.0', '1.12.0', null);
+  ok('error' in pvNull && /npm 全局前缀/.test(pvNull.error), '推不出前缀 → 拒绝代跑', 'error' in pvNull ? pvNull.error : '');
+  const calls2: string[][] = [];
+  const kids2: FakeChild[] = [];
+  __setUpgradeSpawnerForTest((_f, args) => {
+    calls2.push(args);
+    const c = makeFakeChild();
+    kids2.push(c);
+    return c.child;
+  });
+  if ('error' in pvP) throw new Error('prefix preview failed');
+  const st = startUpgrade('pi', '1.10.0', pvP.confirmToken);
+  ok(!('error' in st) && st.started, '带前缀启动成功');
+  eq(
+    JSON.stringify(calls2[0]),
+    JSON.stringify(['i', '-g', '--prefix', pfx, '@earendil-works/pi-coding-agent@1.12.0']),
+    'npm 参数含 --prefix'
+  );
+  stopUpgrade();
+
+  // 超时：到点杀进程，退出钩子带 timedOut
+  resetRunner();
+  __setUpgradeTimeoutForTest(30);
+  const metas: Array<{ id: string; code: number | null; meta: UpgradeExitMeta }> = [];
+  setUpgradeExitHook((id, code, meta) => metas.push({ id, code, meta }));
+  const kids3: FakeChild[] = [];
+  __setUpgradeSpawnerForTest(() => {
+    const c = makeFakeChild();
+    kids3.push(c);
+    return c.child;
+  });
+  const t1 = startWithToken('pi', '1.10.0', '1.12.0');
+  ok(!('error' in t1) && t1.started, '超时用例启动');
+  await new Promise(r => setTimeout(r, 80));
+  ok(kids3[0].killCalls() > 0, '超时后调 kill');
+  ok(getUpgradeState('pi').output.includes('升级超时'), '输出写明升级超时');
+  kids3[0].exit(-1);
+  await new Promise(r => setTimeout(r, 20));
+  eq(metas.length, 1, '超时退出钩子触发一次');
+  ok(metas[0]?.meta?.timedOut === true, '退出钩子带 timedOut 标记');
+
+  // 用户中止：退出钩子带 cancelled（路由据此不写失败站内信）
+  resetRunner();
+  const metas2: Array<{ meta: UpgradeExitMeta }> = [];
+  setUpgradeExitHook((_id, _code, meta) => metas2.push({ meta }));
+  const kids4: FakeChild[] = [];
+  __setUpgradeSpawnerForTest(() => {
+    const c = makeFakeChild();
+    kids4.push(c);
+    return c.child;
+  });
+  const c1 = startWithToken('pi', '1.10.0', '1.12.0');
+  ok(!('error' in c1) && c1.started, '中止用例启动');
+  stopUpgrade('pi');
+  kids4[0].exit(-1073741510);
+  await new Promise(r => setTimeout(r, 20));
+  ok(metas2[0]?.meta?.cancelled === true, '用户中止 → 退出钩子带 cancelled');
+  setUpgradeExitHook(null);
+  __resetUpgradeRunnerForTest();
 }
 
 // ================= [2] 真服务端路由守卫 =================

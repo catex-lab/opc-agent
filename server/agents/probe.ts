@@ -177,6 +177,47 @@ export function findExecutable(
 }
 
 /**
+ * 与 `findExecutable` 同款搜索顺序，但返回**所有**命中路径（每个目录最多一个，
+ * 按 PATH 顺序去重）。
+ *
+ * 用途：详情页提示「同一命令装了多份」。用户手动升级了另一份（如 npm 全局
+ * 前缀 Roaming\npm），OPC 探测到的却是 PATH 更靠前的那份 —— 只给一个
+ * binaryPath 看不出还有别的副本，升级后版本不变就会显得莫名其妙。
+ * 只读 stat，不发散；调用方负责缓存。
+ */
+export function findAllExecutablePaths(
+  cmd: string | string[],
+  extraDirs: string[] = [],
+  extraExts: string[] = []
+): string[] {
+  const names = Array.isArray(cmd) ? cmd : [cmd];
+  const dirs = [
+    ...(process.env.PATH || '').split(isWindows ? ';' : ':'),
+    ...extraDirs,
+  ].filter(Boolean);
+  const exts = pathExts(extraExts);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const name of names) {
+    if (name.includes('/') || name.includes('\\')) continue;
+    for (const dir of dirs) {
+      for (const ext of exts) {
+        const candidate = path.join(dir, name + ext);
+        if (!isFile(candidate)) continue;
+        const resolved = path.resolve(candidate);
+        const key = isWindows ? resolved.toLowerCase() : resolved;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(resolved);
+        }
+        break; // 同一目录命中一个即可（避免 pi 与 pi.cmd 被当成两份安装）
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * 与 `findExecutable` 相同，但跳过路径中含 `skipDirSegment` 的目录。
  *
  * 为什么单独一个函数（不改缓存键）：2026-12-23 实测 VS Code 会在 PATH 更靠前的位置放

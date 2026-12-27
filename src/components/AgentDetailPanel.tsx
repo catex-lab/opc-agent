@@ -1,4 +1,4 @@
-import { ChevronLeft, MessageSquarePlus, Pencil, RotateCw, Trash2 } from 'lucide-react';
+import { ChevronLeft, MessageSquarePlus, Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { MessagePlugin } from 'tdesign-react';
 import { AgentAvatar } from './AgentAvatar';
@@ -46,6 +46,10 @@ interface AgentDetailPanelProps {
   onRequestRefresh?: () => void;
   /** 本 Agent 是否正在后台静默升级（版本行闪烁箭头） */
   upgrading?: boolean;
+  /** 升级输出尾巴（版本行显示最近一行进度；不传则只显示「升级中」） */
+  upgradeOutput?: string;
+  /** 中止本 Agent 的后台升级 */
+  onCancelUpgrade?: (agentId: string) => void;
   /** 静默升级启动后触发状态轮询 */
   onUpgradeStarted?: () => void;
 }
@@ -88,6 +92,8 @@ export function AgentDetailPanel({
   /** P1：canary 触发后刷新名册（把 checking/结论带回来） */
   onRequestRefresh,
   upgrading,
+  upgradeOutput,
+  onCancelUpgrade,
   onUpgradeStarted,
   onAvatarChanged,
 }: AgentDetailPanelProps) {
@@ -95,6 +101,20 @@ export function AgentDetailPanel({
   const avail = agent.status.availability;
   const meta = agentStatusViewOf(agent);
   const canChat = avail === 'ready';
+  // M5：只有持有常驻进程的适配器（ACP 的 RPC/MCP 子进程、SDK 的会话池）
+  // 才有「重启连接」可言；CLI 类每轮临时 spawn，入口不显示（避免空动作）。
+  const canRestart = agent.kind === 'acp' || agent.kind === 'sdk';
+  const handleRestart = () => {
+    void api
+      .post(`/api/agents/${encodeURIComponent(agent.id)}/restart`)
+      .then(() => {
+        MessagePlugin.success('已重启连接，下一轮会用新进程');
+        onRequestRefresh?.();
+      })
+      .catch(err =>
+        MessagePlugin.error(`重启失败：${err instanceof Error ? err.message : String(err)}`)
+      );
+  };
   // A114：自建 Agent 才有删除。内置条目是编译进应用的，只能从列表移除
   //（隐藏状态可恢复，可在「+ → 获取 Agent」里加回来）。
   const canDelete = !!agent.custom && !!onDeleteCustom;
@@ -313,28 +333,9 @@ export function AgentDetailPanel({
               <MessageSquarePlus size={16} />
               {canChat ? '发消息' : '当前不可对话'}
             </TcButton>
-            {/* M5：「重启进程」——回收该 Agent 的常驻 CLI 进程并重建。
-                放在「发消息」旁边而不是「⋯」菜单里：用户找它时通常正因为
-                这个 Agent 状态不对（进程卡死、凭据换了没生效），藏在菜单里
-                等于没有。服务端在还有任务在跑时返回 409，这里原样报出来。 */}
-            <TcButton
-              intent="secondary"
-              className="mt-4 ml-2"
-              data-agent-restart
-              onClick={() => {
-                void api
-                  .post(`/api/agents/${encodeURIComponent(agent.id)}/restart`)
-                  .then(() => MessagePlugin.success('已重启，下一轮会用新进程'))
-                  .catch(err =>
-                    MessagePlugin.error(
-                      `重启失败：${err instanceof Error ? err.message : String(err)}`
-                    )
-                  );
-              }}
-            >
-              <RotateCw size={16} />
-              重启进程
-            </TcButton>
+            {/* M5：「重启连接」入口已移到「基本信息」卡头、且只对持有常驻进程的
+                适配器（ACP / SDK）显示。CLI 类每轮临时起子进程，没有常驻进程可
+                重启 —— 摆在这里既抢「发消息」的主视觉，又是个空动作。 */}
             {!canChat && (
               <p
                 className="mt-2 max-w-[420px] text-center text-secondary"
@@ -361,6 +362,9 @@ export function AgentDetailPanel({
             checkingUpdate={checkingUpdate}
             onUpgrade={() => setUpgradeOpen(true)}
             upgrading={upgrading}
+            upgradeOutput={upgradeOutput}
+            onCancelUpgrade={onCancelUpgrade}
+            onRestart={canRestart ? handleRestart : undefined}
             onOpenCredential={onOpenCredential}
           />
 

@@ -47,7 +47,14 @@ function agentsFixture() {
       id: 'pi', name: 'Pi', vendor: 'Earendil Works', kind: 'cli',
       capabilities: ['chat', 'code'], description: 'fixture',
       command: 'pi', installHint: 'fixture',
-      status: { availability: 'ready', installed: true, version: '1.6.1', probedAt: ago(5 * MIN) },
+      status: {
+        availability: 'ready', installed: true, version: '1.6.1', probedAt: ago(5 * MIN),
+        binaryPath: 'C:\\Users\\x\\AppData\\Local\\hermes\\node\\pi.CMD',
+      },
+      installPaths: [
+        'C:\\Users\\x\\AppData\\Local\\hermes\\node\\pi.CMD',
+        'C:\\Users\\x\\AppData\\Roaming\\npm\\pi.cmd',
+      ],
       update: {
         verdict: 'update-available', mode: 'npm', installedVersion: '1.6.1', latestVersion: '1.7.0',
         source: 'npm @earendil-works/pi-coding-agent', checkedAt: ago(23 * MIN),
@@ -172,6 +179,9 @@ console.log('\n[1] 有更新（pi）：橙徽标 + 官方版本 + 行内检查�
   const srcTitle = (await page.locator('[data-version-update-source]').first().getAttribute('title')) || '';
   ok(srcTitle.includes('来源 npm @earendil-works/pi-coding-agent'), '来源包名在悬浮证据里', srcTitle.trim());
   ok((await page.locator('[data-version-recheck]').count()) === 0, '健康结论不给重查按钮（TTL 内没有可重查的失败）');
+  const extra = (await textOf(page, '[data-agent-extra-installs]')) || '';
+  ok(extra.includes('另有安装') && extra.includes('Roaming\\npm\\pi.cmd'), '多份安装提示「另有安装」及另一份路径', extra.trim());
+  ok(!extra.includes('hermes'), 'OPC 实际使用的那份不重复列进「另有安装」');
   ok(errors.length === 0, '页面无运行时异常', errors.slice(0, 2).join(' / '));
   await ctx.close();
 }
@@ -222,12 +232,13 @@ console.log('\n[4] 检查失败（opencode）：红徽标 + 原因 + 上次成�
   await ctx.close();
 }
 
-console.log('\n[5] vendor 跟随型（codex）：徽标 + 「随 OPC 发版升级」说明');
+console.log('\n[5] vendor 跟随型（codex）：徽标说明「随 OPC 发版升级」+ 官方最新版');
 {
   const { ctx, page } = await openDetail('codex');
   const badge = await textOf(page, '[data-version-badge="update-available"]');
-  ok(badge.includes('v0.172.0'), 'vendor 徽标对照官方最新', badge.trim());
-  const srcTitle = (await page.locator('[data-version-update-source]').first().getAttribute('title')) || '';
+  ok(badge.includes('随 OPC 发版升级') && badge.includes('v0.172.0'), 'vendor 徽标说明随发版升级并给出官方版本', badge.trim());
+  ok(!badge.includes('有更新'), 'vendor 不再显示诱导性的「有更新」');
+  const srcTitle = (await page.locator('[data-version-badge="update-available"]').first().getAttribute('title')) || '';
   ok(srcTitle.includes('随 OPC Agent 发版升级'), '升级动作方说清是发版不是用户（悬浮）', srcTitle.trim());
   await ctx.close();
 }

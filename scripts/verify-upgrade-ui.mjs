@@ -87,7 +87,7 @@ const server = createServer(async (req, res) => {
       previewCalls++;
       const agentId = query.get('agentId');
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      if (agentId === 'pi') res.end(JSON.stringify({ command: PI_CMD, targetVersion: '1.6.2', confirmToken: 'tok-ui-fixture', expiresAt: Date.now() + 120000 }));
+      if (agentId === 'pi') res.end(JSON.stringify({ command: PI_CMD, targetVersion: '1.6.2', confirmToken: 'tok-ui-fixture', expiresAt: Date.now() + 120000, installPrefix: 'C:\\Users\\x\\hermes\\node' }));
       else res.end(JSON.stringify({ error: '该 Agent 没有可核实的升级来源，不代跑' }));
       return;
     }
@@ -200,6 +200,8 @@ console.log('\n[2] 跳过 = 取消，徽标原样，下次还会问');
   );
   ok(previewCalls === previewBefore + 1, '确认框取了命令原文（先展示再执行）');
   ok((await page.locator('[data-upgrade-skip]').count()) === 1, '有「跳过」按钮');
+  const prefixText = (await page.locator('[data-upgrade-prefix]').first().textContent().catch(() => '')) || '';
+  ok(prefixText.includes('hermes\\node'), '确认框显示安装位置（与 OPC 使用的程序一致）', prefixText.trim());
 
   await page.locator('[data-upgrade-skip]').first().click();
   await page.waitForTimeout(400);
@@ -231,6 +233,7 @@ console.log('\n[3] 确认 → 弹窗消失 → 版本行闪烁 → 复检翻绿'
   const upgradingText = (await page.locator('[data-version-badge="upgrading"]').first().textContent()) ?? '';
   ok(upgradingText.includes('升级中'), '版本行显示闪烁升级箭头', upgradingText.trim());
   ok((await page.locator('.tc-ver-spin').count()) >= 1, '升级箭头是旋转动画');
+  ok((await page.locator('[data-version-upgrade-cancel]').count()) === 1, '升级中可点「中止升级」');
 
   await page.waitForSelector('[data-version-check="up-to-date"]', { timeout: 15000 });
   const badge = (await page.locator('[data-version-badge="up-to-date"]').first().textContent()) ?? '';

@@ -34,6 +34,7 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 const server = read('server/routes/agent-roster.ts');
 const panel = read('src/components/AgentDetailPanel.tsx');
+const sections = read('src/components/AgentDetailSections.tsx');
 
 // ---- 1. 路由与实现 ----
 ok(/app\.post\('\/api\/agents\/:agentId\/restart'/.test(server), '[1] 服务端注册 POST /api/agents/:agentId/restart');
@@ -51,20 +52,30 @@ ok(/activeRunIds/.test(server), '[5] 409 里带回具体 runId，用户能定位
 ok(/status\(404\)/.test(server), '[6] 不存在的 Agent 返回 404');
 ok(/isValidAgentId\(agentId\)/.test(server), '[7] 非法 id 先挡（400）');
 
-// ---- 4. 前端入口 ----
-ok(/data-agent-restart/.test(panel), '[8] 详情页有重启入口');
-ok(/intent="secondary"/.test(panel), '[9] 是次级按钮（不抢「发消息」的主档）');
+// ---- 4. 前端入口：移到「基本信息」卡头，只对常驻型适配器显示 ----
+ok(/data-agent-restart/.test(sections), '[8] 基本信息卡头有重启连接入口');
+ok(/重启连接/.test(sections), '[9] 文案是「重启连接」（不谎称重启不存在的进程）');
+ok(
+  /\{onRestart && \(/.test(sections),
+  '[10] 入口按 onRestart 条件渲染（CLI 类不传 → 不显示）',
+);
+ok(
+  /const canRestart = agent\.kind === 'acp' \|\| agent\.kind === 'sdk'/.test(panel),
+  '[11] 仅 ACP / SDK（持有常驻进程）可重启；CLI 类隐藏',
+);
+ok(/onRestart=\{canRestart \? handleRestart : undefined\}/.test(panel), '[12] 面板按能力传 onRestart');
 ok(
   /\/api\/agents\/\$\{encodeURIComponent\(agent\.id\)\}\/restart/.test(panel),
-  '[10] 前端路径与后端一致',
+  '[13] 前端路径与后端一致',
 );
+ok(!/data-agent-restart/.test(panel), '[14] 头部主操作区不再有旧「重启进程」按钮（太丑且误导）');
 
 // ---- 5. 反向探针 ----
 const mutated = server.replace(/status\(409\)/, 'status(200)');
-ok(mutated !== server, '[11] 反向探针：变异确实改到了源码', '没匹配上，探针无效');
+ok(mutated !== server, '[15] 反向探针：变异确实改到了源码', '没匹配上，探针无效');
 ok(
   !/status\(409\)/.test(mutated),
-  '[12] 反向探针：删掉 409 后 [4] 会变红（证明断言真的会失败）',
+  '[16] 反向探针：删掉 409 后 [4] 会变红（证明断言真的会失败）',
 );
 
 console.log(`\n${'='.repeat(60)}`);

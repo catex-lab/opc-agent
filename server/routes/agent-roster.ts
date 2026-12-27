@@ -29,12 +29,14 @@ import { startSseHeartbeat } from '../sse-heartbeat.js';
 // 升级代管（2026-11-29 用户拍板）：与登录代管同构的可见终端管线
 import {
   getUpgradeState,
+  inferNpmPrefix,
   previewUpgrade,
   resolveUpgradePkg,
   setUpgradeExitHook,
   startUpgrade,
   stopUpgrade,
   stopAllUpgrades,
+  verifyUpgradeOutcome,
 } from '../agents/upgradeRunner.js';
 import {
   clearUpgradeNotices,
@@ -208,9 +210,20 @@ export function registerAgentRosterRoutes(app: Express): void {
   // 退出码 0 → 重新探测 + 强制重查版本结论（结论以探测为准，不解析输出猜）；
   // 非 0 → 写一条站内信（左下角提醒），用户可能已离开详情页。
   // 路由同样必须注册在 /api/agents/:agentId 之前。
-  setUpgradeExitHook((agentId, code) => {
+  setUpgradeExitHook((agentId, code, meta) => {
+    // 用户主动中止：不算失败，不写「升级失败」站内信（旧实现会把 Ctrl+C 的
+    // 非零退出码当失败报出来）。
+    if (meta.cancelled) return;
+    const name = registry.get(agentId)?.name ?? agentId;
+    if (meta.timedOut) {
+      pushUpgradeNotice({
+        agentId,
+        title: `${name} 升级超时`,
+        body: '升级进程超过 10 分钟未完成，已中止。可稍后重试，或按官方渠道手动升级。',
+      });
+      return;
+    }
     if (code !== 0) {
-      const name = registry.get(agentId)?.name ?? agentId;
       pushUpgradeNotice({
         agentId,
         title: `${name} 升级失败`,
@@ -221,6 +234,19 @@ export function registerAgentRosterRoutes(app: Express): void {
     void (async () => {
       await registry.probeSingle(agentId, { timeoutMs: 60_000 });
       await registry.refreshVersionCheck(agentId);
+      // 退出码 0 ≠ 版本真的变了：核对重探后的版本，没变就明说（装到了别处）。
+      const after = registry.get(agentId)?.status;
+      const outcome = verifyUpgradeOutcome({
+        targetVersion: meta.targetVersion,
+        afterVersion: after?.version,
+      });
+      if (!outcome.ok) {
+        pushUpgradeNotice({
+          agentId,
+          title: `${name} 升级后版本未变化`,
+          body: `升级命令已执行，但 OPC 仍检测到 v${after?.version ?? '未知'}（目标 v${meta.targetVersion}）。实际使用：${after?.binaryPath ?? '未知位置'}；本次安装位置：${meta.prefix ?? '默认 npm 全局目录'}。可能装到了另一份安装。`,
+        });
+      }
     })().catch(() => {});
   });
 
@@ -252,6 +278,11 @@ export function registerAgentRosterRoutes(app: Express): void {
       if (!isValidAgentId(agentId)) return res.status(400).json({ error: 'agentId 非法' });
       if (!registry.hasAgent(agentId)) return res.status(404).json({ error: 'Agent 不存在' });
       const installedVersion = registry.get(agentId)?.status?.version;
+      // 安装前缀必须与 OPC 实际使用的二进制对齐：探测到 binaryPath 时反推
+      // npm 全局前缀（推不出传 null 让守卫拒绝，不写默认目录）；没探测到
+      // binaryPath 时传 undefined 沿用默认 npm 全局目录（老行为）。
+      const usedPath = registry.get(agentId)?.status?.binaryPath;
+      const prefix = usedPath ? inferNpmPrefix(usedPath) : undefined;
       // 先过守卫（无源 / vendor / 脚本安装）再联网解析确切目标版本
       const guard = resolveUpgradePkg(agentId, installedVersion);
       if ('error' in guard) return res.status(400).json({ error: guard.error });
@@ -259,7 +290,7 @@ export function registerAgentRosterRoutes(app: Express): void {
       if ('error' in latest) {
         return res.status(502).json({ error: `无法确认目标版本（${latest.error}），请稍后重试` });
       }
-      const preview = previewUpgrade(agentId, installedVersion, latest.version);
+      const preview = previewUpgrade(agentId, installedVersion, latest.version, prefix);
       if ('error' in preview) return res.status(400).json({ error: preview.error });
       // 一次性确认令牌 + 命令原文：start 必须原样带回令牌
       res.json({
@@ -267,6 +298,8 @@ export function registerAgentRosterRoutes(app: Express): void {
         targetVersion: preview.targetVersion,
         confirmToken: preview.confirmToken,
         expiresAt: preview.expiresAt,
+        ...(usedPath ? { usedPath } : {}),
+        ...(prefix ? { installPrefix: prefix } : {}),
       });
     } catch (error: any) {
       console.error('[UpgradeRunner] Preview error:', error);

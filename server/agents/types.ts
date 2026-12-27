@@ -721,6 +721,11 @@ export interface AgentInfo extends AgentDescriptor {
    * 「5 分钟前的探测」和「6 小时前的检查」搅成同一份新鲜度。
    */
   update?: AgentUpdateCheck;
+  /**
+   * 同一命令在 PATH 中的全部安装路径（仅当多于一份时下发；npm 来源的 CLI 条目）。
+   * 详情页据此提示「另有安装」，避免用户手动升级了另一份而 OPC 读到的还是旧份。
+   */
+  installPaths?: string[];
 }
 
 // ============= 调用上下文 =============

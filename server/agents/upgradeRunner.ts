@@ -34,10 +34,12 @@
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
+import path from 'node:path';
 import { findDef } from './definitions.js';
-import { parseVersion, resolveUpdateSourcePkg } from './versionCheck.js';
+import { compareVersions, parseVersion, resolveUpdateSourcePkg } from './versionCheck.js';
 import { agentChildEnv } from '../child-env.js';
 
 // 双形态解析基址：与 claude-sdk.ts / loginRunner.ts 同款。打包态 CJS 下
@@ -46,6 +48,87 @@ import { agentChildEnv } from '../child-env.js';
 declare const __filename: string | undefined;
 
 const OUTPUT_TAIL_BYTES = 64 * 1024;
+
+/**
+ * 升级进程最长运行时间（10 分钟）。
+ *
+ * npm registry 卡住时进程既不退出也不报错，旧实现会让「升级中」永远转下去
+ * （2026-12-27 实测：npm 直连 registry.npmjs.org 反复 ECONNRESET，挂了 10 分钟
+ * 仍 running）。到点自动中止并写站内信；测试可注入更短值。
+ */
+export const UPGRADE_TIMEOUT_MS = 10 * 60 * 1000;
+let upgradeTimeoutMs = UPGRADE_TIMEOUT_MS;
+
+/** 退出钩子附加事实：目标版本 / 安装前缀 / 是否超时或被用户中止 */
+export interface UpgradeExitMeta {
+  command: string;
+  targetVersion: string;
+  /** 显式传给 npm 的全局前缀（探测到的安装位置）；缺省 = 默认 npm 全局目录 */
+  prefix?: string;
+  timedOut?: boolean;
+  cancelled?: boolean;
+}
+
+/**
+ * 从探测到的可执行文件路径反推 npm 全局前缀。
+ *
+ * 为什么必须反推：探测/聊天按 PATH 解析二进制（本机 pi 在 hermes\node、
+ * deveco 在 WorkBuddy node 目录），而 `npm i -g` 默认写 PATH 里第一个 npm
+ * 的前缀（Roaming\npm）—— 装完探测读到的还是旧那份，表现为「升级成功但
+ * 版本没变」。升级命令显式带 `--prefix <探测到的前缀>` 才能装到 OPC 实际
+ * 使用的那一份。
+ *
+ * 判据只认目录事实（Windows 前缀根有 node_modules；Unix 是 <prefix>/bin +
+ * <prefix>/lib/node_modules），推不出返回 null 由调用方拒绝代跑，不瞎猜。
+ */
+export function inferNpmPrefix(binaryPath: string | undefined | null): string | null {
+  if (!binaryPath) return null;
+  try {
+    const dir = path.dirname(path.resolve(binaryPath));
+    if (process.platform === 'win32') {
+      return fs.statSync(path.join(dir, 'node_modules')).isDirectory() ? dir : null;
+    }
+    if (path.basename(dir) === 'bin') {
+      const prefix = path.dirname(dir);
+      if (fs.statSync(path.join(prefix, 'lib', 'node_modules')).isDirectory()) return prefix;
+    }
+    return fs.statSync(path.join(dir, 'node_modules')).isDirectory() ? dir : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 命令原文里的单个参数：含空白或引号时加双引号（与 spawn 参数语义一致） */
+function quoteShellArg(value: string): string {
+  return /[\s"]/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value;
+}
+
+/** 升级命令原文的唯一拼装点（preview 展示 / start 重算比对 / spawn 参数同源） */
+export function buildUpgradeCommand(pkg: string, targetVersion: string, prefix?: string): string {
+  return `npm i -g${prefix ? ` --prefix ${quoteShellArg(prefix)}` : ''} ${pkg}@${targetVersion}`;
+}
+
+/**
+ * 升级退出后的版本核对（纯函数，闸门直接断言）。
+ *
+ * 退出码 0 不等于版本真的变了：npm 可能装到了另一个前缀。只有重探后的
+ * 版本 >= 目标版本才算成功；否则必须给出明确原因（不静默假成功）。
+ */
+export function verifyUpgradeOutcome(input: {
+  targetVersion: string;
+  afterVersion?: string;
+}): { ok: boolean; reason?: string } {
+  const { targetVersion, afterVersion } = input;
+  if (!afterVersion) return { ok: false, reason: '升级后没有探测到版本号' };
+  const cmp = compareVersions(afterVersion, targetVersion);
+  if (cmp === null) {
+    return afterVersion === targetVersion
+      ? { ok: true }
+      : { ok: false, reason: `升级后版本仍为 v${afterVersion}（目标 v${targetVersion}）` };
+  }
+  if (cmp < 0) return { ok: false, reason: `升级后版本仍为 v${afterVersion}（目标 v${targetVersion}）` };
+  return { ok: true };
+}
 
 export interface UpgradeRunnerState {
   agentId: string | null;
@@ -71,6 +154,11 @@ interface Session {
     write(data: string): void;
     kill(): void;
   } | null;
+  /** 本轮升级的目标/前缀/中止原因（退出钩子据此复检与写站内信） */
+  meta: UpgradeExitMeta;
+  timer: ReturnType<typeof setTimeout> | null;
+  timedOut: boolean;
+  cancelled: boolean;
 }
 
 function idleState(): UpgradeRunnerState {
@@ -91,7 +179,7 @@ const sessions = new Map<string, Session>();
 let lastStartedId: string | null = null;
 
 /** 退出钩子：路由层注入（0 → 重探 + 强制重查；非 0 → 站内信） */
-let exitHook: ((agentId: string, exitCode: number | null) => void) | null = null;
+let exitHook: ((agentId: string, exitCode: number | null, meta: UpgradeExitMeta) => void) | null = null;
 
 function sessionOf(agentId: string): Session {
   let session = sessions.get(agentId);
@@ -102,10 +190,57 @@ function sessionOf(agentId: string): Session {
       outputTail: '',
       listeners: new Set(),
       current: null,
+      meta: { command: '', targetVersion: '' },
+      timer: null,
+      timedOut: false,
+      cancelled: false,
     };
     sessions.set(agentId, session);
   }
   return session;
+}
+
+/** 清理超时定时器（退出/中止/重置都要清，避免悬空定时器杀下一轮） */
+function clearSessionTimer(session: Session): void {
+  if (session.timer) {
+    clearTimeout(session.timer);
+    session.timer = null;
+  }
+}
+
+/** 回收当前子进程；Windows 的 PTY 额外按 pid 杀整棵树（npm 会再拉孙进程） */
+function killSessionCurrent(session: Session): void {
+  const cur = session.current;
+  if (!cur) return;
+  try {
+    cur.kill();
+  } catch {
+    /* 已退出 */
+  }
+  if (process.platform === 'win32' && cur.kind === 'pty' && cur.pid) {
+    try {
+      spawn('taskkill', ['/pid', String(cur.pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+    } catch {
+      /* 尽力而为：pid 已退场时 taskkill 会自己失败 */
+    }
+  }
+}
+
+/** 启动超时定时器：到点标记超时并中止，退出回调随后写站内信 */
+function armSessionTimer(session: Session): void {
+  clearSessionTimer(session);
+  const ms = upgradeTimeoutMs;
+  if (!(ms > 0)) return;
+  session.timer = setTimeout(() => {
+    if (!session.state.running) return;
+    session.timedOut = true;
+    pushOutput(session, '\r\n[升级超时，已中止]\r\n');
+    killSessionCurrent(session);
+  }, ms);
+  session.timer.unref?.();
 }
 
 function setState(session: Session, patch: Partial<UpgradeRunnerState>): void {
@@ -155,7 +290,9 @@ export function subscribeUpgradeOutput(agentId: string, cb: (chunk: string) => v
 export function stopUpgrade(agentId?: string): void {
   const targets = agentId ? [sessionOf(agentId)] : [...sessions.values()];
   for (const session of targets) {
-    session.current?.kill();
+    clearSessionTimer(session);
+    if (session.state.running) session.cancelled = true;
+    killSessionCurrent(session);
     session.current = null;
     if (session.state.running) setState(session, { running: false });
   }
@@ -164,19 +301,9 @@ export function stopUpgrade(agentId?: string): void {
 /** 应用退出：停全部 + Windows 按 pid 杀整棵树（npm 孙进程） */
 export function stopAllUpgrades(): void {
   for (const session of sessions.values()) {
-    const cur = session.current;
-    if (!cur) continue;
-    cur.kill();
-    if (process.platform === 'win32' && cur.pid) {
-      try {
-        spawn('taskkill', ['/pid', String(cur.pid), '/T', '/F'], {
-          stdio: 'ignore',
-          windowsHide: true,
-        });
-      } catch {
-        /* 尽力而为：pid 已退场时 taskkill 会自己失败 */
-      }
-    }
+    clearSessionTimer(session);
+    if (session.state.running) session.cancelled = true;
+    killSessionCurrent(session);
     session.current = null;
     if (session.state.running) setState(session, { running: false });
   }
@@ -205,6 +332,8 @@ export interface UpgradeConfirmRecord {
   agentId: string;
   command: string;
   targetVersion: string;
+  /** 预览时按探测到的安装位置反推的 npm 前缀；缺省 = 默认全局目录 */
+  prefix?: string;
   expiresAt: number;
 }
 
@@ -212,7 +341,12 @@ export interface UpgradeConfirmRecord {
 const confirmTokens = new Map<string, UpgradeConfirmRecord>();
 let nowFn: () => number = () => Date.now();
 
-function issueConfirmToken(agentId: string, command: string, targetVersion: string): {
+function issueConfirmToken(
+  agentId: string,
+  command: string,
+  targetVersion: string,
+  prefix?: string
+): {
   confirmToken: string;
   expiresAt: number;
 } {
@@ -221,7 +355,13 @@ function issueConfirmToken(agentId: string, command: string, targetVersion: stri
   for (const [k, v] of confirmTokens) if (v.expiresAt < now) confirmTokens.delete(k);
   const confirmToken = randomBytes(24).toString('hex');
   const expiresAt = now + UPGRADE_CONFIRM_TTL_MS;
-  confirmTokens.set(confirmToken, { agentId, command, targetVersion, expiresAt });
+  confirmTokens.set(confirmToken, {
+    agentId,
+    command,
+    targetVersion,
+    ...(prefix ? { prefix } : {}),
+    expiresAt,
+  });
   return { confirmToken, expiresAt };
 }
 
@@ -250,43 +390,58 @@ export function resolveUpgradePkg(
 function resolveUpgradeCommand(
   agentId: string,
   installedVersion?: string,
-  targetVersion?: string
-): { command: string; pkg: string; targetVersion: string } | { error: string } {
+  targetVersion?: string,
+  prefix?: string | null
+): { command: string; pkg: string; targetVersion: string; prefix?: string } | { error: string } {
   // install 信息合并在 descriptor.install（AGENT_DEFS 模块加载时合并），
   // 不在 def 顶层——读错层级等于没有守卫（2026-11-29 实测教训）。
   const resolved = resolveUpgradePkg(agentId, installedVersion);
   if ('error' in resolved) return resolved;
   const { pkg } = resolved;
+  // prefix === null：探测到了安装位置但推不出 npm 前缀 —— 拒绝代跑，
+  // 否则 npm 会写默认全局目录，重演「升级成功但版本没变」。
+  if (prefix === null) {
+    return { error: '无法从当前安装位置判断 npm 全局前缀，请用官方渠道升级（或重新探测后再试）' };
+  }
   const version = (targetVersion ?? '').trim();
   if (!VERSION_RE.test(version)) {
     return { error: '缺少确切的目标版本（不再使用 @latest：请先预览解析到的版本）' };
   }
-  return { command: `npm i -g ${pkg}@${version}`, pkg, targetVersion: version };
+  return {
+    command: buildUpgradeCommand(pkg, version, prefix ?? undefined),
+    pkg,
+    targetVersion: version,
+    ...(prefix ? { prefix } : {}),
+  };
 }
 
 /**
  * 「确认区」用：只算命令原文并签发一次性确认令牌，不拉进程——命令原文先展示再执行。
  * `targetVersion` 必须由调用方解析出确切版本（见 versionCheck.fetchLatestVersionForPkg）。
+ * `prefix` 由路由层按探测到的 binaryPath 反推（`inferNpmPrefix`）；缺省沿用默认 npm 前缀。
  */
 export function previewUpgrade(
   agentId: string,
   installedVersion: string | undefined,
-  targetVersion: string | undefined
+  targetVersion: string | undefined,
+  prefix?: string | null
 ):
-  | { command: string; targetVersion: string; confirmToken: string; expiresAt: number }
+  | { command: string; targetVersion: string; confirmToken: string; expiresAt: number; prefix?: string }
   | { error: string } {
-  const resolved = resolveUpgradeCommand(agentId, installedVersion, targetVersion);
+  const resolved = resolveUpgradeCommand(agentId, installedVersion, targetVersion, prefix);
   if ('error' in resolved) return resolved;
   const { confirmToken, expiresAt } = issueConfirmToken(
     agentId,
     resolved.command,
-    resolved.targetVersion
+    resolved.targetVersion,
+    resolved.prefix
   );
   return {
     command: resolved.command,
     targetVersion: resolved.targetVersion,
     confirmToken,
     expiresAt,
+    ...(resolved.prefix ? { prefix: resolved.prefix } : {}),
   };
 }
 
@@ -316,13 +471,18 @@ export function startUpgrade(
   if (record.agentId !== agentId) return { error: '确认令牌与 Agent 不匹配，请重新确认' };
   if (record.expiresAt < nowFn()) return { error: '确认令牌已过期，请重新预览确认' };
 
-  // 3) 重算命令，必须与令牌绑定的命令原文逐字一致
-  const resolved = resolveUpgradeCommand(agentId, installedVersion, record.targetVersion);
+  // 3) 重算命令，必须与令牌绑定的命令原文逐字一致（含预览时的安装前缀）
+  const resolved = resolveUpgradeCommand(
+    agentId,
+    installedVersion,
+    record.targetVersion,
+    record.prefix ?? undefined
+  );
   if ('error' in resolved) return resolved;
   if (resolved.command !== record.command) {
     return { error: '升级命令与确认时不一致，请重新预览确认' };
   }
-  const { command, pkg, targetVersion } = resolved;
+  const { command, pkg, targetVersion, prefix } = resolved;
 
   const session = sessionOf(agentId);
   // 同一 Agent 正在跑 → 复用（静默态下用户可能重复点徽标）
@@ -332,6 +492,13 @@ export function startUpgrade(
 
   lastStartedId = agentId;
   session.outputTail = '';
+  session.timedOut = false;
+  session.cancelled = false;
+  session.meta = {
+    command,
+    targetVersion,
+    ...(prefix ? { prefix } : {}),
+  };
   setState(session, {
     agentId,
     command,
@@ -340,14 +507,23 @@ export function startUpgrade(
     exitCode: null,
     output: '',
   });
+  armSessionTimer(session);
 
+  let exited = false;
   const onExit = (code: number | null) => {
+    if (exited) return;
+    exited = true;
+    clearSessionTimer(session);
     setState(session, { running: false, exitCode: code });
     pushOutput(session, `\r\n[进程已退出（退出码 ${code ?? '未知'}）]\r\n`);
     session.current = null;
     if (exitHook) {
       try {
-        exitHook(agentId, code);
+        exitHook(agentId, code, {
+          ...session.meta,
+          ...(session.timedOut ? { timedOut: true } : {}),
+          ...(session.cancelled ? { cancelled: true } : {}),
+        });
       } catch (err) {
         pushOutput(session, `[复检触发失败：${(err as Error).message}]\r\n`);
       }
@@ -355,7 +531,9 @@ export function startUpgrade(
   };
 
   const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const args = ['i', '-g', `${pkg}@${targetVersion}`];
+  // 安装前缀与探测到的 binaryPath 对齐（见 inferNpmPrefix）；参数顺序与
+  // buildUpgradeCommand 的命令原文一致：i -g [--prefix <prefix>] <pkg>@<version>
+  const args = ['i', '-g', ...(prefix ? ['--prefix', prefix] : []), `${pkg}@${targetVersion}`];
   // PTY 优先：彩色实时输出。Windows 的 .cmd 不能直接 CreateProcess，
   // 套 cmd /c（与登录代管「裸命令名」的可靠性同源）。
   if (!injectedSpawner) {
@@ -431,6 +609,7 @@ export function startUpgrade(
     setState(session, { pty: false });
     return { started: true, pty: false, command };
   } catch (err) {
+    clearSessionTimer(session);
     setState(session, { running: false, exitCode: -1 });
     pushOutput(session, `[拉起失败：${(err as Error).message}]\r\n`);
     session.current = null;
@@ -438,7 +617,9 @@ export function startUpgrade(
   }
 }
 
-export function setUpgradeExitHook(fn: ((agentId: string, exitCode: number | null) => void) | null): void {
+export function setUpgradeExitHook(
+  fn: ((agentId: string, exitCode: number | null, meta: UpgradeExitMeta) => void) | null
+): void {
   exitHook = fn;
 }
 
@@ -452,14 +633,21 @@ export function __setUpgradeSpawnerForTest(fn: SpawnerLike | null): void {
   injectedSpawner = fn;
 }
 
+/** @internal 闸门注入升级超时（验证到点中止，不真等 10 分钟） */
+export function __setUpgradeTimeoutForTest(ms: number | null): void {
+  upgradeTimeoutMs = typeof ms === 'number' && ms > 0 ? ms : UPGRADE_TIMEOUT_MS;
+}
+
 /** @internal 闸门清空会话态 */
 export function __resetUpgradeRunnerForTest(): void {
+  for (const session of sessions.values()) clearSessionTimer(session);
   sessions.clear();
   lastStartedId = null;
   injectedSpawner = null;
   exitHook = null;
   confirmTokens.clear();
   nowFn = () => Date.now();
+  upgradeTimeoutMs = UPGRADE_TIMEOUT_MS;
 }
 
 /** @internal 闸门注入时钟（验证令牌过期，不真等 2 分钟） */

@@ -9,6 +9,7 @@
  * 显式调用 probeAll(true) 才强制刷新。
  */
 
+import path from 'node:path';
 import { AGENT_DEFS, RETIRED_AGENT_IDS, findDef, eventSourceOf } from './definitions.js';
 import type { AgentDefinition } from './definitions.js';
 import { createProvider, AcpAdapter } from './adapters/index.js';
@@ -21,6 +22,7 @@ import { getModelsForAgent, mergeModelOptions, type ModelOption } from './modelC
 import { permissionSupportFor } from './permissions.js';
 // 版本更新检查（2026-11-29）：探测落地后异步触发；toInfo 只读缓存
 import { checkAgentUpdate, updateForAgent } from './versionCheck.js';
+import { findAllExecutablePaths } from './probe.js';
 import { toAgentInfo, unknownStatus, deriveDiagnostic } from './types.js';
 import { normalizeSessionCapabilities } from '../../shared/agent-capabilities.js';
 import type { StartupProbeMode } from '../../shared/startup-probe.js';
@@ -77,6 +79,10 @@ const PROBE_TTL_MS = 5 * 60 * 1000;
  * 结论：并发不是瓶颈，资源竞争才是 —— 保持 2，靠「声明预算 + 有限重试」解决误判。
  */
 const PROBE_CONCURRENCY = 2;
+
+/** 多份安装扫描缓存：60s 内不重复扫 PATH（轮询 3s 一次，不能每次全量 stat） */
+const INSTALL_PATHS_TTL_MS = 60_000;
+const installPathsCache = new Map<string, { at: number; paths: string[] }>();
 
 /**
  * 启动后延迟多久再开始全量探测。
@@ -370,6 +376,27 @@ class AgentRegistry {
    * 把 `permissionSupport` 挂在这里而不是 `toAgentInfo()`，是为了避免
    * `types.ts → permissions.ts → types.ts` 的循环依赖。
    */
+  /**
+   * 同一命令在 PATH 里的全部安装路径（去重、60s 缓存）。
+   *
+   * 只对「声明 npm 更新来源 + 已探测到二进制」的条目做：它们的升级若写到
+   * 另一份安装上，表现就是升级后版本不变；把多份路径如实下发给详情页提示。
+   */
+  private installPathsFor(id: string, status: AgentStatus): string[] | undefined {
+    const def = findDef(id);
+    if (!def?.updateSource || def.updateSource.kind !== 'npm') return undefined;
+    if (!status.installed || !status.binaryPath || !def.descriptor.command) return undefined;
+    const cached = installPathsCache.get(id);
+    const now = Date.now();
+    if (cached && now - cached.at < INSTALL_PATHS_TTL_MS) return cached.paths;
+    const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
+    let paths = findAllExecutablePaths(def.descriptor.command);
+    const detected = path.resolve(status.binaryPath);
+    if (!paths.some(p => norm(p) === norm(detected))) paths = [detected, ...paths];
+    installPathsCache.set(id, { at: now, paths });
+    return paths;
+  }
+
   private toInfo(
     id: string,
     descriptor: AgentDescriptor,
@@ -404,6 +431,10 @@ class AgentRegistry {
     // 版本更新检查（2026-11-29）：有源读缓存（首轮检查没回来就缺字段，UI 只显示
     // 本机版本，不装作已查）；无源给 no-source，UI 如实说明而不是「已是最新」。
     const update = updateForAgent(id, findDef(id));
+    // 同一命令在 PATH 里装了多份时如实下发（60s 缓存，避免每次轮询全量 stat）。
+    // 只对声明了 npm 更新来源、且已探测到二进制的 CLI 条目做 —— 那是升级
+    // 写错位置会直接表现为「升级后版本不变」的场景。
+    const installPaths = this.installPathsFor(id, status);
     // C1：能力声明失败也不能拖垮整份名册 —— 降级为全 unknown 并说明来源。
     let sessionCapabilities;
     try {
@@ -418,6 +449,7 @@ class AgentRegistry {
       ...(login ? { login } : {}),
       ...(logoUrl ? { logoUrl } : {}),
       ...(update ? { update } : {}),
+      ...(installPaths && installPaths.length > 1 ? { installPaths } : {}),
       ...(hosts && hosts.length > 0 ? { endpointHosts: hosts } : {}),
       ...(peers.length > 0 ? { familyPeers: peers } : {}),
       ...(hints?.localSiblings && hints.localSiblings.length > 0

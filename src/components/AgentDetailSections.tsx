@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Check, Info, Loader2, Minus, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Check, Info, Loader2, Minus, RefreshCw, RotateCw } from 'lucide-react';
 import { InstallCard } from './InstallCard';
 import { VendorComponentRow } from './VendorComponentCard';
 import { AgentCredentialEditor } from './AgentCredentialEditor';
@@ -76,6 +76,9 @@ export function AgentDetailSections({
   checkingUpdate,
   onUpgrade,
   upgrading,
+  upgradeOutput,
+  onCancelUpgrade,
+  onRestart,
   onOpenCredential,
 }: {
   agent: RegisteredAgent;
@@ -103,6 +106,12 @@ export function AgentDetailSections({
   onUpgrade?: (agentId: string) => void;
   /** 本 Agent 是否正在后台静默升级（版本行显示闪烁箭头） */
   upgrading?: boolean;
+  /** 升级输出尾巴（版本行显示最近一行进度） */
+  upgradeOutput?: string;
+  /** 中止本 Agent 的后台升级 */
+  onCancelUpgrade?: (agentId: string) => void;
+  /** 重启常驻连接（仅 ACP / SDK 适配器传入；CLI 类不显示入口） */
+  onRestart?: () => void;
   /** 跳设置页对应凭据行（`method:'key'` 的条目用） */
   onOpenCredential?: (agentId: string) => void;
   /**
@@ -290,7 +299,7 @@ export function AgentDetailSections({
       <section className="mt-6 first:mt-0">
         <div className="mb-2 flex items-center justify-between gap-3">
           <h3 className="tc-section-title">{t('agentDetail.section.basic')}</h3>
-          {onReprobe && (
+          {(onReprobe || onRestart) && (
             <div className="flex shrink-0 items-center gap-2">
               {probing && onCancelProbe && (
                 <TcButton
@@ -302,21 +311,34 @@ export function AgentDetailSections({
                   取消
                 </TcButton>
               )}
-              <TcButton
-                className="shrink-0"
-                onClick={() => onReprobe(agent.id)}
-                disabled={probing}
-                aria-busy={probing}
-                data-agent-reprobe
-                title="只探测当前条目，其他 Agent 的状态与时间戳保持不变"
-              >
-                {probing ? (
-                  <Loader2 size={14} className="animate-spin" />
-                ) : (
-                  <RefreshCw size={14} />
-                )}
-                {probing ? '探测中…' : '重新探测'}
-              </TcButton>
+              {onReprobe && (
+                <TcButton
+                  className="shrink-0"
+                  onClick={() => onReprobe(agent.id)}
+                  disabled={probing}
+                  aria-busy={probing}
+                  data-agent-reprobe
+                  title="只探测当前条目，其他 Agent 的状态与时间戳保持不变"
+                >
+                  {probing ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <RefreshCw size={14} />
+                  )}
+                  {probing ? '探测中…' : '重新探测'}
+                </TcButton>
+              )}
+              {onRestart && (
+                <TcButton
+                  className="shrink-0"
+                  onClick={onRestart}
+                  data-agent-restart
+                  title="回收常驻进程并按当前配置重建连接（有任务在跑时会拒绝）"
+                >
+                  <RotateCw size={14} />
+                  重启连接
+                </TcButton>
+              )}
             </div>
           )}
         </div>
@@ -421,6 +443,8 @@ export function AgentDetailSections({
                 checking={checkingUpdate}
                 onUpgrade={onUpgrade}
                 upgrading={upgrading}
+                upgradeOutput={upgradeOutput}
+                onCancelUpgrade={onCancelUpgrade}
               />
             }
           />
@@ -1134,41 +1158,99 @@ export function AgentDetailSections({
  * - **vendor 模式**（codex）徽标旁的说明固定「随 OPC 发版升级」——
  *   升级动作方是发版不是用户，不诱导自行升级 CLI 伴生件。
  */
+/** 升级输出里取最后一行有内容的文本（剥掉 ANSI 转义，版本行只显示一行进度） */
+function lastUpgradeLine(raw?: string): string {
+  if (!raw) return '';
+  const clean = raw.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g, '');
+  const lines = clean.split(/[\r\n]+/).map(s => s.trim()).filter(Boolean);
+  return (lines[lines.length - 1] ?? '').slice(0, 120);
+}
+
 function VersionValue({
   agent,
   onCheckUpdate,
   checking,
   onUpgrade,
   upgrading,
+  upgradeOutput,
+  onCancelUpgrade,
 }: {
   agent: RegisteredAgent;
   onCheckUpdate?: (agentId: string) => void;
   checking?: boolean;
   onUpgrade?: (agentId: string) => void;
   upgrading?: boolean;
+  upgradeOutput?: string;
+  onCancelUpgrade?: (agentId: string) => void;
 }): ReactNode {
   const { t } = useTranslation();
   const base = agent.status.version ? `v${agent.status.version}` : '未上报';
   const update = agent.update;
+  // 同一命令装了多份时，只提示「另有」那些 —— OPC 实际使用的那份在「技术信息 → 可执行文件」。
+  const extras = (agent.installPaths ?? []).filter(p => p !== agent.status.binaryPath);
 
   /**
    * 静默升级中（2026-11-29 夜）：升级态优先于检查结论显示——服务端还在跑，
    * 此刻的「有更新/已是最新」都是旧快照，不该冒充当前事实。箭头用旋转的
-   * RefreshCw 闪烁，附「升级中」，任务完成后由 exitHook 重探 + 重拉名册翻结论。
+   * RefreshCw 闪烁，附「升级中」与最近一行输出，可点「中止」；任务完成后由
+   * exitHook 重探 + 重拉名册翻结论。
    */
   if (upgrading) {
+    const tail = lastUpgradeLine(upgradeOutput);
     return (
-      <span data-version-check="upgrading">
-        {base}
-        <span className="tc-ver-badge tc-ver-badge--upgrading" title={t('agentDetail.ver.upgradingHint')} data-version-badge="upgrading">
-          <RefreshCw size={12} className="tc-ver-spin" />
-          {t('agentDetail.ver.upgrading')}
+      <span data-version-check="upgrading" className="inline-flex flex-col items-start gap-1">
+        <span className="inline-flex flex-wrap items-center gap-2">
+          {base}
+          <span
+            className="tc-ver-badge tc-ver-badge--upgrading"
+            title={tail ? `${t('agentDetail.ver.upgradingHint')}\n${tail}` : t('agentDetail.ver.upgradingHint')}
+            data-version-badge="upgrading"
+          >
+            <RefreshCw size={12} className="tc-ver-spin" />
+            {t('agentDetail.ver.upgrading')}
+          </span>
+          {onCancelUpgrade && (
+            <button
+              type="button"
+              className="underline underline-offset-2 text-caption"
+              style={{ color: 'var(--td-text-color-secondary)' }}
+              onClick={() => onCancelUpgrade(agent.id)}
+              data-version-upgrade-cancel
+            >
+              {t('agentDetail.ver.upgradeCancel')}
+            </button>
+          )}
         </span>
+        {tail && (
+          <span
+            className="block max-w-full truncate text-secondary"
+            style={{ color: 'var(--td-text-color-placeholder)' }}
+            title={tail}
+            data-version-upgrade-output
+          >
+            {tail}
+          </span>
+        )}
       </span>
     );
   }
 
-  if (!update) return base;
+  if (!update) {
+    if (extras.length === 0) return base;
+    return (
+      <span>
+        {base}
+        <span
+          className="mt-1 block break-all text-secondary"
+          style={{ color: 'var(--td-text-color-placeholder)' }}
+          title={(agent.installPaths ?? []).join('\n')}
+          data-agent-extra-installs
+        >
+          {t('agentDetail.ver.extraInstalls', { paths: extras.join('、') })}
+        </span>
+      </span>
+    );
+  }
 
   /**
    * 「可代跑升级」的口径（与 upgradeRunner 的服务端守卫同源，双保险）：
@@ -1227,6 +1309,20 @@ function VersionValue({
   let badge: ReactNode = null;
   switch (update.verdict) {
     case 'update-available':
+      if (update.mode === 'vendor') {
+        // vendor 跟随型（codex）：版本由应用内置组件决定，用户手动升级 CLI
+        // 不会改变 OPC 使用的这份 —— 不显示可点的「有更新」，直接说明随发版升级。
+        badge = (
+          <span
+            className="tc-ver-badge tc-ver-badge--muted"
+            title={tooltip || undefined}
+            data-version-badge="update-available"
+          >
+            {t('agentDetail.ver.vendorUpdate', { version: update.latestVersion ?? '' })}
+          </span>
+        );
+        break;
+      }
       badge = upgradeable ? (
         <button
           type="button"
@@ -1307,6 +1403,16 @@ function VersionValue({
       {inline && (
         <span className="tc-ver-src" title={tooltip || undefined} data-version-update-source>
           {inline}
+        </span>
+      )}
+      {extras.length > 0 && (
+        <span
+          className="mt-1 block break-all text-secondary"
+          style={{ color: 'var(--td-text-color-placeholder)' }}
+          title={(agent.installPaths ?? []).join('\n')}
+          data-agent-extra-installs
+        >
+          {t('agentDetail.ver.extraInstalls', { paths: extras.join('、') })}
         </span>
       )}
     </span>
