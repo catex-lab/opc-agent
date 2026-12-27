@@ -17,9 +17,9 @@ import {
   type PermissionMode,
   type RegisteredAgent,
 } from '../../types';
-import { StatusDot } from '../StatusDot';
 import { PermissionGapNotice } from '../PermissionGapNotice';
 import { useTranslation } from '../../i18n';
+import { GroupMemberStrip } from './GroupMemberStrip';
 import { ComposerTextarea, type ComposerEditMenuInfo } from './ComposerTextarea';
 import { ComposerContextMenu } from './ComposerContextMenu';
 import { ComposerFooter, type ComposerFooterHandle } from './ComposerFooter';
@@ -499,42 +499,26 @@ export function ChatComposer({
       )}
       <div className="tc-chat-column">
         {isGroup && (
-          <div className="mb-2 flex flex-wrap items-center gap-1.5">
-            <span className="text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
-              {t('chat.input.mentionMembers')}
-            </span>
-            {mentionMembers!.map(m => {
-              const used = mentionRe(m).test(inputValue);
-              const availability = m.status?.availability;
-              const online = availability === 'ready';
-              const presenceLabel = availability
-                ? AVAILABILITY_META[availability].label
-                : AVAILABILITY_META.unknown.label;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => toggleMention(m)}
-                  title={`${used ? t('chat.input.mentionRemove', { name: m.name }) : t('chat.input.mentionAdd', { name: m.name })} · ${presenceLabel}`}
-                  aria-pressed={used}
-                  data-mention-name={m.name}
-                  data-mention-presence={online ? 'online' : 'offline'}
-                  className="flex items-center gap-1 rounded-full px-2 py-[3px] text-caption transition-opacity hover:opacity-80"
-                  style={{
-                    backgroundColor: used ? 'var(--td-brand-color-light)' : 'var(--td-bg-color-secondarycontainer)',
-                    color: used ? 'var(--td-brand-color)' : 'var(--td-text-color-secondary)',
-                  }}
-                >
-                  <StatusDot
-                    color={online ? AVAILABILITY_META.ready.dot : 'var(--tc-status-muted)'}
-                    shape={online ? 'solid' : 'hollow'}
-                    size={6}
-                    statusLabel={presenceLabel}
-                  />
-                  {m.name}
-                </button>
-              );
-            })}
+          <div className="mb-2">
+            <GroupMemberStrip
+              members={mentionMembers!}
+              isUsed={m => mentionRe(m).test(inputValue)}
+              presenceOf={m => {
+                const availability = m.status?.availability;
+                return {
+                  online: availability === 'ready',
+                  label: availability
+                    ? AVAILABILITY_META[availability].label
+                    : AVAILABILITY_META.unknown.label,
+                };
+              }}
+              onToggle={toggleMention}
+              caption={t('chat.input.mentionMembers')}
+              expandLabel={t('chat.input.memberStripExpand')}
+              collapseLabel={t('chat.input.memberStripCollapse')}
+              searchPlaceholder={t('chat.input.memberStripSearch')}
+              noMatchLabel={t('chat.input.memberStripNoMatch')}
+            />
           </div>
         )}
 

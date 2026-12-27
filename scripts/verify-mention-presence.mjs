@@ -70,10 +70,12 @@ function ok(cond, label, detail) {
 console.log('\n[A] 静态契约');
 // Phase 1 后成员 chip 的实现搬到 composer/ChatComposer.tsx；
 // ChatInput.tsx 只剩一行重导出，继续读旧文件会让静态契约静默空转。
-const inputSrc = await readFile(join(ROOT, 'src/components/composer/ChatComposer.tsx'), 'utf8');
-ok(/data-mention-presence/.test(inputSrc), 'A-1 chip 上有稳定锚点 data-mention-presence');
+const composerSrc = await readFile(join(ROOT, 'src/components/composer/ChatComposer.tsx'), 'utf8');
+const stripSrc = await readFile(join(ROOT, 'src/components/composer/GroupMemberStrip.tsx'), 'utf8');
+const inputSrc = `${composerSrc}\n${stripSrc}`;
+ok(/data-mention-presence/.test(stripSrc), 'A-1 chip 上有稳定锚点 data-mention-presence');
 ok(
-  /availability === 'ready'/.test(inputSrc),
+  /availability === 'ready'/.test(composerSrc),
   "A-2 在线判定读 availability === 'ready'（与头部同口径）"
 );
 ok(
