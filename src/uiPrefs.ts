@@ -310,6 +310,35 @@ export function currentWorkspaceWidth(): number {
   return WORKSPACE_DEFAULT;
 }
 
+/* ── 输入框高度（上边沿拖拽）────────────────────────────────────
+ * null = 没拖过，继续随内容自动增高；只有用户真的拖过才写值。
+ * 与 server/preferences.ts 的 PREFS_LIMITS.composerHeight 必须一致。 */
+const COMPOSER_HEIGHT_KEY = 'opc.composer-height';
+export const COMPOSER_HEIGHT_MIN = 22;
+export const COMPOSER_HEIGHT_MAX = 480;
+
+export function readComposerHeight(): number | null {
+  const injected = bootPref('composerHeight');
+  if (injected !== undefined) return clamp(injected, COMPOSER_HEIGHT_MIN, COMPOSER_HEIGHT_MAX);
+  const raw = localStorage.getItem(COMPOSER_HEIGHT_KEY);
+  if (raw === null) return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return null;
+  return clamp(n, COMPOSER_HEIGHT_MIN, COMPOSER_HEIGHT_MAX);
+}
+
+export function saveComposerHeight(height: number): number {
+  const h = Math.round(clamp(height, COMPOSER_HEIGHT_MIN, COMPOSER_HEIGHT_MAX));
+  localStorage.setItem(COMPOSER_HEIGHT_KEY, String(h));
+  pushPrefs({ composerHeight: h });
+  return h;
+}
+
+export function clearComposerHeight(): void {
+  localStorage.removeItem(COMPOSER_HEIGHT_KEY);
+  pushPrefs({ composerHeight: null });
+}
+
 /**
  * 启动时一次性就位（main.tsx 在首帧前调用）
  */

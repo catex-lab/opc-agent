@@ -21,10 +21,18 @@ import {
   type ClipboardEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type UIEvent,
 } from 'react';
 import { isLongPaste } from './composerModel';
 import { ComposerCompletions, type CompletionItem } from './ComposerCompletions';
+import {
+  clearComposerHeight,
+  COMPOSER_HEIGHT_MAX,
+  COMPOSER_HEIGHT_MIN,
+  readComposerHeight,
+  saveComposerHeight,
+} from '../../uiPrefs';
 
 export interface ComposerEditMenuInfo {
   x: number;
@@ -131,19 +139,39 @@ export function ComposerTextarea({
   const mirrorRef = useRef<HTMLDivElement>(null);
   const [completion, setCompletion] = useState<CompletionState | null>(null);
   const [completionCursor, setCompletionCursor] = useState(0);
+  /** 手动拖拽高度（px）；null = 随内容自动增高。首帧从偏好同步读出，不闪一下默认高度。 */
+  const manualHeightRef = useRef<number | null>(readComposerHeight());
+  const [resizing, setResizing] = useState(false);
+  const dragStartRef = useRef({ y: 0, height: 0 });
+
+  const minInputHeight = useCallback((): number => {
+    const ta = taRef.current;
+    const lh = ta ? parseFloat(window.getComputedStyle(ta).lineHeight) : NaN;
+    return Number.isFinite(lh) ? lh : COMPOSER_HEIGHT_MIN;
+  }, []);
+
+  const maxInputHeight = useCallback((): number => {
+    // 手动上限比自动上限（32vh/260px）宽松，但仍留出一屏消息区
+    return Math.min(window.innerHeight * 0.6, COMPOSER_HEIGHT_MAX);
+  }, []);
 
   /** 自适应高度：minRows=1，上限 min(32vh, 260px)（替换原 autosize.maxRows=6）。
    *  最小高度取当前档位的 computed line-height，不再写死 22px —— D 方案下行高
-   *  会随卡片宽度在 22–25px 之间切换，写死会让窄档多出一截空白。 */
+   *  会随卡片宽度在 22–25px 之间切换，写死会让窄档多出一截空白。
+   *  用户拖过上边沿后，手动高度作为下限：内容比它高时仍自动增长。 */
   const resize = useCallback(() => {
     const ta = taRef.current;
     if (!ta) return;
     ta.style.height = 'auto';
     const lineHeight = parseFloat(window.getComputedStyle(ta).lineHeight);
-    const minHeight = Number.isFinite(lineHeight) ? lineHeight : 22;
-    const max = Math.min(window.innerHeight * 0.32, 260);
-    ta.style.height = `${Math.min(Math.max(ta.scrollHeight, minHeight), max)}px`;
-  }, []);
+    const minHeight = Number.isFinite(lineHeight) ? lineHeight : COMPOSER_HEIGHT_MIN;
+    const autoMax = Math.min(window.innerHeight * 0.32, 260);
+    const manual = manualHeightRef.current;
+    // 没拖过：保持原来的自动上限；拖过：允许内容在手动高度基础上继续长到拖拽上限
+    const cap = manual != null ? maxInputHeight() : autoMax;
+    const target = Math.max(ta.scrollHeight, minHeight, manual ?? 0);
+    ta.style.height = `${Math.min(target, cap)}px`;
+  }, [maxInputHeight]);
 
   useLayoutEffect(resize, [resize, value]);
   useEffect(() => {
@@ -297,8 +325,90 @@ export function ComposerTextarea({
     if (mirrorRef.current) mirrorRef.current.scrollTop = e.currentTarget.scrollTop;
   };
 
+  /* ── 上边沿拖拽调高 ─────────────────────────────────────────────
+   * 手柄绝对定位在 [data-composer-card] 的上边沿（卡片提供定位上下文）。
+   * 拖动只改 textarea 内联高度，不走 React state —— 跟 SidebarResizer 一样
+   * 避免每次 pointermove 重渲染整张输入卡；松手才落偏好。 */
+  const onResizePointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStartRef.current = {
+      y: e.clientY,
+      height: taRef.current?.getBoundingClientRect().height ?? minInputHeight(),
+    };
+    setResizing(true);
+    document.body.dataset.resizing = '1';
+    // 全局 [data-resizing] 默认把光标钉成 col-resize；这里声明是纵向拖拽
+    document.body.dataset.resizingAxis = 'y';
+  }, [minInputHeight]);
+
+  const onResizePointerMove = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    const ta = taRef.current;
+    if (!ta) return;
+    // 往上拖（clientY 变小）= 变高
+    const next = dragStartRef.current.height + (dragStartRef.current.y - e.clientY);
+    const clamped = Math.round(Math.min(maxInputHeight(), Math.max(minInputHeight(), next)));
+    manualHeightRef.current = clamped;
+    ta.style.height = `${clamped}px`;
+  }, [maxInputHeight, minInputHeight]);
+
+  const onResizePointerEnd = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    e.currentTarget.releasePointerCapture(e.pointerId);
+    delete document.body.dataset.resizing;
+    delete document.body.dataset.resizingAxis;
+    setResizing(false);
+    if (manualHeightRef.current !== null) saveComposerHeight(manualHeightRef.current);
+    resize();
+  }, [resize]);
+
+  const resetComposerHeight = useCallback(() => {
+    manualHeightRef.current = null;
+    clearComposerHeight();
+    resize();
+  }, [resize]);
+
+  const onResizeKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const base =
+        manualHeightRef.current ?? taRef.current?.getBoundingClientRect().height ?? minInputHeight();
+      const next = Math.round(
+        Math.min(maxInputHeight(), Math.max(minInputHeight(), base + (e.key === 'ArrowUp' ? 16 : -16)))
+      );
+      manualHeightRef.current = next;
+      saveComposerHeight(next);
+      resize();
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      resetComposerHeight();
+    }
+  }, [maxInputHeight, minInputHeight, resetComposerHeight, resize]);
+
   return (
     <>
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="拖动调整输入框高度"
+        aria-valuemin={COMPOSER_HEIGHT_MIN}
+        aria-valuemax={COMPOSER_HEIGHT_MAX}
+        aria-valuenow={manualHeightRef.current ?? undefined}
+        tabIndex={0}
+        data-composer-resizer
+        title="拖动调整输入框高度，双击恢复自动增高"
+        className={`opc-composer-resizer${resizing ? ' is-dragging' : ''}`}
+        onPointerDown={onResizePointerDown}
+        onPointerMove={onResizePointerMove}
+        onPointerUp={onResizePointerEnd}
+        onPointerCancel={onResizePointerEnd}
+        onDoubleClick={resetComposerHeight}
+        onKeyDown={onResizeKeyDown}
+      >
+        <span className="opc-composer-resizer-bar" aria-hidden="true" />
+      </div>
       <div ref={wrapRef} className="opc-composer-textarea-wrap">
         <div
           ref={mirrorRef}

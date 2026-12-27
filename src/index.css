@@ -207,6 +207,12 @@ body[data-resizing='1'] * {
   user-select: none !important;
 }
 
+/* 纵向拖拽（输入框上边沿）时用 row-resize，别被上面的横向默认光标盖掉 */
+body[data-resizing='1'][data-resizing-axis='y'],
+body[data-resizing='1'][data-resizing-axis='y'] * {
+  cursor: row-resize !important;
+}
+
 /* A83：拖拽期间**禁用一切过渡**。
  *
  * 「拖拽要干脆、不许回弹」不只是曲线问题 —— 只要还挂着 transition，
@@ -2783,6 +2789,9 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   --tc-composer-active-font-size: var(--tc-composer-font-size-wide);
   --tc-composer-active-line-height: var(--tc-composer-line-height-wide);
 
+  /* 给上边沿拖拽手柄提供定位上下文（手柄不占布局高度） */
+  position: relative;
+
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -2800,6 +2809,40 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
 [data-composer-card]:focus-within {
   border-color: transparent;
   box-shadow: var(--tc-focus-shadow);
+}
+
+/* 输入卡上边沿拖拽手柄：8px 命中带骑在卡片顶边上，不占布局高度。
+   常态只留一条极淡的握柄，悬停/拖动/键盘聚焦才点亮 —— 不做常驻粗线。 */
+.opc-composer-resizer {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 8px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.opc-composer-resizer-bar {
+  width: 32px;
+  height: 2px;
+  border-radius: var(--td-radius-small);
+  background-color: var(--td-component-stroke);
+  opacity: 0;
+  transition:
+    opacity var(--duration-base) var(--ease-standard),
+    background-color var(--duration-base) var(--ease-standard);
+}
+
+.opc-composer-resizer:hover .opc-composer-resizer-bar,
+.opc-composer-resizer.is-dragging .opc-composer-resizer-bar,
+.opc-composer-resizer:focus-visible .opc-composer-resizer-bar {
+  opacity: 1;
+  background-color: var(--td-brand-color);
 }
 
 /* 原生 textarea 本体：字号 / 行高 / 前景色全部走令牌，不再注入 shadow 样式表 */

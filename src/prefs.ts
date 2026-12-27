@@ -40,6 +40,8 @@ export interface Prefs {
   transparency?: number;
   sidebarWidth?: number;
   workspaceWidth?: number;
+  /** 输入框手动拖拽高度（px）；缺键 = 跟随内容自动增高 */
+  composerHeight?: number;
   workspaceOpen?: boolean;
   /** 左侧二级栏是否收起（标题栏 logo 格的折叠开关）。缺键 = 展开 */
   sidebarCollapsed?: boolean;

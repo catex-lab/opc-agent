@@ -59,6 +59,8 @@ export interface Prefs {
   transparency?: number;
   sidebarWidth?: number;
   workspaceWidth?: number;
+  /** 输入框手动拖拽高度（px）；缺键 = 跟随内容自动增高 */
+  composerHeight?: number;
   workspaceOpen?: boolean;
   /**
    * 左侧二级栏是否收起（标题栏左侧 logo 格的折叠开关）。
@@ -161,6 +163,7 @@ export const PREFS_LIMITS = {
   transparency: [0, 100],
   sidebarWidth: [220, 460],
   workspaceWidth: [240, 560],
+  composerHeight: [22, 480],
   glowSize: [200, 900],
   glowBrightness: [0, 200],
 } as const;
@@ -192,6 +195,7 @@ export function normalizePrefs(input: unknown): Prefs {
   if (isIntIn(o.transparency, PREFS_LIMITS.transparency)) out.transparency = o.transparency;
   if (isIntIn(o.sidebarWidth, PREFS_LIMITS.sidebarWidth)) out.sidebarWidth = o.sidebarWidth;
   if (isIntIn(o.workspaceWidth, PREFS_LIMITS.workspaceWidth)) out.workspaceWidth = o.workspaceWidth;
+  if (isIntIn(o.composerHeight, PREFS_LIMITS.composerHeight)) out.composerHeight = o.composerHeight;
   if (typeof o.workspaceOpen === 'boolean') out.workspaceOpen = o.workspaceOpen;
   if (typeof o.sidebarCollapsed === 'boolean') out.sidebarCollapsed = o.sidebarCollapsed;
   if (typeof o.defaultModel === 'string' && o.defaultModel.trim()) {
@@ -342,6 +346,11 @@ export function validatePrefsPatch(input: unknown): PrefsValidation {
         if (v === null) patch.workspaceWidth = null;
         else if (isIntIn(v, PREFS_LIMITS.workspaceWidth)) patch.workspaceWidth = v;
         else return { ok: false, error: `workspaceWidth 必须是 240–560 的整数，收到 ${JSON.stringify(v)}` };
+        break;
+      case 'composerHeight':
+        if (v === null) patch.composerHeight = null;
+        else if (isIntIn(v, PREFS_LIMITS.composerHeight)) patch.composerHeight = v;
+        else return { ok: false, error: `composerHeight 必须是 22–480 的整数，收到 ${JSON.stringify(v)}` };
         break;
       case 'workspaceOpen':
         if (v === null) patch.workspaceOpen = null;
