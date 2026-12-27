@@ -6,7 +6,7 @@
  * 再用 Playwright 拦住 /api/** 喂固定数据。
  *
  * 覆盖：
- *   [1] 默认范围是本会话；页面化后设置在「索引管理」视图整页铺开（无折叠层）
+ *   [1] 默认范围是「全部」（策略未开启时回落本会话）；设置在「索引管理」视图整页铺开
  *   [2] 「本项目 / 全部」默认上锁，必须显式开启并写入范围策略
  *   [3] 来源卡字段：Agent、会话标题、摘要 + snippet、脱敏计数
  *   [4] 「回到原对话」只带 messageIds，不用脱敏正文回填
@@ -575,14 +575,14 @@ try {
   );
   ok(
     (await ready.locator('[data-kb-scope="session"]').getAttribute('aria-checked')) === 'true',
-    '默认选中「本会话」'
+    '策略未开启「全部」时回落到本会话'
   );
   ok(
     (await ready.locator('[data-kb-scope="session"]').getAttribute('data-kb-scope-locked')) === 'false',
     '本会话不需要额外开启'
   );
-  const sessionRowText = await ready.locator('[data-kb-scope="session"]').innerText();
-  ok(sessionRowText.includes('默认'), '本会话标注为默认范围');
+  const allRowText = await ready.locator('[data-kb-scope="all"]').innerText();
+  ok(allRowText.includes('默认'), '「全部」标注为默认范围');
   const workspaceRowText = await ready.locator('[data-kb-scope="workspace"]').innerText();
   ok(!workspaceRowText.includes('默认'), '本工作区不再标注为默认范围');
 

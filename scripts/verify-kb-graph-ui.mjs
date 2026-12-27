@@ -787,7 +787,7 @@ try {
     overview: !!document.querySelector('[data-kb-graph-inspector-overview]'),
     dropped: document.querySelector('[data-kb-graph-dropped]')?.innerText || '',
   }));
-  ok(sidebarInfo.picker.includes('本会话'), '页头范围下拉默认选中本会话', sidebarInfo.picker);
+  ok(sidebarInfo.picker.includes('本会话'), '策略未开启「全部」时页头范围回落到本会话', sidebarInfo.picker);
   ok((await main.locator('[data-kb-graph-scope]').count()) === 0, '左栏不再重复范围按钮组');
   await main.locator('[data-kb-scope-picker]').click();
   await main.waitForSelector('[data-kb-scope-menu]');
@@ -796,7 +796,7 @@ try {
     selected: el.getAttribute('aria-selected'),
     locked: el.getAttribute('data-kb-scope-locked'),
   })));
-  ok(scopeOpts.find(item => item.id === 'session')?.selected === 'true', '范围下拉默认选中本会话');
+  ok(scopeOpts.find(item => item.id === 'session')?.selected === 'true', '策略未开启「全部」时范围下拉回落到本会话');
   ok(scopeOpts.find(item => item.id === 'project')?.locked === 'true', '「本项目」默认上锁');
   await main.locator('[data-kb-scope-picker]').click();
   await main.waitForSelector('[data-kb-scope-menu]', { state: 'detached' });

@@ -95,14 +95,14 @@ export function readSavedKbScope(sessionId: string): KbScope {
   } catch {
     /* localStorage 不可用时回落到默认范围 */
   }
-  return 'session';
+  return 'all';
 }
 
 const SCOPE_HINT: Record<KbScope, string> = {
-  session: '只检索当前这条会话里的对话 · 默认范围',
+  session: '只检索当前这条会话里的对话',
   workspace: '同一工作目录下的会话',
   project: '当前项目及其子目录下的会话',
-  all: '所有项目的全部会话',
+  all: '所有项目的全部会话 · 默认范围',
 };
 
 interface KnowledgeBasePanelProps {
@@ -356,7 +356,7 @@ export function KnowledgeBasePanel({
     };
   }, [open, sessionId]);
 
-  // 策略没打开时，已保存的范围必须退回默认范围（本会话），避免界面显示一个实际检索不到的范围。
+  // 策略没打开时，已保存 / 默认的范围（全部）必须回落到本会话，避免界面显示一个实际检索不到的范围。
   useEffect(() => {
     if (!status) return;
     if (scope === 'project' && !status?.policy?.allowProject) onScopeChange('session');
@@ -1093,7 +1093,7 @@ export function KnowledgeBasePanel({
                       <span className="kb-scope-option-top">
                         <span className="kb-scope-option-label">
                           {KB_SCOPE_LABEL[item]}
-                          {item === 'session' ? <span className="kb-tag">默认</span> : null}
+                          {item === 'all' ? <span className="kb-tag">默认</span> : null}
                         </span>
                         {locked ? (
                           <span className="kb-lock">
@@ -1788,7 +1788,7 @@ export function KnowledgeBasePanel({
                         <span className="kb-scope-text">
                           <span className="kb-scope-label">
                             {KB_SCOPE_LABEL[item]}
-                            {item === 'session' ? <span className="kb-tag">默认</span> : null}
+                            {item === 'all' ? <span className="kb-tag">默认</span> : null}
                           </span>
                           <span className="kb-scope-hint">{SCOPE_HINT[item]}</span>
                         </span>
