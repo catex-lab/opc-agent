@@ -145,9 +145,9 @@ console.log('\n[1] 单元：守卫 / 命令拼装 / 单会话 / 输出 / 退出�
   eq(oc1 && !('error' in oc1) ? oc1.command : '', 'npm i -g opencode-ai@1.20.0', '已装 1.x 升级主包');
   stopUpgrade();
 
-  // claude：升级对象是 SDK 本体（updateSource.pkg），不是 CLI 伴生件
-  const claude = startWithToken('claude', '0.3.316', '0.3.332');
-  eq(claude && !('error' in claude) ? claude.command : '', 'npm i -g @anthropic-ai/claude-agent-sdk@0.3.332', 'claude 升级 SDK 本体');
+  // claude：2026-12-27 改回 CLI 通道后升级对象是 @anthropic-ai/claude-code（CLI 本体）
+  const claude = startWithToken('claude', '2.1.357', '2.1.358');
+  eq(claude && !('error' in claude) ? claude.command : '', 'npm i -g @anthropic-ai/claude-code@2.1.358', 'claude 升级 claude-code CLI');
   stopUpgrade();
 
   // 单会话 + 输出 + 退出钩子

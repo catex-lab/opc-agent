@@ -85,22 +85,8 @@ function hasAnyFile(dir: string, relPaths: string[]): boolean {
 }
 
 const SDK_SPECS: Record<string, SdkAccountSpec> = {
-  claude: {
-    envDirVar: 'CLAUDE_CONFIG_DIR',
-    defaultDir: () => path.join(os.homedir(), '.claude'),
-    supportsApiKey: true,
-    supportsOAuthLogin: true,
-    apiKeyEnv: 'ANTHROPIC_API_KEY',
-    baseUrlEnv: 'ANTHROPIC_BASE_URL',
-    hasAuthInDir: (dir) => {
-      if (hasAnyFile(dir, ['.credentials.json', '.claude.json'])) return true;
-      // 默认目录时 `.claude.json` 位于 `~/.claude.json`
-      if (path.resolve(dir) === path.resolve(path.join(os.homedir(), '.claude'))) {
-        return hasAnyFile(os.homedir(), ['.claude.json']);
-      }
-      return false;
-    },
-  },
+  // 2026-12-27：claude 已从 SDK 通道改回 CLI 通道，不再由 SDK 多账号管理；
+  // 它的凭据走「设置 → 登录配置 → Agent API Key」/ 模型通道 / claude 自身登录态。
   codex: {
     envDirVar: 'CODEX_HOME',
     defaultDir: () => path.join(os.homedir(), '.codex'),

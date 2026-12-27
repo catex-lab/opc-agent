@@ -476,12 +476,16 @@ export function AgentDetailSections({
             </div>
           )}
 
-          {/* 瘦身批次 2：Codex / Claude 的运行组件按需下载。
-              组件已就绪或不适用时本行返回 null，其他 Agent 布局不变。 */}
-          <VendorComponentRow
-            agentId={agent.id}
-            onInstalled={onReprobe ? () => onReprobe(agent.id) : undefined}
-          />
+          {/* 瘦身批次 2：Codex 的运行组件按需下载。
+              组件已就绪或不适用时本行返回 null，其他 Agent 布局不变。
+              Claude 2026-12-27 改走 CLI 通道（用户自装 claude-code），不再需要
+              这条 320MB 的 SDK 运行组件，因此 cli 类型不显示该行。 */}
+          {agent.kind !== 'cli' && (
+            <VendorComponentRow
+              agentId={agent.id}
+              onInstalled={onReprobe ? () => onReprobe(agent.id) : undefined}
+            />
+          )}
 
           {/* key 类 Agent：就地凭据配置（取 / 存 / 清 + 连通性 + 模型）。
               不论 availability 是什么都显示 —— 已配置时用户可能想换 Key 或

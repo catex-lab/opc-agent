@@ -1,5 +1,5 @@
 /**
- * 重做 P4：CliPort —— 无双向 control 协议的 CLI（text / jsonl / json-object）。
+ * 重做 P4：CliPort —— CLI 通道端口（text / jsonl / json-object / bidi）。
  *
  * ## 为什么不照搬 `agents/adapters/cli.ts` 的 send()
  *
@@ -12,11 +12,14 @@
  *     清理握手」，不是活性判断，用户已明确同意保留。删掉会造成「点停止
  *     但子进程还活着」的假成功。
  *
- * ## 双向 control 协议为什么落回 v1
+ * ## 双向 control 协议（2026-12-27 迁入）
  *
- * 唯一 `bidi: true` 的条目是 `claude`，而它在 v2 下走 ClaudeSdkPort
- * （`sdk.provider === 'claude'`），根本不会进 CliPort。与其在这里写一份
- * 永远走不到的控制协议，不如让 `routes/chat.ts` 对 bidi 显式落回 v1。
+ * 唯一 `bidi: true` 的条目是 `claude`。它从 SDK 通道改回 CLI 通道后，v2 执行
+ * 层必须自己承载双向协议（`--input-format stream-json` + `can_use_tool` 逐次
+ * 审批 + interrupt）。协议编解码复用 `agents/adapters/claude-control.ts`，
+ * 审批判定复用 `sdkApproval.ts` 的 `createCanUseToolBridge`（与 SDK 通道同一
+ * 套四道闸门与同一形状的 permission_request 事件）；非 bidi 条目的行为与
+ * 迁移前逐字一致。
  *
  * ## 复用而非复制
  *
@@ -24,8 +27,11 @@
  * 直接取自定义表；`childEnv()` / `terminateGracefully()` / `cliRawChannel()`
  * 取自旧适配器。端口只负责「把子进程输出翻成 AgentEvent」。
  */
-import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import type { AgentEvent } from '../../agents/types.js';
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams, type StdioOptions } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import type { AgentEvent, PermissionDecision, SendContext } from '../../agents/types.js';
 import type { AgentDefinition, CliSpec } from '../../agents/definitions.js';
 import {
   childEnv,
@@ -34,8 +40,24 @@ import {
   terminateGracefully,
   TERM_GRACE_MS,
 } from '../../agents/adapters/cli.js';
+import { PendingReplies } from '../../agents/channel.js';
+import {
+  buildStdinUserMessage,
+  classifyControlMessage,
+  buildControlResponse,
+  buildControlError,
+  buildInterruptRequest,
+  type ControlAsk,
+} from '../../agents/adapters/claude-control.js';
+import { createCanUseToolBridge } from '../../agents/adapters/sdkApproval.js';
+import { CLI_PERMISSION_OPTIONS } from '../../../shared/permissions.js';
+import { credentialEnvFor } from '../../agent-credentials.js';
+import { channelEnvFor } from '../../model-channels.js';
+import { dataDirPath } from '../../paths.js';
+import { withMemoryContext } from '../../memory.js';
+import { withExtensionsContext } from '../../extensions/inject.js';
+import { withAnswerLanguage, withAnswerLanguagePrefix } from '../../answer-language.js';
 import { findExecutable, isUnresolvedShim, killProcessTree, resolveAnyLaunchTarget } from '../../agents/probe.js';
-import { withAnswerLanguagePrefix } from '../../answer-language.js';
 import {
   PortError,
   type AgentPort,
@@ -52,6 +74,40 @@ export interface CliPortOptions {
   binPath?: string;
 }
 
+/**
+ * Claude CLI 的 ANTHROPIC_BASE_URL 规范化：去掉末尾斜杠与 `/v1`。
+ *
+ * Claude Code 自己会在基址后拼 `/v1/messages`；用户（或中转站文档）常把
+ * `https://host/v1` 填进来，结果请求打到 `/v1/v1/messages` 直接 404。
+ * 只对 Claude 的注入值做这一步，不影响其它 Agent。
+ */
+export function normalizeAnthropicBaseUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '').replace(/\/v1$/i, '');
+}
+
+/**
+ * 把 OPC 管理的 Anthropic 凭据/模型通道写成临时 settings 文件，经
+ * `--settings <file>` 传给 claude。
+ *
+ * 为什么需要：Claude Code 会把 `~/.claude/settings.json` 的 `env` 段应用到
+ * 进程环境，且**优先级高于进程环境变量** —— 只靠 spawn env 注入时，用户
+ * 本地 settings.json 里的旧网关地址/Key 会把 OPC 的凭据与模型通道盖掉。
+ * `--settings` 与用户 settings 合并、且以本文件为准（2026-12-27 实测）。
+ * 写临时文件而不是内联 JSON，避免 Key 出现在进程命令行里；0600 权限，
+ * 进程结束即删。
+ */
+function writeClaudeSettingsOverride(env: Record<string, string>): string | null {
+  const dir = path.join(dataDirPath, 'tmp');
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `claude-settings-${randomUUID()}.json`);
+    fs.writeFileSync(file, JSON.stringify({ env }), { mode: 0o600 });
+    return file;
+  } catch {
+    return null;
+  }
+}
+
 export class CliPort implements AgentPort {
   readonly agentId: string;
   private readonly agentName: string;
@@ -63,10 +119,6 @@ export class CliPort implements AgentPort {
     if (!def.cli) {
       throw new PortError(`Agent ${def.descriptor.id} 没有 CLI 规格`, false);
     }
-    if (def.cli.bidi) {
-      // 见顶注：v2 下 claude 走 SDK 端口；其它 bidi 条目必须先补控制协议再接管
-      throw new PortError(`Agent ${def.descriptor.id} 的双向协议尚未迁入 CliPort`, false);
-    }
     this.agentId = def.descriptor.id;
     this.agentName = def.descriptor.name || def.descriptor.id;
     this.extraPaths = def.extraPaths ?? [];
@@ -75,6 +127,7 @@ export class CliPort implements AgentPort {
   }
 
   capabilities(): PortCapabilities {
+    const bidi = this.spec.bidi === true;
     return {
       loadSession: typeof this.spec.extractResumeToken === 'function',
       images: false,
@@ -83,9 +136,9 @@ export class CliPort implements AgentPort {
       // 有原生 append 参数的条目由 buildArgs 消费 ctx.systemPrompt；
       // 其余条目的人设仍不下发 —— 声明 false 就是不承诺，不是漏接。
       appendSystemPrompt: this.spec.appendSystemPrompt === true,
-      // 非 bidi CLI 靠 --allowedTools 预授权，没有逐次审批回调
-      approval: 'none',
-      mcp: false,
+      // bidi（Claude）逐次审批走 control 协议；非 bidi 靠 --allowedTools 预授权
+      approval: bidi ? 'interactive' : 'none',
+      mcp: bidi,
     };
   }
 
@@ -95,6 +148,24 @@ export class CliPort implements AgentPort {
     let child: ChildProcess | null = null;
     let cancelKill: (() => void) | null = null;
     let closed = false;
+    /** bidi：答复槽属于会话（跨轮复用），由 respondPermission 兑现 */
+    const replies = new PendingReplies<PermissionDecision>();
+    /** bidi：「本会话始终允许 / 始终拒绝」记忆（与 SDK 通道同语义） */
+    const approvalMemory = { allow: new Set<string>(), deny: new Set<string>() };
+    /** bidi：当前轮的 stdin（中断 / 权限应答写入用） */
+    let currentStdin: NodeJS.WritableStream | null = null;
+    /** bidi：临时 --settings 文件，进程结束即删 */
+    let settingsFile: string | null = null;
+
+    const cleanupSettingsFile = (): void => {
+      if (!settingsFile) return;
+      try {
+        fs.unlinkSync(settingsFile);
+      } catch {
+        /* 已删 / 不可删都忽略 */
+      }
+      settingsFile = null;
+    };
 
     const terminate = (): void => {
       const c = child!;
@@ -109,10 +180,19 @@ export class CliPort implements AgentPort {
         if (closed) throw new PortError('CLI 端口已关闭', false);
         const q = new EventQueue();
         const startedAt = Date.now();
+        const bidi = port.spec.bidi === true;
         const text = input
           .map(b => (b.type === 'text' ? b.text : b.type === 'image' ? '[图片已省略]' : `[资源已省略：${b.uri}]`))
           .join('\n');
         const prompt = withAnswerLanguagePrefix(text, ctx.answerLanguage);
+        // bidi（Claude）：人设 / 记忆 / 扩展 / 回答语言与 SDK 通道同序装配，
+        // 经 `--append-system-prompt` 追加到原生系统提示之后。非 bidi 保持原样。
+        const bidiSystemPrompt = bidi
+          ? withAnswerLanguage(
+              withExtensionsContext(withMemoryContext(ctx.systemAppend || '', ctx.memoryCwd), port.agentId),
+              ctx.answerLanguage
+            )
+          : undefined;
         const sc = {
           sessionId: ctx.sessionId,
           prompt,
@@ -120,7 +200,7 @@ export class CliPort implements AgentPort {
           memoryCwd: ctx.memoryCwd,
           model: ctx.model,
           // B2：只有声明了原生追加通道的条目才会读它；其余构建器忽略该字段。
-          systemPrompt: ctx.systemAppend,
+          systemPrompt: bidi ? bidiSystemPrompt : ctx.systemAppend,
           reasoningEffort: ctx.reasoningEffort,
           resumeToken: ctx.resumeToken,
           permissionMode: ctx.permissionMode,
@@ -130,7 +210,9 @@ export class CliPort implements AgentPort {
           answerLanguage: ctx.answerLanguage,
           signal,
         };
-        const args = port.spec.buildArgs(prompt, sc);
+        const args = bidi
+          ? port.spec.buildArgs(prompt, { ...sc, inputFormat: 'stream-json' as const })
+          : port.spec.buildArgs(prompt, sc);
         q.push({
           type: 'init',
           sessionId: ctx.sessionId,
@@ -173,6 +255,24 @@ export class CliPort implements AgentPort {
           FORCE_COLOR: '0',
           OPC_KB_SESSION_ID: ctx.sessionId,
         };
+        /* Claude CLI 专属：`~/.claude/settings.json` 的 `env` 会覆盖进程环境变量，
+           OPC 管理的凭据 / 模型通道必须经 `--settings` 覆盖才生效；基址同时去掉
+           末尾 `/v1`（claude CLI 自己拼 `/v1/messages`）。只对 claude 生效。 */
+        if (port.agentId === 'claude') {
+          const opcEnv = { ...credentialEnvFor(port.agentId), ...channelEnvFor(port.agentId) };
+          const override: Record<string, string> = {};
+          for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) {
+            const v = (opcEnv[k] ?? '').trim();
+            if (v) override[k] = v;
+          }
+          const base = (opcEnv.ANTHROPIC_BASE_URL ?? '').trim();
+          if (base) override.ANTHROPIC_BASE_URL = normalizeAnthropicBaseUrl(base);
+          if (Object.keys(override).length) {
+            settingsFile = writeClaudeSettingsOverride(override);
+            if (settingsFile) args.push('--settings', settingsFile);
+          }
+        }
+        const stdio = (bidi ? ['pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe']) as StdioOptions;
         try {
           child = port.opts.spawnChild
             ? port.opts.spawnChild(args, env)
@@ -181,15 +281,59 @@ export class CliPort implements AgentPort {
                 env,
                 shell: false,
                 windowsHide: true,
-                stdio: ['ignore', 'pipe', 'pipe'],
+                stdio,
               });
         } catch (err) {
+          cleanupSettingsFile();
           q.push({ type: 'error', message: `启动失败：${(err as Error).message}` });
           q.close();
           return (yield* q);
         }
 
-        const onAbort = (): void => terminate();
+        // 局部常量收窄：child 是外层可空引用，闭包里必须钉住本次的进程
+        const c = child;
+        currentStdin = bidi ? ((c.stdin as NodeJS.WritableStream | null) ?? null) : null;
+        const writeStdinLine = (line: string): void => {
+          try {
+            currentStdin?.write(line + '\n');
+          } catch {
+            /* 对端已死，忽略 —— 终止链会收尸 */
+          }
+        };
+        const endStdin = (): void => {
+          if (!bidi) return;
+          const stdin = currentStdin as (NodeJS.WritableStream & { destroyed?: boolean }) | null;
+          if (!stdin || stdin.destroyed) return;
+          try {
+            stdin.end();
+          } catch {
+            /* 已经断了，忽略 */
+          }
+        };
+        if (bidi) {
+          // stdin 的 EPIPE 是**异步**事件（进程死了之后一次迟到的 write 才会触发），
+          // try/catch 拦不住；不挂监听会以 unhandled 'error' 把服务端炸掉。
+          c.stdin?.on('error', () => {
+            /* 对端没了，忽略 */
+          });
+          try {
+            c.stdin?.write(buildStdinUserMessage(prompt) + '\n');
+          } catch (err) {
+            cleanupSettingsFile();
+            q.push({ type: 'error', message: `写入 stdin 失败：${(err as Error).message}` });
+            q.close();
+            return (yield* q);
+          }
+        }
+
+        const onAbort = (): void => {
+          if (bidi) {
+            // 先按 control 协议礼貌中断（CLI 有机会停在这一轮），再走终止链兜底。
+            writeStdinLine(buildInterruptRequest());
+            replies.clear(ctx.sessionId);
+          }
+          terminate();
+        };
         if (signal.aborted) onAbort();
         else signal.addEventListener('abort', onAbort, { once: true });
 
@@ -222,8 +366,74 @@ export class CliPort implements AgentPort {
           }
         };
 
-        // 局部常量收窄：child 是外层可空引用，闭包里必须钉住本次的进程
-        const c = child;
+        /* bidi：can_use_tool 逐次审批。判定走与 SDK 通道同一个桥（场景白名单 →
+           高危门禁 → bypass → 自动允许 → 持久授权 → 本会话记忆 → 弹给用户），
+           事件形状与 SDK 通道一致（permission_request + respondPermission）。 */
+        const sendCtx: SendContext = {
+          sessionId: ctx.sessionId,
+          prompt,
+          systemPrompt: ctx.systemAppend,
+          cwd: ctx.cwd,
+          memoryCwd: ctx.memoryCwd,
+          model: ctx.model,
+          reasoningEffort: ctx.reasoningEffort,
+          resumeToken: ctx.resumeToken,
+          permissionMode: ctx.permissionMode,
+          allowedTools: ctx.allowedTools,
+          answerLanguage: ctx.answerLanguage,
+          signal,
+        };
+        const bridge = bidi
+          ? createCanUseToolBridge({
+              queue: { push: (ev: AgentEvent) => q.push(ev) } as never,
+              replies,
+              memory: approvalMemory,
+              ctx: sendCtx,
+              sessionId: ctx.sessionId,
+              agentId: port.agentId,
+              options: CLI_PERMISSION_OPTIONS,
+              expiresInMs: 0,
+            })
+          : null;
+        const handleControlAsk = (ask: ControlAsk): void => {
+          if (!bridge) return;
+          if (ask.kind === 'can_use_tool') {
+            const toolUseEcho = ask.toolUseId ? { toolUseID: ask.toolUseId } : {};
+            void bridge(ask.toolName, ask.input, { toolUseID: ask.toolUseId })
+              .then(res => {
+                if (res.behavior === 'allow') {
+                  writeStdinLine(
+                    buildControlResponse(ask.requestId, {
+                      behavior: 'allow',
+                      updatedInput: res.updatedInput ?? ask.input,
+                      ...toolUseEcho,
+                    })
+                  );
+                } else {
+                  writeStdinLine(
+                    buildControlResponse(ask.requestId, {
+                      behavior: 'deny',
+                      message: res.message,
+                      ...toolUseEcho,
+                    })
+                  );
+                }
+              })
+              .catch(err => {
+                // 判定本身抛错（不该发生）也必须应答 —— 否则 CLI 会一直等
+                writeStdinLine(buildControlError(ask.requestId, `权限判定失败：${(err as Error).message}`));
+              });
+            return;
+          }
+          if (ask.kind === 'interrupt') {
+            // 本端没发起过中断；空载荷即「已受理」
+            writeStdinLine(buildControlResponse(ask.requestId, {}));
+            return;
+          }
+          // 认识但没实现：明确回错，不装聋
+          writeStdinLine(buildControlError(ask.requestId, `未实现的控制请求：${ask.subtype}`));
+        };
+
         c.stdout?.setEncoding('utf8');
         c.stderr?.setEncoding('utf8');
         c.stdout?.on('data', (chunk: string) => {
@@ -242,7 +452,18 @@ export class CliPort implements AgentPort {
               continue;
             }
             try {
-              emit(JSON.parse(line));
+              const obj = JSON.parse(line) as unknown;
+              if (bidi) {
+                // 控制消息不是普通事件 —— 喂给 mapLine 只会被丢掉，请求永远挂着。
+                const ask = classifyControlMessage(obj);
+                if (ask) {
+                  handleControlAsk(ask);
+                  continue;
+                }
+                // result 行 = 整轮结束：关 stdin 让 CLI 自己退。
+                if ((obj as { type?: unknown }).type === 'result') endStdin();
+              }
+              emit(obj);
             } catch {
               q.push({ type: 'raw', channel: cliRawChannel(line), payload: line });
             }
@@ -257,6 +478,8 @@ export class CliPort implements AgentPort {
         });
 
         c.once('close', () => {
+          cleanupSettingsFile();
+          currentStdin = null;
           if (port.spec.parse === 'json-object' && jsonBuf.trim()) {
             try {
               emit(JSON.parse(jsonBuf));
@@ -310,15 +533,25 @@ export class CliPort implements AgentPort {
           signal.removeEventListener('abort', onAbort);
           if (!c.killed && typeof c.pid === 'number') killProcessTree(c.pid);
           child = null;
+          currentStdin = null;
+          cleanupSettingsFile();
         }
       },
 
-      respondPermission(): boolean {
-        // 非 bidi CLI 没有逐次审批通道；返回 false 让上层如实显示「未处理」
-        return false;
+      respondPermission(requestId: string, decision: PermissionDecision): boolean {
+        // 非 bidi CLI 没有逐次审批通道，replies 为空 → 返回 false 让上层如实显示「未处理」
+        return replies.settle(requestId, decision);
       },
 
       async cancel(): Promise<void> {
+        if (port.spec.bidi === true) {
+          try {
+            currentStdin?.write(buildInterruptRequest() + '\n');
+          } catch {
+            /* 进程已死，忽略 */
+          }
+          replies.clear(ctx.sessionId);
+        }
         terminate();
       },
 
@@ -326,7 +559,9 @@ export class CliPort implements AgentPort {
 
       async close(): Promise<void> {
         closed = true;
+        replies.clear(ctx.sessionId);
         terminate();
+        cleanupSettingsFile();
       },
     };
   }

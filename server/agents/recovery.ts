@@ -24,7 +24,7 @@ const RECOVERY_HINTS: Record<string, string> = {
   opencode:
     '在终端运行 `opencode auth login`（凭据写入 ~/.local/share/opencode/auth.json）；免费模型额度用尽时等待重置或换模型',
   claude:
-    '在终端运行 `claude`，用 `/login` 完成登录（写入 ~/.claude/.credentials.json）；也可设置 ANTHROPIC_API_KEY',
+    '在终端或 OPC 登录终端运行 `claude auth login` 完成登录；也可在「设置 → 登录配置 → Agent API Key」填 ANTHROPIC_API_KEY（或中转站 Key + 接入地址）',
   hermes:
     '重启 Hermes 后端（终端运行 `hermes gateway restart`）或 Hermes 桌面端后重试；若提示未登录，再在终端运行 `hermes`（凭据在 ~/.hermes/auth.json 或 %LOCALAPPDATA%/hermes/auth.json）',
   cursor: '在终端运行 `cursor-agent login`，或在「设置 → 登录配置 → Agent API Key」填 CURSOR_API_KEY',

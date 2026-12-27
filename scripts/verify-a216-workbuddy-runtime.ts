@@ -255,7 +255,7 @@ group('4. applyWorkbuddyProfile 把最新快照交下去');
   eq(rt.env.ACC_PRODUCT_CONFIG_PATH, newer, '★ 端到端：官方配置路径真的到了 CLI 环境里');
   ok(!('environment' in rt), '★ 端到端：external 没有透传给 CLI');
 
-  const other = findDef('claude')?.sdk;
+  const other = findDef('codex')?.sdk;
   ok(applyWorkbuddyProfile(other, 'claude') === other,
     '非 workbuddy 不受影响（引用相等）');
   delete process.env.OPC_WB_HOME;

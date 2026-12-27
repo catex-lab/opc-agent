@@ -632,7 +632,7 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
   eq(codexBaseUrlConfigArgs('https://x.example.com/v1///'), ['-c', 'openai_base_url="https://x.example.com/v1"'], 'Codex 参数：尾斜杠归一化');
 
   // SDK 多账号存储也加密（sdk-accounts.json 不再明文）
-  const acc = createSdkAccount('claude', {
+  const acc = createSdkAccount('codex', {
     label: '通道测试', mode: 'apikey', apiKey: KEY_SDK, baseUrl: 'https://sdk-gw.example.com',
   });
   ok(fs.existsSync(SDK_ACCOUNTS_PATH), 'SDK 多账号：文件已写入');

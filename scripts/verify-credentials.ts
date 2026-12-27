@@ -113,7 +113,8 @@ console.log('\n[2] 列表：只列声明过的，且初始为未配置');
   // A178：workbuddy 也有 credential（CODEBUDDY_API_KEY）；2026-11-26 起
   // Gemini / Kimi / 豆包已下架，不能再给它们留输入框。
   // 2026-12-24：CodeBuddy Code 独立成 Agent 并声明 CODEBUDDY_API_KEY 凭据，列表为 codebuddy-code + workbuddy。
-  eq(list.map(c => c.agentId).sort(), ['codebuddy-code', 'workbuddy'], '列表内容（下架条目不进设置页）');
+  // 2026-12-27：Claude 改回 CLI 通道后声明了 credential（ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN），也进列表。
+  eq(list.map(c => c.agentId).sort(), ['claude', 'codebuddy-code', 'workbuddy'], '列表内容（下架条目不进设置页）');
   const wb = list.find(c => c.agentId === 'workbuddy')!;
   eq(wb.configured, false, 'WorkBuddy 初始未配置');
   eq(wb.masked, '', '未配置时不返回掩码');

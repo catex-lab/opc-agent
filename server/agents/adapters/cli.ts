@@ -33,6 +33,8 @@ import {
 } from '../../../shared/permissions.js';
 import {
   inspectKimiCodeCredentials,
+  inspectClaudeCredentials,
+  inspectClaudeSettingsCredential,
   formatLocalMinute,
   type CredentialVerdict,
 } from '../credentialStatus.js';
@@ -738,10 +740,28 @@ export class CliAdapter implements AgentProvider {
    * 在发消息前做廉价校验」，由注册表跳过。
    */
   refreshCredential(): AgentStatus | null {
-    if (this.def.descriptor.id !== 'kimicli' || !this.status?.installed) return null;
+    const id = this.def.descriptor.id;
+    if ((id !== 'kimicli' && id !== 'claude') || !this.status?.installed) return null;
     const now = new Date().toISOString();
-    const resolved = resolveKimiCodeCredential(inspectKimiCodeCredentials());
     const versionText = this.status.version ? `；版本 v${this.status.version}` : '';
+    if (id === 'claude') {
+      const auth = this.claudeAuthState();
+      const next: AgentStatus = {
+        ...this.status,
+        availability: auth.ok ? 'ready' : 'needs-auth',
+        message: `${auth.hint}${versionText}`,
+        probedAt: now,
+      };
+      if (auth.ok) {
+        delete next.probeState;
+        delete next.lastError;
+      } else {
+        next.probeState = 'credential-invalid';
+      }
+      this.status = next;
+      return next;
+    }
+    const resolved = resolveKimiCodeCredential(inspectKimiCodeCredentials());
     const next: AgentStatus = {
       ...this.status,
       availability: resolved.ok ? 'ready' : 'needs-auth',
@@ -759,6 +779,52 @@ export class CliAdapter implements AgentProvider {
   }
 
   /**
+   * Claude CLI 的凭据判定（2026-12-27，与 claude-sdk 适配器口径对齐）。
+   *
+   * 三条真实来源，按优先级：
+   *   1. 环境变量 / 应用内凭据 / 模型通道（`credentialLookupEnv` 已合并这三者）；
+   *   2. `~/.claude/.credentials.json` 或 `~/.claude.json` 的 `oauthAccount`
+   *      （`inspectClaudeCredentials`，能识别过期与 refresh_token）；
+   *   3. `~/.claude/settings.json` 的 `env`（中转站网关常用写法）。
+   * 都没有才判 needs-auth。`.claude.json` 存在本身不算登录。
+   */
+  private claudeAuthState(): { ok: boolean; hint: string } {
+    const envView = credentialLookupEnv('claude');
+    if ((envView.ANTHROPIC_API_KEY ?? '').trim() || (envView.ANTHROPIC_AUTH_TOKEN ?? '').trim()) {
+      return { ok: true, hint: '已配置 Anthropic 凭据（环境变量 / 应用内凭据 / 模型通道，未校验）' };
+    }
+    const verdict = inspectClaudeCredentials();
+    if (verdict.state === 'present' || verdict.state === 'expired-refreshable') {
+      return {
+        ok: true,
+        hint:
+          verdict.state === 'present'
+            ? '已检测到 Anthropic 登录凭据（未校验）'
+            : `已检测到 Anthropic 登录凭据（已过期，含刷新令牌，首次使用会尝试刷新）`,
+      };
+    }
+    if (verdict.state === 'unreadable' || verdict.state === 'expired-needs-login') {
+      return {
+        ok: false,
+        hint: `Anthropic 登录凭据已失效或无法解析，请重新登录。怎么恢复：${recoveryHintFor('claude')}`,
+      };
+    }
+    const settings = inspectClaudeSettingsCredential();
+    if (settings.present) {
+      return {
+        ok: true,
+        hint: settings.gateway
+          ? '已检测到 ~/.claude/settings.json 中的自定义网关凭据（未校验）'
+          : '已检测到 ~/.claude/settings.json 中的 Anthropic 凭据（未校验）',
+      };
+    }
+    return {
+      ok: false,
+      hint: `未检测到 Anthropic 登录凭据（已检查环境变量、~/.claude 凭据文件与 settings.json）。怎么恢复：${recoveryHintFor('claude')}`,
+    };
+  }
+
+  /**
    * 低成本凭据检查：看环境变量或常见凭据文件是否存在。
    *
    * 返回的 `declared` 表示这个 Agent 有没有「可检测的凭据入口」。
@@ -767,6 +833,14 @@ export class CliAdapter implements AgentProvider {
    */
   private checkAuth(): { ok: boolean; hint: string; declared: boolean } {
     const d = this.def;
+
+    // Claude Code（2026-12-27 从 SDK 改走 CLI）：凭据来源是环境变量/应用内凭据/
+    // 模型通道 + ~/.claude 凭据文件 + ~/.claude/settings.json 的 env 段；
+    // 不能只看 `.claude.json` 存在（那是应用配置，未登录也会有）。
+    if (d.descriptor.id === 'claude') {
+      const auth = this.claudeAuthState();
+      return { declared: true, ...auth };
+    }
 
     // Kimi Code：凭据是 credentials/kimi-code.json，不是 config.toml。
     // 它带 expires_at / refresh_token，所以能预知过期；有刷新令牌不判死。

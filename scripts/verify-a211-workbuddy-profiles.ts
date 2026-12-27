@@ -351,7 +351,7 @@ group('3. 两个都装：活跃度 → 固定 → 切回自动，且官方改目
   }
 
   // 非 workbuddy 的 Agent 绝不能被腾讯产品的规则误伤。
-  const other = findDef('claude')?.sdk;
+  const other = findDef('codex')?.sdk;
   ok(applyWorkbuddyProfile(other, 'claude') === other, '非 workbuddy：spec 原样返回（引用相等）');
   ok(applyWorkbuddyProfile(undefined, 'claude') === undefined, '非 workbuddy：undefined 原样返回');
 }

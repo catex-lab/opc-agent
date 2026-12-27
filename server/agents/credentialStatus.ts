@@ -192,6 +192,32 @@ export function inspectClaudeCredentials(home = os.homedir()): CredentialVerdict
 }
 
 /**
+ * Claude CLI 的另一条凭据来源：`~/.claude/settings.json` 的 `env` 段。
+ *
+ * Claude Code 会把 settings.json 里的 `env` 应用到进程环境（且优先级高于
+ * 进程环境变量），中转站/网关常把 `ANTHROPIC_AUTH_TOKEN` + `ANTHROPIC_BASE_URL`
+ * 写在这里。只回报「有没有」与「是不是自定义网关」，绝不读取或回传 Key 值。
+ */
+export function inspectClaudeSettingsCredential(home = os.homedir()): {
+  present: boolean;
+  gateway: boolean;
+} {
+  const file = path.join(home, '.claude', 'settings.json');
+  if (!quietStat(file)) return { present: false, gateway: false };
+  try {
+    const raw = readJson(file) as { env?: Record<string, unknown> };
+    const env = raw?.env && typeof raw.env === 'object' ? raw.env : null;
+    if (!env) return { present: false, gateway: false };
+    const hasKey =
+      nonEmpty(env.ANTHROPIC_AUTH_TOKEN) || nonEmpty(env.ANTHROPIC_API_KEY);
+    const gateway = nonEmpty(env.ANTHROPIC_BASE_URL);
+    return { present: hasKey, gateway };
+  } catch {
+    return { present: false, gateway: false };
+  }
+}
+
+/**
  * WorkBuddy 的登录态文件 `~/.workbuddy/keyblob` 的 mtime。
  *
  * 为什么展示 mtime：我们核实过 SDK 没有「只读校验账号」的接口 ——

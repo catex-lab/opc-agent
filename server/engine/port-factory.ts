@@ -15,7 +15,7 @@ import type { ScenarioTool } from '../../shared/scenarios.js';
 import type { AgentPort } from './types.js';
 import { AcpPort } from './ports/acp.js';
 import { CodexAppServerPort } from './ports/codex-appserver.js';
-import { WorkbuddySdkPort, ClaudeSdkPort } from './ports/sdk.js';
+import { WorkbuddySdkPort } from './ports/sdk.js';
 import { CliPort } from './ports/cli.js';
 import { HttpPort } from './ports/http.js';
 
@@ -32,15 +32,12 @@ export function createPort(
   if (def.sdk?.provider === 'tencent') {
     return new WorkbuddySdkPort(def);
   }
-  if (def.sdk?.provider === 'claude') {
-    return new ClaudeSdkPort(def);
-  }
   if (def.descriptor.kind === 'http' && def.http) {
     return new HttpPort(def);
   }
-  if (def.descriptor.kind === 'cli' && def.cli && !def.cli.bidi) {
-    // bidi（Claude stream-json）在 v2 下走 ClaudeSdkPort，不会到这里；
-    // 真有别的 bidi 条目没有 SDK 端口时，宁可返回 null 落回旧路径。
+  // 2026-12-27：Claude 改回 CLI 通道后，bidi 控制协议已迁入 CliPort，
+  // 与其它 CLI 条目共用同一个端口（不再走 ClaudeSdkPort）。
+  if (def.descriptor.kind === 'cli' && def.cli) {
     return new CliPort(def);
   }
   return null;

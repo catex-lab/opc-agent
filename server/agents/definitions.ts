@@ -1834,7 +1834,10 @@ cli: {
       id: 'claude',
       name: 'Claude Code',
       vendor: 'Anthropic',
-      kind: 'sdk',
+      // 2026-12-27：从 SDK 通道改回 CLI 通道（与其它 CLI Agent 一致）。
+      // 用户自装 @anthropic-ai/claude-code 并登录后即可用；不再依赖
+      // claude-agent-sdk + 单独下载 320MB 运行组件那条链路。
+      kind: 'cli',
       family: 'anthropic-claude',
       familyName: 'Claude Code',
       surface: 'cli',
@@ -1848,28 +1851,30 @@ cli: {
       icon: 'claude',
       color: '#993C1D',
       command: 'claude',
-      // 原生二进制缺失的问题已于 2026-10-17 修复：
-      // 在 claude-code 包目录补装 @anthropic-ai/claude-code-win32-x64（2.1.291）
-      // 并重跑 install.cjs，bin/claude.exe 从 500 字节桩变成 253MB 真身。
-      // 若日后再遇到同样症状（claude --version 报 native binary not installed），
-      // 修复命令：在 node_modules/@anthropic-ai/claude-code 下
-      // npm i @anthropic-ai/claude-code-win32-x64@<版本> --no-save && node install.cjs
-      installHint: '需要登录：运行 claude 后执行 /login（本机暂无凭据，无法代登录）',
+      installHint: '需要登录：打开登录终端执行 claude auth login（或设置 ANTHROPIC_API_KEY / 中转站 Key）',
     },
-    /**
-     * A156：改走官方 `@anthropic-ai/claude-agent-sdk`（自带平台二进制）。
-     *
-     * CLI 规格同样保留：A106 的双向 control 协议断言与 A127 的能力标定
-     * 都直接读 `def.cli`，它是这两条通道的对照基线，不是死代码。
-     */
-    sdk: { provider: 'claude' },
-    // 版本更新检查（2026-11-29）：SDK 本体用户自装（合规改造，不随应用分发），
-    // 实际引擎代际 = claudeSdkLocator 定位到的 @anthropic-ai/claude-agent-sdk，
-    // 对照 npm 官方 latest。CLI 伴生件（claude-code）版本与本 SDK 不同线，不作依据。
+    // 版本更新检查：CLI 通道对照 npm 官方 @anthropic-ai/claude-code（已装版本取
+    // claude --version 的探测结果）；升级由升级器按探测到的 binaryPath 反推前缀。
     updateSource: {
       kind: 'npm',
-      pkg: '@anthropic-ai/claude-agent-sdk',
-      installedFrom: 'claude-sdk',
+      pkg: '@anthropic-ai/claude-code',
+    },
+    // 登录：2026-12-27 本机 claude 2.1.358 实测 `claude auth --help` 有
+    // login/logout/status 子命令；`claude auth login` 走浏览器 OAuth。
+    login: {
+      command: 'claude',
+      args: ['auth', 'login'],
+      note: '浏览器完成 Anthropic 登录（--console 可改走 Console 计费）；登录态由 claude 自己保存',
+      checkedAt: '2026-12-27',
+      checkedFrom: '本机 claude 2.1.358 `claude auth --help`（login / logout / status）',
+    },
+    // 应用内凭据：与其它 CLI 一样走「设置 → 登录配置 → Agent API Key」。
+    // 官方 API Key 写 ANTHROPIC_API_KEY；中转站 Key 写同一变量并填接入地址
+    // （ANTHROPIC_BASE_URL，不要带 /v1 —— claude CLI 自己会拼 /v1/messages）。
+    credential: {
+      keyEnv: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
+      baseUrlEnv: 'ANTHROPIC_BASE_URL',
+      hint: '填 Anthropic API Key 或中转站 Key；用中转站时接入地址填 https://<域名>（不要带 /v1）',
     },
     cli: {
       bin: 'claude',
@@ -1890,6 +1895,9 @@ cli: {
         // 位置有讲究：必须在 --allowedTools **之前** —— 那是 variadic，
         // 会把后面的参数全当成工具名吃掉。
         if (ctx.resumeToken) args.push('--resume', ctx.resumeToken);
+        // 原生追加系统提示（claude --help 实测 `--append-system-prompt <prompt>`）：
+        // 只追加到 claude 自带系统提示之后，不替换它。
+        if (ctx.systemPrompt?.trim()) args.push('--append-system-prompt', ctx.systemPrompt.trim());
         /* A176：知识库 MCP。双向模式下靠 can_use_tool 放行；非双向靠
            --allowedTools，见下面的追加。 */
         if (!ctx.disableKbMcp) args.push(...kbMcpArgsFor('claude'));
@@ -1915,11 +1923,13 @@ cli: {
       },
       parse: 'jsonl',
       mapLine: mapClaudeCodeLine,
-      // A106：claude 走双向 control 协议（本机 2.1.291）。
-      // stdin/stdout 环路已实测跑通（发用户消息 → init/assistant/result
-      // 事件正常回收，只卡未登录）；can_use_tool 的应答形状取自本机
-      // claude.exe 内的协议 schema。真实登录态下的端到端仍待补
-      // （本机无凭据，见 TASKS A106 的「未实测」清单）。
+      // 原生 `--append-system-prompt`（2026-12-27 `claude --help` 实测）：
+      // 人设/记忆/扩展只追加到 claude 自带系统提示之后，不替换它。
+      appendSystemPrompt: true,
+      // A106：claude 走双向 control 协议（本机 2.1.291 实测 stdin/stdout 环路，
+      // 2.1.358 复测 `--input-format stream-json` / `--permission-mode` 仍在）。
+      // can_use_tool 的应答形状取自 claude 内嵌协议 schema；v2 下由 CliPort
+      // 承载（见 server/engine/ports/cli.ts 的 bidi 分支）。
       bidi: true,
       extractResumeToken: (obj) => {
         const o = obj as { type?: string; subtype?: string; session_id?: unknown };
@@ -1928,8 +1938,13 @@ cli: {
           : null;
       },
     },
-    authEnvs: ['ANTHROPIC_API_KEY'],
-    authFiles: ['.claude/.credentials.json', '.claude.json'],
+    // 本机 claude CLI 由 Hermes 自带的 node 前缀安装（%LOCALAPPDATA%\hermes\node），
+    // 打包后的应用 PATH 可能拿不到它，显式加一条搜索目录（与 pi 同）。
+    extraPaths: ['%LOCALAPPDATA%\\hermes\\node'],
+    authEnvs: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
+    // 只认真正的凭据文件：`.claude.json` 是应用配置，存在不等于已登录
+    // （2026-11 实测本机有文件但无 oauthAccount）。
+    authFiles: ['.claude/.credentials.json'],
   },
   {
     descriptor: {
@@ -3272,9 +3287,9 @@ const INSTALL_INFO: Record<string, AgentInstall> = {
     requires: 'node',
     // 原来这条的 installHint 写的是「需要登录」，被摆在"接入说明"里，
     // 新用户会以为要装。现在安装归安装、登录归这里。
-    note: '装完运行 claude，在交互模式里执行 /login',
-    checkedAt: CHECKED,
-    checkedFrom: 'npm registry 实查 @anthropic-ai/claude-code@2.1.308',
+    note: '装完运行 claude auth login（或设置 ANTHROPIC_API_KEY / 中转站 Key）',
+    checkedAt: '2026-12-27',
+    checkedFrom: '本机 claude 2.1.358 `claude auth --help`（login / logout / status）',
   },
 
   // ── 厂商 PowerShell 脚本：只在终端里由用户自己跑 ──────────────

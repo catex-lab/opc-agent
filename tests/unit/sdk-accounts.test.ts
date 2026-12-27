@@ -36,7 +36,8 @@ describe('sdk-accounts', () => {
   });
 
   it('identifies supported SDK agents accurately', () => {
-    expect(mod.supportsSdkAccounts('claude')).toBe(true);
+    // 2026-12-27：claude 改回 CLI 通道，不再走 SDK 多账号
+    expect(mod.supportsSdkAccounts('claude')).toBe(false);
     expect(mod.supportsSdkAccounts('codex')).toBe(true);
     expect(mod.supportsSdkAccounts('workbuddy')).toBe(true);
     expect(mod.supportsSdkAccounts('deveco')).toBe(false);
@@ -44,21 +45,21 @@ describe('sdk-accounts', () => {
   });
 
   it('writes into the isolated data dir, never the real one', () => {
-    mod.createSdkAccount('claude', { label: '隔离检查', mode: 'oauth' });
+    mod.createSdkAccount('workbuddy', { label: '隔离检查', mode: 'oauth' });
     // 账户文件必须落在临时目录里：这是上面「导入时机」那条坑的回归护栏。
     const written = fs.readdirSync(tmpDir).some(f => f.includes('sdk-account'));
     expect(written).toBe(true);
   });
 
   it('keeps default OAuth zero-intrusion and isolates new OAuth / API Key accounts', () => {
-    expect(mod.getActiveSdkAccountId('claude')).toBe('default');
-    expect(mod.sdkAccountEnvFor('claude')).toEqual({});
+    expect(mod.getActiveSdkAccountId('workbuddy')).toBe('default');
+    expect(mod.sdkAccountEnvFor('workbuddy')).toEqual({});
 
-    const oauthCreated = mod.createSdkAccount('claude', { label: '工作号', mode: 'oauth' });
+    const oauthCreated = mod.createSdkAccount('workbuddy', { label: '工作号', mode: 'oauth' });
     expect(oauthCreated.active).toBe(oauthCreated.account.id);
-    const oauthEnv = mod.sdkAccountEnvFor('claude');
-    expect(oauthEnv.CLAUDE_CONFIG_DIR).toBeTruthy();
-    expect(fs.existsSync(oauthEnv.CLAUDE_CONFIG_DIR)).toBe(true);
+    const oauthEnv = mod.sdkAccountEnvFor('workbuddy');
+    expect(oauthEnv.CODEBUDDY_CONFIG_DIR).toBeTruthy();
+    expect(fs.existsSync(oauthEnv.CODEBUDDY_CONFIG_DIR)).toBe(true);
 
     const apiCreated = mod.createSdkAccount('codex', {
       label: '中转Key',

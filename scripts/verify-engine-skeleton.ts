@@ -1389,16 +1389,12 @@ async function sectionSdkPorts(): Promise<void> {
     return out;
   };
 
-  // 13-1 能力声明
+  // 13-1 能力声明（Claude 2026-12-27 改回 CLI 通道，其能力断言在 verify-a156）
   {
     const wb = new WorkbuddySdkPort(defFor('workbuddy', 'tencent'));
-    const cl = new ClaudeSdkPort(defFor('claude', 'claude'));
     say('WorkBuddy 声明原生追加系统提示', wb.capabilities().appendSystemPrompt === true);
-    say('Claude 声明原生追加系统提示', cl.capabilities().appendSystemPrompt === true);
-    say('两条 SDK 通道都声明可交互审批',
-      wb.capabilities().approval === 'interactive' && cl.capabilities().approval === 'interactive');
-    say('两条通道都如实声明不支持内联图片',
-      wb.capabilities().images === false && cl.capabilities().images === false);
+    say('SDK 通道声明可交互审批', wb.capabilities().approval === 'interactive');
+    say('SDK 通道如实声明不支持内联图片', wb.capabilities().images === false);
   }
 
   // 13-2 WorkBuddy：选项形状（原生优先）+ 事件收尾
@@ -1833,12 +1829,13 @@ function sectionGroupRuns(): void {
   say('停止同时按 v1 与 v2 两段（cancel + registry.abort）',
     /portRunRef\?\.cancel\(\)/.test(runner) && /registry\.abort/.test(runner));
 
-  // 端口工厂：六条选择分支都在，bidi 显式排除
-  say('端口工厂覆盖 acp/codex/tencent/claude/http/cli',
+  // 端口工厂：各通道选择分支都在；CLI（含 bidi）统一走 CliPort
+  say('端口工厂覆盖 acp/codex/tencent/http/cli',
     ['kind === \'acp\'', 'provider === \'codex\'', 'provider === \'tencent\'',
-      'provider === \'claude\'', 'kind === \'http\'', 'kind === \'cli\'',
+      'kind === \'http\'', 'kind === \'cli\'',
     ].every(k => factory.includes(k)));
-  say('端口工厂显式排除 bidi CLI', /!def\.cli\.bidi/.test(factory));
+  say('端口工厂不再有 ClaudeSdkPort 分支（claude 走 CliPort）',
+    !factory.includes('ClaudeSdkPort') && !factory.includes('provider === \'claude\''));
 
   /* Windows 垫片：Node 20+ 对 `.cmd` 直接 spawn 会同步抛 EINVAL（CVE-2024-27980
      的硬化）。CLI 端口必须先解析成「node <真实入口>」再 spawn —— 这条一旦被
@@ -1919,9 +1916,6 @@ async function sectionPortCoverage(): Promise<void> {
 
   const missing = live
     .filter(d => {
-      const kind = d.descriptor.kind;
-      // bidi CLI 是刻意落回 v1 的（claude 走 ClaudeSdkPort，见 port-factory 注释）
-      if (kind === 'cli' && d.cli?.bidi) return false;
       return createPort(d) === null;
     })
     .map(d => d.descriptor.id);
