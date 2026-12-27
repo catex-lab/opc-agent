@@ -4,6 +4,7 @@ import { ChevronDown, Check, Trash2, X, LogOut, UserPlus, UserMinus, Users, Plus
 import { AgentAvatar } from './AgentAvatar';
 import { AgentHoverCard } from './AgentHoverCard';
 import { ConfirmDialog } from './ConfirmDialog';
+import { InlineEdit } from './ui/InlineEdit';
 import { AvatarCropDialog } from './AvatarCropDialog';
 import { ScheduleDialog } from './ScheduleDialog';
 import { MENU_ITEM_SM_CLASS } from './menuItem';
@@ -170,35 +171,6 @@ export function GroupSettingsPanel({
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [editingRemark, setEditingRemark] = useState(false);
   const [remarkDraft, setRemarkDraft] = useState('');
-  const settledRef = useRef(false);
-  /**
-   * 「输入框真的被聚焦过」标记：只有聚焦之后再失焦才算一次编辑完成。
-   * 没有它，挂载瞬间的焦点抖动（按钮点击的焦点转移余波）会被当成用户已编辑。
-   */
-  const nicknameFocusedRef = useRef(false);
-  const remarkFocusedRef = useRef(false);
-  const nicknameInputRef = useRef<HTMLInputElement>(null);
-  const remarkInputRef = useRef<HTMLInputElement>(null);
-
-  /**
-   * 延迟一帧再 focus。
-   *
-   * 不能用 JSX 的 `autoFocus`：点按钮时浏览器正在处理按钮的焦点转移，
-   * input 挂载瞬间的 autoFocus 会被那次转移覆盖 —— 实测 input 只有 blur、
-   * **没有 focus**，14~23ms 后就被 onBlur 保存并卸载，用户根本打不了字。
-   * 用 effect 在下一帧再 focus，时序确定。
-   */
-  useEffect(() => {
-    if (!editingNickname) return;
-    const id = requestAnimationFrame(() => nicknameInputRef.current?.focus());
-    return () => cancelAnimationFrame(id);
-  }, [editingNickname]);
-  useEffect(() => {
-    if (!editingRemark) return;
-    const id = requestAnimationFrame(() => remarkInputRef.current?.focus());
-    return () => cancelAnimationFrame(id);
-  }, [editingRemark]);
-
   const [notifyOpen, setNotifyOpen] = useState(false);
   const notifyRef = useRef<HTMLDivElement>(null);
 
@@ -358,24 +330,16 @@ export function GroupSettingsPanel({
 
   if (!mounted) return null;
 
-  const saveNickname = (save: boolean) => {
-    if (settledRef.current) return;
-    settledRef.current = true;
+  const commitNickname = (next: string) => {
     setEditingNickname(false);
-    if (!save) return;
-    const next = nicknameDraft.trim();
     if (sessionId && next !== nickname) {
       setGroupNickname(sessionId, next);
       setNicknameState(next);
     }
   };
 
-  const saveRemark = (save: boolean) => {
-    if (settledRef.current) return;
-    settledRef.current = true;
+  const commitRemark = (next: string) => {
     setEditingRemark(false);
-    if (!save) return;
-    const next = remarkDraft.trim();
     if (sessionId && next !== remark) {
       setGroupRemark(sessionId, next);
       setRemarkState(next);
@@ -384,15 +348,11 @@ export function GroupSettingsPanel({
 
   const startEditNickname = () => {
     setNicknameDraft(nickname);
-    settledRef.current = false;
-    nicknameFocusedRef.current = false;
     setEditingNickname(true);
   };
 
   const startEditRemark = () => {
     setRemarkDraft(remark);
-    settledRef.current = false;
-    remarkFocusedRef.current = false;
     setEditingRemark(true);
   };
 
@@ -865,33 +825,14 @@ export function GroupSettingsPanel({
           <Section label={t('groupSettings.nickname')} />
           <div className="px-4 pb-4">
             {editingNickname ? (
-              <input
-                ref={nicknameInputRef}
-                onFocus={() => { nicknameFocusedRef.current = true; }}
+              <InlineEdit
+                variant="field"
+                className="w-full"
                 value={nicknameDraft}
-                onChange={e => setNicknameDraft(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    saveNickname(true);
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    saveNickname(false);
-                  }
-                }}
-                onBlur={() => {
-                  if (!nicknameFocusedRef.current) return;
-                  saveNickname(true);
-                }}
-                aria-label={t('groupSettings.nickname')}
+                ariaLabel={t('groupSettings.nickname')}
                 placeholder={t('groupSettings.nicknamePlaceholder')}
-                className="w-full rounded-lg px-3 py-2 text-body outline-none"
-                style={{
-                  backgroundColor: 'var(--tc-surface-raised)',
-                  border: '1px solid var(--td-brand-color)',
-                  color: 'var(--td-text-color-primary)',
-                }}
+                onCommit={commitNickname}
+                onCancel={() => setEditingNickname(false)}
               />
             ) : (
               <button
@@ -916,33 +857,14 @@ export function GroupSettingsPanel({
           <Section label={t('groupSettings.remark')} />
           <div className="px-4 pb-4">
             {editingRemark ? (
-              <input
-                ref={remarkInputRef}
-                onFocus={() => { remarkFocusedRef.current = true; }}
+              <InlineEdit
+                variant="field"
+                className="w-full"
                 value={remarkDraft}
-                onChange={e => setRemarkDraft(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    saveRemark(true);
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    saveRemark(false);
-                  }
-                }}
-                onBlur={() => {
-                  if (!remarkFocusedRef.current) return;
-                  saveRemark(true);
-                }}
-                aria-label={t('groupSettings.remark')}
+                ariaLabel={t('groupSettings.remark')}
                 placeholder={t('groupSettings.remarkPlaceholder')}
-                className="w-full rounded-lg px-3 py-2 text-body outline-none"
-                style={{
-                  backgroundColor: 'var(--tc-surface-raised)',
-                  border: '1px solid var(--td-brand-color)',
-                  color: 'var(--td-text-color-primary)',
-                }}
+                onCommit={commitRemark}
+                onCancel={() => setEditingRemark(false)}
               />
             ) : (
               <button

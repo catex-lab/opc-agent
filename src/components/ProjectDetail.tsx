@@ -7,6 +7,7 @@ import {
 import { MessagePlugin } from 'tdesign-react';
 import type { Project, ProjectTask, ProjectTaskStatus, Session, RegisteredAgent } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
+import { InlineEdit } from './ui/InlineEdit';
 import { revealInFolder, hasNativeDialogs } from '../workspace';
 import { copyText } from '../clipboard';
 import { api } from '../api';
@@ -346,42 +347,17 @@ export function ProjectDetail({
 
         <div className="flex min-w-0 flex-1 flex-col">
           {renaming ? (
-            <div className="flex items-center gap-1.5">
-              <input
-                autoFocus
-                value={draftName}
-                onChange={e => setDraftName(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') commitRename();
-                  if (e.key === 'Escape') { setRenaming(false); setDraftName(project.name); }
-                }}
-                className="min-w-0 flex-1 rounded-md px-1.5 py-0.5 text-title-lg font-semibold outline-none"
-                style={{
-                  color: 'var(--td-text-color-primary)',
-                  backgroundColor: 'var(--td-bg-color-component)',
-                  border: '1px solid var(--tc-edge-strong)',
-                }}
-                data-project-rename-input
-              />
-              <button
-                type="button"
-                onClick={commitRename}
-                aria-label="保存名称"
-                className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-[var(--tc-hover-chrome)]"
-                style={{ color: 'var(--td-brand-color)' }}
-              >
-                <Check size={15} />
-              </button>
-              <button
-                type="button"
-                onClick={() => { setRenaming(false); setDraftName(project.name); }}
-                aria-label="取消重命名"
-                className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-[var(--tc-hover-chrome)]"
-                style={{ color: 'var(--td-text-color-secondary)' }}
-              >
-                <X size={15} />
-              </button>
-            </div>
+            <InlineEdit
+              className="w-full"
+              variant="field"
+              value={draftName}
+              ariaLabel="项目名称"
+              inputClassName="text-title-lg font-semibold"
+              onCommit={commitRename}
+              onCancel={() => { setRenaming(false); setDraftName(project.name); }}
+              inputAttrs={{ 'data-project-rename-input': '' }}
+              cancelLabel="取消重命名"
+            />
           ) : (
             <h1
               className="truncate text-title-lg font-semibold"

@@ -1497,7 +1497,7 @@ try {
   await renamePage.locator('[data-kb-graph-topic-rename="权限中间件"]').click();
   await renamePage.waitForSelector('[data-kb-graph-topic-rename-input]');
   await renamePage.locator('[data-kb-graph-topic-rename-input]').fill('权限管控');
-  await renamePage.locator('[data-kb-graph-topic-rename-save]').click();
+  await renamePage.locator('[data-kb-graph-topic-rename-input]').press('Enter');
   await renamePage.waitForFunction(
     expected => window.__graphCalls.length === expected,
     graphCallsBeforeRename + 1

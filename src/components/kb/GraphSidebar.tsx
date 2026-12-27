@@ -45,6 +45,7 @@ import {
   sessionTopicNames,
   topicColorVar,
 } from './graph/graphModel';
+import { InlineEdit } from '../ui/InlineEdit';
 
 /* ══════════════ 左栏 ══════════════ */
 
@@ -525,38 +526,19 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
                     <Pencil size={12} strokeWidth={1.6} aria-hidden="true" />
                   </button>
                   {renameTopic === sourceName ? (
-                    <div className="kb-graph-topic-rename">
-                      <input
-                        data-kb-graph-topic-rename-input
-                        value={renameDraft}
-                        maxLength={40}
-                        aria-label="新主题名"
-                        onChange={event => setRenameDraft(event.target.value)}
-                        onKeyDown={event => {
-                          if (event.key === 'Enter') {
-                            onRenameTopic(sourceName, renameDraft.trim());
-                            setRenameTopic(null);
-                          }
-                        }}
-                      />
-                      <button
-                        type="button"
-                        data-kb-graph-topic-rename-save
-                        onClick={() => {
-                          onRenameTopic(sourceName, renameDraft.trim());
-                          setRenameTopic(null);
-                        }}
-                      >
-                        保存
-                      </button>
-                      <button
-                        type="button"
-                        data-kb-graph-topic-rename-cancel
-                        onClick={() => setRenameTopic(null)}
-                      >
-                        取消
-                      </button>
-                    </div>
+                    <InlineEdit
+                      className="kb-graph-topic-rename"
+                      value={renameDraft}
+                      maxLength={40}
+                      ariaLabel="新主题名"
+                      onCommit={next => {
+                        onRenameTopic(sourceName, next);
+                        setRenameTopic(null);
+                      }}
+                      onCancel={() => setRenameTopic(null)}
+                      inputAttrs={{ 'data-kb-graph-topic-rename-input': '' }}
+                      cancelAttrs={{ 'data-kb-graph-topic-rename-cancel': '' }}
+                    />
                   ) : null}
                 </div>
               );

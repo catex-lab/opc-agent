@@ -3,6 +3,7 @@ import { Tooltip } from 'tdesign-react';
 import { Check, Pencil, Menu, MoreHorizontal, Workflow, GitBranch, ListChecks, ClipboardList, SlidersHorizontal, Network } from 'lucide-react';
 import { GroupAvatar } from './UserAvatar';
 import { PanelHeader } from './PanelHeader';
+import { InlineEdit } from './ui/InlineEdit';
 import { KbScopeChip } from './kb/KbScopeChip';
 import { MENU_ITEM_CLASS } from './menuItem';
 import { WorkspaceBadge } from './WorkspaceBadge';
@@ -165,19 +166,10 @@ export function GroupChatHeader({
       : worktreeState === true
         ? t('header.worktreeOnTip')
         : t('header.worktreeAutoTip');
-  /**
-   * 一次编辑是否已经收尾。
-   *
-   * 回车保存后输入框失焦会再触发一次 onBlur —— 没有这个标记，回车
-   * 会保存两次（第二次因为 `editing` 还是闭包里的旧值而漏过判断）。
-   * Esc 取消同理：取消之后失焦不该又把内容存进去。
-   */
-  const settledRef = useRef(false);
   const modeMeta = ORCHESTRATION_META[orchestration];
 
   const startRename = () => {
     setDraft(title);
-    settledRef.current = false;
     setEditing(true);
   };
 
@@ -190,17 +182,6 @@ export function GroupChatHeader({
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
   }, [isolateHintOpen]);
-
-  const settleRename = (save: boolean) => {
-    if (settledRef.current) return;
-    settledRef.current = true;
-    setEditing(false);
-    if (!save) return;
-    const next = draft.trim();
-    // 空名字等于「把群名删了」—— 群在列表里就没了标题，只能退回成员名拼接。
-    // 与其留下一个更难认的群，不如什么都不做。
-    if (next && next !== title) onRename(next);
-  };
 
   // 与主按钮共用同一条开关逻辑，避免溢出菜单里点出来的是另一套状态。
   const toggleWorktree = () => {
@@ -260,29 +241,18 @@ export function GroupChatHeader({
       // 按钮：点一下就地改名（见 onRename 的注释）。
       title={
         editing ? (
-          <input
-            autoFocus
+          <InlineEdit
+            variant="field"
             value={draft}
-            onChange={e => setDraft(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                settleRename(true);
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                // 别让 Esc 冒到上层（会话页/弹窗也监听 Esc）
-                e.stopPropagation();
-                settleRename(false);
-              }
+            ariaLabel="群聊名称"
+            className="w-[180px]"
+            inputClassName="text-title-lg font-semibold"
+            validate={next => next.length > 0}
+            onCommit={next => {
+              if (next !== title) onRename(next);
+              setEditing(false);
             }}
-            onBlur={() => settleRename(true)}
-            aria-label="群聊名称"
-            className="w-[180px] rounded-md px-1.5 py-0.5 text-title-lg font-semibold outline-none"
-            style={{
-              backgroundColor: 'var(--tc-surface-raised)',
-              border: '1px solid var(--td-brand-color)',
-              color: 'var(--td-text-color-primary)',
-            }}
+            onCancel={() => setEditing(false)}
           />
         ) : (
           <button

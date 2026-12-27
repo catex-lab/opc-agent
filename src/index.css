@@ -538,6 +538,50 @@ svg.t-icon {
   color: var(--td-text-color-primary);
 }
 
+/* ===== 统一行内单字段编辑（InlineEdit）=====
+ * Enter / 失焦提交，Esc / ✕ 取消并恢复原值，不设「保存」按钮。
+ * 24 / 32 两档高度走 8pt 网格，间距 4px，圆角与聚焦态全部走既有令牌。 */
+.tc-inline-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tc-inline-edit-input {
+  min-width: 0;
+  border: 1px solid var(--tc-hairline-strong);
+  border-radius: var(--tc-radius-chip);
+  background: var(--tc-overlay-surface-strong);
+  color: var(--td-text-color-primary);
+  font-size: var(--text-caption);
+  outline: none;
+}
+
+.tc-inline-edit-input:focus {
+  box-shadow: var(--tc-focus-shadow);
+}
+
+.tc-inline-edit--compact .tc-inline-edit-input {
+  flex: 1 1 auto;
+  height: 24px;
+  padding: 0 8px;
+}
+
+.tc-inline-edit--field .tc-inline-edit-input {
+  flex: 1 1 auto;
+  height: 32px;
+  padding: 0 12px;
+  font-size: var(--text-body);
+}
+
+.tc-inline-edit-cancel {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: var(--td-text-color-secondary);
+}
+
 /* 分区标题：走语义层级第 2 档（14 / 20 / 600）。
    原先是 15px / 600 / 0.01em —— 参考图实测分区标题与条目主标签同为 14px，
    分层靠字重而不是字号；15 比条目大一档会让「分区」比「内容」更抢眼。 */
