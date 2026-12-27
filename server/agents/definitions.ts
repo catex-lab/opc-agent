@@ -2267,8 +2267,9 @@ cli: {
       eventCapabilities: ['thinking', 'tool', 'usage'],
       description:
         '阿里 Qoder 国内版（qoder.cn），账号与积分独立；经本机 qoderclicn 接入，本机无 CN 账号未实测',
-      // 与国际版同一个品牌，复用同一套 logo 资源（不另画一个不存在的图形）
-      icon: 'qoder',
+      // 2026-12-27 改用独立 logo 键：官方应用图标（浅灰圆角方底 + 黑色几何 Q），
+      // 与 qoder 的 currentColor 单色字形区分开
+      icon: 'qoder-cn',
       color: '#444441',
       command: 'qoderclicn',
       installHint:

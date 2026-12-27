@@ -22,6 +22,7 @@ import claudeLogo from './assets/agent-logos/claude.svg';
 import hermesLogo from './assets/agent-logos/hermes.svg';
 import cursorLogo from './assets/agent-logos/cursor.svg';
 import qoderLogo from './assets/agent-logos/qoder.svg';
+import qoderCnLogo from './assets/agent-logos/qoder-cn.png';
 import zcodeLogo from './assets/agent-logos/zcode.svg';
 import kimicodeLogo from './assets/agent-logos/kimicode.svg';
 import piLogo from './assets/agent-logos/pi.png';
@@ -109,6 +110,15 @@ export const AGENT_LOGOS: Record<string, AgentLogo> = {
     fit: 'contain',
     hex: '#2ADB5C',
     source: 'https://asvg.app/icons/qoder',
+  },
+  // 2026-12-27 接入。Qoder CN 官方应用图标（412×412，浅灰圆角方底 + 黑色几何 Q，
+  // 与 qoder.com / qoder.cn 两站 favicon 同一枚资源）——自带底，tile:'none' + fit:'cover'。
+  'qoder-cn': {
+    src: qoderCnLogo,
+    tile: 'none',
+    fit: 'cover',
+    hex: '#0F0D0C',
+    source: '用户提供：Qoder 官网应用图标（E:\\aiapp\\LOGO\\qoder-icon.png），源自 https://qoder.com/favIcon.svg 同款 https://img.alicdn.com/imgextra/i4/O1CN01QkSxiCocd3D0prc8_!!6000000008124-2-tps-412-412.png',
   },
   zcode: {
     src: zcodeLogo,
