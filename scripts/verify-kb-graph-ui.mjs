@@ -785,7 +785,6 @@ try {
     topics: Array.from(document.querySelectorAll('[data-kb-graph-topic]')).map(el => el.getAttribute('data-kb-graph-topic')),
     agents: Array.from(document.querySelectorAll('[data-kb-graph-agent]')).map(el => el.getAttribute('data-kb-graph-agent')),
     overview: !!document.querySelector('[data-kb-graph-inspector-overview]'),
-    dropped: document.querySelector('[data-kb-graph-dropped]')?.innerText || '',
   }));
   ok(sidebarInfo.picker.includes('本会话'), '策略未开启「全部」时页头范围回落到本会话', sidebarInfo.picker);
   ok((await main.locator('[data-kb-graph-scope]').count()) === 0, '左栏不再重复范围按钮组');
@@ -804,7 +803,13 @@ try {
   ok(sidebarInfo.topics.join(',') === 't:0,t:1', '左栏列出两个主题', sidebarInfo.topics.join(','));
   ok(sidebarInfo.agents.length === 3, '左栏列出三个参与者', sidebarInfo.agents.join(','));
   ok(sidebarInfo.overview, '未选中时右栏显示图谱概览');
-  ok(sidebarInfo.dropped.includes('1 条引用'), '概览提示丢弃的引用条数', sidebarInfo.dropped);
+  // 右栏默认折叠：临时展开读取真实可见的概览文案（innerText 对隐藏容器为空），随后恢复折叠，
+  // 保证 [3] 段仍从折叠态出发验证「选中不自动展开」
+  await main.locator('[data-kb-graph-detail-toggle]').click();
+  const droppedText = await main.locator('[data-kb-graph-dropped]').innerText();
+  ok(droppedText.includes('1 条引用'), '概览提示丢弃的引用条数', droppedText);
+  await main.locator('[data-kb-graph-detail-toggle]').click();
+  await main.waitForTimeout(320); // 等右栏 0.22s 折叠过渡结束，避免 [3] 段在中间态取节点坐标
 
   /* ══════════════ [3] 单击选中 → 右栏检查器 ══════════════ */
   section('[3] 单击选中（真实鼠标坐标）与右栏检查器');
@@ -1024,8 +1029,8 @@ try {
     arrows: document.querySelector('[data-kb-graph-knob="arrows"]').checked,
   }));
   ok(afterReset.repel === '140' && afterReset.orphans && afterReset.arrows, '恢复默认把旋钮还原', JSON.stringify(afterReset));
-  await main.locator('[data-kb-graph-cluster-settings]').click();
-  ok((await main.locator('[data-kb-graph-settings]').count()) === 0, '再点收起设置面板');
+  await main.locator('[data-kb-graph-pop-backdrop]').click();
+  ok((await main.locator('[data-kb-graph-settings]').count()) === 0, '点击浮层外收起设置面板');
 
   /* ══════════════ [8] 范围确认弹窗 ══════════════ */
   section('[8] 范围确认：锁 → 提示 → 开启并切换 → 写策略 → 重新取数');

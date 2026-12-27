@@ -71,7 +71,6 @@ export function ProjectDetail({
   compact: _compact = false,
 }: ProjectDetailProps) {
   const [renaming, setRenaming] = useState(false);
-  const [draftName, setDraftName] = useState(project.name);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   /**
@@ -274,7 +273,6 @@ export function ProjectDetail({
     setRenaming(false);
     setPickerOpen(false);
     setConfirmDelete(false);
-    setDraftName(project.name);
   }, [project.id, project.name]);
 
   // 点浮层外面收起。用 pointerdown 而不是 click：和项目里其余浮层一致，
@@ -293,11 +291,10 @@ export function ProjectDetail({
   const readyAgents = agents.filter(a => a.status.availability === 'ready');
   const usableAgents = readyAgents.length ? readyAgents : agents;
 
-  const commitRename = () => {
-    const clean = draftName.trim();
+  const commitRename = (next: string) => {
+    const clean = next.trim();
     if (!clean || clean === project.name) {
       setRenaming(false);
-      setDraftName(project.name);
       return;
     }
     onRename(project, clean);
@@ -350,11 +347,11 @@ export function ProjectDetail({
             <InlineEdit
               className="w-full"
               variant="field"
-              value={draftName}
+              value={project.name}
               ariaLabel="项目名称"
               inputClassName="text-title-lg font-semibold"
               onCommit={commitRename}
-              onCancel={() => { setRenaming(false); setDraftName(project.name); }}
+              onCancel={() => setRenaming(false)}
               inputAttrs={{ 'data-project-rename-input': '' }}
               cancelLabel="取消重命名"
             />
@@ -476,7 +473,7 @@ export function ProjectDetail({
           )}
           <button
             type="button"
-            onClick={() => { setDraftName(project.name); setRenaming(true); }}
+            onClick={() => setRenaming(true)}
             title="重命名项目"
             aria-label="重命名项目"
             className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--tc-hover-chrome)]"
