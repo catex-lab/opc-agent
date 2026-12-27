@@ -14,7 +14,6 @@ import {
   Pencil,
   RotateCcw,
   Search,
-  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import type {
@@ -62,8 +61,6 @@ export interface GraphSettingsPanelProps {
   onParamsChange: (params: LayoutParams) => void;
   labelFade: number;
   onLabelFadeChange: (value: number) => void;
-  showOrphans: boolean;
-  onShowOrphansChange: (value: boolean) => void;
   showArrows: boolean;
   onShowArrowsChange: (value: boolean) => void;
   showParticles: boolean;
@@ -72,8 +69,6 @@ export interface GraphSettingsPanelProps {
   onBreatheChange: (value: boolean) => void;
   smartLabels: boolean;
   onSmartLabelsChange: (value: boolean) => void;
-  relations?: GraphRelations;
-  onToggleRelation?: (kind: keyof GraphRelations, next: boolean) => void;
   onResetSettings: () => void;
   onClose?: () => void;
   /** 右上角浮层样式（带独立滚动与最大高度） */
@@ -86,8 +81,6 @@ export function GraphSettingsPanel(props: GraphSettingsPanelProps): JSX.Element 
     onParamsChange,
     labelFade,
     onLabelFadeChange,
-    showOrphans,
-    onShowOrphansChange,
     showArrows,
     onShowArrowsChange,
     showParticles,
@@ -96,8 +89,6 @@ export function GraphSettingsPanel(props: GraphSettingsPanelProps): JSX.Element 
     onBreatheChange,
     smartLabels,
     onSmartLabelsChange,
-    relations,
-    onToggleRelation,
     onResetSettings,
     onClose,
     floating,
@@ -138,7 +129,7 @@ export function GraphSettingsPanel(props: GraphSettingsPanelProps): JSX.Element 
       data-kb-graph-settings
     >
       <div className="kb-graph-settings-head">
-        <h4>图谱设置</h4>
+        <h4>外观与力度</h4>
         <span className="kb-graph-settings-head-actions">
           <button
             type="button"
@@ -164,35 +155,6 @@ export function GraphSettingsPanel(props: GraphSettingsPanelProps): JSX.Element 
           ) : null}
         </span>
       </div>
-
-      {section(
-        'filter',
-        '筛选',
-        <>
-          {relations && onToggleRelation
-            ? RELATION_ROWS.map(row => (
-                <label className="kb-graph-set-toggle" key={row.kind}>
-                  <input
-                    type="checkbox"
-                    checked={relations[row.kind]}
-                    data-kb-graph-rel-toggle={row.kind}
-                    onChange={event => onToggleRelation(row.kind, event.target.checked)}
-                  />
-                  {row.label}
-                </label>
-              ))
-            : null}
-          <label className="kb-graph-set-toggle">
-            <input
-              type="checkbox"
-              checked={showOrphans}
-              data-kb-graph-knob="orphans"
-              onChange={event => onShowOrphansChange(event.target.checked)}
-            />
-            显示孤立会话
-          </label>
-        </>
-      )}
 
       {section(
         'appearance',
@@ -350,23 +312,8 @@ export interface GraphSidebarProps {
   agentNames: Record<string, string>;
   agentId: string | null;
   onSelectAgent: (agentId: string | null) => void;
-  settingsOpen: boolean;
-  onToggleSettings: () => void;
   showOrphans: boolean;
   onShowOrphansChange: (value: boolean) => void;
-  showArrows: boolean;
-  onShowArrowsChange: (value: boolean) => void;
-  showParticles: boolean;
-  onShowParticlesChange: (value: boolean) => void;
-  breathe: boolean;
-  onBreatheChange: (value: boolean) => void;
-  smartLabels: boolean;
-  onSmartLabelsChange: (value: boolean) => void;
-  params: LayoutParams;
-  onParamsChange: (params: LayoutParams) => void;
-  labelFade: number;
-  onLabelFadeChange: (value: number) => void;
-  onResetSettings: () => void;
   focusActive: boolean;
   focusDepth: number;
   onToggleFocus: () => void;
@@ -394,23 +341,8 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
     agentNames,
     agentId,
     onSelectAgent,
-    settingsOpen,
-    onToggleSettings,
     showOrphans,
     onShowOrphansChange,
-    showArrows,
-    onShowArrowsChange,
-    showParticles,
-    onShowParticlesChange,
-    breathe,
-    onBreatheChange,
-    smartLabels,
-    onSmartLabelsChange,
-    params,
-    onParamsChange,
-    labelFade,
-    onLabelFadeChange,
-    onResetSettings,
     focusActive,
     focusDepth,
     onToggleFocus,
@@ -497,6 +429,15 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
               <em>{relationCount(row.kind)}</em>
             </label>
           ))}
+          <label className="kb-graph-set-toggle">
+            <input
+              type="checkbox"
+              checked={showOrphans}
+              data-kb-graph-knob="orphans"
+              onChange={event => onShowOrphansChange(event.target.checked)}
+            />
+            显示孤立会话
+          </label>
         </section>
 
         <section className="kb-graph-block" data-kb-graph-focus-block>
@@ -669,16 +610,6 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
       </div>
 
       <div className="kb-graph-left-foot">
-        <button
-          type="button"
-          className="kb-graph-settings-toggle"
-          data-kb-graph-settings-toggle
-          aria-expanded={settingsOpen}
-          onClick={onToggleSettings}
-        >
-          <SlidersHorizontal size={13} strokeWidth={1.6} aria-hidden="true" />
-          图谱设置
-        </button>
         <div className="kb-graph-legend" aria-hidden="true">
           <span>
             <i className="kb-graph-lg is-session" />
@@ -689,27 +620,6 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
             主题
           </span>
         </div>
-        {settingsOpen ? (
-          <GraphSettingsPanel
-            params={params}
-            onParamsChange={onParamsChange}
-            labelFade={labelFade}
-            onLabelFadeChange={onLabelFadeChange}
-            showOrphans={showOrphans}
-            onShowOrphansChange={onShowOrphansChange}
-            showArrows={showArrows}
-            onShowArrowsChange={onShowArrowsChange}
-            showParticles={showParticles}
-            onShowParticlesChange={onShowParticlesChange}
-            breathe={breathe}
-            onBreatheChange={onBreatheChange}
-            smartLabels={smartLabels}
-            onSmartLabelsChange={onSmartLabelsChange}
-            relations={relations}
-            onToggleRelation={onToggleRelation}
-            onResetSettings={onResetSettings}
-          />
-        ) : null}
       </div>
     </aside>
   );

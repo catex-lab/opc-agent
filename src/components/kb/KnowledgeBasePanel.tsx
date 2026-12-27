@@ -200,7 +200,6 @@ export function KnowledgeBasePanel({
   const [graphBreathe, setGraphBreathe] = useState(true);
   const [graphSmartLabels, setGraphSmartLabels] = useState(true);
   const [graphSettingsOpen, setGraphSettingsOpen] = useState(false);
-  const [graphSettingsAnchor, setGraphSettingsAnchor] = useState<'left' | 'right'>('left');
   const [graphRightCollapsed, setGraphRightCollapsed] = useState(readRightCollapsed);
   const [graphMoreOpen, setGraphMoreOpen] = useState(false);
   const [graphToast, setGraphToast] = useState('');
@@ -309,7 +308,6 @@ export function KnowledgeBasePanel({
     setGraphReturnView(null);
     setGraphPendingTarget(null);
     setGraphSettingsOpen(false);
-    setGraphSettingsAnchor('left');
     setGraphMoreOpen(false);
     setGraphFocusActive(false);
     setGraphFocusDepth(1);
@@ -938,14 +936,10 @@ export function KnowledgeBasePanel({
     setGraphMoreOpen(false);
   }, []);
 
-  const toggleGraphSettings = useCallback(
-    (anchor: 'left' | 'right') => {
-      setGraphMoreOpen(false);
-      setGraphSettingsAnchor(anchor);
-      setGraphSettingsOpen(prev => !(prev && graphSettingsAnchor === anchor));
-    },
-    [graphSettingsAnchor]
-  );
+  const toggleGraphSettings = useCallback(() => {
+    setGraphMoreOpen(false);
+    setGraphSettingsOpen(value => !value);
+  }, []);
 
   const replayGraph = useCallback(() => {
     setGraphMoreOpen(false);
@@ -1163,23 +1157,8 @@ export function KnowledgeBasePanel({
                 agentNames={agents}
                 agentId={graphAgentId}
                 onSelectAgent={setGraphAgentId}
-                settingsOpen={graphSettingsOpen && graphSettingsAnchor === 'left'}
-                onToggleSettings={() => toggleGraphSettings('left')}
                 showOrphans={graphShowOrphans}
                 onShowOrphansChange={setGraphShowOrphans}
-                showArrows={graphArrows}
-                onShowArrowsChange={setGraphArrows}
-                showParticles={graphParticles}
-                onShowParticlesChange={setGraphParticles}
-                breathe={graphBreathe}
-                onBreatheChange={setGraphBreathe}
-                smartLabels={graphSmartLabels}
-                onSmartLabelsChange={setGraphSmartLabels}
-                params={graphParams}
-                onParamsChange={setGraphParams}
-                labelFade={graphLabelFade}
-                onLabelFadeChange={setGraphLabelFade}
-                onResetSettings={resetGraphSettings}
                 focusActive={graphFocusActive}
                 focusDepth={graphFocusDepth}
                 onToggleFocus={toggleGraphFocus}
@@ -1248,9 +1227,9 @@ export function KnowledgeBasePanel({
                       type="button"
                       title="图谱设置"
                       aria-label="图谱设置"
-                      aria-expanded={graphSettingsOpen && graphSettingsAnchor === 'right'}
+                      aria-expanded={graphSettingsOpen}
                       data-kb-graph-cluster-settings
-                      onClick={() => toggleGraphSettings('right')}
+                      onClick={toggleGraphSettings}
                     >
                       <Settings size={14} strokeWidth={1.6} aria-hidden="true" />
                     </button>
@@ -1298,7 +1277,7 @@ export function KnowledgeBasePanel({
                     拖动平移 · 滚轮缩放 · 点击选中 · 双击打开会话
                   </div>
                 </GraphCanvas>
-                {graphSettingsOpen && graphSettingsAnchor === 'right' ? (
+                {graphSettingsOpen ? (
                   <>
                     <div
                       className="kb-graph-pop-backdrop"
@@ -1312,8 +1291,6 @@ export function KnowledgeBasePanel({
                         onParamsChange={setGraphParams}
                         labelFade={graphLabelFade}
                         onLabelFadeChange={setGraphLabelFade}
-                        showOrphans={graphShowOrphans}
-                        onShowOrphansChange={setGraphShowOrphans}
                         showArrows={graphArrows}
                         onShowArrowsChange={setGraphArrows}
                         showParticles={graphParticles}
@@ -1322,8 +1299,6 @@ export function KnowledgeBasePanel({
                         onBreatheChange={setGraphBreathe}
                         smartLabels={graphSmartLabels}
                         onSmartLabelsChange={setGraphSmartLabels}
-                        relations={graphRelations}
-                        onToggleRelation={toggleGraphRelation}
                         onResetSettings={resetGraphSettings}
                         onClose={() => setGraphSettingsOpen(false)}
                       />

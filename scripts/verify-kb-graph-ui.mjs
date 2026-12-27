@@ -13,7 +13,7 @@
  *   [4] 悬停 tooltip / 移开消失
  *   [5] 以它为中心：节点回到画布中心
  *   [6] 搜索 DSL：agent:/topic:/is:orphan/非法回退/清空（只高亮不隐藏）
- *   [7] 关系开关 / 主题筛选 / 参与者筛选 / 设置面板 5 旋钮与恢复默认
+ *   [7] 关系开关 / 主题筛选 / 参与者筛选 / 左栏孤立会话 / 设置浮层 4 旋钮与恢复默认
  *   [8] 范围确认弹窗：锁 → 提示 → 开启并切换 → 写策略 → 重新取数
  *   [9] 切回检索 / 索引管理：页面尺寸始终恒定，再进图谱也不变
  *  [10] 打开会话 / 双击会话：切路由并关闭面板；重新打开回到检索视图
@@ -995,12 +995,14 @@ try {
   await waitStats(main, '5 个会话');
   ok((await markerCount(main)) === 7, '再点参与者取消筛选');
 
-  await main.locator('[data-kb-graph-settings-toggle]').click();
+  await main.locator('[data-kb-graph-cluster-settings]').click();
   await main.waitForSelector('[data-kb-graph-settings]');
   const knobs = await main.evaluate(() =>
-    Array.from(document.querySelectorAll('[data-kb-graph-knob]')).map(el => el.getAttribute('data-kb-graph-knob'))
+    Array.from(document.querySelectorAll('[data-kb-graph-settings] [data-kb-graph-knob]')).map(el =>
+      el.getAttribute('data-kb-graph-knob')
+    )
   );
-  ok(knobs.length === 5, '设置面板有 5 个旋钮', knobs.join(','));
+  ok(knobs.length === 4, '设置浮层有 4 个外观旋钮（孤立会话已移左栏）', knobs.join(','));
   await main.locator('[data-kb-graph-knob="orphans"]').click();
   await waitStats(main, '4 个会话');
   ok(!(await markerIds(main)).includes('s:s5'), '关闭「显示孤立会话」后 s5 消失');
@@ -1022,7 +1024,7 @@ try {
     arrows: document.querySelector('[data-kb-graph-knob="arrows"]').checked,
   }));
   ok(afterReset.repel === '140' && afterReset.orphans && afterReset.arrows, '恢复默认把旋钮还原', JSON.stringify(afterReset));
-  await main.locator('[data-kb-graph-settings-toggle]').click();
+  await main.locator('[data-kb-graph-cluster-settings]').click();
   ok((await main.locator('[data-kb-graph-settings]').count()) === 0, '再点收起设置面板');
 
   /* ══════════════ [8] 范围确认弹窗 ══════════════ */
