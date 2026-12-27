@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { MoreHorizontal, Search, X } from 'lucide-react';
 import { AVAILABILITY_META, type RegisteredAgent } from '../../types';
+import { sortAgents } from '../../agentSort';
 import { StatusDot } from '../StatusDot';
 import { AgentAvatar } from '../AgentAvatar';
 
@@ -8,8 +9,9 @@ import { AgentAvatar } from '../AgentAvatar';
  * 群聊成员单行横排头像（输入框上方）。
  *
  * 替代原先 `flex-wrap` 的「@ 成员」chip 行：成员一多会折成多行、把消息区挤矮。
- * 现在永远是一行 40px：左侧「@ 成员」提示、中间 28px 头像铺满并横向滚动、
- * 右侧固定三点图标展开完整成员清单（搜索 + 全名 + 状态 + @ 开关）。
+ * 现在永远是一行无背景无边框的 16px 头像带：左侧「@ 成员」（原字号）、
+ * 中间头像铺满并横向滚动、右端渐隐过渡到无底色三点图标。
+ * 点击三点展开按字母排序的单行成员清单（多选 @，每行一个，右上角仅关闭按钮）。
  *
  * 右缘与 `[data-composer-card]` 同源：两者都在 `.tc-chat-column` 内、宽度 100%，
  * 因此不会越过输入框右侧边沿。
@@ -29,8 +31,8 @@ interface GroupMemberStripProps {
   noMatchLabel: string;
 }
 
-const AVATAR_SIZE = 28;
-const DOT_SIZE = 6;
+const AVATAR_SIZE = 16;
+const DOT_SIZE = 4;
 
 export function GroupMemberStrip({
   members,
@@ -45,6 +47,7 @@ export function GroupMemberStrip({
 }: GroupMemberStripProps) {
   const [open, setOpen] = useState(false);
   const [keyword, setKeyword] = useState('');
+  const rootRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const suppressClickRef = useRef(false);
   const dragRef = useRef<{ x: number; left: number } | null>(null);
@@ -79,6 +82,16 @@ export function GroupMemberStrip({
     };
   }, []);
 
+  // 点成员条以外任意空白位置即关闭展开区（与全站浮层「按下即收」一致）
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [open]);
+
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = viewportRef.current;
     if (!el || e.button !== 0) return;
@@ -93,9 +106,11 @@ export function GroupMemberStrip({
     suppressClickRef.current = false;
   };
 
-  const filtered = members.filter(m =>
-    !keyword.trim() || m.name.toLowerCase().includes(keyword.trim().toLowerCase())
-  );
+  const filtered = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    const list = kw ? members.filter(m => m.name.toLowerCase().includes(kw)) : members;
+    return sortAgents(list, { nameOf: m => m.name, idOf: m => m.id });
+  }, [members, keyword]);
 
   const avatarButton = (m: RegisteredAgent, keyPrefix: string) => {
     const used = isUsed(m);
@@ -134,7 +149,7 @@ export function GroupMemberStrip({
   };
 
   return (
-    <div className="opc-member-strip" data-group-member-strip>
+    <div ref={rootRef} className="opc-member-strip" data-group-member-strip>
       <span className="opc-member-strip-caption">{caption}</span>
       <div
         ref={viewportRef}
@@ -164,10 +179,11 @@ export function GroupMemberStrip({
             <button
               type="button"
               className="opc-member-strip-pop-close"
+              aria-label={collapseLabel}
+              title={collapseLabel}
               onClick={() => setOpen(false)}
             >
               <X size={13} aria-hidden="true" />
-              {collapseLabel}
             </button>
           </div>
           <div className="opc-member-strip-pop-search">
@@ -196,19 +212,32 @@ export function GroupMemberStrip({
                     aria-pressed={used}
                     data-group-member-chip={m.id}
                     title={`${used ? '取消 @' : '@'}${m.name} · ${label}`}
-                    className="opc-member-strip-chip"
+                    className="opc-member-strip-row"
                     style={{
-                      backgroundColor: used ? 'var(--td-brand-color-light)' : 'var(--td-bg-color-secondarycontainer)',
-                      color: used ? 'var(--td-brand-color)' : 'var(--td-text-color-secondary)',
+                      backgroundColor: used ? 'var(--td-brand-color-light)' : undefined,
+                      color: used ? 'var(--td-brand-color)' : 'var(--td-text-color-primary)',
                     }}
                   >
-                    <StatusDot
-                      color={online ? AVAILABILITY_META.ready.dot : 'var(--tc-status-muted)'}
-                      shape={online ? 'solid' : 'hollow'}
-                      size={6}
-                      statusLabel={label}
-                    />
-                    {m.name}
+                    <span className="opc-member-strip-row-avatar">
+                      <AgentAvatar
+                        id={m.id}
+                        name={m.name}
+                        icon={m.icon}
+                        src={m.logoUrl}
+                        color={m.color}
+                        size={AVATAR_SIZE}
+                        showStatus={false}
+                      />
+                      <StatusDot
+                        color={online ? AVAILABILITY_META.ready.dot : 'var(--tc-status-muted)'}
+                        shape={online ? 'solid' : 'hollow'}
+                        size={DOT_SIZE}
+                        statusLabel={label}
+                        className="opc-member-strip-dot"
+                      />
+                    </span>
+                    <span className="opc-member-strip-row-name">{m.name}</span>
+                    {used && <span className="opc-member-strip-row-checked">@</span>}
                   </button>
                 );
               })

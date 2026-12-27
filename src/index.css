@@ -2846,22 +2846,23 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
 }
 
 /* 群聊成员单行头像条：与 [data-composer-card] 同在 .tc-chat-column 内，
-   宽度 100% ⇒ 右缘严格对齐输入框右侧边沿，成员再多也不折行、不越界。 */
+   宽度 100% ⇒ 右缘严格对齐输入框右侧边沿；整条无背景无边框，成员再多也不折行、不越界。 */
 .opc-member-strip {
   position: relative;
   display: flex;
   align-items: center;
   width: 100%;
-  height: 40px;
-  padding-left: var(--space-2);
-  border: 1px solid var(--tc-edge);
-  border-radius: var(--td-radius-default);
-  background-color: var(--tc-surface-raised);
+  height: 24px;
+  padding-left: 0;
+  border: 0;
+  background: transparent;
 }
 
 .opc-member-strip-caption {
   flex: none;
   margin-right: var(--space-2);
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
   color: var(--td-text-color-placeholder);
   white-space: nowrap;
 }
@@ -2891,8 +2892,8 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 16px;
+  height: 16px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -2911,20 +2912,18 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 100%;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
-  border-left: 1px solid var(--tc-edge);
-  border-radius: 0 var(--td-radius-default) var(--td-radius-default) 0;
-  background-color: transparent;
+  background: transparent;
   color: var(--td-text-color-secondary);
   cursor: pointer;
 }
 
 .opc-member-strip-more:hover,
 .opc-member-strip-more[aria-expanded='true'] {
-  background-color: var(--tc-hover-chrome);
+  background: transparent;
   color: var(--td-text-color-primary);
 }
 
@@ -2933,10 +2932,12 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   right: 0;
   bottom: calc(100% + var(--space-2));
   z-index: 30;
-  width: min(360px, 100%);
+  width: min(280px, 100%);
   border: 1px solid var(--tc-edge-strong);
   border-radius: var(--td-radius-large);
   background-color: var(--tc-surface-content);
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
   overflow: hidden;
 }
 
@@ -2947,6 +2948,7 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--tc-edge);
   color: var(--td-text-color-primary);
+  font-size: var(--text-caption);
 }
 
 .opc-member-strip-pop-count { color: var(--td-text-color-placeholder); }
@@ -2954,12 +2956,14 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  justify-content: center;
+  padding: 0;
   border: 0;
   background: transparent;
-  color: var(--td-brand-color);
+  color: var(--td-text-color-placeholder);
   cursor: pointer;
 }
+.opc-member-strip-pop-close:hover { color: var(--td-text-color-primary); }
 
 .opc-member-strip-pop-search {
   display: flex;
@@ -2968,6 +2972,7 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--tc-edge);
   color: var(--td-text-color-placeholder);
+  font-size: var(--text-caption);
 }
 
 .opc-member-strip-pop-search input {
@@ -2977,31 +2982,54 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   outline: none;
   background: transparent;
   color: var(--td-text-color-primary);
+  font-size: var(--text-caption);
 }
 
 .opc-member-strip-pop-list {
   display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  gap: var(--space-2);
-  max-height: 224px;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: 280px;
   overflow-y: auto;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-1);
 }
 
-.opc-member-strip-chip {
-  display: inline-flex;
+.opc-member-strip-row {
+  display: flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: 3px 8px;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
   border: 0;
-  border-radius: var(--td-radius-round);
+  border-radius: var(--td-radius-default);
+  background: transparent;
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+  text-align: left;
   cursor: pointer;
 }
+
+.opc-member-strip-row:hover { background-color: var(--tc-hover-chrome); }
+.opc-member-strip-row-avatar {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+}
+.opc-member-strip-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.opc-member-strip-row-checked { flex: none; color: var(--td-brand-color); font-weight: 600; }
 
 .opc-member-strip-pop-empty {
   padding: var(--space-3);
   color: var(--td-text-color-placeholder);
+  font-size: var(--text-caption);
 }
 
 /* 原生 textarea 本体：字号 / 行高 / 前景色全部走令牌，不再注入 shadow 样式表 */
