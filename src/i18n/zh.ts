@@ -324,6 +324,8 @@ export const zh = {
   'newGroup.noGroups': '还没有群聊',
   'newGroup.noMatchGroups': '没有匹配的群聊',
   'newGroup.agentSection': 'AGENT',
+  'newGroup.selectAll': '全选',
+  'newGroup.deselectAll': '取消全选',
   'newGroup.noMatchAgents': '没有匹配的 AGENT',
   'newGroup.selectedCount': '已选择 {n} 个 AGENT',
   'newGroup.pickFromLeft': '从左侧勾选 AGENT',

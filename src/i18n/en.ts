@@ -327,6 +327,8 @@ export const en: Record<MessageKey, string> = {
   'newGroup.noGroups': 'No groups yet',
   'newGroup.noMatchGroups': 'No matching groups',
   'newGroup.agentSection': 'AGENTS',
+  'newGroup.selectAll': 'Select all',
+  'newGroup.deselectAll': 'Deselect all',
   'newGroup.noMatchAgents': 'No matching agents',
   'newGroup.selectedCount': '{n} agents selected',
   'newGroup.pickFromLeft': 'Tick agents on the left',

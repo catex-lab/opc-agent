@@ -150,6 +150,22 @@ export function NewGroupDialog({
   const toggle = (id: string) =>
     setSelected(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
 
+  /**
+   * 全选只作用于「当前筛选出的 AGENT」，并追加到已选（不清掉搜索前已勾的人）。
+   * 全部筛选项都已选中时，同一按钮变成「取消全选」，只取消这批筛选项，
+   * 因此「全选 / 取消全选」是对同一个作用集合的往返开关。
+   */
+  const allFilteredSelected =
+    filteredAgents.length > 0 && filteredAgents.every(a => selected.includes(a.id));
+  const toggleSelectAll = () => {
+    if (allFilteredSelected) {
+      const ids = new Set(filteredAgents.map(a => a.id));
+      setSelected(prev => prev.filter(id => !ids.has(id)));
+    } else {
+      setSelected(prev => [...new Set([...prev, ...filteredAgents.map(a => a.id)])]);
+    }
+  };
+
   const submit = () => {
     if (selected.length === 0) return;
     onCreate(selected, { configureOrchestration: withOrchestration });
@@ -348,20 +364,44 @@ export function NewGroupDialog({
                 </div>
               )}
 
-              {/* AGENT */}
-              <button
-                type="button"
-                onClick={() => setContactsOpen(v => !v)}
-                aria-expanded={contactsOpen}
-                className="flex w-full items-center gap-1.5 px-5 py-2.5 text-left text-body transition-colors hover:bg-[var(--tc-hover-chrome)]"
+              {/* AGENT：分组头右侧并列「全选 / 取消全选」与数量。
+                  外层用 <div> 包两个按钮，避免把全选嵌进折叠按钮里（非法嵌套）；
+                  分组收起或搜出空时全选一并收起，防止误点看不见的清单。 */}
+              <div
+                className="flex w-full items-center transition-colors hover:bg-[var(--tc-hover-chrome)]"
                 style={{ color: 'var(--td-text-color-primary)' }}
               >
-                {contactsOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                {t('newGroup.agentSection')}
-                <span className="ml-auto text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
-                  {filteredAgents.length}
-                </span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setContactsOpen(v => !v)}
+                  aria-expanded={contactsOpen}
+                  className="flex flex-1 items-center gap-1.5 py-2.5 pl-5 pr-2 text-left text-body"
+                >
+                  {contactsOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                  {t('newGroup.agentSection')}
+                </button>
+                <div className="flex shrink-0 items-center gap-2.5 pr-5">
+                  {contactsOpen && filteredAgents.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={toggleSelectAll}
+                      aria-pressed={allFilteredSelected}
+                      data-new-group-select-all
+                      className="text-caption transition-colors hover:underline"
+                      style={{
+                        color: allFilteredSelected
+                          ? 'var(--td-brand-color)'
+                          : 'var(--td-text-color-secondary)',
+                      }}
+                    >
+                      {t(allFilteredSelected ? 'newGroup.deselectAll' : 'newGroup.selectAll')}
+                    </button>
+                  )}
+                  <span className="text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+                    {filteredAgents.length}
+                  </span>
+                </div>
+              </div>
 
               {contactsOpen &&
                 (filteredAgents.length === 0 ? (
