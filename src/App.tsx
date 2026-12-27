@@ -12,6 +12,7 @@ import { NavRail } from "./components/NavRail";
 import { KnowledgeBasePanel } from "./components/kb/KnowledgeBasePanel";
 import { TitleBar } from "./components/TitleBar";
 import { CursorGlow } from "./components/CursorGlow";
+import { GlobalTooltip } from "./components/GlobalTooltip";
 import { UpdateReminder } from "./components/UpdateReminder";
 import { DataSafetyBanner } from "./components/DataSafetyBanner";
 import { UpgradeNoticePanel } from "./components/UpgradeNoticePanel";
@@ -54,23 +55,26 @@ const ChatPage = lazy(() =>
 
 function App() {
   return (
-    <Routes>
-      <Route path="/" element={<AppContent />} />
-      <Route path="/chat/:sessionId" element={<AppContent />} />
-      {/* A119：项目视图的深链。`/projects` = 只开列表栏、没选项目；
-          `/projects/:projectId` = 连详情一起打开。刷新与前进/后退都能还原。 */}
-      <Route path="/projects" element={<AppContent />} />
-      <Route path="/projects/:projectId" element={<AppContent />} />
-      {/* A164：扩展视图的深链。`/extensions` = 只开列表栏；
-          `/extensions/skill/:name` / `/extensions/mcp/:name` = 连详情一起打开。
-          kind 放在路径里而不是 query：它和 name 一起才唯一确定一条扩展
-          （技能与 MCP 是两个命名空间，同名不冲突）。 */}
-      <Route path="/extensions" element={<AppContent />} />
-      <Route path="/extensions/:extKind/:extName" element={<AppContent />} />
-      {/* 2026-12-21：知识库从覆盖弹层改为原生页面，占满导航条右侧的主内容区。 */}
-      <Route path="/knowledge" element={<AppContent />} />
-      <Route path="/settings" element={<AppContent />} />
-    </Routes>
+    <>
+      <GlobalTooltip />
+      <Routes>
+        <Route path="/" element={<AppContent />} />
+        <Route path="/chat/:sessionId" element={<AppContent />} />
+        {/* A119：项目视图的深链。`/projects` = 只开列表栏、没选项目；
+            `/projects/:projectId` = 连详情一起打开。刷新与前进/后退都能还原。 */}
+        <Route path="/projects" element={<AppContent />} />
+        <Route path="/projects/:projectId" element={<AppContent />} />
+        {/* A164：扩展视图的深链。`/extensions` = 只开列表栏；
+            `/extensions/skill/:name` / `/extensions/mcp/:name` = 连详情一起打开。
+            kind 放在路径里而不是 query：它和 name 一起才唯一确定一条扩展
+            （技能与 MCP 是两个命名空间，同名不冲突）。 */}
+        <Route path="/extensions" element={<AppContent />} />
+        <Route path="/extensions/:extKind/:extName" element={<AppContent />} />
+        {/* 2026-12-21：知识库从覆盖弹层改为原生页面，占满导航条右侧的主内容区。 */}
+        <Route path="/knowledge" element={<AppContent />} />
+        <Route path="/settings" element={<AppContent />} />
+      </Routes>
+    </>
   );
 }
 

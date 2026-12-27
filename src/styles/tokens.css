@@ -1754,3 +1754,18 @@ html[data-opc-glass='1'].dark {
   --tc-term-bright-cyan: #8ae8ef;
   --tc-term-bright-white: #ffffff;
 }
+
+/* ── 统一文字提示（Tooltip）令牌 ──
+ * 全站原生 `[title]` 由 GlobalTooltip 接管，与 TDesign `<Tooltip>`、
+ * 图谱节点自绘提示共用这一套表面 / 边线 / 几何，消除 Chromium/Electron
+ * 系统原生提示的方角亮边。全部由既有令牌派生，深浅主题与窗口玻璃自动跟随。 */
+:root {
+  --tc-tooltip-surface: var(--tc-overlay-surface-strong);
+  --tc-tooltip-border: color-mix(in srgb, var(--tc-hairline) 70%, transparent);
+  --tc-tooltip-ink: var(--td-text-color-primary);
+  --tc-tooltip-radius: var(--tc-radius-float);
+  --tc-tooltip-shadow: var(--td-shadow-3);
+  --tc-tooltip-font-size: var(--text-secondary);
+  --tc-tooltip-max-width: 240px;
+  --tc-tooltip-z: calc(var(--kb-z-menu) + 1);
+}

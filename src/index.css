@@ -2754,16 +2754,54 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   color: var(--td-text-color-secondary) !important;
 }
 
-/* ===== TDesign Tooltip 提示 ===== */
+/* ===== 统一文字提示（与全局 [title] 接管层共用 --tc-tooltip-* 令牌） ===== */
+.tc-global-tooltip {
+  position: fixed;
+  z-index: var(--tc-tooltip-z);
+  pointer-events: none;
+  max-width: var(--tc-tooltip-max-width);
+  padding: 8px 12px;
+  background: var(--tc-tooltip-surface);
+  border: 1px solid var(--tc-tooltip-border);
+  border-radius: var(--tc-tooltip-radius);
+  box-shadow: var(--tc-tooltip-shadow);
+  color: var(--tc-tooltip-ink);
+  font-size: var(--tc-tooltip-font-size);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  animation: tc-global-tooltip-in 0.12s ease-out;
+}
+
+@keyframes tc-global-tooltip-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tc-global-tooltip {
+    animation: none;
+  }
+}
+
+/* TDesign Tooltip 提示：同样收口到统一令牌，不再单独走 TDesign 边线 */
 .t-tooltip .t-popup__content {
-  background-color: var(--td-bg-color-container) !important;
-  color: var(--td-text-color-primary) !important;
-  border: 1px solid var(--td-component-stroke) !important;
+  background-color: var(--tc-tooltip-surface) !important;
+  color: var(--tc-tooltip-ink) !important;
+  border: 1px solid var(--tc-tooltip-border) !important;
+  border-radius: var(--tc-tooltip-radius) !important;
+  box-shadow: var(--tc-tooltip-shadow) !important;
+  padding: 8px 12px !important;
+  font-size: var(--tc-tooltip-font-size) !important;
 }
 
 .t-tooltip__arrow::before {
-  background-color: var(--td-bg-color-container) !important;
-  border-color: var(--td-component-stroke) !important;
+  background-color: var(--tc-tooltip-surface) !important;
+  border-color: var(--tc-tooltip-border) !important;
 }
 
 /* ===== 原生输入卡（ChatComposer）=====

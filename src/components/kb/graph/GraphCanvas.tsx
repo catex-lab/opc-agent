@@ -4,7 +4,8 @@
  * 职责：
  *   - 渲染可见图（主题胶囊 + 会话圆点 + 三类边），DPR 适配、深浅主题令牌取色；
  *   - 力导向模拟（reduce-motion 时同步收敛，不播动画）、fitView、平移/缩放
- *     （0.35–2.8×）、拖拽节点固定、单击选中、双击打开会话/主题、悬停 tooltip；
+ *     （0.35–2.8×）、拖拽节点（仿生跟随 + 松手回吸成圆盘，不钉住）、单击选中、
+ *     双击打开会话/主题、悬停 tooltip；
  *   - 空 / 加载 / 错误 / 截断态覆盖层；
  *   - 无障碍/闸门锚点：每个节点渲染一个零尺寸 `[data-kb-graph-node]` 标记
  *     （位置随视图同步、`pointer-events:none`），供真实鼠标坐标测试取点。
@@ -35,11 +36,23 @@ import {
   type FilteredGraph,
 } from './graphFilter';
 import {
+  APPEAR_DURATION_MS,
   DEFAULT_LAYOUT_PARAMS,
+  DISK_MIN_RADIUS,
+  DRAG_ALPHA_FLOOR,
+  RELEASE_ALPHA_DECAY,
+  ambientOffset,
+  appearScale,
+  applyDragFollow,
   buildLayoutLinks,
   clamp,
+  computeDiskRadius,
+  computeNodeScale,
+  contentDiskRadius,
   fitView,
+  hashString,
   hitTest,
+  maxDiskRadius,
   nextAlpha,
   screenToWorld,
   seedLayout,
@@ -74,6 +87,40 @@ import { lodVisibleIds } from './graphLod';
 const CANVAS_FONT_FAMILY =
   '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
 const SESSION_LABEL_MAX_WIDTH = 128;
+/** 主题胶囊最大宽度（世界坐标）：超出则截断主题名，保证圆盘能装下多个主题 */
+const TOPIC_PILL_MAX_WIDTH = 132;
+/* 入场分段相位（appear 0→1）：先出现点 → 从一端描出连线 → 节点成形 → 标签淡入 */
+const APPEAR_DOT_END = 0.18;
+const APPEAR_LINK_START = APPEAR_DOT_END;
+const APPEAR_LINK_END = 0.62;
+const APPEAR_FORM_START = APPEAR_LINK_END;
+const APPEAR_LABEL_START = 0.78;
+const APPEAR_DOT_RADIUS = 2.6;
+/** 重播：单个节点自身约 1.25s、最外圈延迟 1.25s，整体约 2.5s */
+const REPLAY_APPEAR_MS = 1250;
+const REPLAY_MAX_DELAY = 1.0;
+
+/** 节点成形阶段的缩放系数：从小圆点平滑长到节点本体尺寸 */
+function nodeFormGrow(node: LayoutNode): number {
+  const appear = node.appear ?? 1;
+  if (appear >= 1) return 1;
+  const formP = clamp((appear - APPEAR_FORM_START) / (1 - APPEAR_FORM_START), 0, 1);
+  const startGrow = Math.min(0.28, APPEAR_DOT_RADIUS / Math.max(4, node.r));
+  return startGrow + (1 - startGrow) * appearScale(formP);
+}
+
+/** 入场小圆点的颜色：与节点本体同色系 */
+function nodeDotColor(
+  data: KbGraphNode,
+  colorIndexById: ReadonlyMap<string, number>,
+  palette: GraphPalette
+): string {
+  if (data.type === 'topic') return paletteTopicColor(palette, data.colorIndex);
+  const primaryTopicId = data.topics[0]?.id ?? null;
+  return primaryTopicId && colorIndexById.has(primaryTopicId)
+    ? paletteTopicColor(palette, colorIndexById.get(primaryTopicId) ?? 0)
+    : palette.secondary;
+}
 
 export interface GraphCanvasProps {
   graph: FilteredGraph;
@@ -113,10 +160,12 @@ export interface GraphCanvasProps {
 export interface GraphCanvasHandle {
   /** 适应画布 */
   fit: () => void;
-  /** 以画布中心为锚点缩放（>1 放大、<1 缩小） */
-  zoomBy: (factor: number) => void;
   /** 清空位置缓存与固定点，重新布局并适应画布 */
   relayout: () => void;
+  /** 重播节点入场（生长）动画：按到圆心距离依次长出 */
+  replay: () => void;
+  /** 把当前画布复制为 PNG 到剪贴板；成功返回 true */
+  copyImage: () => Promise<boolean>;
   /** 把指定节点平移到画布中心（保持当前缩放） */
   centerOn: (nodeId: string) => void;
   /** 节点当前屏幕坐标（相对画布左上角）；不存在返回 null */
@@ -131,6 +180,15 @@ interface DragState {
   moved: boolean;
   viewPx: number;
   viewPy: number;
+  /** 节点中心相对指针的世界偏移：抓哪拖哪，不跳心 */
+  grabDx: number;
+  grabDy: number;
+  /** 指针速度（世界单位/毫秒，平滑后），松手时作为惯性速度 */
+  velX: number;
+  velY: number;
+  lastMoveTime: number;
+  /** 累计拖动世界距离：拖得越远，松手回吸越久 */
+  totalDist: number;
 }
 
 interface LayoutState {
@@ -139,6 +197,10 @@ interface LayoutState {
   nodeById: Map<string, LayoutNode>;
   links: LayoutLink[];
   alpha: number;
+  /** alpha 衰减率：常规 0.975，松手回吸用 RELEASE_ALPHA_DECAY */
+  alphaDecay: number;
+  /** 当前被指针抓住的节点 id（位置由指针控制，不受力位移） */
+  heldId: string | null;
   pendingFit: boolean;
 }
 
@@ -149,6 +211,8 @@ function emptyLayout(): LayoutState {
     nodeById: new Map(),
     links: [],
     alpha: 0,
+    alphaDecay: 0.975,
+    heldId: null,
     pendingFit: false,
   };
 }
@@ -278,6 +342,8 @@ interface LinkVisual {
   showParticles: boolean;
   /** 相位错开索引，避免所有光粒同步闪烁 */
   particleIndex: number;
+  /** 入场描线进度 0→1（0 时不画，1 时整条连线完成） */
+  progress: number;
 }
 
 function drawLink(
@@ -295,8 +361,11 @@ function drawLink(
     animTime,
     showParticles,
     particleIndex,
+    progress,
   } = visual;
-  if (alpha <= 0.01) return;
+  const p = clamp(progress, 0, 1);
+  if (alpha <= 0.01 || p <= 0.01) return;
+  const drawAlpha = alpha * (p < 1 ? Math.min(1, p * 2) : 1);
   const aBound = nodeBoundary(link.a, link.b.x, link.b.y);
   const bBound = nodeBoundary(link.b, link.a.x, link.a.y);
   // 三类边全部走二次贝塞尔，弯曲方向由 id 决定，曲率按语义分档。
@@ -309,12 +378,18 @@ function drawLink(
     edgeCurveSign(link.id),
     curvature
   );
+  // de Casteljau 截断：从 a 端沿原曲线描出 p 比例，p=1 时与整条曲线完全等价
+  const ctrlX = aBound.x + p * (control.x - aBound.x);
+  const ctrlY = aBound.y + p * (control.y - aBound.y);
+  const inv = 1 - p;
+  const endX = inv * inv * aBound.x + 2 * p * inv * control.x + p * p * bBound.x;
+  const endY = inv * inv * aBound.y + 2 * p * inv * control.y + p * p * bBound.y;
   ctx.save();
 
   if (link.kind === 'topic') {
     // 主题归属：#4EA88F 低透明绿弧线，聚焦/搜索时进一步淡出到近乎不可见。
     const base = active ? 0.72 : searchFade || focusRoot ? 0.05 : 0.2;
-    ctx.strokeStyle = rgba(active ? palette.edgeTopicActive : palette.edgeTopic, base * alpha);
+    ctx.strokeStyle = rgba(active ? palette.edgeTopicActive : palette.edgeTopic, base * drawAlpha);
     ctx.lineWidth = active ? 1.8 : 1.05;
   } else if (link.kind === 'semantic') {
     // 语义相近：透明度/线宽按权重映射（参考稿公式），聚焦激活边提亮。
@@ -325,25 +400,25 @@ function drawLink(
       : searchFade || focusRoot
         ? 0.03
         : baseOp;
-    ctx.strokeStyle = rgba(active ? palette.edgeSemanticActive : palette.edgeSemantic, finalOp * alpha);
+    ctx.strokeStyle = rgba(active ? palette.edgeSemanticActive : palette.edgeSemantic, finalOp * drawAlpha);
     ctx.lineWidth = active ? 1.4 : clamp(0.7 + (weight - 0.6) * 1.4, 0.6, 1.6);
   } else {
     // 引用溯源：琥珀虚线 + 定向光流（animTime=0 时静止，尊重 reduced-motion）。
     ctx.setLineDash([5, 4]);
     ctx.lineDashOffset = animTime > 0 ? -animTime * 22 : 0;
     const base = active ? 0.92 : searchFade || focusRoot ? 0.1 : 0.52;
-    ctx.strokeStyle = rgba(active ? palette.edgeCitationActive : palette.edgeCitation, base * alpha);
+    ctx.strokeStyle = rgba(active ? palette.edgeCitationActive : palette.edgeCitation, base * drawAlpha);
     ctx.lineWidth = active ? 2.1 : 1.45;
   }
 
   ctx.beginPath();
   ctx.moveTo(aBound.x, aBound.y);
-  ctx.quadraticCurveTo(control.x, control.y, bBound.x, bBound.y);
+  ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // 慢速光粒：引用边常驻，其余只在聚焦激活边上出现；reduced-motion 下外层不绘制。
-  if (showParticles && !searchFade && (link.kind === 'citation' || active)) {
+  // 慢速光粒：连线描完后才出现；引用边常驻，其余只在聚焦激活边上出现。
+  if (p >= 0.999 && showParticles && !searchFade && (link.kind === 'citation' || active)) {
     const speed = link.kind === 'citation' ? 0.34 : 0.22;
     const t = (animTime * speed + particleIndex * 0.17) % 1;
     const pt = quadPoint(aBound.x, aBound.y, control.x, control.y, bBound.x, bBound.y, t);
@@ -359,8 +434,8 @@ function drawLink(
     ctx.fill();
   }
 
-  // 引用边：沿曲线终点切线画箭头 + 次数徽标（徽标落在 t=0.5 的曲线点上）。
-  if (link.kind === 'citation') {
+  // 引用边：连线描完后画箭头 + 次数徽标（徽标落在 t=0.5 的曲线点上）。
+  if (p >= 0.999 && link.kind === 'citation') {
     if (showArrows) {
       const angle = Math.atan2(bBound.y - control.y, bBound.x - control.x);
       drawArrow(ctx, bBound.x, bBound.y, angle, 7.5, ctx.strokeStyle as string);
@@ -424,22 +499,28 @@ function drawSessionLabels(
   zoom: number,
   labelFade: number,
   smart: boolean,
-  focusIds: ReadonlySet<string> | null
+  focusIds: ReadonlySet<string> | null,
+  nodeScale: number
 ): void {
   const placed: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
   const ordered = [...candidates].sort((a, b) => b.priority - a.priority);
+  // 节点越多节点越小：标签同步缩小；过密（nodeScale < 0.42）时只保留重要标签，避免糊成一片
+  const sizeScale = clamp(0.55 + 0.45 * nodeScale, 0.55, 1);
+  const dense = nodeScale < 0.42;
   for (const item of ordered) {
     const { node, label, alpha, important } = item;
+    if (dense && !important) continue;
     const fade = clamp((zoom - labelFade * 0.6) / 0.35, 0.35, 1);
     let labelAlpha = important ? 1 : alpha < 0.5 ? alpha * 1.4 : fade;
     labelAlpha = clamp(labelAlpha, 0, 1);
     if (labelAlpha <= 0.03) continue;
-    const fontSize = Math.round(clamp(11.5 * Math.pow(zoom, 0.35), 10.5, 13));
+    const fontSize = Math.round(clamp(11.5 * Math.pow(zoom, 0.35) * sizeScale, 8, 13));
     ctx.font = `${important ? 600 : 500} ${fontSize}px ${CANVAS_FONT_FAMILY}`;
     const tw = ctx.measureText(label).width;
     const th = fontSize + 4;
     const lx = node.x;
-    const ly = node.y + node.r + 11;
+    const grow = nodeFormGrow(node);
+    const ly = node.y + node.r * grow + 11 * sizeScale;
     if (smart && !important) {
       const box = {
         x1: lx - tw / 2 - 4,
@@ -508,14 +589,18 @@ function drawTopicNode(
 
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
+  const countText = String(data.sessionCount);
+  ctx.font = `500 11px ${CANVAS_FONT_FAMILY}`;
+  const countWidth = ctx.measureText(countText).width;
+  const nameMax = Math.max(24, width - 24 - 6 - countWidth - 12);
   ctx.font = `600 12px ${CANVAS_FONT_FAMILY}`;
   ctx.fillStyle = rgba(palette.ink, 0.92);
-  const name = nodeLabel(data);
+  const name = truncateLabel(nodeLabel(data), nameMax, value => ctx.measureText(value).width);
   const nameWidth = ctx.measureText(name).width;
   ctx.fillText(name, x + 24, node.y + 0.5);
   ctx.font = `500 11px ${CANVAS_FONT_FAMILY}`;
   ctx.fillStyle = palette.secondary;
-  ctx.fillText(String(data.sessionCount), x + 24 + nameWidth + 6, node.y + 0.8);
+  ctx.fillText(countText, x + 24 + nameWidth + 6, node.y + 0.8);
   ctx.restore();
 }
 
@@ -527,14 +612,15 @@ function drawSessionNode(
   palette: GraphPalette,
   selected: boolean,
   hovered: boolean,
-  topicColorIndexById: ReadonlyMap<string, number>
+  topicColorIndexById: ReadonlyMap<string, number>,
+  grow = 1
 ): void {
   const primaryTopicId = data.topics[0]?.id ?? null;
   const color =
     primaryTopicId && topicColorIndexById.has(primaryTopicId)
       ? paletteTopicColor(palette, topicColorIndexById.get(primaryTopicId) ?? 0)
       : palette.secondary;
-  const radius = node.r;
+  const radius = node.r * grow;
 
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -709,7 +795,17 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
   const viewRef = useRef<ViewTransform>({ k: 1, px: 0, py: 0 });
   const sizeRef = useRef({ width: 0, height: 0, dpr: 1 });
   const posCacheRef = useRef<Map<string, LayoutPoint>>(new Map());
-  const pinnedRef = useRef<Set<string>>(new Set());
+  /** 圆盘半径（世界坐标）：按节点占地与画布上限共同决定 */
+  const diskRadiusRef = useRef(0);
+  /** 内容驱动半径（未夹画布上限）：画布尺寸变化时用它重算圆盘半径 */
+  const contentRadiusRef = useRef(0);
+  /** 节点尺寸缩放：节点越多节点越小（见 computeNodeScale） */
+  const nodeScaleRef = useRef(1);
+  /** 静置漂浮锚点：物理收敛后的基准位置，节点在其附近像树叶一样漂 */
+  const anchorRef = useRef<Map<string, LayoutPoint>>(new Map());
+  /** 静置漂浮相位（按节点 id 哈希，确定性错开） */
+  const phaseRef = useRef<Map<string, number>>(new Map());
+  const lastTsRef = useRef(0);
   const layoutKeyRef = useRef<string | null>(null);
   const savedLayoutRef = useRef(false);
   const paletteRef = useRef<GraphPalette | null>(null);
@@ -721,6 +817,8 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
   const animTimeRef = useRef(0);
   const resetKeyRef = useRef<string | undefined>(undefined);
   const firstBuildRef = useRef(true);
+  /** 重播生长动画进行中：以更慢的节奏推进 appear 三段相位 */
+  const replayActiveRef = useRef(false);
 
   const [hoverNodeId, setHoverNodeId] = useState<string | null>(null);
 
@@ -740,10 +838,14 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
 
   const measureTopicSeed = useCallback(
     (ctx: CanvasRenderingContext2D, node: KbGraphTopicNode): LayoutSeed => {
-      ctx.font = `600 12px ${CANVAS_FONT_FAMILY}`;
-      const nameWidth = ctx.measureText(nodeLabel(node)).width;
       ctx.font = `500 11px ${CANVAS_FONT_FAMILY}`;
       const countWidth = ctx.measureText(String(node.sessionCount)).width;
+      ctx.font = `600 12px ${CANVAS_FONT_FAMILY}`;
+      // 胶囊宽度封顶：长主题名截断，避免几个大胶囊把整个圆盘容量吃光
+      const nameMax = Math.max(28, TOPIC_PILL_MAX_WIDTH - 44 - countWidth);
+      const nameWidth = ctx.measureText(
+        truncateLabel(nodeLabel(node), nameMax, value => ctx.measureText(value).width)
+      ).width;
       const width = topicPillWidth(nameWidth, countWidth);
       return {
         id: node.id,
@@ -762,9 +864,9 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
       if (!ctx) return;
+      replayActiveRef.current = false;
       if (options.reset) {
         posCacheRef.current.clear();
-        pinnedRef.current.clear();
         viewRef.current = { k: 1, px: 0, py: 0 };
       }
       if (options.reset || layoutKeyRef.current !== (layoutKey ?? null)) {
@@ -773,23 +875,53 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
         for (const [id, point] of Object.entries(memory.positions)) {
           posCacheRef.current.set(id, point);
         }
-        for (const id of memory.pinned) pinnedRef.current.add(id);
         savedLayoutRef.current = false;
       }
       const current = graphRef.current;
-      const seeds: LayoutSeed[] = current.nodes.map(node => {
+      const rawSeeds: LayoutSeed[] = current.nodes.map(node => {
         if (node.type === 'topic') return measureTopicSeed(ctx, node);
         const radius = sessionNodeRadius(node.chunkCount, node.citedBy);
         return {
           id: node.id,
           type: 'session',
           r: radius,
-          cr: Math.max(radius + 4, 31),
+          cr: Math.max(radius + 4, 12),
           primaryTopicId: node.topics[0]?.id ?? null,
         };
       });
+      // 圆盘按节点占地计算并夹到画布上限；节点越多节点越小
+      const { width, height } = sizeRef.current;
+      const contentRadius = contentDiskRadius(rawSeeds);
+      const diskRadius = computeDiskRadius(rawSeeds, width, height);
+      const nodeScale = computeNodeScale(rawSeeds, diskRadius);
+      diskRadiusRef.current = diskRadius;
+      contentRadiusRef.current = contentRadius;
+      nodeScaleRef.current = nodeScale;
+      const seeds: LayoutSeed[] =
+        nodeScale === 1
+          ? rawSeeds
+          : rawSeeds.map(seed =>
+              seed.type === 'session'
+                ? { ...seed, r: seed.r * nodeScale, cr: seed.cr * nodeScale }
+                : seed
+            );
       const nodes = seedLayout(seeds, posCacheRef.current);
-      for (const node of nodes) node.pinned = pinnedRef.current.has(node.id);
+      const prevIds = new Set(layoutRef.current.nodes.map(node => node.id));
+      for (const node of nodes) {
+        // 新出现的节点（含首次加载）从 0 放大入场；已有节点保持 1
+        node.appear = prevIds.has(node.id) ? 1 : 0;
+        if (!phaseRef.current.has(node.id)) {
+          phaseRef.current.set(node.id, ((hashString(node.id) % 1000) / 1000) * Math.PI * 2);
+        }
+        anchorRef.current.set(node.id, { x: node.x, y: node.y });
+      }
+      const nextIds = new Set(nodes.map(node => node.id));
+      for (const id of [...anchorRef.current.keys()]) {
+        if (!nextIds.has(id)) {
+          anchorRef.current.delete(id);
+          phaseRef.current.delete(id);
+        }
+      }
       const nodeById = new Map(nodes.map(node => [node.id, node]));
       const links = buildLayoutLinks(current.edges, nodeById, paramsRef.current);
       const drawOrder = [...nodes].sort((a, b) => {
@@ -804,12 +936,21 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
         links,
         // 大图起步低 alpha：500 节点级别用 1.0 会拖到 3 秒以上才收敛。
         alpha: nodes.length > 200 ? Math.min(options.alpha, 0.25) : options.alpha,
+        alphaDecay: 0.975,
+        heldId: null,
         pendingFit: options.fit,
       };
       layoutRef.current = state;
       if (reducedRef.current) {
-        settleLayout(nodes, links, paramsRef.current);
-        for (const node of nodes) posCacheRef.current.set(node.id, { x: node.x, y: node.y });
+        settleLayout(nodes, links, paramsRef.current, 260, {
+          diskRadius: diskRadiusRef.current,
+          nodeScale: nodeScaleRef.current,
+        });
+        for (const node of nodes) {
+          posCacheRef.current.set(node.id, { x: node.x, y: node.y });
+          node.appear = 1;
+          anchorRef.current.set(node.id, { x: node.x, y: node.y });
+        }
         state.alpha = 0;
         if (state.pendingFit) applyFit();
       }
@@ -876,7 +1017,11 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
         if (glowCount >= 8) break;
         if (node.type !== 'topic') continue;
         if (lod && !lod.has(node.id)) continue;
-        const glowAlpha = nodeOpacity(node.id, highlight);
+        const appear = node.appear ?? 1;
+        if (appear <= APPEAR_FORM_START) continue;
+        const glowAlpha =
+          nodeOpacity(node.id, highlight) *
+          clamp((appear - APPEAR_FORM_START) / 0.25, 0, 1);
         if (glowAlpha <= 0.01) continue;
         drawTopicGlow(
           ctx,
@@ -899,6 +1044,13 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       const searchFade = Boolean(
         searchMatches && !searchMatches.has(link.source) && !searchMatches.has(link.target)
       );
+      // 连线在两端节点都完成「点阶段」后才从 a 端描出
+      const linkProgress = clamp(
+        (Math.min(link.a.appear ?? 1, link.b.appear ?? 1) - APPEAR_LINK_START) /
+          (APPEAR_LINK_END - APPEAR_LINK_START),
+        0,
+        1
+      );
       drawLink(
         ctx,
         link,
@@ -911,6 +1063,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
           // 大图限制光粒数量：引用边再多也只让前 80 条发光，守住 500 节点帧率。
           showParticles: showParticles && particleIndex < 80,
           particleIndex,
+          progress: linkProgress,
         },
         palette,
         arrowsRef.current
@@ -924,12 +1077,43 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       if (!data) continue;
       const alpha = nodeOpacity(node.id, highlight);
       if (alpha <= 0.01) continue;
+      const appear = node.appear ?? 1;
+      if (appear <= 0.02) continue;
       const selected = selectedRef.current === node.id;
       const hovered = hoverId === node.id;
+      // 阶段一：只画中心小点（连线此时尚未出现），随后才长出节点本体
+      if (appear < APPEAR_FORM_START) {
+        const dotP = clamp(appear / APPEAR_DOT_END, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = alpha * Math.min(1, dotP * 1.6);
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, APPEAR_DOT_RADIUS * appearScale(dotP), 0, Math.PI * 2);
+        ctx.fillStyle = nodeDotColor(data, colorIndexById, palette);
+        ctx.fill();
+        ctx.restore();
+        continue;
+      }
+      // 阶段三：节点从点长成本体，标签最后淡入
+      const grow = nodeFormGrow(node);
+      const drawAlpha = alpha;
+      const labelAlpha = clamp(
+        (appear - APPEAR_LABEL_START) / (1 - APPEAR_LABEL_START),
+        0,
+        1
+      );
       if (data.type === 'topic') {
-        drawTopicNode(ctx, node, data, alpha, palette, selected, hovered);
+        if (grow !== 1) {
+          ctx.save();
+          ctx.translate(node.x, node.y);
+          ctx.scale(grow, grow);
+          ctx.translate(-node.x, -node.y);
+          drawTopicNode(ctx, node, data, drawAlpha, palette, selected, hovered);
+          ctx.restore();
+        } else {
+          drawTopicNode(ctx, node, data, drawAlpha, palette, selected, hovered);
+        }
       } else {
-        drawSessionNode(ctx, node, data, alpha, palette, selected, hovered, colorIndexById);
+        drawSessionNode(ctx, node, data, drawAlpha, palette, selected, hovered, colorIndexById, grow);
         // 标签收齐后统一做碰撞避让：重要节点优先，其次邻域，再按节点半径。
         const important = selected || hovered;
         ctx.font = `500 12px ${CANVAS_FONT_FAMILY}`;
@@ -940,7 +1124,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
             SESSION_LABEL_MAX_WIDTH,
             value => ctx.measureText(value).width
           ),
-          alpha,
+          alpha: labelAlpha,
           important,
           priority: (important ? 1000 : neighborNodes?.has(node.id) ? 800 : 0) + node.r,
         });
@@ -954,7 +1138,8 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       view.k,
       labelFadeRef.current,
       smartLabelsRef.current,
-      neighborNodes
+      neighborNodes,
+      nodeScaleRef.current
     );
 
     /* 同步节点标记（屏幕坐标，供真实鼠标坐标测试取点） */
@@ -973,12 +1158,16 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       if (settled === '1' && layoutKeyRef.current && !savedLayoutRef.current) {
         const positions: Record<string, LayoutPoint> = {};
         for (const node of state.nodes) {
-          positions[node.id] = { x: node.x, y: node.y };
-          posCacheRef.current.set(node.id, { x: node.x, y: node.y });
+          // 记住收敛后的锚点（不含静置漂浮偏移），刷新回来保持布局
+          const anchor = anchorRef.current.get(node.id);
+          const point = anchor ? { x: anchor.x, y: anchor.y } : { x: node.x, y: node.y };
+          positions[node.id] = point;
+          posCacheRef.current.set(node.id, point);
         }
         writeLayoutMemory(layoutKeyRef.current, {
           positions,
-          pinned: [...pinnedRef.current],
+          // 2026-12-27：不再有「钉住」概念，pinned 恒为空（保留字段兼容旧缓存）
+          pinned: [],
         });
         savedLayoutRef.current = true;
       }
@@ -996,6 +1185,17 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       const height = Math.max(240, Math.round(rect.height));
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       sizeRef.current = { width, height, dpr };
+      if (layoutRef.current.nodes.length > 0) {
+        const nextRadius = Math.max(
+          DISK_MIN_RADIUS,
+          Math.min(contentRadiusRef.current || Number.POSITIVE_INFINITY, maxDiskRadius(width, height))
+        );
+        if (Math.abs(nextRadius - diskRadiusRef.current) > 0.5) {
+          diskRadiusRef.current = nextRadius;
+          // 画布尺寸变了 ⇒ 圆盘半径跟着变，轻加热让节点重新收成圆
+          layoutRef.current.alpha = Math.max(layoutRef.current.alpha, 0.25);
+        }
+      }
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       canvas.style.width = `${width}px`;
@@ -1026,8 +1226,16 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       if (reducedRef.current) {
         const state = layoutRef.current;
         if (state.alpha > 0 && state.nodes.length > 0) {
-          settleLayout(state.nodes, state.links, paramsRef.current);
-          for (const node of state.nodes) posCacheRef.current.set(node.id, { x: node.x, y: node.y });
+          settleLayout(state.nodes, state.links, paramsRef.current, 260, {
+            diskRadius: diskRadiusRef.current,
+            nodeScale: nodeScaleRef.current,
+          });
+          for (const node of state.nodes) {
+            const point = { x: node.x, y: node.y };
+            posCacheRef.current.set(node.id, point);
+            anchorRef.current.set(node.id, point);
+            node.appear = 1;
+          }
           state.alpha = 0;
           dirtyRef.current = true;
         }
@@ -1078,18 +1286,28 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
   /* ── 力导向参数变化 → 重算连线距离并重新加热 ── */
   const repel = activeParams.repel;
   const linkDist = activeParams.linkDist;
+  const gravityK = activeParams.gravity ?? 1;
+  const boundaryK = activeParams.boundaryK ?? 1;
   useEffect(() => {
     const state = layoutRef.current;
     if (state.nodes.length === 0) return;
     state.links = buildLayoutLinks(graphRef.current.edges, state.nodeById, paramsRef.current);
     state.alpha = Math.max(state.alpha, 0.5);
     if (reducedRef.current) {
-      settleLayout(state.nodes, state.links, paramsRef.current);
-      for (const node of state.nodes) posCacheRef.current.set(node.id, { x: node.x, y: node.y });
+      settleLayout(state.nodes, state.links, paramsRef.current, 260, {
+        diskRadius: diskRadiusRef.current,
+        nodeScale: nodeScaleRef.current,
+      });
+      for (const node of state.nodes) {
+        const point = { x: node.x, y: node.y };
+        posCacheRef.current.set(node.id, point);
+        anchorRef.current.set(node.id, point);
+        node.appear = 1;
+      }
       state.alpha = 0;
     }
     dirtyRef.current = true;
-  }, [repel, linkDist]);
+  }, [repel, linkDist, gravityK, boundaryK]);
 
   /* ── 主循环：模拟步进 + 按需重绘 ── */
   useEffect(() => {
@@ -1098,15 +1316,58 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       animTimeRef.current = ts * 0.001;
       const state = layoutRef.current;
       const { width, height } = sizeRef.current;
+      const lastTs = lastTsRef.current || ts;
+      lastTsRef.current = ts;
+      const dtMs = Math.min(64, Math.max(0, ts - lastTs));
+      const reduced = reducedRef.current;
       let active = false;
-      if (!reducedRef.current && state.alpha > 0 && state.nodes.length > 0) {
+      // 新节点入场：点 → 描线 → 节点成形；重播时放慢到约 2.5s
+      if (!reduced && state.nodes.length > 0) {
+        let appearing = false;
+        const durationMs = replayActiveRef.current ? REPLAY_APPEAR_MS : APPEAR_DURATION_MS;
+        for (const node of state.nodes) {
+          const appear = node.appear ?? 1;
+          if (appear < 1) {
+            node.appear = Math.min(1, appear + dtMs / durationMs);
+            appearing = true;
+          }
+        }
+        if (!appearing) replayActiveRef.current = false;
+        if (appearing) active = true;
+      }
+      if (!reduced && state.alpha > 0 && state.nodes.length > 0) {
         // 大图全程每帧跑两步力：alpha 尾段收敛太慢会把 500 节点拖到 3 秒。
         const steps = state.nodes.length > 200 || state.alpha > 0.05 ? 2 : 1;
+        const forceOptions = {
+          diskRadius: diskRadiusRef.current,
+          heldId: state.heldId,
+          nodeScale: nodeScaleRef.current,
+        };
         for (let s = 0; s < steps && state.alpha > 0; s += 1) {
-          stepForce(state.nodes, state.links, state.alpha, paramsRef.current);
-          state.alpha = nextAlpha(state.alpha);
+          stepForce(state.nodes, state.links, state.alpha, paramsRef.current, forceOptions);
+          state.alpha = nextAlpha(state.alpha, state.alphaDecay);
         }
-        for (const node of state.nodes) posCacheRef.current.set(node.id, { x: node.x, y: node.y });
+        for (const node of state.nodes) {
+          const point = { x: node.x, y: node.y };
+          posCacheRef.current.set(node.id, point);
+          anchorRef.current.set(node.id, point);
+        }
+        active = true;
+      } else if (!reduced && state.nodes.length > 0 && !dragRef.current) {
+        // 静置漂浮：节点像水里的树叶一样缓慢漂（不改变 alpha，settled 仍为 1）
+        const t = animTimeRef.current;
+        for (const node of state.nodes) {
+          let anchor = anchorRef.current.get(node.id);
+          if (!anchor) {
+            anchor = { x: node.x, y: node.y };
+            anchorRef.current.set(node.id, anchor);
+          }
+          const phase = phaseRef.current.get(node.id) ?? 0;
+          const amp = node.type === 'topic' ? 1.2 : 2.0;
+          const offset = ambientOffset(phase, t, amp);
+          node.x = anchor.x + offset.x;
+          node.y = anchor.y + offset.y;
+        }
         active = true;
       }
       if (state.pendingFit && state.alpha < 0.08 && width > 0 && height > 0) {
@@ -1114,7 +1375,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
         active = true;
       }
       // 视觉动效需要持续帧：引用虚线光流常驻，光粒/呼吸按开关；reduced-motion 一律静止。
-      if (!reducedRef.current && state.nodes.length > 0) {
+      if (!reduced && state.nodes.length > 0) {
         const hasCitation = state.links.some(link => link.kind === 'citation');
         if (hasCitation || particlesRef.current || breatheRef.current) active = true;
       }
@@ -1176,6 +1437,15 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       layoutRef.current.pendingFit = false;
       const { x: sx, y: sy } = pointerPos(event);
       const node = hitAt(sx, sy);
+      let grabDx = 0;
+      let grabDy = 0;
+      if (node) {
+        const { width, height } = sizeRef.current;
+        const world = screenToWorld(viewRef.current, width, height, sx, sy);
+        // 抓哪拖哪：记录节点中心与指针的偏移，按下时节点不跳心
+        grabDx = node.x - world.x;
+        grabDy = node.y - world.y;
+      }
       dragRef.current = {
         kind: node ? 'node' : 'pan',
         node,
@@ -1184,6 +1454,12 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
         moved: false,
         viewPx: viewRef.current.px,
         viewPy: viewRef.current.py,
+        grabDx,
+        grabDy,
+        velX: 0,
+        velY: 0,
+        lastMoveTime: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+        totalDist: 0,
       };
     },
     [hitAt, pointerPos]
@@ -1200,17 +1476,40 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
         if (!drag.moved && Math.hypot(dx, dy) > 3) drag.moved = true;
         if (drag.moved) {
           if (drag.kind === 'node' && drag.node) {
+            const state = layoutRef.current;
             const { width, height } = sizeRef.current;
             const world = screenToWorld(viewRef.current, width, height, sx, sy);
-            drag.node.x = world.x;
-            drag.node.y = world.y;
-            drag.node.pinned = true;
-            drag.node.vx = 0;
-            drag.node.vy = 0;
-            pinnedRef.current.add(drag.node.id);
-            layoutRef.current.alpha = Math.max(layoutRef.current.alpha, 0.22);
-            posCacheRef.current.set(drag.node.id, { x: drag.node.x, y: drag.node.y });
-            savedLayoutRef.current = false;
+            const targetX = world.x + drag.grabDx;
+            const targetY = world.y + drag.grabDy;
+            const dx = targetX - drag.node.x;
+            const dy = targetY - drag.node.y;
+            if (dx !== 0 || dy !== 0) {
+              const diskRadius =
+                diskRadiusRef.current || computeDiskRadius(state.nodes, width, height);
+              // 仿生跟随：其余节点按到被拖节点的距离衰减同步位移（越近跟得越多）
+              applyDragFollow(state.nodes, drag.node.id, dx, dy, diskRadius);
+              drag.node.x = targetX;
+              drag.node.y = targetY;
+              drag.node.vx = 0;
+              drag.node.vy = 0;
+              drag.totalDist += Math.hypot(dx, dy);
+              const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+              const dt = Math.max(1, now - drag.lastMoveTime);
+              drag.lastMoveTime = now;
+              // 停顿超过 80ms 视为松手前的静止：清掉旧速度，避免停住再松手还「甩」一下
+              if (dt > 80) {
+                drag.velX = 0;
+                drag.velY = 0;
+              }
+              // 平滑指针速度（世界单位/ms），松手时作为惯性速度
+              drag.velX = drag.velX * 0.6 + (dx / dt) * 0.4;
+              drag.velY = drag.velY * 0.6 + (dy / dt) * 0.4;
+              // 拖动期间不让节点被「钉住」：只由指针控制位置，力模拟继续在圆盘里回弹
+              state.heldId = drag.node.id;
+              state.alphaDecay = 0.975;
+              state.alpha = Math.max(state.alpha, DRAG_ALPHA_FLOOR);
+              savedLayoutRef.current = false;
+            }
           } else {
             viewRef.current = {
               k: viewRef.current.k,
@@ -1254,6 +1553,17 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       if (!drag.moved) {
         if (drag.kind === 'pan') onSelect(null);
         else if (drag.node) onSelect(drag.node.id);
+      } else if (drag.kind === 'node' && drag.node) {
+        // 松手：不钉住。带着拖动惯性让节点被圆盘软边界吸回最近位置，轻过冲后停稳
+        const state = layoutRef.current;
+        state.heldId = null;
+        const maxV = 14;
+        drag.node.vx = clamp(drag.velX * 16, -maxV, maxV);
+        drag.node.vy = clamp(drag.velY * 16, -maxV, maxV);
+        // 重新加热：拖得越远回吸越久（约 0.8–1.1s）
+        state.alphaDecay = RELEASE_ALPHA_DECAY;
+        state.alpha = clamp(0.42 + (drag.totalDist / 700) * 0.26, 0.42, 0.68);
+        savedLayoutRef.current = false;
       }
       if (canvasRef.current) canvasRef.current.style.cursor = 'default';
       dirtyRef.current = true;
@@ -1262,7 +1572,14 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
   );
 
   const handlePointerCancel = useCallback((event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const drag = dragRef.current;
     dragRef.current = null;
+    if (drag?.kind === 'node') {
+      const state = layoutRef.current;
+      state.heldId = null;
+      state.alphaDecay = RELEASE_ALPHA_DECAY;
+      state.alpha = Math.max(state.alpha, 0.4);
+    }
     if (canvasRef.current) {
       try {
         canvasRef.current.releasePointerCapture(event.pointerId);
@@ -1321,16 +1638,45 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
         applyFit();
         dirtyRef.current = true;
       },
-      zoomBy: (factor: number) => {
-        const { width, height } = sizeRef.current;
-        viewRef.current = zoomAt(viewRef.current, width, height, width / 2, height / 2, factor);
-        layoutRef.current.pendingFit = false;
-        dirtyRef.current = true;
-      },
       relayout: () => {
         posCacheRef.current.clear();
-        pinnedRef.current.clear();
         rebuildLayout({ reset: true, alpha: 1, fit: true });
+      },
+      replay: () => {
+        const state = layoutRef.current;
+        if (state.nodes.length === 0) return;
+        if (reducedRef.current) {
+          replayActiveRef.current = false;
+          for (const node of state.nodes) node.appear = 1;
+          dirtyRef.current = true;
+          return;
+        }
+        const R = diskRadiusRef.current || 1;
+        // 按到圆心的距离依次入场：中心先、外圈后；点 → 描线 → 节点成形，整体约 2.5s
+        replayActiveRef.current = true;
+        for (const node of state.nodes) {
+          const d = Math.min(1, Math.hypot(node.x, node.y) / R);
+          node.appear = -(d * REPLAY_MAX_DELAY);
+        }
+        dirtyRef.current = true;
+      },
+      copyImage: async () => {
+        const canvas = canvasRef.current;
+        if (!canvas) return false;
+        try {
+          const blob = await new Promise<Blob | null>(resolve => {
+            canvas.toBlob(result => resolve(result), 'image/png');
+          });
+          if (!blob) return false;
+          const clipboard = navigator.clipboard;
+          const ClipboardItemCtor = (window as unknown as { ClipboardItem?: typeof ClipboardItem })
+            .ClipboardItem;
+          if (!clipboard?.write || !ClipboardItemCtor) return false;
+          await clipboard.write([new ClipboardItemCtor({ 'image/png': blob })]);
+          return true;
+        } catch {
+          return false;
+        }
       },
       centerOn: (nodeId: string) => {
         const node = layoutRef.current.nodeById.get(nodeId);
@@ -1373,7 +1719,6 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       data-kb-graph-canvas
       data-kb-graph-settled="0"
     >
-      <div className="kb-graph-bg" aria-hidden="true" />
       <canvas
         ref={canvasRef}
         className="kb-graph-canvas"

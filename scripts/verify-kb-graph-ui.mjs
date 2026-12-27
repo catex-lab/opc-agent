@@ -811,6 +811,11 @@ try {
   const clickS1 = await clickNode(main, 's:s1');
   ok(clickS1.ok, '真实鼠标点到会话节点 s1（elementFromPoint 自证是画布）', clickS1.ok ? `(${clickS1.x.toFixed(1)}, ${clickS1.y.toFixed(1)})` : clickS1.reason);
   if (clickS1.ok) {
+    // 右栏默认折叠且选中不自动展开：先点「详情」展开，再断言检查器可见内容
+    if ((await main.locator('[data-kb-graph-view]').getAttribute('data-right-collapsed')) === 'true') {
+      await main.locator('[data-kb-graph-detail-toggle]').click();
+      await frames(main, 2);
+    }
     const insp = await main.evaluate(() => {
       const root = document.querySelector('[data-kb-graph-inspector]');
       return {
@@ -1533,8 +1538,13 @@ try {
     (await lodPage.locator('[data-kb-graph-canvas]').getAttribute('data-kb-lod')) === 'off',
     '默认缩放下 LOD 关闭'
   );
-  for (let index = 0; index < 3; index++) {
-    await lodPage.locator('[data-kb-graph-zoom="out"]').click();
+  // 加减号按钮已移除，改用滚轮缩放；每步 152 ≈ 原一次缩小按钮，循环直到触发 LOD
+  // （右栏默认折叠后画布更宽、初始 fit 缩放可能不同，固定步数不可靠）
+  const lodBox = await lodPage.locator('[data-kb-graph-canvas-el]').boundingBox();
+  await lodPage.mouse.move(lodBox.x + lodBox.width / 2, lodBox.y + lodBox.height / 2);
+  for (let index = 0; index < 12; index++) {
+    if ((await lodPage.locator('[data-kb-graph-canvas]').getAttribute('data-kb-lod')) === 'on') break;
+    await lodPage.mouse.wheel(0, 152);
   }
   await lodPage.waitForFunction(
     () => document.querySelector('[data-kb-graph-canvas]').dataset.kbLod === 'on',
@@ -1557,7 +1567,10 @@ try {
     (await lodPage.locator('[data-kb-graph-node][data-kb-lod-hidden="1"]').count()) === 3,
     '低分会话在低缩放被折叠（3 个隐藏标记）'
   );
-  await lodPage.locator('[data-kb-graph-zoom="in"]').click();
+  for (let index = 0; index < 12; index++) {
+    if ((await lodPage.locator('[data-kb-graph-canvas]').getAttribute('data-kb-lod')) === 'off') break;
+    await lodPage.mouse.wheel(0, -152);
+  }
   await lodPage.waitForFunction(
     () => document.querySelector('[data-kb-graph-canvas]').dataset.kbLod === 'off',
     null,
@@ -1590,12 +1603,21 @@ try {
   const stressFrames = await stressPage.evaluate(
     () =>
       new Promise(resolve => {
-        const button = document.querySelector('[data-kb-graph-zoom="in"]');
+        const canvas = document.querySelector('[data-kb-graph-canvas-el]');
+        const rect = canvas.getBoundingClientRect();
         let count = 0;
         const started = performance.now();
         const tick = () => {
           count++;
-          button.click();
+          canvas.dispatchEvent(
+            new WheelEvent('wheel', {
+              deltaY: -152,
+              clientX: rect.left + rect.width / 2,
+              clientY: rect.top + rect.height / 2,
+              bubbles: true,
+              cancelable: true,
+            })
+          );
           if (performance.now() - started >= 500) resolve(count);
           else requestAnimationFrame(tick);
         };

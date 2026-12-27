@@ -5,12 +5,14 @@
  * 不直接发请求。样式在 `src/kb-graph.css`，颜色/字号全部走令牌。
  */
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
+  ChevronDown,
   ChevronRight,
   LocateFixed,
   Pencil,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   X,
@@ -52,6 +54,287 @@ const RELATION_ROWS: Array<{ kind: keyof GraphRelations; label: string }> = [
   { kind: 'semantic', label: '语义相近' },
   { kind: 'citation', label: '引用溯源' },
 ];
+
+/* ══════════════ 图谱设置面板（左栏 / 右上角浮层共用） ══════════════ */
+
+export interface GraphSettingsPanelProps {
+  params: LayoutParams;
+  onParamsChange: (params: LayoutParams) => void;
+  labelFade: number;
+  onLabelFadeChange: (value: number) => void;
+  showOrphans: boolean;
+  onShowOrphansChange: (value: boolean) => void;
+  showArrows: boolean;
+  onShowArrowsChange: (value: boolean) => void;
+  showParticles: boolean;
+  onShowParticlesChange: (value: boolean) => void;
+  breathe: boolean;
+  onBreatheChange: (value: boolean) => void;
+  smartLabels: boolean;
+  onSmartLabelsChange: (value: boolean) => void;
+  relations?: GraphRelations;
+  onToggleRelation?: (kind: keyof GraphRelations, next: boolean) => void;
+  onResetSettings: () => void;
+  onClose?: () => void;
+  /** 右上角浮层样式（带独立滚动与最大高度） */
+  floating?: boolean;
+}
+
+export function GraphSettingsPanel(props: GraphSettingsPanelProps): JSX.Element {
+  const {
+    params,
+    onParamsChange,
+    labelFade,
+    onLabelFadeChange,
+    showOrphans,
+    onShowOrphansChange,
+    showArrows,
+    onShowArrowsChange,
+    showParticles,
+    onShowParticlesChange,
+    breathe,
+    onBreatheChange,
+    smartLabels,
+    onSmartLabelsChange,
+    relations,
+    onToggleRelation,
+    onResetSettings,
+    onClose,
+    floating,
+  } = props;
+  const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const toggle = (key: string) => setClosed(prev => ({ ...prev, [key]: !prev[key] }));
+  const gravity = params.gravity ?? 1;
+  const boundaryK = params.boundaryK ?? 1;
+
+  const section = (
+    key: string,
+    title: string,
+    children: ReactNode
+  ): JSX.Element => (
+    <section className="kb-graph-set-sec" data-kb-graph-set-sec={key}>
+      <button
+        type="button"
+        className="kb-graph-set-sec-head"
+        aria-expanded={!closed[key]}
+        data-kb-graph-set-sec-toggle={key}
+        onClick={() => toggle(key)}
+      >
+        <ChevronDown
+          size={12}
+          strokeWidth={1.8}
+          aria-hidden="true"
+          className={`kb-graph-set-sec-chevron${closed[key] ? ' is-closed' : ''}`}
+        />
+        {title}
+      </button>
+      {closed[key] ? null : <div className="kb-graph-set-sec-body">{children}</div>}
+    </section>
+  );
+
+  return (
+    <div
+      className={`kb-graph-settings${floating ? ' kb-graph-settings-float' : ''}`}
+      data-kb-graph-settings
+    >
+      <div className="kb-graph-settings-head">
+        <h4>图谱设置</h4>
+        <span className="kb-graph-settings-head-actions">
+          <button
+            type="button"
+            className="kb-graph-settings-icon-btn"
+            data-kb-graph-settings-reset
+            aria-label="恢复默认设置"
+            title="恢复默认设置"
+            onClick={onResetSettings}
+          >
+            <RotateCcw size={13} strokeWidth={1.7} aria-hidden="true" />
+          </button>
+          {onClose ? (
+            <button
+              type="button"
+              className="kb-graph-settings-icon-btn kb-graph-settings-close"
+              data-kb-graph-settings-close
+              aria-label="关闭图谱设置"
+              title="关闭"
+              onClick={onClose}
+            >
+              <X size={13} strokeWidth={1.7} aria-hidden="true" />
+            </button>
+          ) : null}
+        </span>
+      </div>
+
+      {section(
+        'filter',
+        '筛选',
+        <>
+          {relations && onToggleRelation
+            ? RELATION_ROWS.map(row => (
+                <label className="kb-graph-set-toggle" key={row.kind}>
+                  <input
+                    type="checkbox"
+                    checked={relations[row.kind]}
+                    data-kb-graph-rel-toggle={row.kind}
+                    onChange={event => onToggleRelation(row.kind, event.target.checked)}
+                  />
+                  {row.label}
+                </label>
+              ))
+            : null}
+          <label className="kb-graph-set-toggle">
+            <input
+              type="checkbox"
+              checked={showOrphans}
+              data-kb-graph-knob="orphans"
+              onChange={event => onShowOrphansChange(event.target.checked)}
+            />
+            显示孤立会话
+          </label>
+        </>
+      )}
+
+      {section(
+        'appearance',
+        '外观',
+        <>
+          <label className="kb-graph-set-toggle">
+            <input
+              type="checkbox"
+              checked={showArrows}
+              data-kb-graph-knob="arrows"
+              onChange={event => onShowArrowsChange(event.target.checked)}
+            />
+            引用边显示箭头
+          </label>
+          <label className="kb-graph-set-row">
+            <span>标签淡出</span>
+            <input
+              type="range"
+              min={20}
+              max={140}
+              step={5}
+              value={Math.round(labelFade * 100)}
+              data-kb-graph-knob="labelFade"
+              onChange={event => onLabelFadeChange(Number(event.target.value) / 100)}
+            />
+            <em>{labelFade.toFixed(2)}</em>
+          </label>
+          <label className="kb-graph-set-toggle">
+            <input
+              type="checkbox"
+              checked={smartLabels}
+              data-kb-graph-smart-labels
+              onChange={event => onSmartLabelsChange(event.target.checked)}
+            />
+            标签碰撞避让
+          </label>
+          <label className="kb-graph-set-toggle">
+            <input
+              type="checkbox"
+              checked={showParticles}
+              data-kb-graph-particles
+              onChange={event => onShowParticlesChange(event.target.checked)}
+            />
+            连线光粒流动
+          </label>
+          <label className="kb-graph-set-toggle">
+            <input
+              type="checkbox"
+              checked={breathe}
+              data-kb-graph-breathe
+              onChange={event => onBreatheChange(event.target.checked)}
+            />
+            主题中心呼吸光晕
+          </label>
+        </>
+      )}
+
+      {section(
+        'force',
+        '力度',
+        <>
+          <label className="kb-graph-set-row">
+            <span>节点斥力</span>
+            <input
+              type="range"
+              min={60}
+              max={260}
+              step={5}
+              value={params.repel}
+              data-kb-graph-knob="repel"
+              onChange={event =>
+                onParamsChange({
+                  ...DEFAULT_LAYOUT_PARAMS,
+                  ...params,
+                  repel: Number(event.target.value),
+                })
+              }
+            />
+            <em>{params.repel}</em>
+          </label>
+          <label className="kb-graph-set-row">
+            <span>连线长度</span>
+            <input
+              type="range"
+              min={50}
+              max={140}
+              step={2}
+              value={params.linkDist}
+              data-kb-graph-knob="linkDist"
+              onChange={event =>
+                onParamsChange({
+                  ...DEFAULT_LAYOUT_PARAMS,
+                  ...params,
+                  linkDist: Number(event.target.value),
+                })
+              }
+            />
+            <em>{params.linkDist}</em>
+          </label>
+          <label className="kb-graph-set-row">
+            <span>圆盘向心</span>
+            <input
+              type="range"
+              min={40}
+              max={200}
+              step={5}
+              value={Math.round(gravity * 100)}
+              data-kb-graph-disk-knob="gravity"
+              onChange={event =>
+                onParamsChange({
+                  ...DEFAULT_LAYOUT_PARAMS,
+                  ...params,
+                  gravity: Number(event.target.value) / 100,
+                })
+              }
+            />
+            <em>{gravity.toFixed(2)}</em>
+          </label>
+          <label className="kb-graph-set-row">
+            <span>边界刚度</span>
+            <input
+              type="range"
+              min={40}
+              max={250}
+              step={5}
+              value={Math.round(boundaryK * 100)}
+              data-kb-graph-disk-knob="boundaryK"
+              onChange={event =>
+                onParamsChange({
+                  ...DEFAULT_LAYOUT_PARAMS,
+                  ...params,
+                  boundaryK: Number(event.target.value) / 100,
+                })
+              }
+            />
+            <em>{boundaryK.toFixed(2)}</em>
+          </label>
+        </>
+      )}
+    </div>
+  );
+}
 
 export interface GraphSidebarProps {
   query: string;
@@ -407,117 +690,25 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
           </span>
         </div>
         {settingsOpen ? (
-          <div className="kb-graph-settings" data-kb-graph-settings>
-            <div className="kb-graph-settings-head">
-              <h4>图谱设置</h4>
-              <button
-                type="button"
-                className="kb-graph-link-btn"
-                data-kb-graph-settings-reset
-                onClick={onResetSettings}
-              >
-                恢复默认
-              </button>
-            </div>
-            <label className="kb-graph-set-row">
-              <span>节点斥力</span>
-              <input
-                type="range"
-                min={60}
-                max={260}
-                step={5}
-                value={params.repel}
-                data-kb-graph-knob="repel"
-                onChange={event =>
-                  onParamsChange({
-                    ...DEFAULT_LAYOUT_PARAMS,
-                    ...params,
-                    repel: Number(event.target.value),
-                  })
-                }
-              />
-              <em>{params.repel}</em>
-            </label>
-            <label className="kb-graph-set-row">
-              <span>连线长度</span>
-              <input
-                type="range"
-                min={50}
-                max={140}
-                step={2}
-                value={params.linkDist}
-                data-kb-graph-knob="linkDist"
-                onChange={event =>
-                  onParamsChange({
-                    ...DEFAULT_LAYOUT_PARAMS,
-                    ...params,
-                    linkDist: Number(event.target.value),
-                  })
-                }
-              />
-              <em>{params.linkDist}</em>
-            </label>
-            <label className="kb-graph-set-row">
-              <span>标签淡出</span>
-              <input
-                type="range"
-                min={20}
-                max={140}
-                step={5}
-                value={Math.round(labelFade * 100)}
-                data-kb-graph-knob="labelFade"
-                onChange={event => onLabelFadeChange(Number(event.target.value) / 100)}
-              />
-              <em>{labelFade.toFixed(2)}</em>
-            </label>
-            <label className="kb-graph-set-toggle">
-              <input
-                type="checkbox"
-                checked={showOrphans}
-                data-kb-graph-knob="orphans"
-                onChange={event => onShowOrphansChange(event.target.checked)}
-              />
-              显示孤立会话
-            </label>
-            <label className="kb-graph-set-toggle">
-              <input
-                type="checkbox"
-                checked={showArrows}
-                data-kb-graph-knob="arrows"
-                onChange={event => onShowArrowsChange(event.target.checked)}
-              />
-              引用边显示箭头
-            </label>
-            {/* 视觉动效开关用独立锚点，不占 data-kb-graph-knob（闸门锁定为 5 个） */}
-            <div className="kb-graph-label">视觉效果</div>
-            <label className="kb-graph-set-toggle">
-              <input
-                type="checkbox"
-                checked={showParticles}
-                data-kb-graph-particles
-                onChange={event => onShowParticlesChange(event.target.checked)}
-              />
-              连线光粒流动
-            </label>
-            <label className="kb-graph-set-toggle">
-              <input
-                type="checkbox"
-                checked={breathe}
-                data-kb-graph-breathe
-                onChange={event => onBreatheChange(event.target.checked)}
-              />
-              主题中心呼吸光晕
-            </label>
-            <label className="kb-graph-set-toggle">
-              <input
-                type="checkbox"
-                checked={smartLabels}
-                data-kb-graph-smart-labels
-                onChange={event => onSmartLabelsChange(event.target.checked)}
-              />
-              标签碰撞避让
-            </label>
-          </div>
+          <GraphSettingsPanel
+            params={params}
+            onParamsChange={onParamsChange}
+            labelFade={labelFade}
+            onLabelFadeChange={onLabelFadeChange}
+            showOrphans={showOrphans}
+            onShowOrphansChange={onShowOrphansChange}
+            showArrows={showArrows}
+            onShowArrowsChange={onShowArrowsChange}
+            showParticles={showParticles}
+            onShowParticlesChange={onShowParticlesChange}
+            breathe={breathe}
+            onBreatheChange={onBreatheChange}
+            smartLabels={smartLabels}
+            onSmartLabelsChange={onSmartLabelsChange}
+            relations={relations}
+            onToggleRelation={onToggleRelation}
+            onResetSettings={onResetSettings}
+          />
         ) : null}
       </div>
     </aside>

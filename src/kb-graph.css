@@ -51,16 +51,6 @@
   background: var(--tc-surface-content);
 }
 
-.kb-graph-bg {
-  position: absolute;
-  inset: 0;
-  background-image: radial-gradient(circle, var(--tc-hairline) 1px, transparent 1.25px);
-  background-size: 22px 22px;
-  background-position: center;
-  opacity: 0.7;
-  pointer-events: none;
-}
-
 .kb-graph-canvas {
   position: absolute;
   inset: 0;
@@ -95,10 +85,10 @@
   pointer-events: none;
   max-width: 270px;
   padding: 9px 11px;
-  background: var(--tc-surface-raised);
-  border: 1px solid var(--tc-hairline-strong);
-  border-radius: var(--tc-radius-float);
-  box-shadow: var(--td-shadow-3);
+  background: var(--tc-tooltip-surface);
+  border: 1px solid var(--tc-tooltip-border);
+  border-radius: var(--tc-tooltip-radius);
+  box-shadow: var(--tc-tooltip-shadow);
 }
 
 .kb-graph-tt-type {
@@ -256,13 +246,34 @@
 
 /* ========== 图谱三栏布局 ========== */
 .kb-graph-view {
+  --kb-right-w: 320px;
   position: relative;
   display: grid;
-  grid-template-columns: 236px minmax(0, 1fr) 320px;
+  grid-template-columns: 236px minmax(0, 1fr) var(--kb-right-w);
   flex: 1;
   width: 100%;
   min-width: 0;
   min-height: 0;
+  transition: grid-template-columns 0.22s ease;
+}
+
+.kb-graph-right-slot {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+@media (min-width: 1121px) {
+  .kb-graph-view[data-right-collapsed='true'] {
+    --kb-right-w: 0px;
+  }
+
+  .kb-graph-view[data-right-collapsed='true'] .kb-graph-right {
+    transform: translateX(100%);
+    visibility: hidden;
+    transition: transform 0.22s ease, visibility 0s linear 0.22s;
+  }
 }
 
 .kb-graph-center {
@@ -817,6 +828,176 @@
   color: var(--td-text-color-primary);
 }
 
+.kb-graph-zoom button {
+  position: relative;
+}
+
+.kb-graph-zoom-sep {
+  display: block;
+  height: 1px;
+  margin: 3px 5px;
+  background: var(--tc-hairline);
+}
+
+.kb-graph-tool-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--td-brand-color);
+  box-shadow: 0 0 0 1.5px var(--tc-surface-raised);
+}
+
+/* ========== 图谱设置浮层 / 更多菜单 / 轻提示 ========== */
+.kb-graph-pop-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--kb-z-settings) - 1);
+}
+
+.kb-graph-pop {
+  position: absolute;
+  top: 12px;
+  right: 54px;
+  z-index: var(--kb-z-settings);
+  width: 280px;
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--tc-hairline) transparent;
+}
+
+.kb-graph-settings-float {
+  position: static;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  width: 100%;
+}
+
+.kb-graph-left-foot .kb-graph-settings {
+  max-height: min(62vh, 420px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.kb-graph-settings-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kb-graph-settings-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+}
+
+.kb-graph-settings-icon-btn:hover {
+  background: var(--tc-fill-hover);
+  color: var(--td-text-color-primary);
+}
+
+.kb-graph-set-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--tc-hairline);
+}
+
+.kb-graph-settings-head + .kb-graph-set-sec {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.kb-graph-set-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--td-text-color-primary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kb-graph-set-sec-chevron {
+  flex: none;
+  transition: transform 0.15s ease;
+}
+
+.kb-graph-set-sec-chevron.is-closed {
+  transform: rotate(-90deg);
+}
+
+.kb-graph-set-sec-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kb-graph-more-menu {
+  position: absolute;
+  top: 132px;
+  right: 12px;
+  z-index: var(--kb-z-menu);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 176px;
+  padding: 5px;
+  border: 1px solid var(--tc-hairline-strong);
+  border-radius: var(--tc-radius-float);
+  background: var(--tc-surface-raised);
+  box-shadow: var(--td-shadow-3);
+}
+
+.kb-graph-more-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--td-text-color-primary);
+  font-size: var(--text-caption);
+  text-align: left;
+  cursor: pointer;
+}
+
+.kb-graph-more-menu button:hover {
+  background: var(--tc-fill-hover);
+}
+
+.kb-graph-toast {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  z-index: var(--kb-z-menu);
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border: 1px solid var(--tc-hairline-strong);
+  border-radius: 999px;
+  background: var(--tc-surface-raised);
+  box-shadow: var(--td-shadow-3);
+  font-size: var(--text-caption);
+  color: var(--td-text-color-primary);
+  pointer-events: none;
+}
+
 .kb-graph-stats {
   position: absolute;
   left: 14px;
@@ -848,6 +1029,8 @@
 /* ========== 右栏检查器 ========== */
 .kb-graph-right {
   position: relative;
+  width: 320px;
+  height: 100%;
   min-width: 0;
   min-height: 0;
   padding: 14px 14px 18px;
@@ -856,6 +1039,7 @@
   background: var(--tc-surface-content);
   scrollbar-width: thin;
   scrollbar-color: var(--tc-hairline) transparent;
+  transition: transform 0.22s ease;
 }
 
 .kb-graph-insp-head {
@@ -896,7 +1080,7 @@
 }
 
 .kb-graph-inspector-close {
-  display: none;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 24px;
@@ -1224,6 +1408,10 @@
     grid-template-columns: 220px minmax(0, 1fr);
   }
 
+  .kb-graph-right-slot {
+    display: contents;
+  }
+
   .kb-graph-right {
     position: absolute;
     top: 0;
@@ -1248,7 +1436,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .kb-graph-right {
+  .kb-graph-view,
+  .kb-graph-right,
+  .kb-graph-set-sec-chevron {
     transition: none;
   }
 }

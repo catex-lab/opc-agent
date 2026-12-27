@@ -25,9 +25,18 @@ export interface LayoutParams {
   repel: number;
   /** 连线长度基准（设置面板 50–140，默认 82） */
   linkDist: number;
+  /** 圆盘向心引力倍率（设置面板 0.4–2.0，默认 1） */
+  gravity?: number;
+  /** 圆盘软边界刚度倍率（设置面板 0.4–2.5，默认 1） */
+  boundaryK?: number;
 }
 
-export const DEFAULT_LAYOUT_PARAMS: LayoutParams = { repel: 140, linkDist: 82 };
+export const DEFAULT_LAYOUT_PARAMS: LayoutParams = {
+  repel: 140,
+  linkDist: 82,
+  gravity: 1,
+  boundaryK: 1,
+};
 
 export const GRAPH_ZOOM_MIN = 0.35;
 export const GRAPH_ZOOM_MAX = 2.8;
@@ -84,6 +93,8 @@ export interface LayoutNode {
   w?: number;
   h?: number;
   cr: number;
+  /** 新节点入场进度 0→1（<1 时按 appearScale 放大出现）；缺省视为 1 */
+  appear?: number;
 }
 
 export interface LayoutLink {
@@ -133,6 +144,7 @@ export function seedLayout(
       w: seed.w,
       h: seed.h,
       cr: seed.cr,
+      appear: 1,
     };
   });
   const nodeById = new Map(nodes.map(node => [node.id, node]));
@@ -209,30 +221,202 @@ export function buildLayoutLinks(
   return links;
 }
 
+/* ══════════════ 圆盘布局（细胞吸附） ══════════════ */
+
+/**
+ * 圆盘填充率：节点占地总面积 / 圆盘面积，取 0.72 让节点刚好铺满一个圆盘。
+ * 圆盘是软边界（弹簧膜）：节点可以暂时被拖出去，松手后被吸回。
+ */
+export const DISK_PACKING = 0.72;
+
+/** 圆盘直径占可用短边的比例上限（内容少时 fitView 会把小圆盘放大到 1.35 上限） */
+export const DISK_SCREEN_FILL = 0.72;
+
+/** 内容多时允许 fitView 缩到的下限：决定圆盘半径上限（不再把节点压成 1px 灰点） */
+export const DISK_FIT_MIN_ZOOM = 0.72;
+
+/** 极小图的最小圆盘半径（世界坐标），避免 1–2 个节点缩成一个小点 */
+export const DISK_MIN_RADIUS = 72;
+
+/** 节点之间的最小留白（世界坐标，随 nodeScale 缩放） */
+export const NODE_GAP = 8;
+
+/** 软边界刚度（一阶项）；越出越多拉得越紧（二阶项见 stepForce） */
+export const DISK_BOUNDARY_K = 0.45;
+
+/** 圆盘向心引力（基准值，不随 nodeScale 缩小，保证小节点也能被吸回圆盘） */
+export const DISK_GRAVITY_TOPIC = 0.04;
+export const DISK_GRAVITY_SESSION = 0.03;
+
+/** 拖动跟随的影响半径（相对圆盘半径）：越近跟随越多，越远越少 */
+export const DRAG_FOLLOW_RATIO = 0.62;
+
+/** 松手回吸时的 alpha 衰减（比常规 0.975 更快，约 0.8–1.1s 停稳） */
+export const RELEASE_ALPHA_DECAY = 0.935;
+
+/** 拖动中的 alpha 下限：保证拖动时圆盘持续弹性回填 */
+export const DRAG_ALPHA_FLOOR = 0.16;
+
+export interface FootprintNode {
+  type?: 'session' | 'topic';
+  r?: number;
+  cr?: number;
+  w?: number;
+  h?: number;
+}
+
+/**
+ * 节点占地（碰撞单元面积）：
+ *   - 主题胶囊按真实矩形 (w + 留白) × (h + 留白) 计，不再按 width/2 的整圆高估；
+ *   - 会话按 (2·cr + 留白)² 的方形碰撞单元计。
+ */
+export function nodeFootprint(node: FootprintNode): number {
+  if (node.type === 'topic' && node.w !== undefined && node.h !== undefined) {
+    return (node.w + NODE_GAP) * (node.h + NODE_GAP);
+  }
+  const cr = Math.max(8, node.cr ?? 12);
+  return (cr * 2 + NODE_GAP) * (cr * 2 + NODE_GAP);
+}
+
+/** 按节点占地估算「刚好装下」的圆盘半径（与画布无关） */
+export function contentDiskRadius(nodes: readonly FootprintNode[]): number {
+  let sum = 0;
+  for (const node of nodes) sum += nodeFootprint(node);
+  return Math.max(DISK_MIN_RADIUS, Math.sqrt(sum / (Math.PI * DISK_PACKING)));
+}
+
+/** 画布允许的最大圆盘半径（保证 fitView 缩放不低于 DISK_FIT_MIN_ZOOM） */
+export function maxDiskRadius(width: number, height: number): number {
+  const availW = Math.max(120, width - GRAPH_FIT_PADDING.left - GRAPH_FIT_PADDING.right);
+  const availH = Math.max(120, height - GRAPH_FIT_PADDING.top - GRAPH_FIT_PADDING.bottom);
+  return (Math.min(availW, availH) * DISK_SCREEN_FILL) / (2 * DISK_FIT_MIN_ZOOM);
+}
+
+/**
+ * 圆盘半径（内容驱动）：
+ *   - 先按节点占地总面积算出「刚好装下」的半径；
+ *   - 给了画布尺寸时再夹到画布能优雅展示的上限（短边 * DISK_SCREEN_FILL / (2 * fit 下限)），
+ *     超出上限的部分交给 computeNodeScale 缩小会话节点；
+ *   - 极小图夹到 DISK_MIN_RADIUS。
+ */
+export function computeDiskRadius(
+  nodes: readonly FootprintNode[],
+  width = 0,
+  height = 0
+): number {
+  const contentR = contentDiskRadius(nodes);
+  if (width > 0 && height > 0) {
+    return Math.max(DISK_MIN_RADIUS, Math.min(contentR, maxDiskRadius(width, height)));
+  }
+  return contentR;
+}
+
+/**
+ * 节点尺寸缩放：节点越多、节点越小，保证全部节点能塞进圆盘。
+ * 主题胶囊保持可读不缩放，只按「圆盘容量 - 主题真实占地」算会话节点的缩放。
+ * 返回 1 表示无需缩小；节点极多时趋近 0.12 下限。
+ */
+export function computeNodeScale(
+  nodes: readonly FootprintNode[],
+  diskRadius: number
+): number {
+  if (!(diskRadius > 0)) return 1;
+  const capacity = Math.PI * diskRadius * diskRadius * DISK_PACKING;
+  let topicFoot = 0;
+  let sessionFoot = 0;
+  for (const node of nodes) {
+    if (node.type === 'topic') topicFoot += nodeFootprint(node);
+    else sessionFoot += nodeFootprint(node);
+  }
+  const remaining = Math.max(0, capacity - topicFoot);
+  if (sessionFoot <= remaining || sessionFoot <= 0) return 1;
+  return Math.max(0.12, Math.sqrt(remaining / sessionFoot));
+}
+
+/** 拖动跟随权重：1/(1+(d/λ)²)，λ = max(80, R*0.62)；d=0 时 1，越远越小但不为 0 */
+export function dragFollowWeight(distance: number, diskRadius: number): number {
+  const lambda = Math.max(80, diskRadius * DRAG_FOLLOW_RATIO);
+  const t = distance / lambda;
+  return 1 / (1 + t * t);
+}
+
+/**
+ * 拖动跟随（就地位移）：被拖节点移动 (dx,dy) 时，其余节点按到被拖节点的距离
+ * 衰减地同步位移 —— 近处几乎跟着走，远处只轻轻让一点，像拉一张弹性膜。
+ * 纯位移不带速度，松开后由向心引力 + 软边界把整盘吸回圆形。
+ */
+export function applyDragFollow(
+  nodes: readonly LayoutNode[],
+  draggedId: string,
+  dx: number,
+  dy: number,
+  diskRadius: number
+): void {
+  if (dx === 0 && dy === 0) return;
+  const dragged = nodes.find(node => node.id === draggedId);
+  if (!dragged) return;
+  for (const node of nodes) {
+    if (node.id === draggedId || node.pinned) continue;
+    const distance = Math.hypot(node.x - dragged.x, node.y - dragged.y);
+    const weight = dragFollowWeight(distance, diskRadius);
+    if (weight < 0.01) continue;
+    node.x += dx * weight;
+    node.y += dy * weight;
+  }
+}
+
+export interface StepForceOptions {
+  /** 圆盘半径（世界坐标）；缺省按节点碰撞半径自动估算 */
+  diskRadius?: number;
+  /** 当前被指针抓住的节点：位置由调用方控制，不参与受力位移（仍对邻居施力） */
+  heldId?: string | null;
+  /**
+   * 节点尺寸缩放（节点越多越小，见 computeNodeScale）；默认 1。
+   * 斥力按 s³、碰撞留白/连线长度/速度上限按 s 一起缩放，保证密铺时力平衡一致。
+   */
+  nodeScale?: number;
+}
+
 /* ══════════════ 力导向模拟 ══════════════ */
 
 /**
  * 一步力模拟（就地更新节点位置/速度）：
- *   - 节点两两斥力（<560px）+ 碰撞推开（minD）；
+ *   - 节点两两斥力（<560px）+ 碰撞推开（会话按圆、主题胶囊按矩形半宽/半高）；
  *   - 连线弹簧；
- *   - 向心引力（主题 0.011 / 会话 0.0045）；
- *   - 速度阻尼 0.86、上限 20；pinned 节点不动。
+ *   - 向心引力（不随 nodeScale 缩小，保证小节点也能被吸回圆盘）；
+ *   - 圆盘软边界：超出 R - 节点半宽后按超出量线性+二次拉回（像细胞膜，松手后被吸回圆盘）；
+ *   - 速度阻尼 0.86、上限随 nodeScale 缩放；pinned 或 held 节点不动。
  */
 export function stepForce(
   nodes: readonly LayoutNode[],
   links: readonly LayoutLink[],
   alpha: number,
-  params: LayoutParams = DEFAULT_LAYOUT_PARAMS
+  params: LayoutParams = DEFAULT_LAYOUT_PARAMS,
+  options: StepForceOptions = {}
 ): void {
   if (nodes.length === 0) return;
+  const diskRadius = options.diskRadius ?? computeDiskRadius(nodes);
+  const heldId = options.heldId ?? null;
+  const scale = clamp(options.nodeScale ?? 1, 0.05, 1);
+  const repelScale = scale * scale * scale;
+  const gravityScale = clamp(params.gravity ?? 1, 0.1, 4);
+  const boundaryScale = clamp(params.boundaryK ?? 1, 0.1, 5);
+  const gap = NODE_GAP * scale;
+  const halfExtents = (node: LayoutNode): { hw: number; hh: number } => {
+    if (node.w !== undefined && node.h !== undefined) return { hw: node.w / 2, hh: node.h / 2 };
+    const c = Math.max(8, node.cr);
+    return { hw: c, hh: c };
+  };
   for (const node of nodes) {
     node.fx = 0;
     node.fy = 0;
   }
   for (let i = 0; i < nodes.length; i += 1) {
     const a = nodes[i]!;
+    const ea = halfExtents(a);
     for (let j = i + 1; j < nodes.length; j += 1) {
       const b = nodes[j]!;
+      const eb = halfExtents(b);
       let dx = b.x - a.x;
       let dy = b.y - a.y;
       let d2 = dx * dx + dy * dy;
@@ -242,16 +426,31 @@ export function stepForce(
         d2 = dx * dx + dy * dy;
       }
       const d = Math.sqrt(d2);
-      const minD = a.cr + b.cr + 14;
-      let force = 0;
-      if (d < 560) force += (params.repel * 54) / d2;
-      if (d < minD) force += (minD - d) * 0.1;
-      const ux = dx / d;
-      const uy = dy / d;
-      a.fx -= ux * force;
-      a.fy -= uy * force;
-      b.fx += ux * force;
-      b.fy += uy * force;
+      let fx = 0;
+      let fy = 0;
+      if (d < 560) {
+        const rf = (params.repel * 24 * repelScale) / d2;
+        fx += (dx / d) * rf;
+        fy += (dy / d) * rf;
+      }
+      // 碰撞：椭圆/矩形归一化距离 q < 1 即重叠，沿归一化梯度推开
+      const sx = ea.hw + eb.hw + gap;
+      const sy = ea.hh + eb.hh + gap;
+      const q = Math.hypot(dx / sx, dy / sy);
+      if (q < 1) {
+        let gx = dx / (sx * sx);
+        let gy = dy / (sy * sy);
+        const gl = Math.hypot(gx, gy) || 1;
+        gx /= gl;
+        gy /= gl;
+        const push = (1 - q) * Math.min(sx, sy) * 0.1;
+        fx += gx * push;
+        fy += gy * push;
+      }
+      a.fx -= fx;
+      a.fy -= fy;
+      b.fx += fx;
+      b.fy += fy;
     }
   }
   for (const link of links) {
@@ -260,7 +459,7 @@ export function stepForce(
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const d = Math.hypot(dx, dy) || 0.01;
-    const force = (d - link.dist) * link.strength;
+    const force = (d - link.dist * scale) * link.strength;
     const ux = dx / d;
     const uy = dy / d;
     a.fx += ux * force;
@@ -269,13 +468,27 @@ export function stepForce(
     b.fy -= uy * force;
   }
   for (const node of nodes) {
-    if (node.pinned) continue;
-    const gravity = node.type === 'topic' ? 0.011 : 0.0045;
+    if (node.pinned || node.id === heldId) continue;
+    const gravity =
+      (node.type === 'topic' ? DISK_GRAVITY_TOPIC : DISK_GRAVITY_SESSION) * gravityScale;
     node.fx -= node.x * gravity;
     node.fy -= node.y * gravity;
+    // 软边界：细胞膜式回弹，超出 R - 节点半宽越多拉得越紧
+    const { hw, hh } = halfExtents(node);
+    const dist = Math.hypot(node.x, node.y);
+    const limit = Math.max(0, diskRadius - Math.max(hw, hh));
+    if (dist > limit && dist > 0.001) {
+      const overshoot = dist - limit;
+      const pull =
+        overshoot * DISK_BOUNDARY_K * boundaryScale +
+        overshoot * overshoot * 0.0006 * boundaryScale;
+      node.fx -= (node.x / dist) * pull;
+      node.fy -= (node.y / dist) * pull;
+    }
   }
+  const maxSpeed = Math.max(6, 20 * scale);
   for (const node of nodes) {
-    if (node.pinned) {
+    if (node.pinned || node.id === heldId) {
       node.vx = 0;
       node.vy = 0;
       continue;
@@ -283,18 +496,18 @@ export function stepForce(
     node.vx = (node.vx + node.fx * alpha) * 0.86;
     node.vy = (node.vy + node.fy * alpha) * 0.86;
     const speed = Math.hypot(node.vx, node.vy);
-    if (speed > 20) {
-      node.vx *= 20 / speed;
-      node.vy *= 20 / speed;
+    if (speed > maxSpeed) {
+      node.vx *= maxSpeed / speed;
+      node.vy *= maxSpeed / speed;
     }
     node.x += node.vx;
     node.y += node.vy;
   }
 }
 
-/** alpha 衰减；低于 0.004 归零（模拟停止）。 */
-export function nextAlpha(alpha: number): number {
-  const next = alpha * 0.975;
+/** alpha 衰减；低于 0.004 归零（模拟停止）。decay 可调（松手回吸更快）。 */
+export function nextAlpha(alpha: number, decay = 0.975): number {
+  const next = alpha * decay;
   return next < 0.004 ? 0 : next;
 }
 
@@ -303,16 +516,42 @@ export function settleLayout(
   nodes: readonly LayoutNode[],
   links: readonly LayoutLink[],
   params: LayoutParams = DEFAULT_LAYOUT_PARAMS,
-  maxSteps = 260
+  maxSteps = 260,
+  options: StepForceOptions = {}
 ): number {
   let alpha = 1;
   let steps = 0;
   while (alpha > 0 && steps < maxSteps) {
-    stepForce(nodes, links, alpha, params);
+    stepForce(nodes, links, alpha, params, options);
     alpha = nextAlpha(alpha);
     steps += 1;
   }
   return steps;
+}
+
+/* ══════════════ 静置漂浮 / 新节点入场 ══════════════ */
+
+/** 静置时节点像水中树叶一样缓慢漂浮的振幅（世界坐标 px） */
+export const AMBIENT_AMP = 2.0;
+/** 漂浮角速度（弧度/秒，周期约 11 秒） */
+export const AMBIENT_SPEED = 0.55;
+/** 新节点入场动画时长（毫秒） */
+export const APPEAR_DURATION_MS = 480;
+
+/** 静置漂浮偏移：按节点相位错开，双轴异频，像水里的叶子 */
+export function ambientOffset(phase: number, time: number, amplitude = AMBIENT_AMP): LayoutPoint {
+  return {
+    x: Math.sin(time * AMBIENT_SPEED + phase) * amplitude,
+    y: Math.cos(time * AMBIENT_SPEED * 0.83 + phase * 1.6) * amplitude * 0.85,
+  };
+}
+
+/** 新节点入场缩放（easeOutBack：0→1，中途轻微过冲，有「冒出来」的弹性） */
+export function appearScale(progress: number): number {
+  const t = clamp(progress, 0, 1);
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 }
 
 /* ══════════════ 视图变换 ══════════════ */
@@ -445,7 +684,8 @@ export function hitTest(
         return node;
       }
     } else {
-      const reach = node.r + 5;
+      // 节点越多节点越小：命中热区保底 9px（世界坐标），否则密铺后点不中
+      const reach = Math.max(node.r + 5, 9);
       if (Math.hypot(wx - node.x, wy - node.y) <= reach) return node;
     }
   }

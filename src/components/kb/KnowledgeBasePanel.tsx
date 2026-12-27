@@ -5,13 +5,17 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
+  Copy,
   Database,
+  EllipsisVertical,
   Lock,
   Maximize2,
-  Minus,
-  Plus,
+  PanelRightClose,
+  PanelRightOpen,
   RotateCcw,
   Search,
+  Settings,
+  Sparkles,
 } from 'lucide-react';
 import type {
   KbBackfillResult,
@@ -52,7 +56,7 @@ import {
 import { KbHitCard } from './KbHitCard';
 import { StatusDot } from '../StatusDot';
 import { GraphCanvas, type GraphCanvasHandle } from './graph/GraphCanvas';
-import { GraphInspector, GraphSidebar } from './GraphSidebar';
+import { GraphInspector, GraphSettingsPanel, GraphSidebar } from './GraphSidebar';
 import {
   describeGraphError,
   fetchKbGraph,
@@ -70,6 +74,7 @@ import {
   type GraphRelations,
 } from './graph/graphFilter';
 import { DEFAULT_LAYOUT_PARAMS, type LayoutParams } from './graph/graphLayout';
+import { clearLayoutMemory } from './graph/graphLayoutMemory';
 import { buildFocus, clampFocusDepth } from './graph/graphFocus';
 import {
   TIMELINE_STEP_MS,
@@ -119,6 +124,19 @@ const PANEL_VIEW_TABS: Array<{ id: PanelView; label: string }> = [
   { id: 'graph', label: '关系图谱' },
   { id: 'index', label: '索引管理' },
 ];
+
+// v2 换 key：旧版本挂载即写 '0' 会把新默认（折叠）吃掉
+const RIGHT_COLLAPSED_KEY = 'opc.kb.graph.rightCollapsed.v2'; // secret-scan:ignore localStorage 键名，不是密钥
+
+function readRightCollapsed(): boolean {
+  try {
+    if (typeof window === 'undefined') return true;
+    // 未设置或 '1' 都折叠；只有用户显式选择展开（'0'）才展开
+    return window.localStorage.getItem(RIGHT_COLLAPSED_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
 
 export function KnowledgeBasePanel({
   open,
@@ -182,6 +200,11 @@ export function KnowledgeBasePanel({
   const [graphBreathe, setGraphBreathe] = useState(true);
   const [graphSmartLabels, setGraphSmartLabels] = useState(true);
   const [graphSettingsOpen, setGraphSettingsOpen] = useState(false);
+  const [graphSettingsAnchor, setGraphSettingsAnchor] = useState<'left' | 'right'>('left');
+  const [graphRightCollapsed, setGraphRightCollapsed] = useState(readRightCollapsed);
+  const [graphMoreOpen, setGraphMoreOpen] = useState(false);
+  const [graphToast, setGraphToast] = useState('');
+  const graphToastTimerRef = useRef<number | null>(null);
   const [graphFocusActive, setGraphFocusActive] = useState(false);
   const [graphFocusDepth, setGraphFocusDepth] = useState(1);
   const [graphFocusCenter, setGraphFocusCenter] = useState<string | null>(null);
@@ -225,11 +248,13 @@ export function KnowledgeBasePanel({
       event.preventDefault();
       event.stopPropagation();
       if (scopeMenuOpen) setScopeMenuOpen(false);
+      else if (graphMoreOpen) setGraphMoreOpen(false);
+      else if (graphSettingsOpen) setGraphSettingsOpen(false);
       else onClose();
     };
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [open, onClose, scopeMenuOpen]);
+  }, [open, onClose, scopeMenuOpen, graphMoreOpen, graphSettingsOpen]);
 
   useEffect(() => {
     if (!open) return;
@@ -284,6 +309,8 @@ export function KnowledgeBasePanel({
     setGraphReturnView(null);
     setGraphPendingTarget(null);
     setGraphSettingsOpen(false);
+    setGraphSettingsAnchor('left');
+    setGraphMoreOpen(false);
     setGraphFocusActive(false);
     setGraphFocusDepth(1);
     setGraphFocusCenter(null);
@@ -508,15 +535,22 @@ export function KnowledgeBasePanel({
 
   /* ══════════════ 关系图谱：取数、派生与交互 ══════════════ */
 
+  /** 图谱是否已有数据：后台静默刷新时不再弹「正在生成关系图谱…」盖住画布 */
+  const graphDataRef = useRef(false);
+  /** 上一次见到的索引指纹（切片数/会话数/回填时间/大小）：变了就静默重取图谱 */
+  const kbFingerprintRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!open || view !== 'graph' || !sessionId) return;
     const controller = new AbortController();
     let cancelled = false;
-    setGraphLoading(true);
+    // 已有图谱时是后台静默刷新（知识在增长），不显示加载态
+    if (!graphDataRef.current) setGraphLoading(true);
     setGraphError('');
     fetchKbGraph({ sessionId, scope, signal: controller.signal })
       .then(data => {
         if (cancelled) return;
+        graphDataRef.current = true;
         setGraphData(data);
       })
       .catch(err => {
@@ -531,6 +565,44 @@ export function KnowledgeBasePanel({
       controller.abort();
     };
   }, [open, view, sessionId, scope, graphReloadKey]);
+
+  /**
+   * 知识在后台增长时图谱要「活」起来：轻量轮询 /api/kb/status（不碰 /api/kb/graph
+   * 的请求计数），指纹一变（切片数/会话数/回填时间/大小）就静默重取图谱，
+   * 新节点在画布里放大入场。页面不可见时暂停，离开图谱视图即停。
+   */
+  useEffect(() => {
+    if (!open || view !== 'graph' || !sessionId) return;
+    let disposed = false;
+    const fingerprintOf = (s: KbStatus): string =>
+      `${s.chunkCount}|${s.sessionCount}|${s.lastBackfillAt ?? ''}|${s.sizeBytes}`;
+    const tick = async () => {
+      if (disposed) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      try {
+        const next = await fetchKbStatus();
+        if (disposed) return;
+        const fp = fingerprintOf(next);
+        if (kbFingerprintRef.current === null) {
+          kbFingerprintRef.current = fp;
+          return;
+        }
+        if (kbFingerprintRef.current !== fp) {
+          kbFingerprintRef.current = fp;
+          setStatus(next);
+          setGraphReloadKey(key => key + 1);
+        }
+      } catch {
+        /* 状态轮询失败不影响图谱本身 */
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), 5000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [open, view, sessionId]);
 
   const filteredGraph = useMemo(
     () =>
@@ -833,6 +905,71 @@ export function KnowledgeBasePanel({
     setGraphSmartLabels(true);
   }, []);
 
+  /* ── 图谱右栏折叠 / 右上角工具簇 / 设置浮层 / 更多菜单 ── */
+  // 首次挂载不写入：让「未设置 = 默认折叠」真正生效，只在用户主动切换后记住选择
+  const collapsedMountedRef = useRef(false);
+  useEffect(() => {
+    if (!collapsedMountedRef.current) {
+      collapsedMountedRef.current = true;
+      return;
+    }
+    try {
+      window.localStorage.setItem(RIGHT_COLLAPSED_KEY, graphRightCollapsed ? '1' : '0');
+    } catch {
+      /* 隐私模式：仅本次会话生效 */
+    }
+  }, [graphRightCollapsed]);
+
+  const showGraphToast = useCallback((text: string) => {
+    setGraphToast(text);
+    if (graphToastTimerRef.current !== null) window.clearTimeout(graphToastTimerRef.current);
+    graphToastTimerRef.current = window.setTimeout(() => setGraphToast(''), 1800);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (graphToastTimerRef.current !== null) window.clearTimeout(graphToastTimerRef.current);
+    },
+    []
+  );
+
+  const toggleGraphRight = useCallback(() => {
+    setGraphRightCollapsed(value => !value);
+    setGraphMoreOpen(false);
+  }, []);
+
+  const toggleGraphSettings = useCallback(
+    (anchor: 'left' | 'right') => {
+      setGraphMoreOpen(false);
+      setGraphSettingsAnchor(anchor);
+      setGraphSettingsOpen(prev => !(prev && graphSettingsAnchor === anchor));
+    },
+    [graphSettingsAnchor]
+  );
+
+  const replayGraph = useCallback(() => {
+    setGraphMoreOpen(false);
+    graphCanvasRef.current?.replay();
+  }, []);
+
+  const copyGraphImage = useCallback(async () => {
+    setGraphMoreOpen(false);
+    const copied = await graphCanvasRef.current?.copyImage();
+    showGraphToast(copied ? '已复制图谱截图' : '复制失败：当前环境不支持剪贴板图片');
+  }, [showGraphToast]);
+
+  const clearGraphLayout = useCallback(() => {
+    setGraphMoreOpen(false);
+    clearLayoutMemory(graphData?.layoutKey ?? '');
+    graphCanvasRef.current?.relayout();
+    showGraphToast('已重置布局记忆');
+  }, [graphData, showGraphToast]);
+
+  const closeGraphPopovers = useCallback(() => {
+    setGraphMoreOpen(false);
+    setGraphSettingsOpen(false);
+  }, []);
+
   const openGraphSession = useCallback(
     (targetSessionId: string) => {
       if (!targetSessionId) return;
@@ -1003,9 +1140,12 @@ export function KnowledgeBasePanel({
       <div ref={bodyRef} className={`kb-body${view === 'graph' ? ' kb-body-graph' : ''}`}>
         {view === 'graph' ? (
             <div
-              className={`kb-graph-view${graphSelectedId ? ' is-inspector-open' : ''}`}
+              className={`kb-graph-view${graphSelectedId ? ' is-inspector-open' : ''}${
+                graphRightCollapsed ? ' is-right-collapsed' : ''
+              }`}
               data-kb-graph-view
               data-inspector-open={graphSelectedId ? 'true' : 'false'}
+              data-right-collapsed={graphRightCollapsed ? 'true' : 'false'}
               data-focus-center={focusedGraph.active ? focusCenter : ''}
               data-focus-depth={focusedGraph.active ? graphFocusDepth : 0}
             >
@@ -1023,8 +1163,8 @@ export function KnowledgeBasePanel({
                 agentNames={agents}
                 agentId={graphAgentId}
                 onSelectAgent={setGraphAgentId}
-                settingsOpen={graphSettingsOpen}
-                onToggleSettings={() => setGraphSettingsOpen(value => !value)}
+                settingsOpen={graphSettingsOpen && graphSettingsAnchor === 'left'}
+                onToggleSettings={() => toggleGraphSettings('left')}
                 showOrphans={graphShowOrphans}
                 onShowOrphansChange={setGraphShowOrphans}
                 showArrows={graphArrows}
@@ -1086,25 +1226,57 @@ export function KnowledgeBasePanel({
                       : '当前范围内还没有可展示的会话'
                   }
                 >
-                  <div className="kb-graph-zoom" aria-label="画布缩放">
+                  <div className="kb-graph-zoom" aria-label="图谱工具">
                     <button
                       type="button"
-                      title="放大"
-                      aria-label="放大"
-                      data-kb-graph-zoom="in"
-                      onClick={() => graphCanvasRef.current?.zoomBy(1.2)}
+                      title={graphRightCollapsed ? '展开详情栏' : '收起详情栏'}
+                      aria-label={graphRightCollapsed ? '展开详情栏' : '收起详情栏'}
+                      aria-pressed={!graphRightCollapsed}
+                      data-kb-graph-detail-toggle
+                      onClick={toggleGraphRight}
                     >
-                      <Plus size={14} strokeWidth={1.7} aria-hidden="true" />
+                      {graphRightCollapsed ? (
+                        <PanelRightOpen size={14} strokeWidth={1.6} aria-hidden="true" />
+                      ) : (
+                        <PanelRightClose size={14} strokeWidth={1.6} aria-hidden="true" />
+                      )}
+                      {graphRightCollapsed && graphSelectedId ? (
+                        <span className="kb-graph-tool-dot" data-kb-graph-detail-badge aria-hidden="true" />
+                      ) : null}
                     </button>
                     <button
                       type="button"
-                      title="缩小"
-                      aria-label="缩小"
-                      data-kb-graph-zoom="out"
-                      onClick={() => graphCanvasRef.current?.zoomBy(1 / 1.2)}
+                      title="图谱设置"
+                      aria-label="图谱设置"
+                      aria-expanded={graphSettingsOpen && graphSettingsAnchor === 'right'}
+                      data-kb-graph-cluster-settings
+                      onClick={() => toggleGraphSettings('right')}
                     >
-                      <Minus size={14} strokeWidth={1.7} aria-hidden="true" />
+                      <Settings size={14} strokeWidth={1.6} aria-hidden="true" />
                     </button>
+                    <button
+                      type="button"
+                      title="重播生长动画"
+                      aria-label="重播生长动画"
+                      data-kb-graph-replay
+                      onClick={replayGraph}
+                    >
+                      <Sparkles size={14} strokeWidth={1.6} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      title="更多"
+                      aria-label="更多"
+                      aria-expanded={graphMoreOpen}
+                      data-kb-graph-more
+                      onClick={() => {
+                        setGraphMoreOpen(value => !value);
+                        setGraphSettingsOpen(false);
+                      }}
+                    >
+                      <EllipsisVertical size={14} strokeWidth={1.6} aria-hidden="true" />
+                    </button>
+                    <span className="kb-graph-zoom-sep" aria-hidden="true" />
                     <button
                       type="button"
                       title="适应画布"
@@ -1113,15 +1285,6 @@ export function KnowledgeBasePanel({
                       onClick={() => graphCanvasRef.current?.fit()}
                     >
                       <Maximize2 size={14} strokeWidth={1.6} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      title="重新布局"
-                      aria-label="重新布局"
-                      data-kb-graph-zoom="relayout"
-                      onClick={() => graphCanvasRef.current?.relayout()}
-                    >
-                      <RotateCcw size={14} strokeWidth={1.6} aria-hidden="true" />
                     </button>
                   </div>
                   <div className="kb-graph-stats" data-kb-graph-stats>
@@ -1135,6 +1298,96 @@ export function KnowledgeBasePanel({
                     拖动平移 · 滚轮缩放 · 点击选中 · 双击打开会话
                   </div>
                 </GraphCanvas>
+                {graphSettingsOpen && graphSettingsAnchor === 'right' ? (
+                  <>
+                    <div
+                      className="kb-graph-pop-backdrop"
+                      data-kb-graph-pop-backdrop
+                      onClick={closeGraphPopovers}
+                    />
+                    <div className="kb-graph-pop" data-kb-graph-settings-pop>
+                      <GraphSettingsPanel
+                        floating
+                        params={graphParams}
+                        onParamsChange={setGraphParams}
+                        labelFade={graphLabelFade}
+                        onLabelFadeChange={setGraphLabelFade}
+                        showOrphans={graphShowOrphans}
+                        onShowOrphansChange={setGraphShowOrphans}
+                        showArrows={graphArrows}
+                        onShowArrowsChange={setGraphArrows}
+                        showParticles={graphParticles}
+                        onShowParticlesChange={setGraphParticles}
+                        breathe={graphBreathe}
+                        onBreatheChange={setGraphBreathe}
+                        smartLabels={graphSmartLabels}
+                        onSmartLabelsChange={setGraphSmartLabels}
+                        relations={graphRelations}
+                        onToggleRelation={toggleGraphRelation}
+                        onResetSettings={resetGraphSettings}
+                        onClose={() => setGraphSettingsOpen(false)}
+                      />
+                    </div>
+                  </>
+                ) : null}
+                {graphMoreOpen ? (
+                  <>
+                    <div
+                      className="kb-graph-pop-backdrop"
+                      data-kb-graph-more-backdrop
+                      onClick={() => setGraphMoreOpen(false)}
+                    />
+                    <div className="kb-graph-more-menu" data-kb-graph-more-menu role="menu">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-kb-graph-copy-image
+                        onClick={() => void copyGraphImage()}
+                      >
+                        <Copy size={13} strokeWidth={1.6} aria-hidden="true" />
+                        复制截图
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-kb-graph-more-fit
+                        onClick={() => {
+                          setGraphMoreOpen(false);
+                          graphCanvasRef.current?.fit();
+                        }}
+                      >
+                        <Maximize2 size={13} strokeWidth={1.6} aria-hidden="true" />
+                        重置视图
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-kb-graph-more-relayout
+                        onClick={() => {
+                          setGraphMoreOpen(false);
+                          graphCanvasRef.current?.relayout();
+                        }}
+                      >
+                        <RotateCcw size={13} strokeWidth={1.6} aria-hidden="true" />
+                        重新布局
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-kb-graph-more-clear-layout
+                        onClick={clearGraphLayout}
+                      >
+                        <Database size={13} strokeWidth={1.6} aria-hidden="true" />
+                        重置布局记忆
+                      </button>
+                    </div>
+                  </>
+                ) : null}
+                {graphToast ? (
+                  <div className="kb-graph-toast" data-kb-graph-toast role="status">
+                    {graphToast}
+                  </div>
+                ) : null}
                 {timelineActive ? (
                   <TimelineBar
                     stops={timelineStops}
@@ -1155,19 +1408,21 @@ export function KnowledgeBasePanel({
                   />
                 ) : null}
               </div>
-              <GraphInspector
-                graph={graphData}
-                filtered={focusedGraph}
-                selectedId={graphSelectedId}
-                onSelect={selectGraphNode}
-                onOpenSession={openGraphSession}
-                onCenter={centerGraphNode}
-                onClose={() => setGraphSelectedId(null)}
-                agentNames={agents}
-                chunks={graphChunks}
-                chunksLoading={graphChunksLoading}
-                onFocusChunk={focusGraphChunk}
-              />
+              <div className="kb-graph-right-slot" data-kb-graph-right-slot>
+                <GraphInspector
+                  graph={graphData}
+                  filtered={focusedGraph}
+                  selectedId={graphSelectedId}
+                  onSelect={selectGraphNode}
+                  onOpenSession={openGraphSession}
+                  onCenter={centerGraphNode}
+                  onClose={() => setGraphSelectedId(null)}
+                  agentNames={agents}
+                  chunks={graphChunks}
+                  chunksLoading={graphChunksLoading}
+                  onFocusChunk={focusGraphChunk}
+                />
+              </div>
               {graphTraceOpen ? (
                 <GraphTrace
                   trace={graphTrace}
