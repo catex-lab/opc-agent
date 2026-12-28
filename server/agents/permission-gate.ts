@@ -21,6 +21,8 @@
  *    全变成「直接拒」会把 `git push` 这种日常操作也堵死。
  */
 
+import { realContainment } from './path-realpath.js';
+
 /** 风险分级。safe = 不用管；risky = 照常找人确认；dangerous = 直接拒。 */
 export type RiskLevel = 'safe' | 'risky' | 'dangerous';
 
@@ -154,6 +156,62 @@ function pathsOf(input: Record<string, unknown> | undefined): string[] {
   return out;
 }
 
+/** R-09：只有结构化文件工具键才走 realpath，`command` 是 Shell 语法不是路径 */
+const STRUCTURED_PATH_KEYS = ['file_path', 'path', 'notebook_path', 'cwd'] as const;
+
+/**
+ * R-08：系统敏感路径（归一化后精确匹配或目录前缀匹配）——命中即 dangerous。
+ * `normalize()` 会剥掉 `$HOME` 与 `~`，所以家目录下敏感项写成 `/.ssh/` 等。
+ */
+const SENSITIVE_SYSTEM_PATHS = [
+  '/etc/passwd',
+  '/etc/shadow',
+  '/etc/sudoers',
+  '/etc/cron.d/',
+  '/etc/cron.hourly/',
+  '/etc/cron.daily/',
+  '/etc/cron.weekly/',
+  '/etc/cron.monthly/',
+  '/root/',
+  '/.ssh/',
+  '/.aws/',
+  '/.gnupg/',
+  'c:/windows/system32/config/',
+  'c:/windows/system32/drivers/',
+  'c:/programdata/',
+];
+
+function isSensitiveSystemPath(normalized: string): boolean {
+  return SENSITIVE_SYSTEM_PATHS.some(p =>
+    p.endsWith('/')
+      ? normalized.startsWith(p)
+      : normalized === p || normalized.startsWith(`${p}/`)
+  );
+}
+
+/**
+ * R-08：从 Shell 命令里提取字面量绝对路径 / `~` / `$HOME` / 盘符目标。
+ *
+ * ⚠️ 诚实边界：这不是 Shell 解释器，**不覆盖**变量展开、命令替换、`eval`、
+ * 管道后续命令。只把看得见的显式目标升级风险档；真正的隔离靠 OS 级沙箱。
+ */
+export function shellPathTokens(command: string): string[] {
+  const cleaned = String(command ?? '')
+    .replace(/\$\([^)]*\)/g, ' ')
+    .replace(/`[^`]*`/g, ' ')
+    .replace(/\$\{[^}]*\}/g, ' ')
+    .replace(/["']/g, '');
+  const out: string[] = [];
+  for (const tok of cleaned.split(/[\s;|&<>()[\]{}]+/)) {
+    if (!tok) continue;
+    // 显式绝对路径 / ~ / $HOME / 盘符，或带 .. 段的相对遍历目标
+    const isAbsLike = /^(?:\/|~\/|\$HOME\/|[a-z]:[\\/])/i.test(tok);
+    const hasTraversal = /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(tok);
+    if (isAbsLike || hasTraversal) out.push(tok);
+  }
+  return out;
+}
+
 /**
  * 路径是否越出工作区。
  *
@@ -259,7 +317,34 @@ export function evaluateToolCall(ctx: ToolCallContext): ToolVerdict {
     if (v.risk === 'risky') riskyVerdict = v;
   }
 
-  // ---- ③ 路径越界 ----
+  // ---- ②.5 R-08：Shell 命令里的显式绝对路径 / ~ 目标 ----
+  // 不是 Shell 解释器，只提取字面量绝对路径 token；系统敏感文件直接 dangerous
+  // （bypass 也拦），其余工作区外绝对路径升 risky（default 必弹卡，不带 auto）。
+  if (ctx.toolName === 'Bash' || ctx.toolName === 'Terminal') {
+    const tokens = shellPathTokens(String(input.command ?? ''));
+    for (const raw of tokens) {
+      if (isSensitiveSystemPath(normalize(raw))) {
+        return {
+          decision: 'deny',
+          risk: 'dangerous',
+          rule: '访问系统敏感路径',
+          reason: `Shell 命令目标「${raw}」属于系统敏感路径，已拦截。`,
+        };
+      }
+    }
+    if (ctx.cwd) {
+      const outside = escapesCwd(tokens, ctx.cwd);
+      if (outside) {
+        riskyVerdict = {
+          risk: 'risky',
+          rule: 'Shell 命令含工作区外绝对路径',
+          reason: `Shell 命令目标「${outside}」不在当前工作目录内，需人工确认。`,
+        };
+      }
+    }
+  }
+
+  // ---- ③ 路径越界（词法：给结构化路径与整条 command 兜底深层 ..） ----
   const escaped = escapesCwd(pathsOf(input), ctx.cwd);
   if (escaped) {
     return {
@@ -268,6 +353,23 @@ export function evaluateToolCall(ctx: ToolCallContext): ToolVerdict {
       rule: '路径越出工作区',
       reason: `目标「${escaped}」不在当前工作目录内，已拦截。`,
     };
+  }
+
+  // ---- ③.5 R-09：结构化路径键的 realpath containment（看穿符号链接/Junction） ----
+  // 与词法判据取并集；command 不走这一层（Shell 语法不是路径，见 STRUCTURED_PATH_KEYS）。
+  if (ctx.cwd) {
+    for (const k of STRUCTURED_PATH_KEYS) {
+      const v = input[k];
+      if (typeof v !== 'string' || !v.trim()) continue;
+      if (realContainment(v, ctx.cwd).escaped) {
+        return {
+          decision: 'deny',
+          risk: 'dangerous',
+          rule: '路径越出工作区',
+          reason: `目标「${v}」经符号链接解析后不在当前工作目录内，已拦截。`,
+        };
+      }
+    }
   }
 
   // ---- ④ 用户 allow 规则：到这里已无高危嫌疑，可以免弹窗 ----
@@ -283,7 +385,14 @@ export function evaluateToolCall(ctx: ToolCallContext): ToolVerdict {
   }
 
   // ---- ⑤ risky：放行但要人确认 ----
-  if (riskyVerdict) return { decision: 'allow', risk: 'risky', rule: riskyVerdict.rule };
+  if (riskyVerdict) {
+    return {
+      decision: 'allow',
+      risk: 'risky',
+      rule: riskyVerdict.rule,
+      ...(riskyVerdict.reason ? { reason: riskyVerdict.reason } : {}),
+    };
+  }
 
   return { decision: 'allow', risk: 'safe' };
 }
