@@ -36,6 +36,7 @@ import {
   verifyWrittenText,
   writableTargets,
   writerSpecOf,
+  writtenBaseUrlFor,
   writtenTargetsOf,
   type WriterSpec,
 } from '../server/channel-writers.js';
@@ -187,7 +188,7 @@ function writeInitial(file: string, text: string): void {
     ok(!serialized.includes(FAKE_KEY), `渲染 ${spec.agentId}：受管内容不含明文 Key`);
     ok(serialized.includes(ref), `渲染 ${spec.agentId}：引用变量名存在`);
     if (rendered.tomlBody !== undefined) {
-      ok(rendered.tomlBody.includes(channel.baseUrl), `渲染 ${spec.agentId}：地址存在`);
+      ok(rendered.tomlBody.includes(writtenBaseUrlFor(spec.agentId, channel)), `渲染 ${spec.agentId}：地址存在`);
       if (spec.agentId === 'codex') {
         // Codex 只写 provider 表（模型由会话 `-m` / `-c model_provider` 指定，不写进配置）
         ok(
@@ -200,7 +201,7 @@ function writeInitial(file: string, text: string): void {
     } else {
       const obj: Record<string, unknown> = {};
       rendered.patch!(obj);
-      ok(JSON.stringify(obj).includes(channel.baseUrl), `渲染 ${spec.agentId}：地址存在`);
+      ok(JSON.stringify(obj).includes(writtenBaseUrlFor(spec.agentId, channel)), `渲染 ${spec.agentId}：地址存在`);
       if (spec.agentId === 'deveco' || spec.agentId === 'mimo-code') {
         ok(!JSON.stringify(obj).includes('__opcChannels'), `渲染 ${spec.agentId}：严格 schema 不放顶层元数据`);
         ok(JSON.stringify(obj).includes(`opc-${channel.id}`), `渲染 ${spec.agentId}：靠受管键标识归属`);
@@ -313,6 +314,38 @@ function writeInitial(file: string, text: string): void {
     const body = renderManagedContent(spec, channelFor(spec) as never, channelRefEnvName(CHANNEL_ID)).tomlBody ?? '';
     ok(body.includes(`[models."${key}/model-a"]`) && body.includes(`[models."${key}/model-b"]`), '渲染 Kimi：写全量模型（与下发契约一致）');
     eq((body.match(/\[models\./g) ?? []).length, 2, '渲染 Kimi：两个模型各一条 [models.*] 表');
+    // 2026-12-28 真机：缺 max_context_size 整个模型被 Kimi 拒绝；anthropic 协议基址带 /v1 会 404
+    eq((body.match(/^max_context_size = [1-9]\d*$/gm) ?? []).length, 2, '渲染 Kimi：每个模型都写正整数 max_context_size');
+    ok(body.includes('base_url = "https://channel.example.com"'), '渲染 Kimi：anthropic 协议基址剥掉 /v1（SDK 自己拼 /v1/messages）');
+    const chatOnly = renderManagedContent(
+      spec,
+      channelFor(spec, { protocols: ['chat'] }) as never,
+      channelRefEnvName(CHANNEL_ID)
+    ).tomlBody ?? '';
+    ok(chatOnly.includes('type = "openai"'), '渲染 Kimi：chat 通道走 openai 协议');
+    ok(chatOnly.includes('base_url = "https://channel.example.com/v1"'), '渲染 Kimi：openai 协议基址保留 /v1（与旧手工 provider 同形）');
+  }
+  {
+    // pi / deepseek-harness：anthropic-messages 走官方 Anthropic SDK（自己拼 /v1/messages）→ 基址必须剥 /v1；
+    // chat 协议走 openai-completions（自己拼 /chat/completions）→ 基址保留 /v1。
+    for (const id of ['pi', 'deepseek-harness'] as const) {
+      const spec = writerSpecOf(id)!;
+      const obj: Record<string, unknown> = {};
+      renderManagedContent(spec, channelFor(spec) as never, channelRefEnvName(CHANNEL_ID)).patch!(obj);
+      const holder = id === 'pi' ? (obj.providers as Record<string, Record<string, unknown>>) : ((obj['llm-pi-ai'] as Record<string, unknown>).providers as Record<string, Record<string, unknown>>);
+      const managed = holder[key];
+      eq(managed.api, 'anthropic-messages', `渲染 ${id}：anthropic 协议走 anthropic-messages`);
+      eq(managed.baseUrl ?? managed.baseURL, 'https://channel.example.com', `渲染 ${id}：anthropic-messages 基址剥掉 /v1（否则打 /v1/v1/messages 404）`);
+      const objChat: Record<string, unknown> = {};
+      renderManagedContent(spec, channelFor(spec, { protocols: ['chat'] }) as never, channelRefEnvName(CHANNEL_ID)).patch!(objChat);
+      const holderChat = id === 'pi' ? (objChat.providers as Record<string, Record<string, unknown>>) : ((objChat['llm-pi-ai'] as Record<string, unknown>).providers as Record<string, Record<string, unknown>>);
+      eq(holderChat[key].api, 'openai-completions', `渲染 ${id}：chat 通道走 openai-completions`);
+      eq(holderChat[key].baseUrl ?? holderChat[key].baseURL, 'https://channel.example.com/v1', `渲染 ${id}：openai-completions 基址保留 /v1`);
+    }
+    // 明确不套用剥 /v1 的两家（hermes 自己剥；minimax 的 @ai-sdk/anthropic 要带 /v1）—— 反向钉住别误伤
+    eq(writtenBaseUrlFor('hermes', { protocols: ['anthropic'], baseUrl: BASE_URL }), BASE_URL, '契约：hermes 写原值（适配器自行归一）');
+    eq(writtenBaseUrlFor('minimax-code', { protocols: ['anthropic'], baseUrl: BASE_URL }), BASE_URL, '契约：minimax-code 保留 /v1（@ai-sdk/anthropic 只拼 /messages）');
+    eq(writtenBaseUrlFor('pi', { protocols: ['anthropic'], baseUrl: 'https://channel.example.com/v1/' }), 'https://channel.example.com', '契约：基址末尾斜杠 + /v1 一并归一');
   }
   {
     const spec = writerSpecOf('grok')!;

@@ -225,6 +225,34 @@ export interface WriteChannelInput {
   models: string[];
 }
 
+/**
+ * Anthropic 官方 SDK（pi-ai、Kimi 的 `type = "anthropic"` 协议）自己会拼
+ * `/v1/messages`，写进去的基址必须剥掉末尾 `/v1`（与 claude 适配器
+ * `normalizeAnthropicBaseUrl` 同口径）。通道 baseUrl 按 OpenAI 习惯带 `/v1`，
+ * 原样写进去请求会打到 `/v1/v1/messages` 被上游 404 —— 2026-12-28 真机实测：
+ * pi 报 `404 NOT_FOUND code 5`（与无鉴权探针打 `/v1/v1/messages` 的响应逐字一致）、
+ * deepseek-harness 同源 404、Kimi 的 anthropic 协议用的是同一套 SDK 同理。
+ *
+ * 注意两类「不要套」的：
+ *   - minimax-code 用 `@ai-sdk/anthropic`（Vercel AI SDK 只拼 `/messages`），
+ *     baseURL 必须保留 `/v1`；
+ *   - hermes 的 anthropic 适配器自己会剥 `/v1`（`_base_client_kwargs`），写原值即可。
+ */
+function anthropicSdkBaseUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '').replace(/\/v1$/i, '');
+}
+
+/** 该家写配置时实际落盘的接口基址（渲染与回读校验共用，杜绝两处判据漂移）。 */
+export function writtenBaseUrlFor(
+  agentId: string,
+  channel: Pick<WriteChannelInput, 'protocols' | 'baseUrl'>
+): string {
+  const officialAnthropicSdk = agentId === 'pi' || agentId === 'deepseek-harness' || agentId === 'kimicli';
+  return officialAnthropicSdk && channel.protocols.includes('anthropic')
+    ? anthropicSdkBaseUrl(channel.baseUrl)
+    : channel.baseUrl;
+}
+
 export interface WritePlanEntry {
   agentId: string;
   file: string;
@@ -384,17 +412,22 @@ export function renderManagedContent(
       // 写全量模型：ACP 的 session/new 会把 config.toml 里的 [models."<key>/<m>"]
       // 上报成 configOptions[model]，只写 models[0] 会让其余通道模型在菜单里选不到、
       // 下发时被归属闸拒掉（真机 Kimi 曾因 models=1 落回旧手工 provider）。
+      // max_context_size 必填：Kimi 的 schema 要求正整数，缺了整个模型被拒
+      // （`Model "opc-…/<m>" must define a positive max_context_size in config.toml`）。
+      // 通道模型条目只有名字、没有窗口信息，取常见的 128k 保守值（与 minimax-code
+      // 的 limit.context 同口径；实际窗口更小由上游按请求校验）；max_output_size 可选不写。
       const modelTables = channel.models.map(m => [
         `[models."${key}/${m}"]`,
         `provider = ${tomlStr(key)}`,
         `model = ${tomlStr(m)}`,
+        'max_context_size = 128000',
       ].join('\n'));
       return {
         placement: 'end',
         tomlBody: [
           `[providers.${key}]`,
           `type = ${tomlStr(type)}`,
-          `base_url = ${tomlStr(channel.baseUrl)}`,
+          `base_url = ${tomlStr(writtenBaseUrlFor('kimicli', channel))}`,
           `api_key_env = ${tomlStr(refEnvName)}`,
           ...modelTables,
         ].join('\n'),
@@ -446,7 +479,7 @@ export function renderManagedContent(
           const providers =
             (obj.providers && typeof obj.providers === 'object' ? obj.providers : {}) as Record<string, unknown>;
           providers[key] = {
-            baseUrl: channel.baseUrl,
+            baseUrl: writtenBaseUrlFor('pi', channel),
             api: channel.protocols.includes('anthropic') ? 'anthropic-messages' : 'openai-completions',
             apiKey: `$${refEnvName}`,
             models: channel.models.map(m => ({ id: m })),
@@ -481,7 +514,7 @@ export function renderManagedContent(
           providers[key] = {
             api: channel.protocols.includes('anthropic') ? 'anthropic-messages' : 'openai-completions',
             apiKeyEnv: refEnvName,
-            baseURL: channel.baseUrl,
+            baseURL: writtenBaseUrlFor('deepseek-harness', channel),
             models: channel.models.map(m => ({ id: m })),
           };
           llm.providers = providers;
@@ -678,7 +711,7 @@ export function verifyWrittenText(
     return { ok: false, error: '写后文件里找不到变量名引用（已回滚）' };
   }
   // CodeBuddy Code 的地址走运行时环境变量 CODEBUDDY_BASE_URL 注入（models.json 字面量 url 实测无效）
-  if (spec.agentId !== 'codebuddy-code' && !written.includes(channel.baseUrl)) {
+  if (spec.agentId !== 'codebuddy-code' && !written.includes(writtenBaseUrlFor(spec.agentId, channel))) {
     return { ok: false, error: '写后文件里找不到接口地址（已回滚）' };
   }
   if (spec.format === 'toml') {

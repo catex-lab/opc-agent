@@ -583,6 +583,15 @@ export interface AcpAdapterOptions {
   initTimeoutMs?: number;
   /** C2：测试可注入自定义 flavor；产品走 flavorFor(id) 自动分派 */
   flavor?: AcpFlavor;
+  /**
+   * 拉起 ACP 进程时的工作目录（缺省 `process.cwd()`）。
+   *
+   * 有些 ACP 实现（mimo-code 实测）把「进程启动目录」当作服务根目录，`session/new`
+   * 的 cwd 必须落在它之内，否则回 `directory_not_allowed`（OPC 侧看到的是
+   * `-32603 Internal error`）。临时探测适配器用 `cwd = os.tmpdir()` 开探测会话，
+   * 进程就必须以同一个目录启动。
+   */
+  spawnCwd?: string;
 }
 
 function resolveTimeoutMs(optionValue: number | undefined, fallback: number): number {
@@ -980,6 +989,8 @@ export class AcpAdapter implements AgentProvider {
   private readonly requestTimeoutMs: number;
   /** initialize 握手超时（可注入；默认 60s） */
   private readonly initTimeoutMs: number;
+  /** 拉起进程的工作目录（缺省 process.cwd()；探测适配器传 os.tmpdir()） */
+  private readonly spawnCwd: string | undefined;
   /**
    * 超时自愈的重试预算：硬编码 1 —— 第一次超时杀树重建再试一次，
    * 第二次仍超时就把诚实文案交给用户。
@@ -997,6 +1008,7 @@ export class AcpAdapter implements AgentProvider {
     this.flavor = options.flavor ?? flavorFor(def.descriptor.id);
     this.requestTimeoutMs = resolveTimeoutMs(options.requestTimeoutMs, DEFAULT_REQUEST_TIMEOUT);
     this.initTimeoutMs = resolveTimeoutMs(options.initTimeoutMs, INIT_TIMEOUT);
+    this.spawnCwd = options.spawnCwd;
   }
 
   get availableModels() {
@@ -1092,7 +1104,7 @@ export class AcpAdapter implements AgentProvider {
     // IDE 启动器守卫、垫片解析、{exeDir} 展开、env 叠加次序都只此一处。
     const spec = acpSpawnSpec(this.def);
     const child = spawn(spec.command, spec.args, {
-      cwd: process.cwd(),
+      cwd: this.spawnCwd ?? process.cwd(),
       env: spec.env,
       shell: false,
       windowsHide: true,
@@ -2107,7 +2119,11 @@ export async function probeAcpModels(
     };
   }
 
-  const temp = new AcpAdapter(def, { flavor, requestTimeoutMs: timeoutMs });
+  // 探测会话 cwd 固定 os.tmpdir()；进程也以同一目录启动，否则把启动目录当服务根的
+  // ACP 实现（mimo-code 实测）会拒掉 session/new（directory_not_allowed → -32603），
+  // 模型菜单永远是空的。常驻适配器（第 2 步）进程根是 OPC 自身目录，对这类实现必然
+  // 探测失败并落到这里，所以这条 spawnCwd 是它们的唯一可用路径。
+  const temp = new AcpAdapter(def, { flavor, requestTimeoutMs: timeoutMs, spawnCwd: os.tmpdir() });
   try {
     return fromCatalog(await temp.probeModels({ timeoutMs }), '来自临时探测会话');
   } catch (err) {

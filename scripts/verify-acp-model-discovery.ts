@@ -260,6 +260,60 @@ console.log('\n[6] 边界：没有引入被暂缓的三件事');
     '★ 6-2 反向探针：把探测 cwd 改成进程 cwd 真的会变红'
   );
 
+  /**
+   * 6-2e：探测进程的启动目录必须与探测会话 cwd 同根（os.tmpdir()）。
+   *
+   * 2026-12-28 真机：mimo-code 的 ACP 把「进程启动目录」当服务根目录，session/new
+   * 的 cwd 越界直接回 directory_not_allowed（OPC 侧只见 -32603 Internal error），
+   * 模型菜单因此永远是空的。只改会话 cwd 不够，进程也得在同一目录启动。
+   */
+  {
+    const tempAnchor = acpSrc.indexOf('new AcpAdapter(def, {');
+    const tempCall = tempAnchor >= 0 ? acpSrc.slice(tempAnchor, tempAnchor + 200) : '';
+    ok(
+      /spawnCwd:\s*os\.tmpdir\(\)/.test(tempCall),
+      '6-2e 临时探测进程以 os.tmpdir() 启动（与会话 cwd 同根）',
+      tempCall ? '' : '未找到临时探测适配器构造'
+    );
+    ok(
+      /cwd:\s*this\.spawnCwd\s*\?\?\s*process\.cwd\(\)/.test(acpSrc),
+      '6-2f 适配器进程工作目录走 spawnCwd（缺省进程 cwd，探测传 tmpdir）'
+    );
+    const mutantTemp = acpSrc.replace('spawnCwd: os.tmpdir()', '');
+    ok(
+      mutantTemp !== acpSrc && !/spawnCwd:\s*os\.tmpdir\(\)/.test(mutantTemp),
+      '★ 6-2e 反向探针：删掉临时探测的 spawnCwd 真的会变红'
+    );
+  }
+
+  /**
+   * 6-2g：v2 AcpPort 的正式会话进程以会话 cwd 启动。
+   *
+   * 同一条真机事实的另一半：正式运行走 AcpPort，若进程仍以 OPC 自身目录启动，
+   * 工作区在别处的会话全部被 mimo-code 拒掉（-32603）。断言钉在「open 里取
+   * cwd 并传给 spawnViaDefinition」这一条链上，配反向探针防恒绿。
+   */
+  {
+    const portSrc = stripComments(read('server/engine/ports/acp.ts'));
+    const openAnchor = portSrc.indexOf('async open(ctx: OpenContext)');
+    const openHead = openAnchor >= 0 ? portSrc.slice(openAnchor, openAnchor + 600) : '';
+    ok(
+      /const cwd = ctx\.cwd \|\| process\.cwd\(\)/.test(openHead) &&
+        /this\.spawnViaDefinition\(cwd\)/.test(openHead),
+      '6-2g AcpPort.open 以会话 cwd 启动 ACP 进程',
+      openHead ? '' : '未找到 AcpPort.open'
+    );
+    ok(
+      /spawnViaDefinition\(cwd: string\)[\s\S]{0,160}cwd,/.test(portSrc),
+      '6-2h spawnViaDefinition 把 cwd 传进 spawn 选项'
+    );
+    const mutantOpen = portSrc.replace('this.spawnViaDefinition(cwd)', 'this.spawnViaDefinition()');
+    ok(
+      mutantOpen !== portSrc && !/this\.spawnViaDefinition\(cwd\)/.test(mutantOpen),
+      '★ 6-2g 反向探针：把 spawn 传参去掉真的会变红'
+    );
+  }
+
   ok(!cacheSrc.includes('acp:${agentId}:${credentialRef}'), '6-3 没有按凭据分桶缓存');
 
   eq(findDef('hermes')?.modelSelection ?? 'agent', 'agent', '6-4 Hermes 仍不可切（不是假控件）');

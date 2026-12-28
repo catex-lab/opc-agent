@@ -231,7 +231,12 @@ export class AcpPort implements AgentPort {
   }
 
   async open(ctx: OpenContext): Promise<PortSession> {
-    const child = this.spawnChild ? this.spawnChild() : this.spawnViaDefinition();
+    // ACP 进程的工作目录 = 会话 cwd（与 session/new 的 cwd 同一份）：
+    // mimo-code 把进程启动目录当服务根目录，session/new 的 cwd 不在其内会回
+    // `directory_not_allowed`（OPC 侧只看到 -32603 Internal error）；进程按会话目录
+    // 启动后两边一致。其它 ACP 实现不依赖进程 cwd，按会话目录启动无副作用。
+    const cwd = ctx.cwd || process.cwd();
+    const child = this.spawnChild ? this.spawnChild() : this.spawnViaDefinition(cwd);
     this.child = child;
     this.exitPromise = new Promise<void>(resolve => {
       child.once('exit', () => resolve());
@@ -267,7 +272,6 @@ export class AcpPort implements AgentPort {
         session: sessionCaps,
       };
 
-      const cwd = ctx.cwd || process.cwd();
       const mcpServers = this.mcpServersFor(ctx.sessionId);
       const extraDirs = this.additionalDirectoriesFor(ctx);
       /* ACP 现场发现的路由（configOptions）——v1 在 session/new 响应里抽这份
@@ -566,10 +570,10 @@ export class AcpPort implements AgentPort {
     return this.exitPromise;
   }
 
-  private spawnViaDefinition(): ChildProcessWithoutNullStreams {
+  private spawnViaDefinition(cwd: string): ChildProcessWithoutNullStreams {
     const spec = acpSpawnSpec(this.def);
     return spawn(spec.command, spec.args, {
-      cwd: process.cwd(),
+      cwd,
       env: spec.env,
       shell: false,
       windowsHide: true,
