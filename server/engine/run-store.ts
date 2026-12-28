@@ -35,6 +35,11 @@ const ENGINE_COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ['resume_token', 'resume_token TEXT'],
   ['error_class', 'error_class TEXT'],
   ['error_message', 'error_message TEXT'],
+  // R-21 批 3：DB 投影回落需要的元信息（老行全为 NULL，回落时安全降级）
+  ['message_id', 'message_id TEXT'],
+  ['model_effective', 'model_effective TEXT'],
+  ['source', 'source TEXT'],
+  ['capabilities_json', 'capabilities_json TEXT'],
 ];
 
 /** 幂等建表 / 加列。可重复调用。 */
@@ -85,6 +90,10 @@ export interface RunRow {
   resumeToken: string | null;
   errorClass: RunErrorClass | null;
   errorMessage: string | null;
+  messageId: string | null;
+  modelEffective: string | null;
+  source: string | null;
+  capabilitiesJson: string | null;
   startedAt: string;
   finishedAt: string | null;
 }
@@ -125,6 +134,10 @@ function toRow(r: Raw): RunRow {
     resumeToken: str(r.resume_token),
     errorClass: str(r.error_class) as RunErrorClass | null,
     errorMessage: str(r.error_message),
+    messageId: str(r.message_id),
+    modelEffective: str(r.model_effective),
+    source: str(r.source),
+    capabilitiesJson: str(r.capabilities_json),
     startedAt: String(r.started_at),
     finishedAt: str(r.finished_at),
   };
@@ -138,12 +151,24 @@ export class RunStore {
     ensureEngineSchema(db);
   }
 
-  create(id: string, sessionId: string, agentId: string, now: Date = new Date()): void {
+  create(
+    id: string,
+    sessionId: string,
+    agentId: string,
+    now: Date = new Date(),
+    meta?: {
+      messageId?: string;
+      modelEffective?: string;
+      source?: string;
+      capabilitiesJson?: string;
+    }
+  ): void {
     const iso = now.toISOString();
     this.db
       .prepare(
-        `INSERT INTO runs (id, session_id, agent_id, status, started_at, engine, state, attempts, last_event_seq, last_activity_at)
-         VALUES (?, ?, ?, 'running', ?, 'v2', 'queued', 0, 0, ?)
+        `INSERT INTO runs (id, session_id, agent_id, status, started_at, engine, state, attempts, last_event_seq, last_activity_at,
+                           message_id, model_effective, source, capabilities_json)
+         VALUES (?, ?, ?, 'running', ?, 'v2', 'queued', 0, 0, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            engine = 'v2',
            status = 'running',
@@ -151,9 +176,19 @@ export class RunStore {
            attempts = 0,
            last_event_seq = 0,
            last_activity_at = excluded.last_activity_at,
-           started_at = excluded.started_at`
+           started_at = excluded.started_at,
+           message_id = COALESCE(excluded.message_id, runs.message_id),
+           model_effective = COALESCE(excluded.model_effective, runs.model_effective),
+           source = COALESCE(excluded.source, runs.source),
+           capabilities_json = COALESCE(excluded.capabilities_json, runs.capabilities_json)`
       )
-      .run(id, sessionId, agentId, iso, iso);
+      .run(
+        id, sessionId, agentId, iso, iso,
+        meta?.messageId ?? null,
+        meta?.modelEffective ?? null,
+        meta?.source ?? null,
+        meta?.capabilitiesJson ?? null
+      );
   }
 
   setState(

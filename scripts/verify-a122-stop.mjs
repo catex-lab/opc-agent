@@ -617,6 +617,11 @@ async function main() {
     const signalHits = (group.match(/signal: stream\.signal/g) ?? []).length;
     ok(signalHits === 2, '[4] 群聊与工作流各挂一次 signal（只修一条就是半修）', `命中 ${signalHits}`);
     ok(/api\/runs\/\$\{r\.runId\}\/stop/.test(group), '[4] 群聊：逐路 POST 中止（多路并行不留半停）');
+    // A1：route 等内部阶段还没有 runId，逐路 stop 打不到服务端；补会话级中止。
+    ok(
+      /api\/chat\/group\/\$\{encodeURIComponent\(currentSessionId\)\}\/stop/.test(group),
+      '[4] 群聊：补发会话级停止（覆盖内部阶段无 runId 的空窗）'
+    );
     ok(stopGuard && /stop: engine\.stop/.test(group), '[4] 群聊：停止后不重连');
     ok(/isStopped: engine\.isStopped/.test(group), '[4] 群聊：区分「用户停的」与「断线的」');
 
@@ -630,6 +635,17 @@ async function main() {
     ok(handlerHits === 1, '[4] 一对一路由注册了中止动作', `命中 ${handlerHits}`);
     const abortTurnHits = (api.match(/abortTurn: \(\) =>/g) ?? []).length;
     ok(abortTurnHits === 2, '[4] 群聊与工作流都把 controller 交给了 runner', `命中 ${abortTurnHits}`);
+    // 剥 // 与 /* */ 注释再匹配，避免注释掉实现仍假绿（反向探针实测抓过一次）
+    const groupRoute = read('server/routes/chat/group.ts')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '');
+    ok(
+      /app\.post\("\/api\/chat\/group\/:sessionId\/stop"/.test(groupRoute)
+        && /groupChatAbortControllers\.set\(session\.id, ac\)/.test(groupRoute)
+        && /groupChatAbortControllers\.delete\(session\.id\)/.test(groupRoute)
+        && /if \(!ac\.signal\.aborted\) ac\.abort\(\)/.test(groupRoute),
+      '[4] 会话级停止：路由登记 / ABORT 触发 / 结束注销三处齐备'
+    );
 
     const runner = read('server/turn-runner.ts');
     ok(/runHub\.setAbortHandler\(runId/.test(runner), '[4] 每一棒各自注册中止（停一路只杀那一路）');

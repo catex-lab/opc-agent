@@ -429,6 +429,10 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
         ...((deps.idleTimeoutMs || deps.budgetMs)
           ? { options: { ...(deps.idleTimeoutMs ? { idleMs: deps.idleTimeoutMs } : {}), ...(deps.budgetMs ? { budgetMs: deps.budgetMs } : {}) } }
           : {}),
+        // R-21 批 3：DB 投影回落需要和实时投影器同一份 meta
+        messageId,
+        source: registry.eventSourceOf(agentId),
+        capabilitiesJson: JSON.stringify(runProfileOf(agentId, resolvedModel)),
       });
     }
     const stream: AsyncIterable<import('./agents/types.js').AgentEvent> | null = portRunRef

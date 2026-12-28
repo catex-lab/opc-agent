@@ -545,7 +545,12 @@ export function useGroupChat(options: UseGroupChatOptions) {
   const stopRun = useCallback(() => {
     setIsLoading(false);
     streamRef.current?.stop();
-  }, []);
+    // A1：route 等内部阶段还没有 runId 可 POST，补一次会话级中止；
+    // 失败静默（本轮可能已自然结束，与逐路 stop 同口径）。
+    if (currentSessionId) {
+      api.post(`/api/chat/group/${encodeURIComponent(currentSessionId)}/stop`).catch(() => {});
+    }
+  }, [currentSessionId]);
 
   /**
    * 群聊审批的答复口**已删除**（A132）。

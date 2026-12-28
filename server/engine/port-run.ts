@@ -29,6 +29,11 @@ export interface PortRunInput {
   input: PromptBlock[];
   /** 本次 run 的监管参数（群聊把 idleMs 覆盖透传给 supervisor） */
   options?: SuperviseOptions;
+  /** R-21 批 3：DB 投影回落需要的元信息，全部可选 */
+  messageId?: string;
+  modelEffective?: string;
+  source?: string;
+  capabilitiesJson?: string;
 }
 
 export interface PortRunHandle {
@@ -49,6 +54,10 @@ export function startPortRun(service: RunService, input: PortRunInput): PortRunH
     open: input.open,
     input: input.input,
     ...(input.options ? { options: input.options } : {}),
+    messageId: input.messageId,
+    modelEffective: input.modelEffective,
+    source: input.source,
+    capabilitiesJson: input.capabilitiesJson,
   });
 
   async function* events(): AsyncGenerator<AgentEvent> {

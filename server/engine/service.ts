@@ -35,6 +35,11 @@ export interface StartRunInput {
   input: PromptBlock[];
   options?: SuperviseOptions;
   runId?: string;
+  /** R-21 批 3：DB 投影回落需要的元信息，全部可选（老夹具零影响） */
+  messageId?: string;
+  modelEffective?: string;
+  source?: string;
+  capabilitiesJson?: string;
 }
 
 interface LiveRun {
@@ -57,7 +62,12 @@ export class RunService {
 
   start(input: StartRunInput): { runId: string; done: Promise<RunOutcome> } {
     const runId = input.runId ?? randomUUID();
-    this.store.create(runId, input.sessionId, input.agentId);
+    this.store.create(runId, input.sessionId, input.agentId, new Date(), {
+      messageId: input.messageId,
+      modelEffective: input.modelEffective,
+      source: input.source,
+      capabilitiesJson: input.capabilitiesJson,
+    });
     const listeners = new Set<RunListener>();
     const fan = (msg: RunMessage): void => {
       for (const l of [...listeners]) {

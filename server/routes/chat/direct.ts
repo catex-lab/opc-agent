@@ -758,6 +758,11 @@ app.post("/api/chat", async (req, res) => {
       input: [{ type: 'text', text: promptWithImages }, ...imagePlan.blocks, ...resourcePlan.blocks],
       // P5：定时任务的预算交给 supervisor（断连接不再等于中止 run）
       ...(budgetMs ? { options: { budgetMs } } : {}),
+      // R-21 批 3：DB 投影回落要和实时投影器同一份 meta，否则气泡绑定/模型回显会漂
+      messageId: assistantMessageId,
+      modelEffective: selectedModel ?? '',
+      source: registry.eventSourceOf(agentId),
+      capabilitiesJson: JSON.stringify(runProfileOf(agentId, selectedModel)),
     });
     console.log(`[Chat] 走执行层 ${portDef.descriptor.kind}/${portDef.sdk?.provider ?? '-'} run=${portRun.runId}`);
   }

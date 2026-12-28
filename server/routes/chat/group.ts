@@ -10,6 +10,7 @@ import { v4 as uuidv4 } from "uuid";
 import * as db from "../../db.js";
 import { startSseHeartbeat } from "../../sse-heartbeat.js";
 import { createSseWriter } from "../../sse-write.js";
+import { runHub } from "../../run-hub.js";
 import { GROUP_TURN_IDLE_TIMEOUT_MS } from "../../../shared/timing.js";
 import { registry } from "../../agents/registry.js";
 import { scoreAgentSkills } from "../../agents/types.js";
@@ -26,6 +27,15 @@ import { createGroupTask, getOrCreateWorkspaceForCwd, setGroupTaskWorktreeEnable
 /** 单轮里同时跑的棒数上限（A244）。串行模式不受影响。 */
 const GROUP_MAX_CONCURRENCY = 3;
 const groupChatBusy = new Set<string>();
+/**
+ * A1：sessionId → 本轮群聊编排的 AbortController。
+ *
+ * `route` 等内部阶段不建 runHub 记录、不发 run_start，前端手里的 runId 列表为空，
+ * 于是「停止」请求无对象，服务端编排会继续跑完（烧额度）。按会话登记 ac 后，
+ * 停止键除了逐路 POST /api/runs/:runId/stop，再补一次会话级中止即可覆盖内部阶段。
+ * 与 groupChatBusy 同键、同生命周期，turn 结束即删，不留孤儿句柄。
+ */
+const groupChatAbortControllers = new Map<string, AbortController>();
 
 export function registerGroupRoutes(app: Express): void {
 /**
@@ -254,6 +264,8 @@ app.post("/api/group-chat", async (req, res) => {
   groupChatBusy.add(session.id);
   /** C4 期一：本轮群聊任务台账。早退路径也要把状态收口，不能停在 running */
   let groupTaskId: string | null = null;
+  /** A1：try 内创建的 ac 需要在 finally 里按身份注销，避免误删下一轮句柄 */
+  let turnAbort: AbortController | null = null;
   let taskStatus: 'running' | 'pending_review' | 'completed' | 'blocked' | 'stopped' = 'running';
   try {
     // 落库用户消息（无作者）
@@ -324,6 +336,8 @@ app.post("/api/group-chat", async (req, res) => {
     // P6：每一棒的生命周期归 RunSupervisor，与界面连接无关——断开只退订，
     // 不中止（旧的 20s 断线宽限已删除）。
     const ac = new AbortController();
+    turnAbort = ac;
+    groupChatAbortControllers.set(session.id, ac);
     res.on('close', () => {
       // R-07：连接已关，丢弃未写的队列并摘掉 drain 监听（run 照常跑完落库）
       writer.close();
@@ -718,6 +732,32 @@ app.post("/api/group-chat", async (req, res) => {
   } finally {
     // A244：互斥锁只在真正结束时释放（探测期间离开、500、编排异常全都会经过）
     groupChatBusy.delete(session.id);
+    // A1：同键注销本轮中止句柄（只删自己那一只，避免误删下一轮新句柄）
+    if (turnAbort && groupChatAbortControllers.get(session.id) === turnAbort) {
+      groupChatAbortControllers.delete(session.id);
+    }
   }
+});
+
+/**
+ * A1：会话级停止——覆盖 runHub 里还没有 runId 的内部阶段（route / dispatch）。
+ *
+ * 与 `/api/runs/:runId/stop` 互补：那个按 runId 停已经开跑的棒，这个按 sessionId
+ * 掐掉编排的 AbortController 并补停该会话所有活跃 run。没有本轮编排时回 404，
+ * 不返回 200 假装成功。
+ */
+app.post("/api/chat/group/:sessionId/stop", (req, res) => {
+  const sessionId = String(req.params.sessionId ?? '');
+  const ac = groupChatAbortControllers.get(sessionId);
+  if (!ac) {
+    return res.status(404).json({ error: "该会话没有正在进行的群聊编排" });
+  }
+  if (!ac.signal.aborted) ac.abort();
+  let stoppedRuns = 0;
+  for (const run of runHub.activeRuns()) {
+    if (run.sessionId === sessionId && runHub.stop(run.runId)) stoppedRuns++;
+  }
+  console.log(`[GroupChat][Stop] 已中止会话 ${sessionId} 的编排（${stoppedRuns} 个活跃 run）`);
+  res.json({ ok: true, sessionId, stoppedRuns });
 });
 }

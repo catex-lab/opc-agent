@@ -331,8 +331,20 @@ console.log('\n[3] 源码契约');
   ok(!/writeEvent\(projector\.finish\('error'\)\.end\)/.test(earlyIdx), '[3] 早退分支不再只发 .end');
 
   const runner = fs.readFileSync(join(ROOT, 'server/turn-runner.ts'), 'utf8');
-  const earlyRunner = runner.slice(runner.indexOf('if (!stream)'), runner.indexOf('if (!stream)') + 1200);
-  ok(/emit\(\[\.\.\.early\.closes, early\.end\]\)/.test(earlyRunner), '[3] 群聊早退分支补发 closes');
+  const runnerAt = runner.indexOf('if (!stream)');
+  const earlyRunner = runner.slice(runnerAt, runnerAt + 1200);
+  // R-06 后早退分支不再自己 finish()：只发一条 error，由公共收尾统一补发 opens 的
+  // closes 与唯一 run_end。锚点钉「早退不提前 finish + 公共出口唯一收尾」这个不变量，
+  // 不钉旧实现字面量 emit([...early.closes, early.end])（否则修对实现反而假红）。
+  const earlyBranchCode = earlyRunner
+    .slice(0, earlyRunner.indexOf('} else {'))
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '');
+  ok(
+    /emit\(projector\.push\(\{ type: 'error', message: errorMsg \}\)\)/.test(earlyBranchCode)
+      && !/finish\(/.test(earlyBranchCode),
+    '[3] 群聊早退分支只报 error，收口交给公共出口（唯一 run_end）'
+  );
   ok(!/emit\(\[projector\.finish\('error'\)\.end\]\)/.test(earlyRunner), '[3] 群聊早退分支不再只发 .end');
 }
 

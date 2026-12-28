@@ -18,6 +18,7 @@ import { runHub } from "../run-hub.js";
 import { takePendingPermissionMeta } from "../agents/permissionMeta.js";
 import { registry } from "../agents/registry.js";
 import { getEngineService } from "../engine/index.js";
+import { seedBlocksReplay, subscribeLiveBlocks, terminalEndFrame } from "../engine/blocks-replay.js";
 import { historySummary } from "../history.js";
 import { registerMemoryRoutes } from "./chat/memory.js";
 import { registerWorkflowRoutes } from "./chat/workflow.js";
@@ -676,7 +677,46 @@ app.get("/api/runs/:runId/stream", (req, res) => {
 
   const backlog = runHub.replay(runId, after);
   if (!backlog) {
-    return res.status(404).json({ error: "该运行已结束或不存在" });
+    /* R-21 批 3：runHub 内存缓存滚出（30 分钟上限）或应用重启后，回落到
+       run_events 的 DB 投影快照。前端协议零改动：发 snapshot 全量覆盖本地块，
+       终态直接补 run_end，仍活着则接实时投影流。老数据/夹具无 v2 行仍回 404。 */
+    const svc = getEngineService();
+    const seed = svc ? seedBlocksReplay(svc, runId) : null;
+    if (!svc || !seed) {
+      return res.status(404).json({ error: "该运行已结束或不存在" });
+    }
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+    startSseHeartbeat(res);
+    const writer = createSseWriter(res);
+    const write = (ev: RunEvent) => writer.write(`id: ${ev.seq}\ndata: ${JSON.stringify(ev)}\n\n`);
+
+    write(seed.snapshot);
+    if (seed.terminal) {
+      write(terminalEndFrame(seed));
+      writer.end();
+      return;
+    }
+    let unsubscribe: (() => void) | null = null;
+    unsubscribe = subscribeLiveBlocks(svc, seed, ev => {
+      write(ev);
+      if (ev.type === 'run_end') {
+        unsubscribe?.();
+        unsubscribe = null;
+        writer.end();
+        return false;
+      }
+      return true;
+    });
+    res.on('close', () => {
+      writer.close();
+      unsubscribe?.();
+      unsubscribe = null;
+    });
+    return;
   }
 
   res.setHeader("Content-Type", "text/event-stream");

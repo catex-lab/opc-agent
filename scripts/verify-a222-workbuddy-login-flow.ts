@@ -331,9 +331,10 @@ function contract(f: Files) {
     noStandaloneHint:
       !/\.opc-enum-setting__hint\s*\{/.test(f.settingsCss) &&
       !/opc-enum-setting__hint/.test(f.settings) &&
-      // hint 已从 SettingsPage 的 note={current.hint} 搬到 EnumSelect 的 title={hint}
-      // （c850ec9 删 / cda7f3b 引）。钉实现载体本身，删掉 EnumSelect 的 title 就红。
-      /title=\{hint\}/.test(f.enumSelect),
+      // hint 已从 SettingsPage 的 note={current.hint} 搬到 EnumSelect 的
+      // data-tip={hint}（1791ace Tooltip 全局根治把原生 title 换掉）。
+      // 钉「hint 走 tooltip 载体」这个不变量，删掉 data-tip 就红。
+      /data-tip=\{hint\}/.test(f.enumSelect),
   };
 }
 
