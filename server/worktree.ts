@@ -46,10 +46,14 @@
  *      主区停在合并一半的状态。现在看 `MERGE_HEAD` 是否存在（locale 无关），
  *      冲突文件清单用 `diff --name-only --diff-filter=U`（输出是路径，不走 i18n）。
  *      所有 git 调用统一带 `LC_ALL=C`，把「输出被翻译」这个变量整个钉死。
- *   7. **检出不再缺 node_modules / .env**：创建后把主区的 node_modules 链接
- *      （Windows 用 junction，免管理员）、`.env*` 白名单复制进来——否则 Agent
- *      在检出里跑测试/构建第一步就失败。水合产物同时写进**检出私有**的
- *      info/exclude：不让它们进 status、不进 add -A，否则汇合必撞车。
+ *   7. **检出不再缺 node_modules**：创建后把主区的 node_modules 链接
+ *      （Windows 用 junction，免管理员）进来——否则 Agent 在检出里跑测试/构建
+ *      第一步就失败。水合产物同时写进**检出私有**的 info/exclude：不让它们进
+ *      status、不进 add -A，否则汇合必撞车。
+ *      **`.env*` 默认不复制（R-13）**：主区 `.env` 往往含数据库密码/云凭据，
+ *      复制进检出等于把秘密交给并行 Agent；只有用户显式开启 copyEnv（群聊设置
+ *      「向隔离检出注入 .env 配置」，默认关）才注入。HYDRATE_EXCLUDES 始终排除
+ *      `.env*` 的汇合提交，与是否注入无关。
  *
  * ## 为什么基线仍是主区「当前提交」（HEAD）
  *
@@ -139,11 +143,16 @@ const HYDRATE_EXCLUDES = [
 ];
 
 /**
- * 把主区里「不进 git 的运行材料」带进检出：node_modules（链接）与 .env*（复制）。
+ * 把主区里「不进 git 的运行材料」带进检出：node_modules（链接），以及
+ * 仅在显式授权（copyEnv === true）时才复制的 `.env*`。
  * 失败一律静默——缺了它们 Agent 顶多重装依赖，不该让它阻断隔离创建。
  * 对 git 不可见靠 mergeWorktree 里的 HYDRATE_EXCLUDES（见其注释）。
  */
-async function hydrateWorktree(baseDir: string, dir: string): Promise<void> {
+async function hydrateWorktree(
+  baseDir: string,
+  dir: string,
+  opts: { copyEnv?: boolean } = {}
+): Promise<void> {
   // node_modules：构建/测试的依赖。链接而不是复制——几万个小文件复制既慢又占盘。
   // Windows 用 junction（不需要管理员权限）；POSIX 用目录符号链接。
   try {
@@ -154,8 +163,10 @@ async function hydrateWorktree(baseDir: string, dir: string): Promise<void> {
   } catch {
     /* 链接失败不致命 */
   }
-  // .env*：未跟踪的本地配置。检出里没有它，Agent 起服务/跑脚本直接缺配置。
-  // 只认这一族文件名，不碰其他未跟踪文件——那可能是用户不想被复制的东西。
+  // .env*：未跟踪的本地配置，可能含数据库密码 / 云凭据 / 支付密钥。
+  // **默认不复制**（R-13）：检出隔离只管源码冲突，不是秘密隔离；只有用户
+  // 显式开启授权（copyEnv === true）才复制，并在群聊 note 里如实告知。
+  if (opts.copyEnv !== true) return;
   try {
     const entries = await fsPromises.readdir(baseDir, { withFileTypes: true });
     for (const e of entries) {
@@ -231,7 +242,8 @@ async function createOneWorktree(
   baseDir: string,
   root: string,
   agentId: string,
-  memberId?: string
+  memberId?: string,
+  opts: { copyEnv?: boolean } = {}
 ): Promise<{ slot?: WorktreeSlot; failure?: { agentId: string; memberId?: string; reason: string } }> {
   // 冲突的分支名是「成员名 + 随机」：同群同名成员重跑也不撞旧分支
   const key = `${agentId}-${randomUUID().slice(0, 6)}`.replace(/[^a-zA-Z0-9-]/g, '');
@@ -247,7 +259,7 @@ async function createOneWorktree(
       },
     };
   }
-  await hydrateWorktree(baseDir, dir);
+  await hydrateWorktree(baseDir, dir, { copyEnv: opts.copyEnv === true });
   return {
     slot: { slotKey: memberId || agentId, agentId, ...(memberId ? { memberId } : {}), dir, branch },
   };
@@ -276,7 +288,8 @@ async function reusableSlotExists(
 export async function createWorktrees(
   baseDir: string,
   agentIds: string[],
-  sessionId: string
+  sessionId: string,
+  opts: { copyEnv?: boolean } = {}
 ): Promise<WorktreeBatch> {
   const root = worktreeRootOf(sessionId);
   const hadLeftovers = await pathExists(root);
@@ -293,7 +306,7 @@ export async function createWorktrees(
   };
 
   for (const agentId of agentIds) {
-    const r = await createOneWorktree(baseDir, root, agentId);
+    const r = await createOneWorktree(baseDir, root, agentId, undefined, opts);
     if (r.slot) batch.slots.set(agentId, r.slot);
     if (r.failure) batch.failures.push(r.failure);
   }
@@ -316,7 +329,7 @@ export async function createOrReuseWorktrees(
   sessionId: string,
   members: WorktreeMember[],
   repoDir: string,
-  context: { taskId?: string; workspaceId?: string | null } = {}
+  context: { taskId?: string; workspaceId?: string | null; copyEnv?: boolean } = {}
 ): Promise<WorktreeBatch> {
   const root = worktreeRootOf(sessionId);
   const hadLeftovers = await pathExists(root);
@@ -346,6 +359,9 @@ export async function createOrReuseWorktrees(
       };
       batch.slots.set(slotKey, slot);
       batch.reused.push(slotKey);
+      // 复用的检出不重建：若用户刚把「注入 .env 配置」打开，这里补一次水合
+      // （只复制缺失的 .env*；关闭时什么都不做，不会删掉上一轮已注入的文件）。
+      if (context.copyEnv === true) await hydrateWorktree(repoDir, slot.dir, { copyEnv: true });
       db.upsertGroupWorkspaceSlot({
         sessionId,
         agentId,
@@ -362,7 +378,9 @@ export async function createOrReuseWorktrees(
       // 失效现场不删（不碰用户文件），只把 DB 状态标成废弃，等新槽位接管。
       db.updateGroupWorkspaceSlot(sessionId, slotKey, { status: 'abandoned' });
     }
-    const r = await createOneWorktree(repoDir, root, agentId, memberId);
+    const r = await createOneWorktree(repoDir, root, agentId, memberId, {
+      copyEnv: context.copyEnv === true,
+    });
     if (r.slot) {
       batch.slots.set(slotKey, r.slot);
       db.upsertGroupWorkspaceSlot({

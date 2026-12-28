@@ -633,6 +633,8 @@ export const en: Record<MessageKey, string> = {
   'groupSettings.remarkHint': 'Only you can see it, for telling groups apart',
   'groupSettings.remarkPlaceholder': 'Enter a note',
   'groupSettings.pin': 'Pin to top',
+  'groupSettings.envHydrate': 'Inject .env config into isolated checkouts',
+  'groupSettings.envHydrateHint': 'Off by default: isolation covers source code only and does not copy .env* from the main directory. When enabled, members can read the secrets and credentials inside.',
   'groupSettings.notifyTitle': 'Group notifications',
   'groupSettings.notifyNormal': 'Receive and notify',
   'groupSettings.notifyMuted': 'Receive without notifying',

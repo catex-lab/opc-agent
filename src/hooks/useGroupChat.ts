@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { Message, OrchestrationMode } from '../types';
-import { groupAutoMergeState, groupWorktreeState } from '../sessionFlags';
+import { groupAutoMergeState, groupEnvHydrateState, groupWorktreeState } from '../sessionFlags';
 // A132：与单聊共用同一个待授权队列与唯一答复出口
 import { push as pushPermission, markSessionEnded } from '../permissions/permissionStore';
 import {
@@ -419,6 +419,8 @@ export function useGroupChat(options: UseGroupChatOptions) {
             // C4 期一：自动汇合偏好。缺键时服务端读 sessions.auto_merge，
             // 仍缺则按新默认 false（暂停汇合、进待审查）。
             autoMerge: groupAutoMergeState(currentSessionId),
+            // R-13：.env 注入授权（sessionFlags 镜像）。缺键时服务端读 sessions.group_env_hydrate，仍缺按不注入。
+            envHydrate: groupEnvHydrateState(currentSessionId),
             /**
              * 2026-12-05：群头像随首条消息一起落库。
              *

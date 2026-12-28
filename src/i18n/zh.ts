@@ -629,6 +629,8 @@ export const zh = {
   'groupSettings.remarkHint': '仅你自己可见，用于区分群聊',
   'groupSettings.remarkPlaceholder': '填写备注',
   'groupSettings.pin': '设为置顶',
+  'groupSettings.envHydrate': '向隔离检出注入 .env 配置',
+  'groupSettings.envHydrateHint': '默认关闭：并行隔离只隔离源代码，不会把主目录的 .env* 复制给成员。开启后成员可读取其中的密钥与凭据，请确认风险。',
   'groupSettings.notifyTitle': '群消息设置',
   'groupSettings.notifyNormal': '接收消息并提醒',
   'groupSettings.notifyMuted': '接收消息但不提醒',

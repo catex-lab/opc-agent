@@ -712,6 +712,12 @@ ensureColumn('project_tasks', 'assignee_agent_id', 'assignee_agent_id TEXT');
 ensureColumn('sessions', 'group_worktree', 'group_worktree INTEGER');
 ensureColumn('sessions', 'auto_merge', 'auto_merge INTEGER');
 /**
+ * R-13：是否把主区 `.env*` 复制进成员检出（默认 0 / NULL = 不注入）。
+ * 敏感信息默认不外流：只有用户在群设置里显式打开（PATCH groupEnvHydrate:true）
+ * 才为 1。写读四步：本列 → 路由校验 → useSessions 映射 → 消费方读会话值。
+ */
+ensureColumn('sessions', 'group_env_hydrate', 'group_env_hydrate INTEGER');
+/**
  * 群头像（2026-12-05）：预设 id 与自定义图片 URL 都落到会话行。
  *
  * 此前只写 localStorage，应用重装 / Chromium profile 重置后整张表消失，
@@ -961,6 +967,8 @@ export interface DbSession {
   group_worktree?: number | null;
   /** C4 期一：编排结束是否自动汇合。NULL = 新默认 false，1 = 老行为 */
   auto_merge?: number | null;
+  /** R-13：是否把主区 .env* 复制进成员检出。NULL / 0 = 不注入（默认），1 = 注入 */
+  group_env_hydrate?: number | null;
   /** 群头像预设 id；NULL / 空串 = 用成员拼贴兜底 */
   group_avatar?: string | null;
   /** 群自定义头像 URL（/api/avatars/<file>）；NULL / 空串 = 没上传 */
@@ -2060,11 +2068,11 @@ export function createSession(session: DbSession): DbSession {
       id, title, model, agent_id, sdk_session_id,
       kind, agent_ids, orchestration,
       cwd, reasoning_effort, scenario_id, system_prompt, permission_mode, pinned, project_id,
-      group_worktree, auto_merge,
+      group_worktree, auto_merge, group_env_hydrate,
       group_avatar, group_avatar_image, extra_dirs,
       created_at, updated_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     bind(session.id),
@@ -2084,6 +2092,7 @@ export function createSession(session: DbSession): DbSession {
     bind(session.project_id),
     bind(session.group_worktree),
     bind(session.auto_merge),
+    bind(session.group_env_hydrate ?? null),
     // 2026-12-05：群头像必须能随**首条消息**一起落库。从通讯录建的群是本地空壳，
     // 上传头像时 PATCH 会 404（会话行还不存在），头像只活在 localStorage 镜像里；
     // 首条消息建行时若不带这两个字段，下一次 hydrateGroupAvatars 就会按
@@ -2123,6 +2132,7 @@ export function updateSession(
       | 'handoff_context'
       | 'group_worktree'
       | 'auto_merge'
+      | 'group_env_hydrate'
       | 'group_avatar'
       | 'group_avatar_image'
       | 'extra_dirs'
@@ -2216,6 +2226,11 @@ export function updateSession(
   if (updates.auto_merge !== undefined) {
     fields.push('auto_merge = ?');
     values.push(updates.auto_merge);
+  }
+  // R-13：`.env*` 注入授权。undefined = 不动；0/1 明确设置（合法性由路由层校验）。
+  if (updates.group_env_hydrate !== undefined) {
+    fields.push('group_env_hydrate = ?');
+    values.push(updates.group_env_hydrate);
   }
   // 群头像两列：与上面同构 —— null / 空串 = 清回默认，undefined = 这一项不动。
   // 值合法性（只收短 id / /api/avatars/ 下的 URL）由路由层校验。

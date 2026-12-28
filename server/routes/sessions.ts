@@ -580,6 +580,8 @@ export function registerSessionRoutes(app: Express): void {
         // C4 期一：群聊隔离与汇合偏好。null = 没设过（隔离自动 / 汇合默认暂停）
         groupWorktree = null,
         autoMerge = null,
+        // R-13：群聊并行隔离时是否把主区 .env* 复制进成员检出（默认关）
+        groupEnvHydrate = null,
         // B4：额外工作目录（可选）。只有 ACP 通道有原生落点，但落库与通道无关
         // —— 用户先设好、之后换 Agent 也不该丢。
         extraDirs = null,
@@ -592,6 +594,10 @@ export function registerSessionRoutes(app: Express): void {
       if (!wtCheck.ok) return res.status(400).json({ error: wtCheck.error });
       const amCheck = parseNullableBool(autoMerge, 'autoMerge');
       if (!amCheck.ok) return res.status(400).json({ error: amCheck.error });
+      // R-13：只认布尔，非法值 400 不静默纠正
+      if (groupEnvHydrate !== undefined && groupEnvHydrate !== null && typeof groupEnvHydrate !== 'boolean') {
+        return res.status(400).json({ error: 'groupEnvHydrate 只能是布尔值' });
+      }
       const now = new Date().toISOString();
 
       // A63：与 PATCH /api/sessions/:id 同一把尺子 —— 确定不存在的目录不落库。
@@ -636,6 +642,7 @@ export function registerSessionRoutes(app: Express): void {
         project_id: project?.id ?? null,
         group_worktree: nullableBoolToSql(wtCheck.value) ?? null,
         auto_merge: nullableBoolToSql(amCheck.value) ?? null,
+        group_env_hydrate: typeof groupEnvHydrate === 'boolean' ? (groupEnvHydrate ? 1 : 0) : null,
         extra_dirs: extraCheck.value ?? null,
         created_at: now,
         updated_at: now
@@ -828,7 +835,7 @@ export function registerSessionRoutes(app: Express): void {
   app.patch("/api/sessions/:sessionId", async (req, res) => {
     try {
       const { sessionId } = req.params;
-      const { title, model, orchestration, agentIds, cwd, reasoningEffort, scenarioId, systemPrompt, pinned, agentId, permissionMode, groupWorktree, autoMerge, groupAvatar, groupAvatarImage, extraDirs } = req.body;
+      const { title, model, orchestration, agentIds, cwd, reasoningEffort, scenarioId, systemPrompt, pinned, agentId, permissionMode, groupWorktree, autoMerge, groupEnvHydrate, groupAvatar, groupAvatarImage, extraDirs } = req.body;
       // A123：权限档位。非法值 400，不静默纠正 —— 见 permissionModeOf 的说明
       const modeCheck = permissionModeOf(permissionMode);
       if (modeCheck.error) return res.status(400).json({ error: modeCheck.error });
@@ -839,6 +846,10 @@ export function registerSessionRoutes(app: Express): void {
       if (!wtCheck.ok) return res.status(400).json({ error: wtCheck.error });
       const amCheck = parseNullableBool(autoMerge, 'autoMerge');
       if (!amCheck.ok) return res.status(400).json({ error: amCheck.error });
+      // R-13：.env 注入授权只认布尔；非法值 400 不静默纠正
+      if (groupEnvHydrate !== undefined && typeof groupEnvHydrate !== 'boolean') {
+        return res.status(400).json({ error: 'groupEnvHydrate 只能是布尔值' });
+      }
       const avatarCheck = parseAvatarField(groupAvatar, 'groupAvatar');
       if (!avatarCheck.ok) return res.status(400).json({ error: avatarCheck.error });
       const avatarImageCheck = parseAvatarField(groupAvatarImage, 'groupAvatarImage');
@@ -889,6 +900,10 @@ export function registerSessionRoutes(app: Express): void {
       // C4 期一：与权限档同构 —— undefined 不动、null 清回默认、布尔明确设置。
       if ('groupWorktree' in req.body) updates.group_worktree = nullableBoolToSql(wtCheck.value) ?? null;
       if ('autoMerge' in req.body) updates.auto_merge = nullableBoolToSql(amCheck.value) ?? null;
+      // R-13：`undefined` 不动；布尔明确设置。消费方在群聊建检出时读会话值。
+      if ('groupEnvHydrate' in req.body && typeof groupEnvHydrate === 'boolean') {
+        updates.group_env_hydrate = groupEnvHydrate ? 1 : 0;
+      }
       // 群头像：undefined 不动、null / '' 清回默认。校验同上，非法值 400。
       if ('groupAvatar' in req.body) updates.group_avatar = avatarCheck.value;
       if ('groupAvatarImage' in req.body) updates.group_avatar_image = avatarImageCheck.value;

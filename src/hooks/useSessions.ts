@@ -145,6 +145,8 @@ export function useSessions() {
             ? undefined
             : !!s.group_worktree,
           autoMerge: s.auto_merge === null || s.auto_merge === undefined ? false : !!s.auto_merge,
+          // R-13：.env 注入授权（默认关）。漏映射会让刷新后开关显示关、后端却仍按开跑。
+          groupEnvHydrate: s.group_env_hydrate === 1,
           // 群头像：库是事实来源。空值还原成空串（= 成员拼贴兜底），
           // 漏映射会让重装后头像又变回默认，正是这次要修的现象。
           groupAvatar: s.group_avatar ?? '',

@@ -81,6 +81,11 @@ export interface SessionFlags {
    * 缺省等同 false；与 sessions.auto_merge 一一对应，localStorage 是镜像。
    */
   groupAutoMerge?: boolean;
+  /**
+   * R-13：并行隔离时是否把主区 `.env*` 复制进成员检出。缺省 / false = 不注入（默认）。
+   * 与 sessions.group_env_hydrate 一一对应；localStorage 只作同一会话内的即时回显镜像。
+   */
+  groupEnvHydrate?: boolean;
 }
 
 type FlagMap = Record<string, SessionFlags>;
@@ -375,6 +380,26 @@ export function useGroupWorktree(sessionId: string | null | undefined): boolean 
     subscribeSessionFlags,
     () => (sessionId ? snapshot[sessionId]?.groupWorktree : undefined),
     () => undefined
+  );
+}
+
+/** R-13：读 .env 注入授权的即时镜像（非 Hook，供发请求的事件回调里读） */
+export function groupEnvHydrateState(sessionId: string | null | undefined): boolean | undefined {
+  return sessionId ? snapshot[sessionId]?.groupEnvHydrate : undefined;
+}
+
+/** R-13：设置群「向隔离检出注入 .env 配置」（默认关） */
+export function setGroupEnvHydrate(sessionId: string, on: boolean): void {
+  patch(sessionId, { groupEnvHydrate: on });
+  persistSessionPreference(sessionId, { groupEnvHydrate: on });
+}
+
+/** R-13：订 .env 注入授权（群设置开关用） */
+export function useGroupEnvHydrate(sessionId: string | null | undefined): boolean {
+  return useSyncExternalStore(
+    subscribeSessionFlags,
+    () => (sessionId ? !!snapshot[sessionId]?.groupEnvHydrate : false),
+    () => false
   );
 }
 

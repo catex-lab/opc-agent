@@ -4,6 +4,7 @@
  */
 
 import { parseBudgetMs } from "./shared.js";
+import { promises as fsPromises } from "node:fs";
 import type { Express } from "express";
 import { v4 as uuidv4 } from "uuid";
 import * as db from "../../db.js";
@@ -65,6 +66,8 @@ app.post("/api/group-chat", async (req, res) => {
     // C4 期一：结束后的汇合策略。true = 老行为（立即 merge + cleanup）；
     // false / undefined = 新默认（落 pending_review，保留检出等待用户决定）。
     autoMerge,
+    // R-13：并行隔离时是否把主区 .env* 复制进成员检出（默认不注入）
+    envHydrate,
     // A244：主控成员（dispatch 的路由者 / leader 的队长）。缺省 = 成员列表第一个
     controllerAgentId,
     // 群名。用户可能在建群后、发第一条消息之前就改过群名 ——
@@ -100,6 +103,10 @@ app.post("/api/group-chat", async (req, res) => {
   }
   if (worktree !== undefined && typeof worktree !== 'boolean') {
     return res.status(400).json({ error: 'worktree 只能是布尔值' });
+  }
+  // R-13：非法值 400，不静默当 false
+  if (envHydrate !== undefined && typeof envHydrate !== 'boolean') {
+    return res.status(400).json({ error: 'envHydrate 只能是布尔值' });
   }
   // 群头像：与 PATCH /api/sessions 同一套判据（那边是 parseAvatarField）。
   // 这里单独写一份而不是 import：路由模块之间互相引用会把「哪个文件先加载」
@@ -199,6 +206,7 @@ app.post("/api/group-chat", async (req, res) => {
       // C4 期一：本地空壳群在首条消息落库时，把用户已点过的开关一起写进去
       group_worktree: typeof worktree === 'boolean' ? (worktree ? 1 : 0) : null,
       auto_merge: typeof autoMerge === 'boolean' ? (autoMerge ? 1 : 0) : null,
+      group_env_hydrate: typeof envHydrate === 'boolean' ? (envHydrate ? 1 : 0) : null,
       // 同上：本地空壳群期间上传的头像也只在这里能落库
       group_avatar: avatarPreset ?? null,
       group_avatar_image: avatarImage ?? null,
@@ -224,12 +232,16 @@ app.post("/api/group-chat", async (req, res) => {
     group_worktree: session.group_worktree,
     auto_merge: session.auto_merge,
   });
-  if (typeof worktree === 'boolean' || typeof autoMerge === 'boolean') {
+  if (typeof worktree === 'boolean' || typeof autoMerge === 'boolean' || typeof envHydrate === 'boolean') {
     db.updateSession(session.id, {
       ...(typeof worktree === 'boolean' ? { group_worktree: worktree ? 1 : 0 } : {}),
       ...(typeof autoMerge === 'boolean' ? { auto_merge: autoMerge ? 1 : 0 } : {}),
+      ...(typeof envHydrate === 'boolean' ? { group_env_hydrate: envHydrate ? 1 : 0 } : {}),
     });
   }
+  // R-13：本次请求 > 会话落库值 > 默认不注入（NULL / 0 都是不注入）
+  const envHydrateEnabled =
+    typeof envHydrate === 'boolean' ? envHydrate : session.group_env_hydrate === 1;
 
   // ── A244 群互斥锁：同一群上一轮还在执行时直接 409 ─────────────────
   // 检查与占位必须落在用户消息落库之前：被拒的请求不能留下半条记录。
@@ -466,6 +478,7 @@ app.post("/api/group-chat", async (req, res) => {
           wtBatch = await createOrReuseWorktrees(session.id, worktreeMembers, repoDir, {
             taskId: groupTaskId ?? undefined,
             workspaceId: workspace?.id ?? null,
+            copyEnv: envHydrateEnabled,
           });
           for (const f of wtBatch.failures) {
             sse({ type: 'group_note', text: `${displayNameOf(f.agentId)} 的隔离检出创建失败（${f.reason}），退回共享目录` });
@@ -490,6 +503,29 @@ app.post("/api/group-chat", async (req, res) => {
               text: `已开启并行隔离：${made} 位成员各在独立检出中执行，` +
                 (autoMergeEnabled ? '结束后逐个汇合（绝不自动 push）' : '结束后保留检出，等待审查后再汇合（绝不自动 push）'),
             });
+            // R-14：如实说明隔离边界 —— 只隔离源代码文件，依赖目录与主区共享
+            sse({
+              type: 'group_note',
+              text: '并行隔离只隔离源代码文件；依赖目录 node_modules 与主区共享（可写），Agent 对依赖的改动会作用到主区',
+            });
+            // R-13：.env* 默认不注入；只有用户显式开启才复制，并明确告知风险
+            if (envHydrateEnabled) {
+              sse({
+                type: 'group_note',
+                text: '已把主目录的 .env* 复制进成员检出：Agent 可读取其中的秘密（可在群设置里关闭）',
+              });
+            } else {
+              const hasEnvFile = await fsPromises
+                .readdir(repoDir, { withFileTypes: true })
+                .then(es => es.some(e => e.isFile() && /^\.env(\..+)?$/.test(e.name)))
+                .catch(() => false);
+              if (hasEnvFile) {
+                sse({
+                  type: 'group_note',
+                  text: '本轮未向成员检出注入主目录的 .env*（如需环境配置，可在群设置里开启「向隔离检出注入 .env 配置」）',
+                });
+              }
+            }
           }
         }
       } else if (worktreePreference === false && isParallelMode && members.length > 1 && session.cwd) {

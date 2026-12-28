@@ -7,7 +7,7 @@
  * 证不了。这里的仓库全部建在 os.tmpdir()，跑完即删，不碰任何真实仓库。
  *
  * 覆盖面：
- *   [1] createWorktrees：检出建在数据目录、node_modules/.env 水合；
+ *   [1] createWorktrees：检出建在数据目录、node_modules 链接水合；R-13：.env* 默认不复制、仅 copyEnv 显式授权才注入；
  *   [2] clean 槽位：无改动 → 分支即删；
  *   [3] merged：主区脏（autostash）也能合并，Agent 文件进主区、脏改动复原；
  *   [4] conflict：MERGE_HEAD 判定、merge --abort、分支与检出保留、
@@ -92,8 +92,18 @@ ok(batch.root.includes('worktrees'), '创建：根目录在数据目录的 workt
 const alpha = batch.slots.get('alpha')!;
 const beta = batch.slots.get('beta')!;
 ok(fs.existsSync(path.join(alpha.dir, 'base.txt')), '检出：基线文件已检出');
-ok(fs.existsSync(path.join(alpha.dir, '.env')), '水合：.env 复制进检出');
+// R-13：默认不注入 .env*（否定式）+ node_modules 链接仍在（肯定式对照）
+ok(!fs.existsSync(path.join(alpha.dir, '.env')), 'R-13：默认不把主区 .env 复制进检出');
 ok(fs.existsSync(path.join(alpha.dir, 'node_modules')), '水合：node_modules 进检出（链接）');
+// R-13：只有显式授权（copyEnv: true）才复制
+const batchEnv = await createWorktrees(repo, ['gamma'], 'envhydrate-22223333', { copyEnv: true });
+const gamma = batchEnv.slots.get('gamma')!;
+ok(fs.existsSync(path.join(gamma.dir, '.env')), 'R-13：显式开启 copyEnv 才复制 .env 进检出');
+ok(
+  fs.readFileSync(path.join(gamma.dir, '.env'), 'utf8').includes('SECRET=1'),
+  'R-13：注入的 .env 内容与主区一致'
+);
+await cleanupWorktrees(batchEnv, new Set());
 
 // ── [2] clean 槽位：无改动即清 ───────────────────────────────────
 {
@@ -326,6 +336,33 @@ const repo2 = makeRepo('conflict');
   const retry = await mergeWorktree(batch5, slot5, 'AddFail');
   ok(retry.kind === 'merged', 'R-15：解除失败条件后同一槽位可正常汇合', JSON.stringify(retry));
   ok(fs.readFileSync(path.join(repo5, 'work.txt'), 'utf8').replace(/\r\n/g, '\n') === 'agent work\n', 'R-15：解除后改动完整进入主区');
+}
+
+// ── [10] R-13：会话列 group_env_hydrate 读写（缺省 NULL / 0 = 不注入）──
+{
+  const id = `env-hydrate-${Date.now()}`;
+  const now = new Date().toISOString();
+  db.createSession({
+    id,
+    title: 'env hydrate',
+    model: '',
+    agent_id: null,
+    sdk_session_id: null,
+    kind: 'group',
+    agent_ids: JSON.stringify(['alpha']),
+    orchestration: 'broadcast',
+    cwd: null,
+    reasoning_effort: null,
+    scenario_id: null,
+    system_prompt: null,
+    created_at: now,
+    updated_at: now,
+  });
+  ok(db.getSession(id)?.group_env_hydrate == null, 'R-13：新建会话 group_env_hydrate 缺省为空（不注入）');
+  db.updateSession(id, { group_env_hydrate: 1 });
+  ok(db.getSession(id)?.group_env_hydrate === 1, 'R-13：updateSession 可落库 group_env_hydrate=1');
+  db.updateSession(id, { group_env_hydrate: 0 });
+  ok(db.getSession(id)?.group_env_hydrate === 0, 'R-13：updateSession 可关闭 group_env_hydrate=0');
 }
 
 // ── 收尾：删临时仓库与残留数据 ───────────────────────────────────

@@ -17,11 +17,13 @@ import {
   notifyModeOf,
   setGroupAvatar,
   setGroupAvatarImage,
+  setGroupEnvHydrate,
   setGroupNickname,
   setGroupRemark,
   setNotifyMode,
   useGroupAvatar,
   useGroupAvatarImage,
+  useGroupEnvHydrate,
   type NotifyMode,
 } from '../sessionFlags';
 import { GroupAvatar, AvatarPickerGrid } from './UserAvatar';
@@ -178,6 +180,8 @@ export function GroupSettingsPanel({
   // A224：群定时任务对话框
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [confirmExit, setConfirmExit] = useState(false);
+  // R-13：并行隔离时是否把主区 .env* 复制进成员检出（默认关；与 sessions.group_env_hydrate 对应）
+  const envHydrate = useGroupEnvHydrate(sessionId);
 
   /**
    * 邀请区是否展开。
@@ -893,6 +897,20 @@ export function GroupSettingsPanel({
             checked={pinned}
             onToggle={() => sessionId && onTogglePin(!pinned)}
           />
+
+          {/* ── R-13：并行隔离环境配置 ──
+              .env* 可能含数据库密码 / 云凭据，默认不复制进成员检出；
+              用户显式打开后才注入，并在本轮 note 里明确告知风险。 */}
+          <div data-group-env-hydrate>
+            <ToggleRow
+              label={t('groupSettings.envHydrate')}
+              checked={envHydrate}
+              onToggle={() => sessionId && setGroupEnvHydrate(sessionId, !envHydrate)}
+            />
+            <p className="tc-hint px-4 pb-3" style={{ marginTop: -6 }}>
+              {t('groupSettings.envHydrateHint')}
+            </p>
+          </div>
 
           {/* ── 群消息设置（四档下拉）──
               notifyMode 的唯一完整展示面。收进群助手/屏蔽只有下拉能给 ——

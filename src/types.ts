@@ -412,6 +412,11 @@ export interface Session {
    */
   autoMerge?: boolean;
   /**
+   * R-13：并行隔离时是否把主区 `.env*` 复制进成员检出。缺键 / false = 不注入（默认）。
+   * 与后端 sessions.group_env_hydrate 一一对应，刷新后必须还原。
+   */
+  groupEnvHydrate?: boolean;
+  /**
    * 群头像预设 id / 自定义图片 URL。与 sessions.group_avatar / group_avatar_image
    * 一一对应；UI 的事实来源是这里，sessionFlags 里的同名键只作即时回显镜像。
    */

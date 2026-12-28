@@ -127,6 +127,7 @@ await mkdir(OUT, { recursive: true });
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2 });
 
+const patches = [];
 await ctx.route('**/api/**', async route => {
   const url = route.request().url();
   const json = o => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
@@ -140,6 +141,9 @@ await ctx.route('**/api/**', async route => {
     return json({ success: true, deleted: 3 });
   }
   if (/\/api\/sessions\/[^/]+$/.test(url)) {
+    if (route.request().method() === 'PATCH') {
+      try { patches.push(route.request().postDataJSON()); } catch { /* 非 JSON 请求体 */ }
+    }
     const id = url.split('/api/sessions/')[1].split('?')[0];
     // 让「消息还没回来」这个瞬间可以被稳定观测（见 [7] 屏闪断言）
     if (messageDelay > 0) await new Promise(r => setTimeout(r, messageDelay));
@@ -311,6 +315,25 @@ ok((await panel.getByText('群头像', { exact: true }).count()) === 0,
   '群头像行内不再重复写「群头像」文字（12-07 去重，整块未删）');
 ok((await panel.locator('[data-group-nickname]').count()) === 1, '昵称是可点击的编辑项');
 ok((await panel.locator('[data-group-remark]').count()) === 1, '群聊备注是可点击的编辑项');
+
+// R-13：.env 注入授权开关（默认关；开启才把主区 .env* 复制进成员检出）
+{
+  const envRow = panel.locator('[data-group-env-hydrate]');
+  ok((await envRow.count()) === 1, '群设置含「注入 .env 配置」开关区');
+  const sw = envRow.locator('[role="switch"]');
+  ok((await sw.count()) === 1, '开关可点（role=switch）');
+  ok((await envRow.getByText('向隔离检出注入 .env 配置', { exact: true }).count()) === 1, '开关有明确文案');
+  ok((await sw.getAttribute('aria-checked')) === 'false', 'R-13：默认关闭（不注入 .env）');
+  const before = patches.length;
+  await sw.click();
+  await page.waitForTimeout(120);
+  ok((await sw.getAttribute('aria-checked')) === 'true', 'R-13：点击后开启');
+  ok(patches.length > before && patches[patches.length - 1]?.groupEnvHydrate === true, 'R-13：开启后 PATCH 带 groupEnvHydrate:true', JSON.stringify(patches[patches.length - 1] ?? null));
+  await sw.click();
+  await page.waitForTimeout(120);
+  ok((await sw.getAttribute('aria-checked')) === 'false', 'R-13：再点关闭');
+  ok(patches[patches.length - 1]?.groupEnvHydrate === false, 'R-13：关闭后 PATCH 带 groupEnvHydrate:false');
+}
 
 // 群成员头像也要有悬停名片（A24 用户要求：这里也要详情弹窗）
 // 与成员栏、通讯录共用同一个 AgentHoverCard —— 三处指向同一份注册表，
