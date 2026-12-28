@@ -12,8 +12,9 @@ import { api } from '../api';
  *
  * 面板只是 `data/permission-rules.json` 的编辑器：裁决在服务端
  * `server/agents/permission-gate.ts`，内置分类器改不了，这里只能追加。
- * 边界要说清：只对 SDK（WorkBuddy）类 Agent 生效 —— CLI/ACP 的工具调用
- * 发生在人家的 harness 里，我们拦不到，UI 上如实标注。
+ * 边界要说清：只作用在**回到本应用代码的回调**上（SDK `canUseTool`、CLI
+ * 双向 `can_use_tool`、ACP `session/request_permission`）—— 不发起这些回调的
+ * 工具与子进程内部行为我们拦不到，各 Agent 的具体边界见能力矩阵三指标。
  *
  * T3-1（P0）：本面板是权限分区三组里的**第一组「自定义规则」**。
  * 机制说明缩成一行 intro，deny/scope 全文收进 ⓘ（T3-2/T3-3）；

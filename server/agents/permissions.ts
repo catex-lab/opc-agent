@@ -24,10 +24,20 @@
  *
  * ## A40 之后新增的一层（`permission-gate.ts`）
  *
- * 危险命令分类器与自定义规则只作用在 **SDK 适配器的 `canUseTool` 回调**上：
- * 那是唯一一个「每次工具调用都回到我们代码里」的位置。CLI / ACP 的子进程
- * 一旦拉起，参数之外的行为我们看不见也拦不住，所以那两类 Agent 的强度
- * 仍以本矩阵的启动参数为准 —— 门禁对它们是**不生效**，不是「也生效」。
+ * 危险命令分类器与自定义规则作用在**每一次回到本应用代码的工具调用回调**上：
+ * SDK 适配器的 `canUseTool`（`adapters/sdkApproval.ts`）、CLI 双向控制请求
+ * （`adapters/cli.ts` 的 `can_use_tool`，走同一个 `evaluateToolCall`）、
+ * 以及 ACP 的 `session/request_permission`（走 `decideAcpToolAccess`）。
+ * 没有发起回调的工具、以及 CLI / ACP 子进程内部自行放行的行为，
+ * 参数之外的我们看不见也拦不住；真正兜底是对方自身的权限档位或 OS 沙箱。
+ *
+ * ## R-10：三指标拆分（与权限模式并列，互不蕴含）
+ *
+ * `toolWhitelist` / `perCallApproval` / `fsSandbox` 分别回答「能否按类别裁工具」、
+ * 「每次调用能否回到本应用审批」、「有无真实 OS/CLI 级文件系统沙箱」。
+ * 三者一律 `=== true` 才算支持，缺省或 false 保守视为不支持并写明依据；
+ * 每条依据必须能在 `--help` 输出、适配器源码或本机实测记录里找到，不凭印象声称。
+ * 未列入本矩阵的 Agent 一律走 `permissionSupportFor()` 的保守兜底。
  */
 
 import type { PermissionMode, PermissionSupport } from './types.js';
@@ -64,8 +74,10 @@ const FULL: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'bypassPermiss
  * Agent id → 能力矩阵。
  * 未列出的 Agent 一律按「不支持任何强制」处理（保守方向：宁可少承诺）。
  *
- * `toolWhitelist` 单独一列，因为「能强制权限模式」和「能按类别裁剪工具」
- * 是两件事 —— 一个 Agent 可能能进只读沙箱，却没有工具级开关。
+ * `toolWhitelist` / `perCallApproval` / `fsSandbox` 单独成列，因为「能强制权限模式」
+ * 与「能按类别裁剪工具」「每次调用都回到本应用审批」「有真实文件系统沙箱」
+ * 是四件不同的事 —— 例如 codex 有 `-s` 沙箱却没有逐次审批回调，
+ * hermes 的审批请求能回到本应用却没有文件系统沙箱。
  */
 const MATRIX: Record<string, PermissionSupport> = {
   // SDK 适配器把 permissionMode 原样交给 SDK，并用 canUseTool 回调做逐次审批
@@ -78,6 +90,10 @@ const MATRIX: Record<string, PermissionSupport> = {
       // 需要拦的是会改磁盘/执行命令的那批工具，而它们恰恰必须走授权回调。
       limitation: '仅对会触发授权的工具生效（只读工具由 SDK 自动放行，不在拦截目标内）',
     },
+    perCallApproval: true,
+    perCallApprovalLimitation: 'SDK canUseTool 回调逐次判权，但只读工具由 SDK 自动放行、不经过回调',
+    fsSandbox: false,
+    fsSandboxLimitation: 'SDK permissionMode + canUseTool 是应用层门禁，不是操作系统级文件系统沙箱',
   },
 
   // definitions.ts 的 geminiApproval() 映射到 --approval-mode。
@@ -96,6 +112,10 @@ const MATRIX: Record<string, PermissionSupport> = {
       // 且本机 gemini 后端不可达（代理拦截），改了无法实测。不声称支持。
       limitation: '`--allowed-tools` 在 gemini 中已标记废弃，且本机不可达无法实测，故未采用',
     },
+    perCallApproval: false,
+    perCallApprovalLimitation: 'CLI 子进程没有逐次回到本应用的审批回调；`-p` 非交互下无法应答审批提示',
+    fsSandbox: false,
+    fsSandboxLimitation: '`--approval-mode` 是 CLI 权限档位，不是可证实的文件系统沙箱隔离',
   },
 
   // 本次新增：映射到 -s/--sandbox（--help 实测 read-only/workspace-write/danger-full-access）
@@ -106,6 +126,10 @@ const MATRIX: Record<string, PermissionSupport> = {
       // codex 只有沙箱级别（管写盘/网络），没有「允许哪些工具」的开关
       limitation: 'codex 只有沙箱级别（-s），没有工具级白名单，只能约束写盘与网络',
     },
+    perCallApproval: false,
+    perCallApprovalLimitation: 'codex exec 没有逐次回到本应用的审批回调，强度由 -s 沙箱档位决定',
+    fsSandbox: true,
+    fsSandboxLimitation: '`-s read-only/workspace-write/danger-full-access` 为 --help 实测；default 不传 -s，交给 codex 自身默认策略',
   },
 
   // qodercli 1.1.73 --help 实测 `--permission-mode` 五值：
@@ -130,6 +154,10 @@ const MATRIX: Record<string, PermissionSupport> = {
       limitation:
         'CLI 通道没有 canUseTool 回调，工具调用由 qodercli 内部处理；适配器层无法按场景类别做白名单拦截',
     },
+    perCallApproval: false,
+    perCallApprovalLimitation: 'CLI 通道没有 canUseTool 回调，工具调用由 qodercli 内部处理',
+    fsSandbox: false,
+    fsSandboxLimitation: 'CLI 仅 `--permission-mode dont_ask`（近似只读）而非沙箱级保证',
   },
 
   // 国内版：与国际版同一套 CLI 参数，**但本机没有 CN 账号，运行期未实测**。
@@ -142,6 +170,10 @@ const MATRIX: Record<string, PermissionSupport> = {
       limitation:
         'CLI 通道没有 canUseTool 回调；CN 通道未实测',
     },
+    perCallApproval: false,
+    perCallApprovalLimitation: 'CLI 通道没有 canUseTool 回调；CN 通道未实测',
+    fsSandbox: false,
+    fsSandboxLimitation: '与国际版同一套 CLI 通道（无沙箱级参数）；本机无 CN 账号未实测',
   },
 
   opencode: {
@@ -152,6 +184,10 @@ const MATRIX: Record<string, PermissionSupport> = {
       enforced: false,
       limitation: 'opencode 没有工具级开关（`opencode run --help` 实测无相关参数）',
     },
+    perCallApproval: false,
+    perCallApprovalLimitation: 'opencode run 没有逐次回到本应用的审批回调',
+    fsSandbox: false,
+    fsSandboxLimitation: 'opencode run --help 实测无只读或沙箱参数',
   },
 
   hermes: {
@@ -164,6 +200,10 @@ const MATRIX: Record<string, PermissionSupport> = {
       // 但「不发起授权请求」的工具（如纯思考）无从拦截。
       limitation: '仅对发起 session/request_permission 的工具生效',
     },
+    perCallApproval: true,
+    perCallApprovalLimitation: '仅对发起 session/request_permission 的工具生效；不发起该请求的工具无从拦截',
+    fsSandbox: false,
+    fsSandboxLimitation: 'ACP 没有文件系统沙箱参数，工具放行取决于 Hermes 自身策略',
   },
 
   // claude 2.1.291 --help 实测：--permission-mode 有 acceptEdits / auto /
@@ -182,6 +222,10 @@ const MATRIX: Record<string, PermissionSupport> = {
       limitation:
         'argv 无法表达「一个工具都不许」（空名单跳过 --allowedTools，由只读模式兜底）；["tools"] 按语义不限制；运行期未真实验证（本机未登录）',
     },
+    perCallApproval: true,
+    perCallApprovalLimitation: 'CLI 双向 can_use_tool 请求回到本应用判权（`adapters/cli.ts`）；未发起该请求的工具不经过本应用；运行期未真实验证',
+    fsSandbox: false,
+    fsSandboxLimitation: '--permission-mode 是权限档位而非 OS 级文件系统沙箱；运行期未真实验证（本机未登录）',
   },
 
   // agy 1.1.20 `--help` + 官方 headless 文档实测四档全落地：
@@ -199,6 +243,10 @@ const MATRIX: Record<string, PermissionSupport> = {
       limitation:
         'agy 的工具白名单只能写在 ~/.gemini/antigravity-cli/settings.json 的 permissions.allow 里，argv 无法按场景传入',
     },
+    perCallApproval: false,
+    perCallApprovalLimitation: 'headless 下 default=request-review 由 agy 自行 soft-deny，没有逐次回到本应用的审批回调',
+    fsSandbox: false,
+    fsSandboxLimitation: '--mode plan 是权限档位，未实测到 OS 级文件系统沙箱',
   },
 
   // pi 0.82.1 `--help` 实测：有 --tools / --exclude-tools（工具名白名单）与
@@ -213,6 +261,10 @@ const MATRIX: Record<string, PermissionSupport> = {
       limitation:
         'pi 的 --tools 收的是工具名，与场景类别（file/shell/search）的映射未实测，不声称支持',
     },
+    perCallApproval: false,
+    perCallApprovalLimitation: 'pi 只有 --tools / --exclude-tools 白名单参数，没有逐次审批回调',
+    fsSandbox: false,
+    fsSandboxLimitation: 'pi 没有只读沙箱（plan 模式依赖可选扩展）',
   },
 
   // B3（2026-12-10）：kimi 已 ACP 化（kind: 'acp'，CLI argv 通道退役）。
@@ -228,6 +280,28 @@ const MATRIX: Record<string, PermissionSupport> = {
       enforced: false,
       limitation: 'kimi 没有 argv 级工具白名单（审批与放行规则在其配置文件里）',
     },
+    perCallApproval: false,
+    perCallApprovalLimitation: 'ACP 通道可回 session/request_permission，但 kimi 是否逐次发起该请求未经实机验证，保守不承诺',
+    fsSandbox: false,
+    fsSandboxLimitation: 'ACP 未提供文件系统沙箱参数；只读落地同样未经实机验证',
+  },
+
+  // 2026-12-21 本机 A 级实测（devin 3000.17.27）：ACP mode 可下发
+  // accept-edits/smart/ask/plan/bypass，但 accept-edits 下写操作**不触发**
+  // session/request_permission（审批靠 mode，而非逐次弹卡）—— R-10 的直接证据。
+  // enforced 仍不声称：mode 下发成功不等于 OS 级读写约束经实测。
+  'devin-cli': {
+    enforced: [],
+    limitation:
+      'Devin 的写操作审批靠 ACP mode（accept-edits 下不触发逐次权限请求）；mode 下发已实测，但未逐项验证只读落地',
+    toolWhitelist: {
+      enforced: false,
+      limitation: 'ACP 白名单只对发起 session/request_permission 的工具生效；Devin accept-edits 下写操作不触发该请求',
+    },
+    perCallApproval: false,
+    perCallApprovalLimitation: '本机实测 accept-edits 下写操作不触发 session/request_permission（审批靠 mode 而非逐次弹卡）',
+    fsSandbox: false,
+    fsSandboxLimitation: 'ACP 未提供 OS 级文件系统沙箱，写操作靠 mode 约束',
   },
 };
 

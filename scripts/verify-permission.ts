@@ -29,7 +29,8 @@ import {
   canEnforce,
   describeEnforcementGap,
 } from '../server/agents/permissions.js';
-import { SCENARIOS, enforcementGap, restrictsDangerousTools, isModeGap, supportLimitation, PERMISSION_MODE_LABEL } from '../src/scenarios.js';
+import { SCENARIOS, enforcementGap, restrictsDangerousTools, isModeGap, supportLimitation, PERMISSION_MODE_LABEL, permissionCapabilities } from '../src/scenarios.js';
+import type { PermissionCapabilityKey } from '../shared/scenarios.js';
 import {
   categorizeTool,
   decideToolAccess,
@@ -774,6 +775,83 @@ eq(supportLimitation(undefined), '该 Agent 未声明权限强制能力', 'suppo
   for (const [label, input, zh] of brokenLabels) {
     ok(!permissionLabelContract(input, zh, labels), `反向探针：${label} → 文案契约必须变红`);
   }
+}
+
+// ============= K. R-10：三指标能力拆分（逐次审批 / 文件系统沙箱 / 工具白名单） =============
+section('K. R-10 三指标拆分与依据');
+
+const CAP_KEYS: PermissionCapabilityKey[] = ['toolWhitelist', 'perCallApproval', 'fsSandbox'];
+{
+  const capsOf = (id: string) => permissionCapabilities(permissionSupportFor(id));
+  const capByKey = (id: string) =>
+    Object.fromEntries(capsOf(id).map(x => [x.key, x])) as Record<
+      PermissionCapabilityKey,
+      { key: PermissionCapabilityKey; enforced: boolean; limitation: string }
+    >;
+
+  // K-1 全部 21 家 Agent 都派生出恰好三项；任一项为 false 都必须给出边界说明（不合并、不含糊）
+  for (const def of AGENT_DEFS) {
+    const id = def.descriptor.id;
+    const items = capsOf(id);
+    eq(items.map(x => x.key), CAP_KEYS, `${id} 三指标齐全且顺序固定`);
+    for (const item of items) {
+      ok(typeof item.enforced === 'boolean', `${id} · ${item.key} 是布尔值`);
+      if (!item.enforced) ok(!!item.limitation, `${id} · ${item.key} 未强制时给出依据`, String(item.limitation));
+    }
+  }
+
+  // K-2 指标间不矛盾：能逐次审批回到本应用 ⇒ 能在回调里判白名单；
+  //      声称 OS 级文件系统沙箱 ⇒ 必然能强制只读（plan）。
+  for (const def of AGENT_DEFS) {
+    const id = def.descriptor.id;
+    const support = permissionSupportFor(id);
+    const byKey = capByKey(id);
+    if (support.perCallApproval === true) {
+      ok(byKey.toolWhitelist.enforced === true, `${id}：逐次审批与工具白名单不矛盾`);
+    }
+    if (support.fsSandbox === true) {
+      ok(canEnforce(id, 'plan'), `${id}：文件系统沙箱与只读强制不矛盾`);
+    }
+  }
+
+  // K-3 依据钉死：每条 true/false 都要能被源码或实测证据解释，禁止凭印象声称能力
+  eq(permissionSupportFor('hermes').perCallApproval, true, 'hermes：审批请求回到 OPC（session/request_permission）');
+  eq(permissionSupportFor('hermes').fsSandbox, false, 'hermes：无文件系统沙箱');
+  ok(
+    !!permissionSupportFor('hermes').perCallApprovalLimitation?.includes('session/request_permission'),
+    'hermes：逐次审批的边界写明 session/request_permission'
+  );
+  eq(permissionSupportFor('codex').fsSandbox, true, 'codex：-s 是 --help 实测的文件系统沙箱');
+  eq(permissionSupportFor('codex').perCallApproval, false, 'codex exec：无逐次回到本应用的审批回调');
+  ok(!!permissionSupportFor('codex').fsSandboxLimitation?.includes('-s'), 'codex：沙箱边界写明 -s 参数');
+  eq(permissionSupportFor('workbuddy').perCallApproval, true, 'workbuddy：SDK canUseTool 逐次回到本应用');
+  eq(permissionSupportFor('workbuddy').fsSandbox, false, 'workbuddy：应用层审批不是 OS 文件系统沙箱');
+  eq(permissionSupportFor('devin-cli').perCallApproval, false, 'Devin：accept-edits 实测不触发逐次审批');
+  ok(
+    !!permissionSupportFor('devin-cli').perCallApprovalLimitation?.includes('accept-edits'),
+    'Devin：逐次审批边界写明 accept-edits 实测'
+  );
+  eq(permissionSupportFor('__nope__').perCallApproval, undefined, '未知 Agent 不给逐次审批承诺');
+  eq(permissionSupportFor('__nope__').fsSandbox, undefined, '未知 Agent 不给沙箱承诺');
+  eq(capsOf('__nope__').filter(x => x.enforced).length, 0, '未知 Agent 三指标全关（保守兜底）');
+
+  // K-4 过时注释修正：门禁同时作用于 SDK canUseTool 与 CLI 双向控制，不是「只作用在 SDK」
+  const permSrc = readFileSync(new URL('../server/agents/permissions.ts', import.meta.url), 'utf8');
+  ok(
+    !permSrc.includes('危险命令分类器与自定义规则只作用在'),
+    'permissions.ts 已删去「门禁只作用在 SDK 回调」的过时注释'
+  );
+  ok(/evaluateToolCall\s*\(/.test(stripComments(CLI_SRC)), 'CLI 双向控制确实调用 evaluateToolCall');
+  ok(/evaluateToolCall\s*\(/.test(stripComments(APPROVAL_SRC)), 'SDK 审批桥确实调用 evaluateToolCall');
+
+  // K-5 UI 接线（静态契约，真渲染由 verify:permission-capabilities-ui 守）
+  const newChatSrc = stripComments(readFileSync(new URL('../src/components/NewChatView.tsx', import.meta.url), 'utf8'));
+  ok(/<PermissionCapabilities\b/.test(newChatSrc), '新对话页渲染三指标能力面板');
+  const capsUiSrc = stripComments(readFileSync(new URL('../src/components/PermissionCapabilities.tsx', import.meta.url), 'utf8'));
+  for (const key of CAP_KEYS) {
+    ok(capsUiSrc.includes(key), `能力面板分别展示 ${key} 指标`);
+  }
+  ok(/data-permission-capability=/.test(capsUiSrc), '能力面板带可断言锚点（不合并成单一状态）');
 }
 
 // ============= 结果 =============

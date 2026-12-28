@@ -52,4 +52,18 @@ export interface PermissionSupport {
   deviates?: PermissionMode[];
   /** 工具白名单的强制能力；缺省视为「不能强制」 */
   toolWhitelist?: ToolWhitelistSupport;
+  /**
+   * 逐次审批：每次工具调用能否回到本应用审批（SDK canUseTool / CLI 双向控制 /
+   * ACP session/request_permission）。缺省或 false 一律视为「不能保证逐次审批」。
+   */
+  perCallApproval?: boolean;
+  /** 逐次审批的生效边界（false 或仅对部分工具生效时必填，禁止凭印象声称覆盖全量） */
+  perCallApprovalLimitation?: string;
+  /**
+   * 文件系统沙箱：是否有真实的 OS/CLI 级文件系统隔离（如 codex `-s`），
+   * 而不是「请求对方只读」或应用层审批。缺省或 false 一律视为「没有沙箱」。
+   */
+  fsSandbox?: boolean;
+  /** 文件系统沙箱的生效边界（false 或有限生效时必填） */
+  fsSandboxLimitation?: string;
 }

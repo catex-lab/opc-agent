@@ -224,6 +224,44 @@ export function supportLimitation(support: PermissionSupport | undefined): strin
 }
 
 /**
+ * R-10：把「支持权限控制」拆成三项**独立**指标，逐项展示、逐项给依据。
+ *
+ * 为什么要拆：ACP 的 `session/request_permission` 只对发起授权请求的工具生效；
+ * 把「白名单能拦」说成「逐次审批」「文件系统沙箱」都支持，是过度承诺。
+ * 三项一律 `=== true` 才算支持，缺省/false 一律按「不支持」并附最保守的说明。
+ */
+export type PermissionCapabilityKey = 'toolWhitelist' | 'perCallApproval' | 'fsSandbox';
+
+export interface PermissionCapabilityItem {
+  key: PermissionCapabilityKey;
+  enforced: boolean;
+  /** 不支持或有限生效时的依据；enforced=true 时也可带边界说明 */
+  limitation: string;
+}
+
+export function permissionCapabilities(
+  support: PermissionSupport | undefined
+): PermissionCapabilityItem[] {
+  return [
+    {
+      key: 'toolWhitelist',
+      enforced: support?.toolWhitelist?.enforced === true,
+      limitation: support?.toolWhitelist?.limitation ?? '该 Agent 不支持按类别裁剪工具',
+    },
+    {
+      key: 'perCallApproval',
+      enforced: support?.perCallApproval === true,
+      limitation: support?.perCallApprovalLimitation ?? '该 Agent 未声明逐次审批能力',
+    },
+    {
+      key: 'fsSandbox',
+      enforced: support?.fsSandbox === true,
+      limitation: support?.fsSandboxLimitation ?? '该 Agent 未声明文件系统沙箱',
+    },
+  ];
+}
+
+/**
  * 场景要求的约束，当前 Agent 能否**真的**强制。
  *
  * 返回 `null` 表示能强制（或场景没约束）；否则返回给用户看的提示文案。

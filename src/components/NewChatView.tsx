@@ -6,6 +6,7 @@ import { Model, Agent, PermissionMode } from '../types';
 import { ScenarioTemplate, enforcementGap } from '../scenarios';
 import { AgentAvatar } from './AgentAvatar';
 import { PermissionGapNotice } from './PermissionGapNotice';
+import { PermissionCapabilities } from './PermissionCapabilities';
 import { InfoHint } from './InfoHint';
 import { pickDirectory, hasNativeDialogs } from '../workspace';
 import { useTranslation, type MessageKey } from '../i18n';
@@ -234,6 +235,8 @@ export function NewChatView({
           data 属性供验证脚本定位。
         */}
         <PermissionGapNotice message={permissionGap} />
+        {/* R-10：不把「支持权限控制」合成一句；逐项展示白名单 / 逐次审批 / 文件系统沙箱 */}
+        <PermissionCapabilities support={selectedAgent?.permissionSupport} />
 
         {/* 工作目录 */}
         <div className="mb-6">
