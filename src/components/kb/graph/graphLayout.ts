@@ -402,21 +402,31 @@ export function stepForce(
   const gravityScale = clamp(params.gravity ?? 1, 0.1, 4);
   const boundaryScale = clamp(params.boundaryK ?? 1, 0.1, 5);
   const gap = NODE_GAP * scale;
-  const halfExtents = (node: LayoutNode): { hw: number; hh: number } => {
-    if (node.w !== undefined && node.h !== undefined) return { hw: node.w / 2, hh: node.h / 2 };
-    const c = Math.max(8, node.cr);
-    return { hw: c, hh: c };
-  };
-  for (const node of nodes) {
+  // 性能：半宽半高每步预计算一次（内层双重循环 O(n²) 不再每对分配对象），
+  // 长度计算用 Math.sqrt 代替 Math.hypot（避免 25 万次/步的 hypot 开销），公式语义不变。
+  const count = nodes.length;
+  const hws = new Float64Array(count);
+  const hhs = new Float64Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const node = nodes[i]!;
+    if (node.w !== undefined && node.h !== undefined) {
+      hws[i] = node.w / 2;
+      hhs[i] = node.h / 2;
+    } else {
+      const c = Math.max(8, node.cr);
+      hws[i] = c;
+      hhs[i] = c;
+    }
     node.fx = 0;
     node.fy = 0;
   }
-  for (let i = 0; i < nodes.length; i += 1) {
+  const repelK = params.repel * 24 * repelScale;
+  for (let i = 0; i < count; i += 1) {
     const a = nodes[i]!;
-    const ea = halfExtents(a);
-    for (let j = i + 1; j < nodes.length; j += 1) {
+    const eaHw = hws[i]!;
+    const eaHh = hhs[i]!;
+    for (let j = i + 1; j < count; j += 1) {
       const b = nodes[j]!;
-      const eb = halfExtents(b);
       let dx = b.x - a.x;
       let dy = b.y - a.y;
       let d2 = dx * dx + dy * dy;
@@ -429,18 +439,21 @@ export function stepForce(
       let fx = 0;
       let fy = 0;
       if (d < 560) {
-        const rf = (params.repel * 24 * repelScale) / d2;
+        const rf = repelK / d2;
         fx += (dx / d) * rf;
         fy += (dy / d) * rf;
       }
       // 碰撞：椭圆/矩形归一化距离 q < 1 即重叠，沿归一化梯度推开
-      const sx = ea.hw + eb.hw + gap;
-      const sy = ea.hh + eb.hh + gap;
-      const q = Math.hypot(dx / sx, dy / sy);
-      if (q < 1) {
+      const sx = eaHw + hws[j]! + gap;
+      const sy = eaHh + hhs[j]! + gap;
+      const qx = dx / sx;
+      const qy = dy / sy;
+      const q2 = qx * qx + qy * qy;
+      if (q2 < 1) {
+        const q = Math.sqrt(q2);
         let gx = dx / (sx * sx);
         let gy = dy / (sy * sy);
-        const gl = Math.hypot(gx, gy) || 1;
+        const gl = Math.sqrt(gx * gx + gy * gy) || 1;
         gx /= gl;
         gy /= gl;
         const push = (1 - q) * Math.min(sx, sy) * 0.1;
@@ -458,7 +471,7 @@ export function stepForce(
     const b = link.b;
     const dx = b.x - a.x;
     const dy = b.y - a.y;
-    const d = Math.hypot(dx, dy) || 0.01;
+    const d = Math.sqrt(dx * dx + dy * dy) || 0.01;
     const force = (d - link.dist * scale) * link.strength;
     const ux = dx / d;
     const uy = dy / d;
@@ -467,15 +480,17 @@ export function stepForce(
     b.fx -= ux * force;
     b.fy -= uy * force;
   }
-  for (const node of nodes) {
+  for (let i = 0; i < count; i += 1) {
+    const node = nodes[i]!;
     if (node.pinned || node.id === heldId) continue;
     const gravity =
       (node.type === 'topic' ? DISK_GRAVITY_TOPIC : DISK_GRAVITY_SESSION) * gravityScale;
     node.fx -= node.x * gravity;
     node.fy -= node.y * gravity;
     // 软边界：细胞膜式回弹，超出 R - 节点半宽越多拉得越紧
-    const { hw, hh } = halfExtents(node);
-    const dist = Math.hypot(node.x, node.y);
+    const hw = hws[i]!;
+    const hh = hhs[i]!;
+    const dist = Math.sqrt(node.x * node.x + node.y * node.y);
     const limit = Math.max(0, diskRadius - Math.max(hw, hh));
     if (dist > limit && dist > 0.001) {
       const overshoot = dist - limit;
@@ -495,7 +510,7 @@ export function stepForce(
     }
     node.vx = (node.vx + node.fx * alpha) * 0.86;
     node.vy = (node.vy + node.fy * alpha) * 0.86;
-    const speed = Math.hypot(node.vx, node.vy);
+    const speed = Math.sqrt(node.vx * node.vx + node.vy * node.vy);
     if (speed > maxSpeed) {
       node.vx *= maxSpeed / speed;
       node.vy *= maxSpeed / speed;
