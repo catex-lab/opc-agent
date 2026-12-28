@@ -1471,6 +1471,10 @@ export const zh = {
   'settings.permission.empty': '还没有自定义规则，先走内置分类器 + 逐次弹窗。',
   'settings.permission.footerNote': '规则文件：data/permission-rules.json · 最多 50 条',
   'settings.permission.loadFailed': '读取权限规则失败',
+  'settings.permission.loadErrorBanner': '权限配置文件读取失败，自定义规则当前未生效（内置高危门禁仍然生效）。',
+  'settings.permission.restore': '恢复上一份有效配置',
+  'settings.permission.restored': '已恢复上一份有效配置',
+  'settings.permission.restoreFailed': '恢复失败',
   // 2026-12-05：两行卡片的四个字段标题（不再拿 placeholder 当标签）
   'settings.permission.labelTool': '工具名',
   'settings.permission.labelMatch': '命令 / 路径关键词（可空）',

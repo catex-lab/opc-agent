@@ -199,6 +199,13 @@ ok(r.loadPermissionRules().length === 0, '文件不存在 → 空规则，不炸
 {
   writeFileSync(r.PERMISSION_RULES_PATH, '{ 坏 json', 'utf-8');
   ok(r.loadPermissionRules().length === 0, '文件损坏 → 空规则，不阻断启动');
+  const st = r.lastRulesLoad();
+  ok(st.status === 'error' && !!st.error, 'R-11：损坏后 lastRulesLoad 报 error + 错误摘要');
+  ok(readFileSync(r.PERMISSION_RULES_PATH, 'utf8') === '{ 坏 json', 'R-11：损坏文件被保留，不覆盖');
+  ok(existsSync(r.PERMISSION_RULES_BACKUP_PATH), 'R-11：最后一份有效配置备份存在');
+  const restored = r.restoreLastGoodRules();
+  ok(Array.isArray(restored) && restored.length === 2, 'R-11：从备份恢复出损坏前的 2 条规则');
+  ok(r.lastRulesLoad().status === 'ok', 'R-11：恢复后状态回到 ok');
 }
 {
   const many = Array.from({ length: 80 }, (_, i) => ({ tool: `T${i}`, decision: 'deny' }));

@@ -1477,6 +1477,10 @@ export const en: Record<MessageKey, string> = {
   'settings.permission.empty': 'No custom rules; built-in rules and per-call prompts apply.',
   'settings.permission.footerNote': 'Rules file: data/permission-rules.json · up to 50 rules',
   'settings.permission.loadFailed': 'Failed to load permission rules',
+  'settings.permission.loadErrorBanner': 'Failed to read the permission rules file; custom rules are not in effect (the built-in high-risk gate still applies).',
+  'settings.permission.restore': 'Restore last valid config',
+  'settings.permission.restored': 'Restored last valid config',
+  'settings.permission.restoreFailed': 'Restore failed',
   // 2026-12-05: labeled fields for the two-line rule card
   'settings.permission.labelTool': 'Tool name',
   'settings.permission.labelMatch': 'Command / path keyword (optional)',

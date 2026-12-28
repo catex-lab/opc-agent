@@ -20,6 +20,16 @@ import { dataDirPath } from './paths.js';
 import type { PermissionRule } from './agents/permission-gate.js';
 
 export const PERMISSION_RULES_PATH = path.join(dataDirPath, 'permission-rules.json');
+/** R-11：最后一份有效配置备份（主文件损坏时可一键恢复；不覆盖损坏原文） */
+export const PERMISSION_RULES_BACKUP_PATH = `${PERMISSION_RULES_PATH}.last-good`;
+
+export type PermissionRulesLoadStatus = 'missing' | 'ok' | 'error';
+
+export interface PermissionRulesLoadState {
+  status: PermissionRulesLoadStatus;
+  error?: string;
+  at: number;
+}
 
 /** 门禁内建说明：写进 GET 响应，让前端能提示「还有一层你改不了的规则」 */
 export const BUILTIN_NOTE = [
@@ -28,6 +38,24 @@ export const BUILTIN_NOTE = [
 ].join('');
 
 let cache: PermissionRule[] = [];
+/** R-11：明确区分「没有配置文件」「加载成功（可能为空）」「加载失败」，不静默退化 */
+let lastLoad: PermissionRulesLoadState = { status: 'missing', at: 0 };
+
+export function lastRulesLoad(): PermissionRulesLoadState {
+  return { ...lastLoad };
+}
+
+/** 原子写备份（写失败不能影响主流程） */
+function backupRules(rules: readonly PermissionRule[]): void {
+  try {
+    fs.mkdirSync(path.dirname(PERMISSION_RULES_BACKUP_PATH), { recursive: true });
+    const tmp = `${PERMISSION_RULES_BACKUP_PATH}.tmp`;
+    fs.writeFileSync(tmp, `${JSON.stringify(rules, null, 2)}\n`, 'utf-8');
+    fs.renameSync(tmp, PERMISSION_RULES_BACKUP_PATH);
+  } catch (err) {
+    console.warn('[权限规则] 备份写入失败:', (err as Error).message);
+  }
+}
 
 /** 把任意输入收敛成合法规则数组。坏行丢弃而不是整批拒绝。 */
 export function sanitizeRules(input: unknown): PermissionRule[] {
@@ -49,18 +77,24 @@ export function sanitizeRules(input: unknown): PermissionRule[] {
   return out;
 }
 
-/** 读文件并刷新缓存。文件不存在 / 损坏都返回空数组，不让启动失败。 */
+/** 读文件并刷新缓存。文件不存在 / 损坏都返回空数组，不让启动失败；状态如实记录。 */
 export function loadPermissionRules(): PermissionRule[] {
   try {
     if (!fs.existsSync(PERMISSION_RULES_PATH)) {
       cache = [];
+      lastLoad = { status: 'missing', at: Date.now() };
       return cache;
     }
     const parsed = JSON.parse(fs.readFileSync(PERMISSION_RULES_PATH, 'utf-8'));
     cache = sanitizeRules(parsed);
+    lastLoad = { status: 'ok', at: Date.now() };
+    // 成功加载即更新备份：只有「最后一份有效配置」才可用于恢复
+    backupRules(cache);
   } catch (err) {
     console.warn('[权限规则] 读取失败，按空规则处理:', (err as Error).message);
     cache = [];
+    lastLoad = { status: 'error', error: (err as Error).message, at: Date.now() };
+    // 保留损坏文件原文，不覆盖，方便用户手工修复
   }
   return cache;
 }
@@ -73,11 +107,30 @@ export function savePermissionRules(rules: unknown): PermissionRule[] {
   fs.writeFileSync(tmp, `${JSON.stringify(clean, null, 2)}\n`, 'utf-8');
   fs.renameSync(tmp, PERMISSION_RULES_PATH);
   cache = clean;
+  lastLoad = { status: 'ok', at: Date.now() };
+  backupRules(clean);
   return clean;
 }
 
-/** 供门禁同步读取（零 IO）。未加载过时先加载一次。 */
+export function hasRulesBackup(): boolean {
+  return fs.existsSync(PERMISSION_RULES_BACKUP_PATH);
+}
+
+/** R-11：从最后一份有效配置恢复；没有备份或备份损坏时返回 null，不覆盖主文件。 */
+export function restoreLastGoodRules(): PermissionRule[] | null {
+  if (!fs.existsSync(PERMISSION_RULES_BACKUP_PATH)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(PERMISSION_RULES_BACKUP_PATH, 'utf-8'));
+    const clean = sanitizeRules(parsed);
+    return savePermissionRules(clean);
+  } catch (err) {
+    console.warn('[权限规则] 备份损坏，无法恢复:', (err as Error).message);
+    return null;
+  }
+}
+
+/** 供门禁同步读取（零 IO）。未加载过时先加载一次；error 态不反复重读刷 warn。 */
 export function currentPermissionRules(): readonly PermissionRule[] {
-  if (cache.length === 0 && fs.existsSync(PERMISSION_RULES_PATH)) loadPermissionRules();
+  if (lastLoad.status === 'missing') loadPermissionRules();
   return cache;
 }

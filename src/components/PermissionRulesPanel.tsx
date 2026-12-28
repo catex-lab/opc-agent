@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Input, MessagePlugin } from 'tdesign-react';
 import { TcButton } from './TcButton';
 import { EnumSelect } from './EnumSelect';
-import { Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
 import { useTranslation, type MessageKey } from '../i18n';
 import { InfoHint } from './InfoHint';
 import { api } from '../api';
@@ -48,6 +48,11 @@ export function PermissionRulesPanel() {
    * 改过的时候才可点，否则它是一颗会引发误导的假按钮。
    */
   const [snapshot, setSnapshot] = useState<string | null>(null);
+  /** R-11：配置损坏不是「没有规则」——单独呈现异常态与恢复入口 */
+  const [loadStatus, setLoadStatus] = useState<'missing' | 'ok' | 'error'>('ok');
+  const [loadError, setLoadError] = useState('');
+  const [backupAvailable, setBackupAvailable] = useState(false);
+  const [restoring, setRestoring] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -56,12 +61,30 @@ export function PermissionRulesPanel() {
       setRules(j.rules ?? []);
       setNote(j.note ?? '');
       setSnapshot(JSON.stringify(j.rules ?? []));
+      setLoadStatus(j.loadStatus ?? 'ok');
+      setLoadError(j.error ?? '');
+      setBackupAvailable(!!j.backupAvailable);
     } catch {
       MessagePlugin.error(t('settings.permission.loadFailed'));
     } finally {
       setLoading(false);
     }
   }, [t]);
+
+  const restore = async () => {
+    setRestoring(true);
+    try {
+      const r = await api.post('/api/permission-rules/restore');
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || t('settings.permission.restoreFailed'));
+      MessagePlugin.success(t('settings.permission.restored'));
+      await refresh();
+    } catch (e) {
+      MessagePlugin.error((e as Error).message);
+    } finally {
+      setRestoring(false);
+    }
+  };
 
   useEffect(() => {
     void refresh();
@@ -122,11 +145,40 @@ export function PermissionRulesPanel() {
         />
       </div>
 
+      {/* R-11：配置损坏要有明确的异常态，不能退化成「还没有规则」 */}
+      {loadStatus === 'error' && (
+        <div
+          data-permission-rules-error
+          className="mb-3 flex items-start gap-1.5 rounded-lg px-3 py-2 text-caption"
+          style={{
+            backgroundColor: 'var(--td-warning-color-1)',
+            color: 'var(--tc-warning-text)',
+            border: '1px solid var(--td-warning-color-2)',
+          }}
+        >
+          <AlertTriangle size={14} className="mt-[1px] flex-shrink-0" />
+          <div className="min-w-0 flex-1">
+            <div>{t('settings.permission.loadErrorBanner')}</div>
+            {loadError && <div className="mt-1">{loadError}</div>}
+            {backupAvailable && (
+              <TcButton
+                className="mt-2"
+                loading={restoring}
+                data-permission-rules-restore
+                onClick={() => void restore()}
+              >
+                {t('settings.permission.restore')}
+              </TcButton>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* T3-1：组一标题。 */}
       <h3 className="tc-settings-group-title">{t('settings.permission.groupRules')}</h3>
 
       <div className="space-y-3">
-        {rules.length === 0 && !loading && (
+        {rules.length === 0 && !loading && loadStatus !== 'error' && (
           <p className="text-body" style={{ color: 'var(--tc-type-help-color)' }}>
             {t('settings.permission.empty')}
           </p>

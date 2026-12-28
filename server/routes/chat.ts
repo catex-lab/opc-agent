@@ -11,7 +11,7 @@ import { v4 as uuidv4 } from "uuid";
 import * as db from "../db.js";
 import { startSseHeartbeat } from "../sse-heartbeat.js";
 import { createSseWriter } from "../sse-write.js";
-import { BUILTIN_NOTE, PERMISSION_RULES_PATH, loadPermissionRules, savePermissionRules } from "../permission-rules.js";
+import { BUILTIN_NOTE, PERMISSION_RULES_PATH, hasRulesBackup, lastRulesLoad, loadPermissionRules, restoreLastGoodRules, savePermissionRules } from "../permission-rules.js";
 import { type RunEvent } from "../../shared/blocks.js";
 import { parsePermissionBody } from "../../shared/permissions.js";
 import { runHub } from "../run-hub.js";
@@ -569,13 +569,36 @@ app.post("/api/memory/reindex", (_req, res) => {
   }
 });
 
-/** 权限规则读取（A40）。 */
+/** 权限规则读取（A40）。R-11：明确区分「没有配置 / 加载成功 / 加载失败」。 */
 app.get("/api/permission-rules", (_req, res) => {
   try {
-    res.json({ rules: loadPermissionRules(), note: BUILTIN_NOTE, path: PERMISSION_RULES_PATH });
+    const rules = loadPermissionRules();
+    const state = lastRulesLoad();
+    res.json({
+      rules,
+      note: BUILTIN_NOTE,
+      path: PERMISSION_RULES_PATH,
+      loadStatus: state.status,
+      ...(state.error ? { error: state.error } : {}),
+      backupAvailable: hasRulesBackup(),
+    });
   } catch (error: any) {
     console.error("[PermissionRules] read error:", error);
     res.status(500).json({ error: error?.message || "读取权限规则失败" });
+  }
+});
+
+/** R-11：从最后一份有效配置恢复（损坏文件保留在磁盘，恢复走原子写覆盖）。 */
+app.post("/api/permission-rules/restore", (_req, res) => {
+  try {
+    const rules = restoreLastGoodRules();
+    if (!rules) {
+      return res.status(400).json({ error: "没有可用的备份配置" });
+    }
+    res.json({ ok: true, rules });
+  } catch (error: any) {
+    console.error("[PermissionRules] restore error:", error);
+    res.status(500).json({ error: error?.message || "恢复权限规则失败" });
   }
 });
 
