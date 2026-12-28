@@ -67,7 +67,7 @@ import {
   savedBaseUrlFor,
 } from '../server/agent-credentials.js';
 import { hasCredentialRef } from '../server/credential-ref.js';
-import { codexBaseUrlConfigArgs } from '../server/codex-launch.js';
+import { codexBaseUrlConfigArgs, codexModelProviderConfigArgs } from '../server/codex-launch.js';
 import { clearKnownSecrets, knownSecretCount, redactKnownSecrets } from '../server/secret-registry.js';
 import { resolveSdkRuntime } from '../server/agents/sdkRuntime.js';
 import { allAgentDefs, isRetiredAgentId } from '../server/agents/definitions.js';
@@ -630,6 +630,12 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
   eq(codexBaseUrlConfigArgs('https://x.example.com/v1" ; echo pwn'), [], 'Codex 参数：含引号/空格拒绝注入');
   eq(codexBaseUrlConfigArgs('https://x.example.com/v1\nopenai_api_key=leak'), [], 'Codex 参数：含换行拒绝注入');
   eq(codexBaseUrlConfigArgs('https://x.example.com/v1///'), ['-c', 'openai_base_url="https://x.example.com/v1"'], 'Codex 参数：尾斜杠归一化');
+  // ③b Codex provider 注入（通道配置只写 provider 表，provider 由启动参数按本轮模型指定）
+  eq(codexModelProviderConfigArgs('opc-ch-abc123'), ['-c', 'model_provider="opc-ch-abc123"'], 'Codex provider 参数：生成 -c model_provider');
+  eq(codexModelProviderConfigArgs(''), [], 'Codex provider 参数：空值不发参数');
+  eq(codexModelProviderConfigArgs('   '), [], 'Codex provider 参数：空白不发参数');
+  eq(codexModelProviderConfigArgs('opc-ch-x"; echo pwn'), [], 'Codex provider 参数：含引号/空格拒绝注入');
+  eq(codexModelProviderConfigArgs('opc-ch-x\nmodel=leak'), [], 'Codex provider 参数：含换行拒绝注入');
 
   // SDK 多账号存储也加密（sdk-accounts.json 不再明文）
   const acc = createSdkAccount('codex', {
@@ -703,7 +709,11 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
   // ③ Codex 两条路
   ok(codexAppSrc.includes('codexBaseUrlConfigArgs(savedBaseUrlFor('), '前置断裂③：Codex app-server 用 -c 参数注入地址');
   ok(codexAppSrc.includes("'app-server', ...configArgs"), '前置断裂③：启动参数排在 app-server 之后');
+  ok(codexAppSrc.includes('codexModelProviderConfigArgs('), '前置断裂③：Codex app-server 按本轮模型注入 model_provider');
+  ok(codexAppSrc.includes('channelProviderKeyForModel('), '前置断裂③：Codex app-server 的 provider 判据来自通道模型归属');
   ok(codexSdkSrc.includes('savedBaseUrlFor(') && codexSdkSrc.includes('baseUrl'), '前置断裂③：Codex SDK 路传 baseUrl');
+  ok(codexSdkSrc.includes('channelProviderKeyForModel(') && codexSdkSrc.includes('model_provider: providerKey'),
+    '前置断裂③：Codex SDK 路按本轮模型注入 model_provider（config 覆盖）');
   ok(codexSdkSrc.includes('env: childEnv'), '安全：Codex SDK 路传净化后的 env（不裸继承 process.env）');
 
   // 输出侧脱敏接线

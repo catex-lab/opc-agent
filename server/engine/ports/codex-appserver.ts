@@ -48,7 +48,8 @@ import { codexSandboxFor } from '../../agents/permissions.js';
 import { killProcessTree } from '../../agents/probe.js';
 import { sdkAccountEnvFor } from '../../sdk-accounts.js';
 import { agentSpawnEnv, savedBaseUrlFor } from '../../agent-credentials.js';
-import { codexBaseUrlConfigArgs } from '../../codex-launch.js';
+import { codexBaseUrlConfigArgs, codexModelProviderConfigArgs } from '../../codex-launch.js';
+import { channelProviderKeyForModel } from '../../model-channels.js';
 import { normalizePermissionOptions, type PermissionOption } from '../../../shared/permissions.js';
 import type { ScenarioTool } from '../../../shared/scenarios.js';
 import {
@@ -283,7 +284,9 @@ export class CodexAppServerPort implements AgentPort {
   }
 
   async open(ctx: OpenContext): Promise<PortSession> {
-    const child = this.spawnChild ? this.spawnChild() : this.spawnViaBinary();
+    const child = this.spawnChild
+      ? this.spawnChild()
+      : this.spawnViaBinary(channelProviderKeyForModel(this.agentId, ctx.model));
     this.child = child;
     this.exitPromise = new Promise<void>(resolve => {
       child.once('exit', () => resolve());
@@ -662,7 +665,7 @@ export class CodexAppServerPort implements AgentPort {
     return this.exitPromise;
   }
 
-  private spawnViaBinary(): ChildProcessWithoutNullStreams {
+  private spawnViaBinary(providerKey?: string | null): ChildProcessWithoutNullStreams {
     const bin = this.binPath ?? bundledBinary();
     if (!bin) {
       throw new PortError('Codex 运行组件未就绪（找不到 codex 可执行文件）', false, 'not_installed');
@@ -670,7 +673,12 @@ export class CodexAppServerPort implements AgentPort {
     const accountEnv = sdkAccountEnvFor(this.agentId);
     // 模型通道 / 设置页保存的 base_url 走启动参数（新版 Codex 只认 Responses 协议，
     // 且地址由配置键 openai_base_url 决定；旧的环境变量注入已失效）。
-    const configArgs = codexBaseUrlConfigArgs(savedBaseUrlFor(this.agentId));
+    // 本轮模型属于已写配置的通道时再补 `-c model_provider="opc-<id>"`：
+    // config.toml 只写 provider 表、不写顶层键（见 channel-writers codex 分支注释）。
+    const configArgs = [
+      ...codexBaseUrlConfigArgs(savedBaseUrlFor(this.agentId)),
+      ...codexModelProviderConfigArgs(providerKey),
+    ];
     return spawn(bin, ['app-server', ...configArgs], {
       cwd: process.cwd(),
       // 统一走 agentChildEnv 出口：剔除本机 token / 别家 Key / CDP 等敏感变量，

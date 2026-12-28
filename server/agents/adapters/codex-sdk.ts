@@ -35,6 +35,7 @@
 
 import fs from 'node:fs';
 import { agentSpawnEnv, credentialLookupEnv, savedBaseUrlFor } from '../../agent-credentials.js';
+import { channelProviderKeyForModel } from '../../model-channels.js';
 import { normalizeSessionCapabilities, type CapabilityDecl, type CapabilityInput } from '../../../shared/agent-capabilities.js';
 import { injectionDeclFor } from '../../extensions/targets.js';
 import path from 'node:path';
@@ -320,10 +321,16 @@ export class CodexSdkAdapter implements AgentProvider {
           if (typeof v === 'string') childEnv[k] = v;
         }
         const baseUrl = savedBaseUrlFor(this.descriptor.id);
+        // 模型通道：config.toml 只写 [model_providers.opc-<id>] 表，不再写顶层
+        // model_provider/model（否则用户顶层键被表头吞掉，Codex 报 is ignored）。
+        // 本轮选的是通道模型时用 --config 把 provider 指到受管表；普通模型不覆盖，
+        // 沿用用户自己的 Codex 配置。
+        const providerKey = channelProviderKeyForModel(this.descriptor.id, ctx.model);
         const codex = new Codex({
           ...bundledPathOption(),
           env: childEnv,
           ...(baseUrl ? { baseUrl } : {}),
+          ...(providerKey ? { config: { model_provider: providerKey } } : {}),
         });
         // 续接时**不传** sandboxMode：`codex exec resume` 没有这个选项，
         // 传了只会让续接失败；沿用创建会话时的沙箱（与 CLI 通道一致）。

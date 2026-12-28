@@ -52,8 +52,28 @@ export function hasMarkedSection(text: string, channelId?: string): boolean {
 export type MarkPlacement = 'start' | 'end';
 
 /**
+ * TOML 顶层键区（第一个 `[table]` / `[[array]]` 表头之前）的结束偏移。
+ * 顶层键只能出现在任何表头之前；若把带表头的块拼到文件最前面，原文件的顶层键
+ * 会被解析成该表的子键（Codex 2026-12-28 实锤：用户 model / notify 被吞）。
+ */
+function tomlPreambleEnd(text: string): number {
+  const re = /[^\n]*(?:\n|$)/g;
+  let end = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) && m[0] !== '') {
+    const trimmed = m[0].trim();
+    if (trimmed.startsWith('[')) break;
+    end = m.index + m[0].length;
+  }
+  return end;
+}
+
+/**
  * 在 TOML 文件里插入/替换某通道的标记段。
- * `start` 用于需要顶层键先于任何 `[table]` 的格式（Codex）；`end` 用于纯表定义（Kimi / Grok）。
+ * `start`：插在**原文件顶层键区之后、第一个表头之前**（没有表头就追加到末尾）——
+ *   块里若带顶层键，它们仍留在顶层；块里若带表头，也不会吞掉用户原有顶层键。
+ *   注意：调用方不得写出与用户原有顶层键同名的键（TOML 重复键会解析失败）。
+ * `end`：追加到文件末尾，用于纯表定义（Codex / Kimi / Grok）。
  * 幂等：同 id 段已存在时先摘除再插入。
  */
 export function upsertMarkedSection(
@@ -67,7 +87,13 @@ export function upsertMarkedSection(
   const block = `${beginMark(channelId)}\n${cleanBody}\n${endMark(channelId)}\n`;
   const eol = base.includes('\r\n') ? '\r\n' : '\n';
   const normalizedBlock = eol === '\r\n' ? block.replace(/\n/g, '\r\n') : block;
-  if (placement === 'start') return normalizedBlock + base;
+  if (placement === 'start') {
+    const at = tomlPreambleEnd(base);
+    const head = base.slice(0, at);
+    const tail = base.slice(at);
+    const sep = head && !head.endsWith('\n') ? eol : '';
+    return head + sep + normalizedBlock + tail;
+  }
   const trimmed = base.replace(/\s*$/, '');
   return trimmed ? `${trimmed}${eol}${eol}${normalizedBlock}` : normalizedBlock;
 }

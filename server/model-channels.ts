@@ -64,6 +64,7 @@ import {
   writtenTargetsOf,
   type WriteChannelInput,
 } from './channel-writers.js';
+import { managedKey } from './channel-writer-formats.js';
 
 export interface ModelChannelRecord {
   id: string;
@@ -968,6 +969,36 @@ export function channelModelEntriesFor(agentId: string): Array<{
     source: `模型通道 · ${channel.name}`,
     agentIds: [agentId],
   }));
+}
+
+/**
+ * 本轮会话模型属于该 Agent **已写配置**的生效通道时，返回对方配置里受管
+ * provider 的键（`opc-<channelId>`）；不是通道模型 / 通道没写配置返回 null。
+ *
+ * 用途：Codex 的通道配置只写 `[model_providers.opc-<id>]` 表、不写顶层
+ * `model_provider`（见 channel-writers codex 分支注释），provider 由会话启动
+ * 参数 `-c model_provider="opc-<id>"` 按本轮模型指定 —— 这里就是那条判据。
+ * 只有写过的通道才有 provider 表可指，没写过时返回 null，让调用方走
+ * `-c openai_base_url` + `OPENAI_API_KEY` 的第一期启动参数路。
+ */
+export function channelProviderKeyForModel(
+  agentId: string,
+  model: string | undefined | null
+): string | null {
+  const m = String(model ?? '').trim();
+  if (!m || !channelTarget(agentId)) return null;
+  const store = readStore();
+  const channel = store.channels
+    .filter(
+      ch =>
+        ch.apiKey.trim() &&
+        ch.baseUrl.trim() &&
+        channelAppliesTo(ch, agentId) &&
+        Boolean(writtenTargetsOf(ch.id)[agentId])
+    )
+    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  if (!channel) return null;
+  return channel.models.includes(m) ? managedKey(channel.id) : null;
 }
 
 /** 是否已存在提供该变量名的通道 / 工具 Key（凭据闸查询用，只回布尔）。 */

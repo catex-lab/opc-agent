@@ -24,3 +24,20 @@ export function codexBaseUrlConfigArgs(baseUrl: string | undefined | null): stri
   if (UNSAFE_URL_CHARS.test(url)) return [];
   return ['-c', `openai_base_url="${url}"`];
 }
+
+/** provider 键只允许受管命名空间字符（`opc-ch-<hex>`），其余一律不发参数 */
+const SAFE_PROVIDER_KEY = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * 生成 `-c model_provider="opc-ch-xxx"` 启动参数：本轮选中的是模型通道模型时，
+ * 把 provider 指到 `~/.codex/config.toml` 里受管的 `[model_providers.opc-ch-xxx]` 表。
+ *
+ * 为什么不写进 config.toml 顶层（2026-12-28 修）：顶层键会被表头吞掉
+ * （见 channel-writers codex 分支注释），且会改掉用户单独开 Codex 的默认配置。
+ * 空值 / 非法字符返回空数组（一个参数都不发，保持原行为）。
+ */
+export function codexModelProviderConfigArgs(providerKey: string | undefined | null): string[] {
+  const key = String(providerKey ?? '').trim();
+  if (!key || !SAFE_PROVIDER_KEY.test(key)) return [];
+  return ['-c', `model_provider="${key}"`];
+}

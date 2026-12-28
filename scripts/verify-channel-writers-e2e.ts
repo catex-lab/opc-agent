@@ -54,8 +54,13 @@ const CODEX_EXE =
 
 /** 只读命令候选：第一个有有效输出的用于判定，绝不发真实补全请求。 */
 const COMMANDS: Record<string, Array<[string, string[]]>> = {
-  // doctor 会触发被本机安全策略拦截的 sc.exe；debug 子命令是纯只读配置渲染
-  codex: [[CODEX_EXE, ['debug', 'prompt-input']], [CODEX_EXE, ['debug', 'models']]],
+  // doctor 会触发被本机安全策略拦截的 sc.exe；debug 子命令是纯只读配置渲染。
+  // 2026-12-28：Codex 通道配置只写 provider 表（不写顶层 model_provider），
+  // 按会话启动参数同款口径带 `-c model_provider="opc-<id>" -m <模型>` 验证 CLI 能读。
+  codex: [
+    [CODEX_EXE, ['-c', 'model_provider="%PROVIDER%"', '-m', PROBE_MODEL, 'debug', 'prompt-input']],
+    [CODEX_EXE, ['-c', 'model_provider="%PROVIDER%"', '-m', PROBE_MODEL, 'debug', 'models']],
+  ],
   opencode: [['opencode', ['models']]],
   deveco: [['deveco', ['models']]],
   pi: [['pi', ['list']]],

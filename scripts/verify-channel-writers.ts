@@ -39,12 +39,14 @@ import {
   writtenTargetsOf,
   type WriterSpec,
 } from '../server/channel-writers.js';
-import { beginMark, endMark, stripMarkedSection } from '../server/channel-writer-formats.js';
+import { beginMark, endMark, stripMarkedSection, upsertMarkedSection } from '../server/channel-writer-formats.js';
+import { codexModelProviderConfigArgs } from '../server/codex-launch.js';
 import { initCredentialCrypto } from '../server/credential-crypto.js';
 import {
   __resetModelChannelCache,
   channelEnvFor,
   channelModelEntriesFor,
+  channelProviderKeyForModel,
   channelWriteFileEnvFor,
   createChannel,
   deleteChannel,
@@ -186,7 +188,15 @@ function writeInitial(file: string, text: string): void {
     ok(serialized.includes(ref), `渲染 ${spec.agentId}：引用变量名存在`);
     if (rendered.tomlBody !== undefined) {
       ok(rendered.tomlBody.includes(channel.baseUrl), `渲染 ${spec.agentId}：地址存在`);
-      ok(rendered.tomlBody.includes('model-a'), `渲染 ${spec.agentId}：首个模型存在`);
+      if (spec.agentId === 'codex') {
+        // Codex 只写 provider 表（模型由会话 `-m` / `-c model_provider` 指定，不写进配置）
+        ok(
+          rendered.tomlBody.includes(`[model_providers.opc-${channel.id}]`),
+          `渲染 ${spec.agentId}：受管 provider 表存在`
+        );
+      } else {
+        ok(rendered.tomlBody.includes('model-a'), `渲染 ${spec.agentId}：首个模型存在`);
+      }
     } else {
       const obj: Record<string, unknown> = {};
       rendered.patch!(obj);
@@ -399,6 +409,88 @@ function hasMarkFor(text: string, id: string): boolean {
   return text.includes(beginMark(id)) && text.includes(endMark(id));
 }
 
+/** 逐行扫 TOML：返回首个 `key =` 所在表名（顶层为 ''，找不到为 null）。 */
+function tomlSectionOfKey(text: string, key: string): string | null {
+  let section = '';
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const header = /^\[\[?([^\]]+)\]\]?$/.exec(line);
+    if (header) {
+      section = header[1].trim();
+      continue;
+    }
+    const kv = /^([A-Za-z0-9_.-]+)\s*=/.exec(line);
+    if (kv && kv[1] === key) return section;
+  }
+  return null;
+}
+
+// ════════════════════════════════════════════════════════════════
+// [3b] Codex 顶层键不被表头吞掉（2026-12-28 修）
+//   旧实现用 placement:'start' 把带 [model_providers.opc-<id>] 表头的块拼到文件
+//   最前面，用户原有顶层键（model / model_reasoning_effort / notify…）全落在表头
+//   之后被解析成该 provider 的子键 —— Codex 逐条报 `is ignored`，用户配置静默失效。
+//   新契约：只追加 provider 表（end），provider 由启动参数 `-c model_provider` 指定。
+// ════════════════════════════════════════════════════════════════
+{
+  const spec = writerSpecOf('codex')!;
+  const channel = channelFor(spec);
+  const key = `opc-${channel.id}`;
+  const rendered = renderManagedContent(spec, channel as never, channelRefEnvName(channel.id));
+  ok((rendered.tomlBody ?? '').startsWith(`[model_providers.${key}]`), '渲染 Codex：块以 provider 表开头（不再写顶层键）');
+  ok(!/^model_provider\s*=/m.test(rendered.tomlBody ?? ''), '渲染 Codex：不写顶层 model_provider（改由启动参数 -c 指定）');
+  ok(!/^model\s*=/m.test(rendered.tomlBody ?? ''), '渲染 Codex：不写顶层 model（不覆盖用户默认模型）');
+  eq(rendered.placement, 'end', '渲染 Codex：provider 表追加到文件末尾');
+
+  const userOriginal = [
+    'model = "user-model"',
+    'model_reasoning_effort = "low"',
+    'notify = ["hook.exe", "turn-ended"]',
+    '',
+    '[desktop]',
+    'appearanceTheme = "system"',
+    '',
+  ].join('\n');
+  const written = renderWriterText(spec, channel as never, userOriginal, {});
+  eq(tomlSectionOfKey(written, 'model'), '', 'Codex 写入后：用户顶层 model 仍在顶层');
+  eq(tomlSectionOfKey(written, 'model_reasoning_effort'), '', 'Codex 写入后：用户顶层 model_reasoning_effort 仍在顶层');
+  eq(tomlSectionOfKey(written, 'notify'), '', 'Codex 写入后：用户顶层 notify 仍在顶层');
+  eq(tomlSectionOfKey(written, 'base_url'), `model_providers.${key}`, 'Codex 写入后：provider 表落在受管段内');
+  ok(
+    written.indexOf('model = "user-model"') < written.indexOf(`[model_providers.${key}]`),
+    'Codex 写入后：用户顶层键在受管表头之前'
+  );
+
+  // 反向探针：旧格式（带表头的块拼在文件最前面）必须被上面的判据抓成「不在顶层」
+  const legacyBlock = [
+    beginMark(channel.id),
+    `model_provider = "${key}"`,
+    'model = "model-a"',
+    `[model_providers.${key}]`,
+    `base_url = "${BASE_URL}"`,
+    endMark(channel.id),
+  ].join('\n') + '\n';
+  const legacyBroken = legacyBlock + userOriginal;
+  eq(tomlSectionOfKey(legacyBroken, 'model_reasoning_effort'), `model_providers.${key}`, '反向探针：旧格式确实把用户顶层 model_reasoning_effort 吞进 provider 表');
+  eq(tomlSectionOfKey(legacyBroken, 'notify'), `model_providers.${key}`, '反向探针：旧格式确实把用户顶层 notify 吞进 provider 表');
+
+  // 旧格式写过的文件再次写入：摘旧块、改新格式，用户顶层键恢复
+  const healed = renderWriterText(spec, channel as never, legacyBroken, {});
+  eq(tomlSectionOfKey(healed, 'model'), '', '旧格式自愈：再次写入后用户顶层 model 回到顶层');
+  eq(tomlSectionOfKey(healed, 'notify'), '', '旧格式自愈：再次写入后用户顶层 notify 回到顶层');
+  ok(!/^model_provider\s*=/m.test(healed), '旧格式自愈：顶层 model_provider 被摘掉');
+  eq(tomlSectionOfKey(healed, 'base_url'), `model_providers.${key}`, '旧格式自愈：新 provider 表存在');
+  eq(renderWriterText(spec, channel as never, healed, {}), healed, '旧格式自愈：再写一次幂等');
+
+  // placement:'start' 原语语义：插在原文件顶层键区之后、首个表头之前（不再拼到文件最前）
+  const withPreamble = upsertMarkedSection('model = "u"\n\n[desktop]\na = 1\n', 'ch-x', '[t]\nb = 2', 'start');
+  ok(withPreamble.indexOf('model = "u"') < withPreamble.indexOf(beginMark('ch-x')), 'placement=start：原文件顶层键仍在块之前');
+  ok(withPreamble.indexOf(beginMark('ch-x')) < withPreamble.indexOf('[desktop]'), 'placement=start：块落在首个表头之前');
+  eq(tomlSectionOfKey(withPreamble, 'model'), '', 'placement=start：用户顶层键不被块内表头吞掉');
+  eq(tomlSectionOfKey(withPreamble, 'b'), 't', 'placement=start：块内表仍生效');
+}
+
 // ════════════════════════════════════════════════════════════════
 // [4] 落盘执行：备份 / 回读 / 回滚 / 删除还原
 // ════════════════════════════════════════════════════════════════
@@ -455,6 +547,7 @@ function hasMarkFor(text: string, id: string): boolean {
   const refNoAuth = channelRefEnvName(noAuth.id);
   ok(!fs.readFileSync(file, 'utf8').includes(refNoAuth), '授权：没带 authorizeWriteFiles 时文件未被改动');
   eq(channelEnvFor('codex')[refNoAuth], undefined, '授权：没写文件时也不注入悬空引用变量');
+  eq(channelProviderKeyForModel('codex', 'gpt-test'), null, '通道模型判定：通道存在但没写配置 → null（不注入 provider）');
   eq(deleteChannel(noAuth.id), true, '前置：无授权通道可删除');
   ok(!deleteChannel('ch-does-not-exist'), '前置：删除不存在的通道返回 false');
 
@@ -476,6 +569,17 @@ function hasMarkFor(text: string, id: string): boolean {
   eq(channelEnvFor('claude')[ref], undefined, '白名单：未勾选的 Claude 拿不到引用变量');
   ok(agentSpawnEnv('claude')[ref] === undefined, '白名单：未勾选 Agent 子进程里连宿主同名变量都被剔除');
   eq(agentSpawnEnv('codex')[ref], FAKE_KEY, '白名单：勾选的 Codex 子进程拿到注入值（非宿主值）');
+  eq(channelProviderKeyForModel('codex', 'gpt-test'), `opc-${ch.id}`, '通道模型判定：已写配置的通道模型 → 受管 provider 键');
+  eq(channelProviderKeyForModel('codex', 'gpt-6-luna'), null, '通道模型判定：非通道模型 → null（不覆盖用户 provider）');
+  eq(channelProviderKeyForModel('codex', undefined), null, '通道模型判定：缺省模型 → null');
+  eq(channelProviderKeyForModel('opencode', 'gpt-test'), null, '通道模型判定：未写配置的 Agent → null');
+  eq(
+    codexModelProviderConfigArgs(`opc-${ch.id}`),
+    ['-c', `model_provider="opc-${ch.id}"`],
+    'Codex provider 注入：生成 -c model_provider 启动参数'
+  );
+  eq(codexModelProviderConfigArgs(''), [], 'Codex provider 注入：空值不发参数');
+  eq(codexModelProviderConfigArgs('opc-ch-x"; echo pwn'), [], 'Codex provider 注入：非法字符拒绝注入');
 
   // 用户手改后删除：只摘受管段，保留用户改动
   fs.appendFileSync(file, '# my own change\n');
@@ -485,6 +589,7 @@ function hasMarkFor(text: string, id: string): boolean {
   ok(!afterDelete.includes(ref), '删除：引用变量被精确摘除');
   ok(!afterDelete.includes(beginMark(ch.id)), '删除：OPC 标记段被摘除');
   eq(Boolean(writtenTargetsOf(ch.id)[spec.agentId]), false, '删除：同步记录清空');
+  eq(channelProviderKeyForModel('codex', 'gpt-test'), null, '通道模型判定：通道删除后 → null');
 
   // 未被用户改动时删除：整文件还原备份（一字节不差）
   writeInitial(file, original);

@@ -342,7 +342,6 @@ export function renderManagedContent(
   refEnvName: string
 ): { tomlBody?: string; placement?: MarkPlacement; patch?: (obj: Record<string, unknown>) => void } {
   const key = managedKey(channel.id);
-  const model = channel.models[0] ?? 'default';
   const error = () => {
     throw new Error(`协议 ${channel.protocols.join('/')} 不适合 ${spec.agentId}`);
   };
@@ -360,11 +359,19 @@ export function renderManagedContent(
 
   switch (spec.agentId) {
     case 'codex':
+      // 只写 provider 表，放文件末尾（与 Kimi / Grok 同款）。
+      // 为什么不再写顶层 `model_provider` / `model`（2026-12-28 修）：
+      // 通道块带 `[model_providers.<key>]` 表头，以前用 `placement:'start'` 拼到
+      // 文件最前面，用户原有的顶层键（model / model_reasoning_effort / notify…）
+      // 就全落在表头之后，被 TOML 解析成该 provider 的子键 —— Codex 逐条报
+      // `model_providers.opc-ch-xxx.model is ignored`，用户的默认模型、推理强度、
+      // notify 钩子静默失效。provider 改由会话启动参数按本轮模型指定：
+      // `-c model_provider="opc-<id>"`（codex-sdk.ts 的 CodexOptions.config /
+      // codex-appserver.ts 的启动参数，判据 channelProviderKeyForModel），
+      // 不碰用户顶层配置，单独开 Codex 仍走用户自己的设置。
       return {
-        placement: 'start',
+        placement: 'end',
         tomlBody: [
-          `model_provider = ${tomlStr(key)}`,
-          `model = ${tomlStr(model)}`,
           `[model_providers.${key}]`,
           `name = ${tomlStr(channel.name)}`,
           `base_url = ${tomlStr(channel.baseUrl)}`,
