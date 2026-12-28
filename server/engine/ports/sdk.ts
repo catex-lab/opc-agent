@@ -48,7 +48,8 @@ import { createStreamTextState } from '../../agents/adapters/streamText.js';
 import { withMemoryContext } from '../../memory.js';
 import { withAnswerLanguage } from '../../answer-language.js';
 import { withExtensionsContext } from '../../extensions/inject.js';
-import { resolveSdkRuntime } from '../../agents/sdkRuntime.js';
+import { expandHome, resolveSdkRuntime, scrubChannelEndpointFromWorkbuddySettings } from '../../agents/sdkRuntime.js';
+import { channelBaseUrlFor, isKnownChannelBaseUrl } from '../../model-channels.js';
 import { applyWorkbuddyProfile } from '../../agents/wbProductProfile.js';
 import { kbMcpServerSpec, KB_MCP_SERVER_NAME } from '../../kb/tool.js';
 import { SDK_PERMISSION_OPTIONS, type PermissionOption } from '../../../shared/permissions.js';
@@ -200,7 +201,14 @@ export class WorkbuddySdkPort implements AgentPort {
     // 放在 send() 里会让前端的答复永远找不到对象。
     const replies = new PendingReplies<PermissionDecision>();
     // 模型通道的 endpoint / Key 只在「本轮模型属于通道」时生效；自带模型回落登录配置。
-    const runtime = resolveSdkRuntime(applyWorkbuddyProfile(this.def.sdk, this.agentId), {
+    const wbSpec = applyWorkbuddyProfile(this.def.sdk, this.agentId);
+    // 自带模型回落登录态前：清掉 WorkBuddy CLI 上次跑通道时写进 settings.json 的
+    // 通道 enterpriseEndpoint（否则认证初始化按通道域读 token，官方登录态恢复被跳过）。
+    if (!channelBaseUrlFor(this.agentId, ctx.model) && wbSpec?.configDir) {
+      const removed = scrubChannelEndpointFromWorkbuddySettings(expandHome(wbSpec.configDir), isKnownChannelBaseUrl);
+      if (removed) console.log(`[WorkBuddy] 已清理 settings.json 里残留的通道 enterpriseEndpoint（${removed}）`);
+    }
+    const runtime = resolveSdkRuntime(wbSpec, {
       endpointOverride: savedBaseUrlFor(this.agentId, ctx.model),
     });
     const accountEnv = sdkAccountEnvFor(this.agentId);

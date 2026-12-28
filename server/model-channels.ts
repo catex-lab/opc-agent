@@ -928,6 +928,14 @@ export function channelEnvNamesFor(agentId: string): string[] {
   return Object.keys(channelEnvFor(agentId));
 }
 
+/** 某 URL 是否是当前通道库里任一通道的 baseUrl（忽略大小写与末尾斜杠）。 */
+export function isKnownChannelBaseUrl(url: string): boolean {
+  const norm = (s: string): string => s.trim().replace(/\/+$/, '').toLowerCase();
+  const target = norm(url);
+  if (!target) return false;
+  return readStore().channels.some(ch => norm(ch.baseUrl) === target);
+}
+
 /** 该 Agent 生效通道的 base_url（没有返回空串）。传 model 时只认拥有该模型的通道。 */
 export function channelBaseUrlFor(agentId: string, model?: string | null): string {
   const store = readStore();

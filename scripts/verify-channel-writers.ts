@@ -29,6 +29,8 @@ import {
   applyChannelWrites,
   channelModelRefOf,
   channelRefEnvName,
+  cleanLegacyDshSettingsText,
+  renderDshPatchRows,
   renderManagedContent,
   renderWriterText,
   resolveWriterFile,
@@ -104,7 +106,10 @@ function sandboxEnv(spec: WriterSpec, tag: string): NodeJS.ProcessEnv {
   fs.mkdirSync(root, { recursive: true });
   return { ...process.env, [spec.homeEnv]: root, USERPROFILE: root, HOME: root };
 }
-function sampleOriginal(format: string): string {
+function sampleOriginal(format: string, agentId?: string): string {
+  if (agentId === 'deepseek-harness') {
+    return '# dsh patch header\n- id: ui-settings\n  name: "@deepseek-ai/dsh-client-ui-settings"\n  config:\n    user: "keep"\n';
+  }
   if (format === 'toml') return 'model = "user-model"\n# keep my settings\n';
   if (format === 'json') return '{\n  "user": "keep"\n}\n';
   return '{\n  // user comment\n  "user": "keep",\n}\n';
@@ -176,7 +181,7 @@ function writeInitial(file: string, text: string): void {
 // ════════════════════════════════════════════════════════════════
 {
   for (const spec of CHANNEL_WRITER_SPECS.filter(
-    s => !['antigravity', 'qwen', 'minimax-code', 'codebuddy-code'].includes(s.agentId)
+    s => !['antigravity', 'qwen', 'minimax-code', 'codebuddy-code', 'deepseek-harness'].includes(s.agentId)
   )) {
     const channel = channelFor(spec);
     const rendered = renderManagedContent(spec, channel as never, channelRefEnvName(channel.id));
@@ -328,20 +333,65 @@ function writeInitial(file: string, text: string): void {
   {
     // pi / deepseek-harness：anthropic-messages 走官方 Anthropic SDK（自己拼 /v1/messages）→ 基址必须剥 /v1；
     // chat 协议走 openai-completions（自己拼 /chat/completions）→ 基址保留 /v1。
-    for (const id of ['pi', 'deepseek-harness'] as const) {
+    for (const id of ['pi'] as const) {
       const spec = writerSpecOf(id)!;
       const obj: Record<string, unknown> = {};
       renderManagedContent(spec, channelFor(spec) as never, channelRefEnvName(CHANNEL_ID)).patch!(obj);
-      const holder = id === 'pi' ? (obj.providers as Record<string, Record<string, unknown>>) : ((obj['llm-pi-ai'] as Record<string, unknown>).providers as Record<string, Record<string, unknown>>);
+      const holder = obj.providers as Record<string, Record<string, unknown>>;
       const managed = holder[key];
       eq(managed.api, 'anthropic-messages', `渲染 ${id}：anthropic 协议走 anthropic-messages`);
       eq(managed.baseUrl ?? managed.baseURL, 'https://channel.example.com', `渲染 ${id}：anthropic-messages 基址剥掉 /v1（否则打 /v1/v1/messages 404）`);
       const objChat: Record<string, unknown> = {};
       renderManagedContent(spec, channelFor(spec, { protocols: ['chat'] }) as never, channelRefEnvName(CHANNEL_ID)).patch!(objChat);
-      const holderChat = id === 'pi' ? (objChat.providers as Record<string, Record<string, unknown>>) : ((objChat['llm-pi-ai'] as Record<string, unknown>).providers as Record<string, Record<string, unknown>>);
+      const holderChat = objChat.providers as Record<string, Record<string, unknown>>;
       eq(holderChat[key].api, 'openai-completions', `渲染 ${id}：chat 通道走 openai-completions`);
       eq(holderChat[key].baseUrl ?? holderChat[key].baseURL, 'https://channel.example.com/v1', `渲染 ${id}：openai-completions 基址保留 /v1`);
     }
+  }
+  {
+    // DSH：写 profiles/acp/cordis.patch.yml（顶层数组 id: llm-pi-ai → config.providers），引用 JSON 数组
+    const spec = writerSpecOf('deepseek-harness')!;
+    ok(spec.configPath.endsWith('cordis.patch.yml') && spec.winRoot === 'userprofile',
+      'DSH 写入目标是 ~/.dsh/profiles/acp/cordis.patch.yml（不再是废弃 settings.yaml）');
+    eq(channelModelRefOf('deepseek-harness', CHANNEL_ID, 'model-a'), `["${key}","model-a"]`,
+      'DSH channelModelRefOf 输出 JSON 数组 ["provider","model"]（AcpPort 能解析出 providerId 下发）');
+    const userRows = YAML.parse(sampleOriginal('yaml', 'deepseek-harness'));
+    // 预置用户自己的 provider 与 llm-pi-ai 行（确认不覆盖用户 provider / 不重置行内其他键）
+    userRows.push({ id: 'llm-pi-ai', name: '@deepseek-ai/dsh-llm-pi-ai', config: { providers: { sensenova: { baseURL: 'https://user-sensenova.example/v1' } } }, extraUserKey: 1 });
+    const withUser = '# dsh patch header\n' + YAML.stringify(userRows);
+    const outA = renderWriterText(spec, channelFor(spec) as never, withUser, {});
+    eq(renderWriterText(spec, channelFor(spec) as never, outA, {}), outA, 'DSH 幂等：带用户 llm-pi-ai 行重复写结果一致');
+    const rowsA = YAML.parse(outA) as Array<Record<string, unknown>>;
+    const llmRow = rowsA.find(r => r.id === 'llm-pi-ai')!;
+    const providersA = (llmRow.config as Record<string, Record<string, Record<string, unknown>>>).providers;
+    ok(Boolean(providersA.sensenova && providersA[`opc-${CHANNEL_ID}`]), 'DSH 写入不覆盖用户 sensenova provider');
+    eq(llmRow.extraUserKey, 1, 'DSH 保留 llm-pi-ai 行内其他字段');
+    ok(rowsA.some(r => r.id === 'ui-settings'), 'DSH 保留其他补丁行（ui-settings）');
+    ok(outA.startsWith('# dsh patch header'), 'DSH 保留文件头 # 注释');
+    const managed = providersA[key];
+    eq(managed.api, 'anthropic-messages', '渲染 deepseek-harness：anthropic 协议走 anthropic-messages');
+    eq(managed.baseURL, 'https://channel.example.com', '渲染 deepseek-harness：anthropic-messages 基址剥 /v1');
+    eq(managed.apiKeyEnv, channelRefEnvName(CHANNEL_ID), 'DSH provider 用 apiKeyEnv 引用变量名');
+    const models = managed.models as Array<Record<string, unknown>>;
+    ok(models.length === 2 && models.every(m => typeof m.contextWindow === 'number' && m.contextWindow > 0), 'DSH models 带正整数 contextWindow');
+    const chatText = renderWriterText(spec, channelFor(spec, { protocols: ['chat'] }) as never, '', {});
+    ok(chatText.includes('openai-completions') && chatText.includes('https://channel.example.com/v1'), 'DSH chat 协议走 openai-completions 且保留 /v1');
+    ok(verifyWrittenText(spec, channelFor(spec) as never, outA).ok, 'DSH 回读校验正常文本通过');
+    ok(!verifyWrittenText(spec, channelFor(spec) as never, outA.replace(key, 'opc-tampered')).ok, '反向探针 DSH：provider 键被改名判红');
+    ok(!verifyWrittenText(spec, channelFor(spec) as never, outA.replace(channelRefEnvName(CHANNEL_ID), 'WRONG_REF')).ok, '反向探针 DSH：apiKeyEnv 被篡改判红');
+    throwsWithError(() => renderDshPatchRows(channelFor(spec) as never, 'foo: bar\n'), '顶层应为 YAML 数组', '反向探针 DSH：非数组根节点拒绝写入');
+    const stripped = stripWriterText(spec, CHANNEL_ID, outA);
+    const strippedProviders = ((YAML.parse(stripped).find((r: Record<string, unknown>) => r.id === 'llm-pi-ai') as Record<string, unknown>).config as Record<string, Record<string, unknown>>).providers;
+    ok(!strippedProviders[key] && Boolean(strippedProviders.sensenova) && stripped.includes('user: keep'), 'DSH 摘除只去本通道 provider，用户 provider 与 ui-settings 不动');
+    // 兼容旧对象格式 settings.yaml 的摘除（不丢旧 llm-pi-ai.providers 键）
+    const legacyObjYaml = YAML.stringify({ 'llm-pi-ai': { providers: { [key]: { apiKeyEnv: 'X' }, sensenova: { baseURL: 'u' } } }, __opcChannels: { [CHANNEL_ID]: { refEnvName: 'X' }, other: { refEnvName: 'Y' } }, user: 'keep' });
+    const legacyStripped = stripWriterText(spec, CHANNEL_ID, legacyObjYaml);
+    ok(!legacyStripped.includes(`opc-${CHANNEL_ID}`) && legacyStripped.includes('sensenova') && legacyStripped.includes('other'), '旧 settings.yaml 摘除：连 llm-pi-ai.providers 受管键一起删且保留其他通道');
+    const cleanedLegacy = cleanLegacyDshSettingsText(legacyObjYaml);
+    ok(!cleanedLegacy.includes(key) && !cleanedLegacy.includes('__opcChannels') && cleanedLegacy.includes('sensenova') && cleanedLegacy.includes('keep'), 'cleanLegacyDshSettingsText 清掉全部受管 provider 与元数据、保留用户内容');
+  }
+  {
+    // hermes / minimax 反向钉住（原循环尾部）
     // 明确不套用剥 /v1 的两家（hermes 自己剥；minimax 的 @ai-sdk/anthropic 要带 /v1）—— 反向钉住别误伤
     eq(writtenBaseUrlFor('hermes', { protocols: ['anthropic'], baseUrl: BASE_URL }), BASE_URL, '契约：hermes 写原值（适配器自行归一）');
     eq(writtenBaseUrlFor('minimax-code', { protocols: ['anthropic'], baseUrl: BASE_URL }), BASE_URL, '契约：minimax-code 保留 /v1（@ai-sdk/anthropic 只拼 /messages）');
@@ -361,7 +411,7 @@ function writeInitial(file: string, text: string): void {
   for (const spec of CHANNEL_WRITER_SPECS.filter(s => s.agentId !== 'antigravity')) {
     const env = sandboxEnv(spec, `render-${spec.agentId}`);
     const channel = channelFor(spec);
-    const original = sampleOriginal(spec.format);
+    const original = sampleOriginal(spec.format, spec.agentId);
     const once = renderWriterText(spec, channel as never, original, env);
     const twice = renderWriterText(spec, channel as never, once, env);
     eq(twice, once, `幂等 ${spec.agentId}：同一通道写两次结果一致`);
@@ -531,11 +581,11 @@ function tomlSectionOfKey(text: string, key: string): string | null {
   initCredentialCrypto({ key: TEST_KEY_HEX, backend: 'test' });
   __resetModelChannelCache();
   __resetCredentialCache();
-  for (const id of ['codex', 'opencode', 'pi', 'hermes', 'qwen', 'copilot-cli', 'codebuddy-code', 'mimo-code', 'minimax-code']) {
+  for (const id of ['codex', 'opencode', 'pi', 'hermes', 'deepseek-harness', 'qwen', 'copilot-cli', 'codebuddy-code', 'mimo-code', 'minimax-code']) {
     const spec = writerSpecOf(id)!;
     const env = sandboxEnv(spec, `apply-${id}`);
     const file = resolveWriterFile(spec, env);
-    const original = sampleOriginal(spec.format);
+    const original = sampleOriginal(spec.format, id);
     writeInitial(file, original);
     const channel = channelFor(spec);
     const results = applyChannelWrites(channel as never, [spec.agentId], env);

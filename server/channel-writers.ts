@@ -104,8 +104,13 @@ export const CHANNEL_WRITER_SPECS: readonly WriterSpec[] = [
     protocols: ['chat', 'anthropic'], refStyle: 'yaml-dollar-brace',
   },
   {
-    agentId: 'deepseek-harness', configPath: 'dsh/settings.yaml', overridePath: 'settings.yaml', homeEnv: 'DSH_HOME',
-    winRoot: 'appdata', posixRoot: 'home', format: 'yaml',
+    /* DSH 的 settings.yaml 是早期一次性导入格式（导入后改名 settings.yaml.imported），
+       家目录是 $DSH_HOME / ~/.dsh（不是 %APPDATA%\dsh）。当前真实生效的是 profile
+       覆盖层 `profiles/acp/cordis.patch.yml`（顶层 YAML 数组、按 id: llm-pi-ai 合并
+       config.providers）——2026-12-29 实测 DSH ACP session/new 的模型选项只来自
+       cordis.patch.yml / bundle 配置，不读 %APPDATA%\dsh\settings.yaml。 */
+    agentId: 'deepseek-harness', configPath: '.dsh/profiles/acp/cordis.patch.yml', overridePath: 'profiles/acp/cordis.patch.yml', homeEnv: 'DSH_HOME',
+    winRoot: 'userprofile', posixRoot: 'home', format: 'yaml',
     protocols: ['chat', 'anthropic'], refStyle: 'yaml-apiKeyEnv',
   },
   {
@@ -190,6 +195,12 @@ export function channelModelRefOf(agentId: string, channelId: string, model: str
     case 'minimax-code':
       // MiniMax Code ACP 的 model 选项值 = `m:<provider>:<model>:u`（本机实测）
       return `m:${key}:${model}:u`;
+    case 'deepseek-harness':
+      /* DSH ACP 模型选项值 = JSON 数组字符串 `["provider","model"]`（session/new
+         configOptions 原值）。返回裸模型名会让 parseModelRouteValue 拿不到 providerId，
+         AcpPort 不进 modelRoute 分支 → 从不调 session/set_config_option → DSH 静默
+         用 cordis.patch.yml 的默认模型（2026-12-29 真机根因）。 */
+      return JSON.stringify([key, model]);
     default:
       return model;
   }
@@ -503,25 +514,7 @@ export function renderManagedContent(
         },
       };
     case 'deepseek-harness':
-      return {
-        patch: obj => {
-          const llm =
-            (obj['llm-pi-ai'] && typeof obj['llm-pi-ai'] === 'object'
-              ? obj['llm-pi-ai']
-              : {}) as Record<string, unknown>;
-          const providers =
-            (llm.providers && typeof llm.providers === 'object' ? llm.providers : {}) as Record<string, unknown>;
-          providers[key] = {
-            api: channel.protocols.includes('anthropic') ? 'anthropic-messages' : 'openai-completions',
-            apiKeyEnv: refEnvName,
-            baseURL: writtenBaseUrlFor('deepseek-harness', channel),
-            models: channel.models.map(m => ({ id: m })),
-          };
-          llm.providers = providers;
-          obj['llm-pi-ai'] = llm;
-          stampMeta(obj, refEnvName);
-        },
-      };
+      throw new Error('deepseek-harness 写 cordis.patch.yml（顶层 YAML 数组），请用 renderWriterText / renderDshPatchRows');
     case 'qwen':
       return {
         patch: obj => {
@@ -661,6 +654,122 @@ function parseStructured(spec: WriterSpec, text: string): Record<string, unknown
   return parseJsonConfig(text);
 }
 
+/* ── DSH：profile 覆盖层 cordis.patch.yml（顶层 YAML 数组）───────────────── */
+
+/** DSH `llm-pi-ai` 模型条目的保守上下文窗口（pi-ai 需要正数 contextWindow 参与压缩阈值计算）。 */
+const DSH_MODEL_CONTEXT_WINDOW = 131072;
+
+function dshProtocolApi(channel: Pick<WriteChannelInput, 'protocols'>): string {
+  if (!channel.protocols.some(p => p === 'chat' || p === 'anthropic')) {
+    throw new Error(`协议 ${channel.protocols.join('/')} 不适合 deepseek-harness`);
+  }
+  return channel.protocols.includes('anthropic') ? 'anthropic-messages' : 'openai-completions';
+}
+
+function dshProviderEntry(channel: WriteChannelInput, refEnvName: string): Record<string, unknown> {
+  return {
+    api: dshProtocolApi(channel),
+    apiKeyEnv: refEnvName,
+    baseURL: writtenBaseUrlFor('deepseek-harness', channel),
+    models: channel.models.map(m => ({ id: m, name: m, contextWindow: DSH_MODEL_CONTEXT_WINDOW })),
+  };
+}
+
+/** 解析 cordis.patch.yml 的顶层数组；空文件返回 []，非数组抛错（触发备份回滚，绝不覆盖用户文件）。 */
+function parseDshPatchRows(text: string): Array<Record<string, unknown>> {
+  if (!text.trim()) return [];
+  const parsed = YAML.parse(text);
+  if (parsed === null || parsed === undefined) return [];
+  if (!Array.isArray(parsed)) {
+    throw new Error('cordis.patch.yml 顶层应为 YAML 数组（非数组结构已拒绝写入并回滚）');
+  }
+  return parsed as Array<Record<string, unknown>>;
+}
+
+/** 保留文件开头的 # 注释头（DSH 自带说明头），其余交给 YAML.stringify。 */
+function stringifyDshRows(rows: Array<Record<string, unknown>>, original: string): string {
+  const eol = original.includes('\r\n') ? '\r\n' : '\n';
+  const headerLines: string[] = [];
+  for (const line of original.split(/\r?\n/)) {
+    if (line.trim().startsWith('#')) headerLines.push(line);
+    else if (!line.trim()) continue;
+    else break;
+  }
+  const body = YAML.stringify(rows, { lineWidth: 0 }).replace(/\n/g, eol);
+  return headerLines.length ? `${headerLines.join(eol)}${eol}${body}` : body;
+}
+
+function findDshLlmRow(rows: Array<Record<string, unknown>>): Record<string, unknown> | undefined {
+  return rows.find(r => r && typeof r === 'object' && r.id === 'llm-pi-ai');
+}
+
+/** 渲染 cordis.patch.yml：只在 `id: llm-pi-ai` 条目下增改 `providers[opc-<id>]`，不动用户其他 provider / 条目 / 默认模型。 */
+export function renderDshPatchRows(channel: WriteChannelInput, original: string): string {
+  const ref = channelRefEnvName(channel.id);
+  const rows = parseDshPatchRows(original).map(r => structuredClone(r));
+  let row = findDshLlmRow(rows);
+  if (!row) {
+    row = { id: 'llm-pi-ai', name: '@deepseek-ai/dsh-llm-pi-ai', config: {} };
+    rows.push(row);
+  }
+  const cfg = (row.config && typeof row.config === 'object' && !Array.isArray(row.config)
+    ? row.config
+    : {}) as Record<string, unknown>;
+  const providers = (cfg.providers && typeof cfg.providers === 'object' && !Array.isArray(cfg.providers)
+    ? cfg.providers
+    : {}) as Record<string, unknown>;
+  providers[managedKey(channel.id)] = dshProviderEntry(channel, ref);
+  cfg.providers = providers;
+  row.config = cfg;
+  if (!row.name) row.name = '@deepseek-ai/dsh-llm-pi-ai';
+  return stringifyDshRows(rows, original);
+}
+
+/** 摘除 DSH 受管 provider：同时兼容新版 cordis.patch.yml（数组）与旧 settings.yaml（对象）。 */
+export function stripDshChannelText(channelId: string, current: string): string {
+  if (!current.trim()) return current;
+  const parsed = YAML.parse(current);
+  const key = managedKey(channelId);
+  if (Array.isArray(parsed)) {
+    const rows = structuredClone(parsed) as Array<Record<string, unknown>>;
+    const row = findDshLlmRow(rows);
+    const providers = (row?.config as Record<string, unknown> | undefined)?.providers as
+      | Record<string, unknown>
+      | undefined;
+    if (providers && typeof providers === 'object') delete providers[key];
+    return stringifyDshRows(rows, current);
+  }
+  if (parsed && typeof parsed === 'object') {
+    const obj = parsed as Record<string, unknown>;
+    const llm = obj['llm-pi-ai'] as Record<string, unknown> | undefined;
+    if (llm?.providers && typeof llm.providers === 'object') {
+      delete (llm.providers as Record<string, unknown>)[key];
+    }
+    stripManagedFromJson(obj, channelId);
+    const eol = current.includes('\r\n') ? '\r\n' : '\n';
+    return YAML.stringify(obj, { lineWidth: 0 }).replace(/\n/g, eol);
+  }
+  return current;
+}
+
+/** 清理旧版写错的 `%APPDATA%\dsh\settings.yaml`：按 `__opcChannels` 记录把 OPC 写过的 provider 与元数据一并摘掉。 */
+export function cleanLegacyDshSettingsText(current: string): string {
+  if (!current.trim()) return current;
+  const obj = YAML.parse(current) as Record<string, unknown> | null;
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return current;
+  const meta = readOpcMeta(obj);
+  for (const channelId of Object.keys(meta)) {
+    const key = managedKey(channelId);
+    const llm = obj['llm-pi-ai'] as Record<string, unknown> | undefined;
+    const providers = llm?.providers as Record<string, unknown> | undefined;
+    if (providers && typeof providers === 'object') delete providers[key];
+    stripManagedFromJson(obj, channelId);
+  }
+  const metaAfter = obj.__opcChannels as Record<string, unknown> | undefined;
+  if (metaAfter && Object.keys(metaAfter).length === 0) delete obj.__opcChannels;
+  return YAML.stringify(obj, { lineWidth: 0 });
+}
+
 /** 渲染写后文本（纯函数，供闸门断言；不触碰磁盘）。 */
 export function renderWriterText(
   spec: WriterSpec,
@@ -668,6 +777,7 @@ export function renderWriterText(
   original: string,
   _env: NodeJS.ProcessEnv = process.env
 ): string {
+  if (spec.agentId === 'deepseek-harness') return renderDshPatchRows(channel, original);
   const ref = channelRefEnvName(channel.id);
   const rendered = renderManagedContent(spec, channel, ref);
   const eol = original.includes('\r\n') ? '\r\n' : '\n';
@@ -689,6 +799,7 @@ export function stripWriterText(
   current: string
 ): string {
   if (spec.format === 'toml') return stripMarkedSection(current, channelId);
+  if (spec.agentId === 'deepseek-harness') return stripDshChannelText(channelId, current);
   const obj = parseStructured(spec, current);
   stripManagedFromJson(obj, channelId);
   return spec.format === 'yaml'
@@ -717,6 +828,28 @@ export function verifyWrittenText(
   if (spec.format === 'toml') {
     const has = hasMarkedSection(written, channel.id);
     return has ? { ok: true } : { ok: false, error: 'TOML 标记段缺失（已回滚）' };
+  }
+  if (spec.agentId === 'deepseek-harness') {
+    try {
+      const rows = parseDshPatchRows(written);
+      const row = findDshLlmRow(rows);
+      const providers = (row?.config as Record<string, unknown> | undefined)?.providers as
+        | Record<string, unknown>
+        | undefined;
+      const entry = providers?.[managedKey(channel.id)] as Record<string, unknown> | undefined;
+      if (!entry) return { ok: false, error: 'DSH llm-pi-ai 受管 provider 键缺失（已回滚）' };
+      if (entry.apiKeyEnv !== ref) return { ok: false, error: 'DSH provider apiKeyEnv 变量名引用不匹配（已回滚）' };
+      if (entry.baseURL !== writtenBaseUrlFor('deepseek-harness', channel)) {
+        return { ok: false, error: 'DSH provider baseURL 不匹配（已回滚）' };
+      }
+      const models = Array.isArray(entry.models) ? (entry.models as Array<{ id?: unknown }>) : [];
+      if (!channel.models.every(m => models.some(item => item && item.id === m))) {
+        return { ok: false, error: 'DSH 受管模型条目缺失（已回滚）' };
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: `DSH 写后配置解析失败：${(err as Error).message}（已回滚）` };
+    }
   }
   try {
     const obj = parseStructured(spec, written);
@@ -805,6 +938,21 @@ export function applyChannelWrites(
         writtenAt: Date.now(),
       };
       results.push({ agentId: spec.agentId, file, status: 'written', backup, verified: true });
+      if (spec.agentId === 'deepseek-harness') {
+        // 旧版本误写的 %APPDATA%\dsh\settings.yaml 里还有历史受管 provider（含已删通道残留），
+        // 新位置写成功后顺手摘除受管项；用户自己的键不动，失败不影响新配置。
+        try {
+          const appData = env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+          const legacyFile = path.join(appData, 'dsh', 'settings.yaml');
+          if (fs.existsSync(legacyFile)) {
+            const cur = fs.readFileSync(legacyFile, 'utf8');
+            const cleaned = cleanLegacyDshSettingsText(cur);
+            if (cleaned !== cur) writeAtomic(legacyFile, cleaned);
+          }
+        } catch {
+          /* 旧文件清理失败不阻塞 */
+        }
+      }
     } catch (err) {
       // 失败回滚：优先用备份整文件还原，否则写回原文
       try {

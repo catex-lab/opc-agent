@@ -212,6 +212,53 @@ export function isWorkbuddyConfigDir(configDir: string): boolean {
  * 上按 `%USERPROFILE%\.ssh` 找密钥，不挂这一层会话里的推送会因找不到密钥而失败。
  * 全部 best-effort：任何一步失败都不阻塞（最坏退回「没有登录态」，而不是崩溃）。
  */
+/**
+ * WorkBuddy CLI 在跑通道模型时会把通道地址持久化写进 `<configDir>/settings.json` 的
+ * `enterpriseEndpoint`（2026-12-29 实测 CLI 日志 `CLI setting updated: enterpriseEndpoint = ...`）。
+ * 之后选自带模型（不注入通道 env）时，CLI 启动先从 settings 读到通道端点、按 selfhosted
+ * 初始化认证（hasSession=false / hasAccessToken=false），随后端点才切回官方地址，导致
+ * 官方登录态恢复被跳过并报 `Authentication required`。
+ *
+ * 纯函数：只在 `enterpriseEndpoint` 命中已知模型通道 baseUrl 时摘除（用户自己的其他
+ * 企业端点设置不动；文件其他键原样保留）。
+ */
+export function cleanChannelEndpointFromSettingsText(
+  raw: string,
+  isChannelBaseUrl: (url: string) => boolean
+): { text: string; removed: string } | null {
+  try {
+    const obj = JSON.parse(raw) as Record<string, unknown>;
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    const ep = typeof obj.enterpriseEndpoint === 'string' ? obj.enterpriseEndpoint.trim() : '';
+    if (!ep || !isChannelBaseUrl(ep)) return null;
+    delete obj.enterpriseEndpoint;
+    return { text: JSON.stringify(obj, null, 2) + '\n', removed: ep };
+  } catch {
+    return null;
+  }
+}
+
+/** fs 包装：摘除前写一份滚动备份（不累积文件），原子替换；任何失败都 best-effort 返回 null。 */
+export function scrubChannelEndpointFromWorkbuddySettings(
+  configDir: string,
+  isChannelBaseUrl: (url: string) => boolean
+): string | null {
+  const file = path.join(configDir, 'settings.json');
+  try {
+    if (!fs.existsSync(file)) return null;
+    const raw = fs.readFileSync(file, 'utf8');
+    const cleaned = cleanChannelEndpointFromSettingsText(raw, isChannelBaseUrl);
+    if (!cleaned) return null;
+    fs.writeFileSync(`${file}.opc-endpoint-backup.bak`, raw, { encoding: 'utf8', mode: 0o600 });
+    const tmp = `${file}.opc-endpoint.tmp`;
+    fs.writeFileSync(tmp, cleaned.text, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, file);
+    return cleaned.removed;
+  } catch {
+    return null;
+  }
+}
+
 function ensureIsolatedProfile(configDir: string): string {
   const profile = path.join(configDir, 'opc-profile');
   const authDir = path.join(profile, 'AppData', 'Local', 'CodeBuddyExtension', 'Data', 'Public', 'auth');

@@ -58,6 +58,7 @@ import { withMemoryContext } from '../../memory.js';
 import { withExtensionsContext } from '../../extensions/inject.js';
 import { withAnswerLanguage, withAnswerLanguagePrefix } from '../../answer-language.js';
 import { findExecutable, isUnresolvedShim, killProcessTree, resolveAnyLaunchTarget } from '../../agents/probe.js';
+import { startCliLogWatch } from './cli-log-watch.js';
 import {
   PortError,
   type AgentPort,
@@ -72,6 +73,8 @@ export interface CliPortOptions {
   spawnChild?: (args: string[], env: Record<string, string>) => ChildProcessWithoutNullStreams;
   /** 覆盖可执行文件（自检 / 桩进程） */
   binPath?: string;
+  /** 测试接缝：覆盖日志监护目录（默认取 spec.logDir） */
+  logWatchDir?: string;
 }
 
 /**
@@ -482,7 +485,33 @@ export class CliPort implements AgentPort {
           if (trimmed) q.push({ type: 'raw', channel: 'cli:stderr', payload: trimmed.slice(0, 500) });
         });
 
+        /* OpenCode 系（配了 logDir 的 CLI）免费额度耗尽时只写自己的日志，stdout/stderr
+           全静默且进程不退出。事件驱动尾随新增日志行，命中本轮归属的致命错误立刻
+           报错并走终止链（无 setInterval/setTimeout，活性计时仍只归 Supervisor）。 */
+        const logWatchDir = port.opts.logWatchDir ?? port.spec.logDir;
+        let logWatch: { stop(): void; poll(): void } | null = null;
+        if (logWatchDir && !bidi) {
+          logWatch = startCliLogWatch({
+            dir: logWatchDir,
+            agentName: port.agentName,
+            model: ctx.model,
+            getSessionToken: () => token,
+            onFatal: message => {
+              if (sawDone || sawError || signal.aborted) return;
+              sawError = true;
+              q.push({ type: 'error', message });
+              q.close();
+              terminate();
+            },
+          });
+        }
+        const stopLogWatch = (): void => {
+          logWatch?.stop();
+          logWatch = null;
+        };
+
         c.once('close', () => {
+          stopLogWatch();
           cleanupSettingsFile();
           currentStdin = null;
           if (port.spec.parse === 'json-object' && jsonBuf.trim()) {
@@ -528,6 +557,7 @@ export class CliPort implements AgentPort {
           q.close();
         });
         c.once('error', err => {
+          stopLogWatch();
           if (!signal.aborted) q.push({ type: 'error', message: `CLI 进程错误：${err.message}` });
           q.close();
         });
@@ -535,6 +565,7 @@ export class CliPort implements AgentPort {
         try {
           for await (const ev of q) yield ev;
         } finally {
+          stopLogWatch();
           signal.removeEventListener('abort', onAbort);
           if (!c.killed && typeof c.pid === 'number') killProcessTree(c.pid);
           child = null;
