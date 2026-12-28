@@ -64,6 +64,15 @@ export interface StreamTextState {
    * 状态更新，而不是另起一行 —— 这里的生命周期是一轮，不跨轮臆测。
    */
   subagents: SubagentTrackState;
+  /**
+   * R-20：按 `parent_tool_use_id` 隔离的子流去重状态。
+   *
+   * 子 Agent 的流与主回答是两段独立正文，`message_start` 会重置当前流的
+   * blocks / 顺序表；若共用一份状态，子流一开始就会清掉主回答的进度，
+   * 随后整条 assistant 消息又被重发一遍（正文翻倍）。每份子状态自带完整
+   * 去重字段，生命周期 = 一轮，互不污染。
+   */
+  children: Map<string, StreamTextState>;
 }
 
 /** C5 子代理投影的最小状态：只记 id 与原生标题，不产生任何动作。 */
@@ -86,7 +95,27 @@ export function createStreamTextState(): StreamTextState {
     settledTotal: '',
     wholeMessages: new Set(),
     subagents: createSubagentTrackState(),
+    children: new Map(),
   };
+}
+
+/**
+ * 按父子关联取本条流对应的去重状态：空 = 主流；非空 = 该 parent 的独立子状态。
+ * 与 `reset()` 配合后可保证子流 `message_start` 只清自己、不清主流。
+ */
+export function stateFor(stream: StreamTextState, parentToolId?: string | null): StreamTextState {
+  if (!parentToolId) return stream;
+  let child = stream.children.get(parentToolId);
+  if (!child) {
+    child = createStreamTextState();
+    stream.children.set(parentToolId, child);
+  }
+  return child;
+}
+
+/** 把父子关联键贴到事件上（无 parent 时原样返回，老事件形状不变） */
+export function withParentToolId(ev: AgentEvent, parentToolId?: string | null): AgentEvent {
+  return parentToolId ? ({ ...ev, parentToolId } as AgentEvent) : ev;
 }
 
 function reset(state: StreamTextState): void {
@@ -102,7 +131,8 @@ function append(
   state: StreamTextState,
   index: number,
   kind: 'text' | 'thinking',
-  text: string
+  text: string,
+  parentToolId?: string | null
 ): AgentEvent | null {
   if (!text) return null;
   let block = state.blocks.get(index);
@@ -115,7 +145,11 @@ function append(
   }
   block.text += text;
   if (kind === 'text') state.totalText += text;
-  return kind === 'text' ? { type: 'text', content: text } : { type: 'thinking', content: text, format: 'raw' };
+  const ev: AgentEvent =
+    kind === 'text'
+      ? { type: 'text', content: text }
+      : { type: 'thinking', content: text, format: 'raw' };
+  return withParentToolId(ev, parentToolId);
 }
 
 /**
@@ -141,7 +175,11 @@ export function streamBlockIndex(
  * 处理一条原生 `stream_event`（或裸流事件），返回应该继续下发的事件。
  * `null` = 不认识，交给调用方走 raw 旁路；`[]` = 已消费（生命周期事件）。
  */
-export function mapStreamTextEvent(message: unknown, state: StreamTextState): AgentEvent[] | null {
+export function mapStreamTextEvent(
+  message: unknown,
+  state: StreamTextState,
+  parentToolId?: string | null
+): AgentEvent[] | null {
   if (!message || typeof message !== 'object') return null;
   const outer = message as { type?: unknown; event?: unknown };
   const raw = outer.type === 'stream_event' ? outer.event : message;
@@ -169,7 +207,7 @@ export function mapStreamTextEvent(message: unknown, state: StreamTextState): Ag
     if (block && (block.type === 'text' || block.type === 'thinking')) {
       const initial = block.type === 'text' ? block.text : block.thinking;
       const text = typeof initial === 'string' ? initial : '';
-      const event = append(state, index, block.type, text);
+      const event = append(state, index, block.type, text, parentToolId);
       return event ? [event] : [];
     }
     return [];
@@ -179,11 +217,23 @@ export function mapStreamTextEvent(message: unknown, state: StreamTextState): Ag
     const delta = ev.delta;
     if (!delta || typeof delta.type !== 'string') return null;
     if (delta.type === 'text_delta') {
-      const event = append(state, index, 'text', typeof delta.text === 'string' ? delta.text : '');
+      const event = append(
+        state,
+        index,
+        'text',
+        typeof delta.text === 'string' ? delta.text : '',
+        parentToolId
+      );
       return event ? [event] : [];
     }
     if (delta.type === 'thinking_delta') {
-      const event = append(state, index, 'thinking', typeof delta.thinking === 'string' ? delta.thinking : '');
+      const event = append(
+        state,
+        index,
+        'thinking',
+        typeof delta.thinking === 'string' ? delta.thinking : '',
+        parentToolId
+      );
       return event ? [event] : [];
     }
     // input_json_delta / signature_delta 不渲染成正文；tool_use 由整条

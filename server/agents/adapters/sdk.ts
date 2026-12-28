@@ -32,6 +32,8 @@ import {
   takeStreamedText,
   takeStreamedThinking,
   takeStreamedTotalText,
+  stateFor,
+  withParentToolId,
   type StreamTextState,
 } from './streamText.js';
 import type {
@@ -1486,14 +1488,17 @@ export function mapSdkMessage(
   st: TurnState
 ): 'continue' | 'result' | 'error' {
   const stream = (st.stream ??= createStreamTextState());
-  // 子 Agent 的流与主回答是两段独立正文，不能共用一份去重缓存（同 claude-sdk）
+  // R-20：子 Agent 的流与主回答是两段独立正文，**按 parent 分流独立状态**，
+  // 而不是整段跳过 stream_event。独立去重状态保证两边的 message_start 与
+  // 整条 assistant 消息互不污染、互不翻倍。
   const isSubAgent = m.parent_tool_use_id != null && m.parent_tool_use_id !== '';
+  const parentToolId = isSubAgent ? String(m.parent_tool_use_id) : undefined;
+  const subState = stateFor(stream, parentToolId);
 
   // P1：`includePartialMessages` 打开后，正文会先以 content_block_delta 到达。
   // 认识的事件在这里直接变成 text/thinking；不认识的仍落到函数末尾的 raw 旁路。
   if (m.type === 'stream_event') {
-    if (isSubAgent) return 'continue';
-    const events = mapStreamTextEvent(m, stream);
+    const events = mapStreamTextEvent(m, subState, parentToolId);
     if (events) {
       for (const event of events) queue.push(event);
       return 'continue';
@@ -1515,12 +1520,12 @@ export function mapSdkMessage(
     const content = (m.message as { content?: unknown })?.content;
     // 整条消息签名去重：WorkBuddy 会把同一条消息按「字符串→数组」或换一个
     // block index 再下发一次，旧按 index / 按形状的去重都挡不住，整段翻倍。
-    // 子 Agent 是另一段正文，不共用这一轮的签名缓存。
-    if (!isSubAgent && isDuplicateWholeMessage(stream, content)) return 'continue';
+    // R-20：主流与子流各用自己的状态去重，互不污染也互不翻倍。
+    if (isDuplicateWholeMessage(subState, content)) return 'continue';
     if (typeof content === 'string') {
-      // 增量已推过的部分不再重复；否则同一条正文会翻倍。子 Agent 不参与去重。
-      const text = isSubAgent ? content : takeStreamedTotalText(stream, content);
-      if (text) queue.push({ type: 'text', content: text, fullMessage: true });
+      // 增量已推过的部分不再重复；否则同一条正文会翻倍。
+      const text = takeStreamedTotalText(subState, content);
+      if (text) queue.push(withParentToolId({ type: 'text', content: text, fullMessage: true }, parentToolId));
     } else if (Array.isArray(content)) {
       // 数组下标 ≠ 流里的 content block 下标（见 streamText.ts 的 textOrder 注释），
       // 按「同种类块的第 n 个」换算，否则去重会查到别的块、把正文整段重推一遍。
@@ -1530,10 +1535,10 @@ export function mapSdkMessage(
         const block = content[index] as Record<string, unknown>;
         if (block.type === 'text') {
           const full = String(block.text ?? '');
-          const at = streamBlockIndex(stream, 'text', textOrdinal, index);
+          const at = streamBlockIndex(subState, 'text', textOrdinal, index);
           textOrdinal += 1;
-          const text = isSubAgent ? full : takeStreamedText(stream, at, full);
-          if (text) queue.push({ type: 'text', content: text, fullMessage: true });
+          const text = takeStreamedText(subState, at, full);
+          if (text) queue.push(withParentToolId({ type: 'text', content: text, fullMessage: true }, parentToolId));
         } else if (block.type === 'thinking') {
           // A111：思考块以前在这里被**静默丢弃** —— 这个循环只认 text / image /
           // tool_use，`{type:'thinking', thinking:'…'}` 落不到任何分支，然后就没了。
@@ -1543,15 +1548,15 @@ export function mapSdkMessage(
           // 可适配器一次都没往那儿送过东西。修法是让适配器兑现清单，而不是
           // 把清单改小：能力本来就有，是我们没接。
           const fullThink = String(block.thinking ?? '');
-          const at = streamBlockIndex(stream, 'thinking', thinkOrdinal, index);
+          const at = streamBlockIndex(subState, 'thinking', thinkOrdinal, index);
           thinkOrdinal += 1;
-          const think = isSubAgent ? fullThink : takeStreamedThinking(stream, at, fullThink);
-          if (think) queue.push({ type: 'thinking', content: think });
+          const think = takeStreamedThinking(subState, at, fullThink);
+          if (think) queue.push(withParentToolId({ type: 'thinking', content: think }, parentToolId));
         } else if (block.type === 'redacted_thinking') {
           // 厂商把这段思考加密了：正文拿不到，但「确实想过一段」是事实。
           // 以前它掉进下面的 raw 旁路，界面上只剩一条看不懂的原生事件；
           // 现在落成一个「已隐去」的思考块 —— 不伪造内容，也不假装没发生。
-          queue.push({ type: 'thinking', content: '', redacted: true });
+          queue.push(withParentToolId({ type: 'thinking', content: '', redacted: true }, parentToolId));
         } else if (block.type === 'image' && typeof block.source === 'object' && block.source !== null) {
           const source = block.source as Record<string, unknown>;
           const mediaType = typeof source.media_type === 'string' ? source.media_type : 'image/png';

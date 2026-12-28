@@ -145,6 +145,8 @@ const MAX_BLOCKS = 400;
 interface ThinkingOpts {
   format?: 'raw' | 'summary';
   redacted?: boolean;
+  /** R-20：子 Agent 事件所属的父 Task 工具 id；缺省 = 主流块 */
+  parentToolId?: string;
 }
 
 export class RunProjector {
@@ -162,6 +164,8 @@ export class RunProjector {
   /** 当前正在追加的文本/思考块（工具块不参与「续写」） */
   private openId: string | null = null;
   private openType: 'text' | 'thinking' | null = null;
+  /** R-20：当前 open 块的父子归属，防止主流与子流增量并进同一个块 */
+  private openParentId: string | null = null;
   private started = false;
   private counter = 0;
   /**
@@ -177,7 +181,8 @@ export class RunProjector {
    * 只有适配器明确标了 `fullMessage` 的事件参与；增量块不参与，避免把
    * 用户明确要求的同句重复误吞。
    */
-  private lastFullText = '';
+  /** 按父子归属分别记「整条正文」兜底，避免主流与子流同文互相误吞 */
+  private lastFullTextByParent = new Map<string, string>();
   /**
    * R-06（2026-12-28）：`finish()` 的终态缓存（幂等保护）。
    *
@@ -244,6 +249,7 @@ export class RunProjector {
     }
     this.openId = null;
     this.openType = null;
+    this.openParentId = null;
     out.push(this.make({ type: 'block_close', blockId: id, state }));
     return out;
   }
@@ -254,9 +260,14 @@ export class RunProjector {
       // 思考块还要同格式：summary 与原文混进一个块，之后就没法回答
       // 「这块到底是不是完整推理」了。
       const format = opts.format ?? 'raw';
-      const last = [...this.blocks].reverse().find(b =>
+      const candidates = [...this.blocks].reverse().filter(b =>
         kind === 'text' ? b.type === 'text' : b.type === 'thinking' && b.format === format
       );
+      // 优先并入同父块；只有实在找不到时才回落，避免把子流正文并进主流块
+      const last =
+        candidates.find(
+          b => ((b as { parentToolId?: string }).parentToolId ?? null) === (opts.parentToolId ?? null)
+        ) ?? candidates[0];
       if (last) {
         if (last.type === 'text' || last.type === 'thinking') last.text += delta;
         if (!delta) return [];
@@ -274,7 +285,13 @@ export class RunProjector {
     const id = this.nextId();
     const out: RunEvent[] = [];
     if (kind === 'text') {
-      const block: TextBlock = { id, type: 'text', text: delta, state: 'streaming' };
+      const block: TextBlock = {
+        id,
+        type: 'text',
+        text: delta,
+        state: 'streaming',
+        ...(opts.parentToolId ? { parentToolId: opts.parentToolId } : {}),
+      };
       this.blocks.push(block);
       // 下发的必须是**快照拷贝**：事件对象会被塞进重放缓冲（RunHub）长期保存，
       // 若与 this.blocks 共用引用，后续 append 的 += 会把这条已发出的事件也改掉，
@@ -287,6 +304,7 @@ export class RunProjector {
         text: delta,
         state: 'streaming',
         format: opts.format ?? 'raw',
+        ...(opts.parentToolId ? { parentToolId: opts.parentToolId } : {}),
         startedAt: this.now(),
         // 只在真被隐去时才写这个字段：老数据 / 没声明的适配器保持原来的形状
         ...(opts.redacted ? { redacted: true } : {}),
@@ -298,6 +316,7 @@ export class RunProjector {
     // 否则客户端先按 open 里的 text 建块、再把同一段 delta 追加一次，内容翻倍。
     this.openId = id;
     this.openType = kind;
+    this.openParentId = opts.parentToolId ?? null;
     return out;
   }
 
@@ -310,7 +329,8 @@ export class RunProjector {
     if (this.openType === kind && this.openId) {
       const block = this.blocks.find(b => b.id === this.openId);
       const sameFormat = block?.type !== 'thinking' || block.format === format;
-      if (block && (block.type === 'text' || block.type === 'thinking') && sameFormat) {
+      const sameParent = (opts.parentToolId ?? null) === this.openParentId;
+      if (block && (block.type === 'text' || block.type === 'thinking') && sameFormat && sameParent) {
         block.text += delta;
         return delta
           ? [this.make({
@@ -367,15 +387,18 @@ export class RunProjector {
       case 'text': {
         // 最后一道兜底：适配器标了「整条正文」且内容与上一条整条完全相同，
         // 视为同一次下发重复到达。增量事件不带标记，行为不变。
-        if (ev.fullMessage && ev.content && ev.content === this.lastFullText) return [];
-        if (ev.fullMessage) this.lastFullText = ev.content;
-        return this.append('text', ev.content);
+        // 按父子归属分别记，避免主流与子流同文互相误吞。
+        const pkey = ev.parentToolId ?? '';
+        if (ev.fullMessage && ev.content && ev.content === this.lastFullTextByParent.get(pkey)) return [];
+        if (ev.fullMessage) this.lastFullTextByParent.set(pkey, ev.content);
+        return this.append('text', ev.content, { parentToolId: ev.parentToolId });
       }
 
       case 'thinking': {
         const out = this.append('thinking', ev.content, {
           format: ev.format,
           redacted: ev.redacted,
+          parentToolId: ev.parentToolId,
         });
         // 空块没产出事件就不算「观察到」：被隐去的思考是空正文 + redacted，
         // 但它确实产出了块，所以按 out 判、不按 ev.content 判。

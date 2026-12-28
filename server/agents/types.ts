@@ -54,6 +54,11 @@ export type AgentEvent =
       type: 'text';
       content: string;
       /**
+       * R-20：子 Agent / 子任务所属的父 Task 工具 id（SDK 的 `parent_tool_use_id`）。
+       * 与 `tool` 事件同名字段；缺省 = 主流正文，投影器落无 parent 的块，行为不变。
+       */
+      parentToolId?: string;
+      /**
        * 这条正文来自「整条 assistant 消息」，不是流式增量。
        * 投影器据此做最后一道兜底：同一 run 内整条重发的同文块直接忽略。
        * 增量块 / 逐块解析的 CLI 不带这个标记，行为与历史一致。
@@ -72,6 +77,8 @@ export type AgentEvent =
   | {
       type: 'thinking';
       content: string;
+      /** R-20：子 Agent 的思考所属的父 Task 工具 id；缺省 = 主流思考 */
+      parentToolId?: string;
       format?: 'raw' | 'summary';
       /** 内容被厂商隐去；此时 `content` 通常为空，但块仍必须存在 */
       redacted?: boolean;

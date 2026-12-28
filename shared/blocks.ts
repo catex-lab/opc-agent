@@ -48,6 +48,8 @@ export interface TextBlock {
   type: 'text';
   text: string;
   state: BlockState;
+  /** R-20：子 Agent 正文所属的父 Task 工具 id；老数据缺省 → 平铺 */
+  parentToolId?: string;
 }
 
 /**
@@ -62,6 +64,8 @@ export interface ThinkingBlock {
   text: string;
   state: BlockState;
   format: 'raw' | 'summary';
+  /** R-20：子 Agent 思考所属的父 Task 工具 id；老数据缺省 → 平铺 */
+  parentToolId?: string;
   startedAt: number;
   endedAt?: number;
   /**

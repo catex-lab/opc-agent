@@ -101,6 +101,8 @@ import {
   takeStreamedText,
   takeStreamedThinking,
   takeStreamedTotalText,
+  stateFor,
+  withParentToolId,
   type StreamTextState,
   type SubagentTrackState,
 } from './streamText.js';
@@ -961,12 +963,12 @@ export function mapClaudeSdkMessage(
   // P1：`includePartialMessages` 打开后，正文先以流事件到达。
   // 能识别的直接下发；不能识别的继续落到 raw 旁路。
   if (m.type === 'stream_event') {
-    // 子 Agent（Task 工具）的流事件也带 type='stream_event'，但和主回答是
-    // 两段独立正文。混进同一份缓存会让 message_start 清掉主回答的进度，
-    // 整条消息随后又被重发一遍 —— 正是要防的翻倍。子流不取增量：
-    // 它随后的整条 assistant 消息按原样下发（与打开 includePartialMessages 前一致）。
-    if (m.parent_tool_use_id) return 'continue';
-    const events = mapStreamTextEvent(m, stream);
+    // R-20：子 Agent 流事件与主回答是两段独立正文，按 parent_tool_use_id
+    // 取独立去重状态，不再整段跳过；message_start 只清对应那一份，互不翻倍。
+    const subParent = typeof m.parent_tool_use_id === 'string' && m.parent_tool_use_id
+      ? m.parent_tool_use_id
+      : undefined;
+    const events = mapStreamTextEvent(m, stateFor(stream, subParent), subParent);
     if (events) {
       for (const ev of events) queue.push(ev);
       return 'continue';
@@ -975,40 +977,47 @@ export function mapClaudeSdkMessage(
 
   if (m.type === 'assistant' || m.type === 'user') {
     // C5：本轮子代理状态跟着流式状态走，跨消息保留（一轮一条流）。
-    const subState = (stream.subagents ??= createSubagentTrackState());
+    const subTrack = (stream.subagents ??= createSubagentTrackState());
     const subParent = typeof m.parent_tool_use_id === 'string' && m.parent_tool_use_id
       ? m.parent_tool_use_id
       : undefined;
+    // R-20：子流去重状态独立于主流（且不同 parent 之间也独立）
+    const childState = stateFor(stream, subParent);
+    const ord = { text: 0, thinking: 0 };
+    const annotate = (ev: AgentEvent): AgentEvent | null => {
+      if (!subParent) {
+        return ev.type === 'text' && m.type === 'assistant' ? { ...ev, fullMessage: true } : ev;
+      }
+      if (ev.type === 'text' || ev.type === 'thinking') {
+        const kind = ev.type;
+        const at = streamBlockIndex(childState, kind, ord[kind]++, 0);
+        // 子流增量已推过的部分不再由整条 assistant 重推一遍
+        const rest =
+          kind === 'text'
+            ? takeStreamedText(childState, at, ev.content)
+            : takeStreamedThinking(childState, at, ev.content);
+        if (!rest) return null;
+        const trimmed =
+          kind === 'text' ? { ...ev, content: rest, fullMessage: true } : { ...ev, content: rest };
+        return withParentToolId(trimmed, subParent);
+      }
+      // 子 Agent / 子任务：tool_use 等事件都归属父 Task 工具
+      return withParentToolId(ev, subParent);
+    };
     // 与 WorkBuddy 同一套整条签名去重：跨字符串/数组形状与 block index 变化。
-    if (m.type === 'assistant' && !m.parent_tool_use_id) {
+    if (m.type === 'assistant' && !subParent) {
       const content = (m.message as { content?: unknown } | undefined)?.content;
       if (isDuplicateWholeMessage(stream, content)) return 'continue';
     }
-    const payload = m.type === 'assistant' && !m.parent_tool_use_id ? dedupeAssistant(m, stream) : m;
+    const payload = m.type === 'assistant' && !subParent ? dedupeAssistant(m, stream) : m;
     const events = mapClaudeCodeLine(payload);
-    if (Array.isArray(events)) {
-      for (const ev of events) {
-        // 子 Agent / 子任务（2026-11-22）：SDK 消息带 parent_tool_use_id 时，
-        // 本消息里的 tool_use 都属于那个父 Task 工具。事件后处理补上
-        // parentToolId，投影器落块，前端据此归到子代理分组。
-        // 其他适配器不产这个字段，前端对缺省值平铺（老数据同款）。
-        const annotated: AgentEvent =
-          ev.type === 'tool' && subParent
-            ? { ...ev, parentToolId: subParent }
-            : ev.type === 'text' && m.type === 'assistant' && !subParent
-              ? { ...ev, fullMessage: true }
-              : ev;
-        queue.push(annotated);
-        // C5：同一条原生消息同时产出主事件与子代理投影；原事件一条不丢。
-        for (const sub of subagentEventsForClaude(annotated, subState, subParent)) queue.push(sub);
-      }
-    } else if (events) {
-      const annotated: AgentEvent =
-        events.type === 'text' && m.type === 'assistant' && !subParent
-          ? { ...events, fullMessage: true }
-          : events;
+    const list = Array.isArray(events) ? events : events ? [events] : [];
+    for (const ev of list) {
+      const annotated = annotate(ev);
+      if (!annotated) continue;
       queue.push(annotated);
-      for (const sub of subagentEventsForClaude(annotated, subState, subParent)) queue.push(sub);
+      // C5：同一条原生消息同时产出主事件与子代理投影；原事件一条不丢。
+      for (const sub of subagentEventsForClaude(annotated, subTrack, subParent)) queue.push(sub);
     }
     return 'continue';
   }

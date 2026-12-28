@@ -450,9 +450,17 @@ export function buildTrace(blocks: readonly Block[]): TraceItem[] {
   for (const b of blocks) {
     if (b.type === 'thinking') {
       const node = thinkingItem(b);
-      const last = items[items.length - 1];
-      if (last && last.kind === 'tool') last.nested.push(node);
-      else items.push(node);
+      // R-20：子 Agent 的思考带 parentToolId 时，直接挂到对应的父 Task 工具行，
+      // 而不是「紧跟在哪个工具后面」就挂谁 —— 主流与子流交错时后者会挂错父。
+      const parent = b.parentToolId
+        ? items.find(it => it.kind === 'tool' && it.block?.toolId === b.parentToolId)
+        : undefined;
+      if (parent) parent.nested.push(node);
+      else {
+        const last = items[items.length - 1];
+        if (last && last.kind === 'tool') last.nested.push(node);
+        else items.push(node);
+      }
     } else if (b.type === 'tool') {
       items.push(toolItem(b));
     }
@@ -692,11 +700,11 @@ export function deriveFlowNodes(
   const parents = new Map<string, TraceItem[]>();
 
   for (const it of items) {
-    if (it.kind !== 'tool') continue;
-    if (it.toolName === 'task' && it.block) {
+    if (it.kind === 'tool' && it.toolName === 'task' && it.block) {
       byId.set(it.block.toolId, it);
     }
-    const parentId = it.block?.parentToolId;
+    // R-20：带 parentToolId 的工具与子流思考都归到父级容器下
+    const parentId = it.block?.parentToolId ?? it.thinking?.parentToolId;
     if (parentId) {
       const arr = parents.get(parentId) ?? [];
       arr.push(it);
@@ -738,6 +746,8 @@ export function deriveFlowNodes(
   // 顶层平铺：非容器的块 + 没有成为任何孩子的容器
   for (const it of items) {
     if (it.kind !== 'tool') {
+      const pid = it.thinking?.parentToolId;
+      if (pid && parents.has(pid)) continue; // 已在 children 里
       leaves.push(it);
       continue;
     }
