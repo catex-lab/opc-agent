@@ -143,6 +143,9 @@ export function AgentDetailModal({
             color={agent.color}
             availability={agent.status.availability}
             statusView={meta}
+            /* 下面一行已有带文字的「● 在线」状态行，同屏再挂一颗同源头像角标点就是同一状态画两遍
+               （与详情页 / 悬停名片一致地去掉，保留带文字的那一个）。 */
+            showStatus={false}
             size={52}
           />
           <div className="min-w-0 flex-1">
