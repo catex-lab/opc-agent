@@ -575,6 +575,43 @@ function makeDeps(opts: {
   );
 }
 
+// ── 25. R-04 辩论：裁判失败/被中止必须有如实 note（不得静默收场） ─────
+{
+  const { deps, calls, notes } = makeDeps({
+    reply: (_id, phase) => (phase === 'converge' ? '裁判结论' : '正常发言'),
+    failWith: (id, phase) =>
+      id === 'judge' && phase === 'converge'
+        ? { error: '模型不可用', status: 'error' }
+        : undefined,
+  });
+  await runOrchestration({ mode: 'debate', members: ['pro', 'con', 'judge'], prompt: '辩题' }, deps);
+  eq(
+    calls.map(c => `${c.agentId}:${c.phase}`),
+    ['pro:debate', 'con:debate', 'pro:debate', 'con:debate', 'judge:converge'],
+    'R-04 裁判失败：正反方轮次与裁判调用次数不受影响'
+  );
+  ok(
+    notes.some(n => n.includes('裁判') && n.includes('失败') && n.includes('模型不可用') && n.includes('未形成最终结论')),
+    'R-04 裁判失败：note 点名裁判、原因与「未形成最终结论」',
+    notes.join(' | ')
+  );
+
+  // 裁判被中止（用户点停止）同样要有一条，措辞用「被中止」而不是「失败」
+  const { deps: deps2, notes: notes2 } = makeDeps({
+    reply: (_id, phase) => (phase === 'converge' ? '裁判结论' : '正常发言'),
+    failWith: (id, phase) =>
+      id === 'judge' && phase === 'converge'
+        ? { error: '已停止', status: 'aborted' }
+        : undefined,
+  });
+  await runOrchestration({ mode: 'debate', members: ['pro', 'con', 'judge'], prompt: '辩题' }, deps2);
+  ok(
+    notes2.some(n => n.includes('裁判') && n.includes('被中止') && n.includes('未形成最终结论')),
+    'R-04 裁判中止：note 用「被中止」措辞并说明未形成结论',
+    notes2.join(' | ')
+  );
+}
+
 // ── 汇总 ─────────────────────────────────────────────────────────
 console.log(`编排引擎断言：${checks.total - failures.length}/${checks.total} 通过`);
 if (failures.length) {

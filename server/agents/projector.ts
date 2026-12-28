@@ -178,6 +178,15 @@ export class RunProjector {
    * 用户明确要求的同句重复误吞。
    */
   private lastFullText = '';
+  /**
+   * R-06（2026-12-28）：`finish()` 的终态缓存（幂等保护）。
+   *
+   * `finish()` 每次调用都会 `make()` 一条新的 `run_end`（新 seq）。原先
+   * turn-runner 的「不可用 Agent」分支先调一次、又落进公共收尾再调一次，
+   * 同一 run 会发出两条 `run_end`。调用方已收敛为单一出口，这里再加一道
+   * 幂等保护：第二次调用返回同一份 `end`（不新造事件、不递增 seq、不再关块）。
+   */
+  private finishedEnd: RunEvent | null = null;
 
   constructor(meta: RunMeta, now: () => number = Date.now) {
     this.meta = meta;
@@ -814,6 +823,11 @@ export class RunProjector {
     closes: RunEvent[];
     end: RunEvent;
   } {
+    // R-06：幂等——同一投影器只生成一次终态。第二次调用返回首次的 run_end，
+    // 不新造事件、不递增 seq、不重复关块（见 finishedEnd 注释）。
+    if (this.finishedEnd) {
+      return { closes: [], end: this.finishedEnd };
+    }
     const closes: RunEvent[] = [];
     closes.push(...this.closeOpen(status === 'ok' ? 'done' : 'cancelled'));
 
@@ -876,6 +890,7 @@ export class RunProjector {
       ...(timing ? { timing } : {}),
       ...(caps ? { capabilities: caps } : {}),
     });
+    this.finishedEnd = end;
     return { closes, end };
   }
 

@@ -729,7 +729,10 @@ async function runDebate(
     }
   }
 
-  await deps.runAgent(
+  // R-04（2026-12-28）：裁判这一棒以前完全丢弃返回值 —— 裁判失败/被中止时
+  // 用户只看到正反方发言，不知道没有形成结论。与 runLeader/runDispatch 的
+  // 汇总失败处理对齐：补一条如实的 note，不改流程、不自动重试。
+  const judged = await deps.runAgent(
     judge,
     convergePrompt(
       prompt,
@@ -738,6 +741,12 @@ async function runDebate(
     ),
     'converge'
   );
+  if (judged.status !== 'ok') {
+    deps.note(
+      `裁判 ${deps.displayName(judge)} 收敛${judged.status === 'aborted' ? '被中止' : '失败'}` +
+        `${judged.error ? `：${judged.error}` : ''}。正反方观点见上方，未形成最终结论。`
+    );
+  }
 }
 
 /** @指定：只唤醒被 @ 的成员，并行跑；没人被 @ 时给出提示而不是瞎猜 */

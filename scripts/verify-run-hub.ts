@@ -227,9 +227,38 @@ eq(runHub.subscribe('no-such-run', () => {}), null, '不存在的 run：subscrib
 // ============= 7. 成员运行收尾：turn-runner 必须同时下发 closes 与 run_end =============
 // 这里做源码级守卫：turn-runner 不 import db，直接跑起来会开真实数据库；
 // 用离线断言锁住「正常结束必须是 emit([...closes, end])」这一个收尾动作。
+// R-06：先剥掉注释再数 `projector.finish(` —— 注释里会提到旧写法，不能算数。
 {
-  const src = readFileSync(new URL('../server/turn-runner.ts', import.meta.url), 'utf8');
+  const raw = readFileSync(new URL('../server/turn-runner.ts', import.meta.url), 'utf8');
+  const src = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   ok(/emit\(\[\.\.\.closes,\s*end\]\)/.test(src), 'turn-runner：正常结束同时下发块关闭与 run_end');
+  eq(
+    (src.match(/projector\.finish\(/g) ?? []).length,
+    1,
+    'R-06：turn-runner 中 projector.finish( 只出现一次（单一收尾出口，同一 run 不会发出两条 run_end）'
+  );
+}
+
+// ============= 8. R-06：RunProjector.finish() 幂等（重复调用不新造终态） =============
+// 原先 turn-runner 的「Agent 不可用」分支提前 finish 一次、公共收尾又 finish 一次，
+// 同一 run 发出两条 run_end（新 seq、重复关块）。调用方已收敛为单一出口，这里再钉住
+// 投影器自身的幂等保护，防止将来又有人从别处补一刀。
+{
+  const p = new RunProjector({ ...meta, runId: 'rh-finish-idempotent' }, () => 2_000);
+  for (const out of p.push({ type: 'init', sessionId: 'sess-h' })) publishRunEvent(out);
+  for (const out of p.push({ type: 'text', content: '正文' })) publishRunEvent(out);
+
+  const first = p.finish('ok');
+  eq(first.end.type, 'run_end', 'R-06：首次 finish 返回 run_end');
+  const seqAfterFirst = p.lastSeq;
+
+  // 第二次换个状态调：终态已定，必须原样返回首次的 run_end（含首次的 status/seq）
+  const second = p.finish('error');
+  eq(second.closes.length, 0, 'R-06：重复 finish 不再关块（closes 为空）');
+  eq(second.end.seq, first.end.seq, 'R-06：重复 finish 返回同一 seq 的 run_end（不新造事件）');
+  eq(second.end, first.end, 'R-06：重复 finish 原样返回首次的 run_end（status 等字段不被覆盖）');
+  eq(p.lastSeq, seqAfterFirst, 'R-06：重复 finish 不递增 seq');
+  eq(second.end.type, 'run_end', 'R-06：重复 finish 返回的仍是 run_end');
 }
 
 // ============= 结果 =============
