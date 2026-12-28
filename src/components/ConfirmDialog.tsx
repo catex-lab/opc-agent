@@ -112,21 +112,14 @@ export function ConfirmDialog({
           >
             {cancelText}
           </TcButton>
-          <button
-            type="button"
-            onClick={onConfirm}
-            className="px-3.5 py-1.5 text-body"
-            style={{
-              borderRadius: 'var(--td-radius-default)',
-              // A26：主按钮跟着透明度降档（与 .tc-btn-brand 同一套下限 0.72）。
-              // 危险按钮保持实色红：它是模态框里唯一的警示信号，且弹窗本身
-              // 已经有蒙层压暗，不需要再降 —— 降了反而削弱「这是危险操作」。
-              backgroundColor: danger ? 'var(--td-error-color)' : 'var(--tc-solid)',
-              color: danger ? 'var(--tc-on-danger)' : 'var(--tc-on-brand)',
-            }}
-          >
+          {/* 2026-12-28：原来是一颗手写 `<button>` + 内联底色，没有任何 hover /
+              active 反馈 —— 同一弹窗的取消键有，确认键没有。改走 TcButton：
+              主操作 `intent="primary"` 走 `.tc-btn-brand` 实心 + 品牌 hover；
+              危险操作 `intent="danger"` 走危险色实心 + 白字（`--tc-on-danger`），
+              玻璃态下仍保持实色红（它是模态框里唯一的警示信号，不随透明度降档）。 */}
+          <TcButton intent={danger ? 'danger' : 'primary'} onClick={onConfirm}>
             {confirmText}
-          </button>
+          </TcButton>
         </div>
       </div>
     </div>,

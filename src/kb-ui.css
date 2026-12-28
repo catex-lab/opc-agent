@@ -669,8 +669,11 @@
   gap: var(--space-2);
   min-height: var(--tc-btn-height);
   padding: 0 var(--tc-btn-pad-x);
-  border-radius: var(--tc-radius-chip);
-  border: 1px solid color-mix(in srgb, var(--tc-ink) 12%, transparent);
+  /* 2026-12-28：几何与描边与全站次按钮（`.tc-btn-secondary`）同值 ——
+     圆角 8px → 6px（`--td-radius-default`）、描边 12% 墨 → `--tc-edge-strong`
+     （浅 7% 黑 / 深 14% 白）。之前知识库页自己一套，同屏并排比全站略深/略淡。 */
+  border-radius: var(--td-radius-default);
+  border: 1px solid var(--tc-edge-strong);
   background: transparent;
   color: var(--td-text-color-primary);
   font-size: var(--tc-btn-font);
@@ -686,7 +689,7 @@
 .kb-btn:disabled {
   color: var(--td-text-color-disabled);
   cursor: not-allowed;
-  border-color: color-mix(in srgb, var(--tc-ink) 6%, transparent);
+  border-color: var(--tc-edge);
 }
 
 .kb-btn-primary {
@@ -702,8 +705,9 @@
 }
 
 .kb-btn-primary:disabled {
-  border-color: color-mix(in srgb, var(--tc-ink) 8%, transparent);
-  background: var(--tc-fill-hover);
+  /* 与 `.tc-btn-brand:disabled` 同口径：禁用底 + 禁用字，不降透明度 */
+  border-color: var(--td-bg-color-component-disabled);
+  background: var(--td-bg-color-component-disabled);
   color: var(--td-text-color-disabled);
 }
 
@@ -717,7 +721,7 @@
 }
 
 .kb-btn-danger:disabled {
-  border-color: color-mix(in srgb, var(--tc-ink) 6%, transparent);
+  border-color: var(--tc-edge);
   color: var(--td-text-color-disabled);
 }
 

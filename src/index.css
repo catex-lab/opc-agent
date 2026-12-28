@@ -2075,8 +2075,15 @@ button.tc-ver-badge--action:hover {
 }
 
 .tc-btn-secondary:hover:not(:disabled) {
-  background-color: var(--tc-layer-3);
+  /* 2026-12-28（按钮悬停统一·选项 A）：次按钮 hover 只做中性微填充，整颗铺到边沿；
+   * 边框与文字保持不变。不再用 `--tc-layer-3`（3.6%）或品牌色翻边——那会与
+   * 「选中」和主按钮抢语义。与 .tc-icon-btn / text 按钮 / 列表行同一档 `--tc-fill-hover`。 */
+  background-color: var(--tc-fill-hover);
   border-color: var(--tc-edge-strong);
+}
+
+.tc-btn-secondary:active:not(:disabled) {
+  background-color: var(--tc-fill-pressed);
 }
 
 .tc-btn-secondary:focus-visible {
@@ -2086,7 +2093,12 @@ button.tc-ver-badge--action:hover {
 }
 
 .tc-btn-secondary:disabled {
-  opacity: 0.6;
+  /* 2026-12-28：与全站禁用口径对齐（DESIGN-SYSTEM §5：禁用 = 禁用字色 + 令牌，不降透明度）。
+   * 原来整颗 opacity .6，与 `.tc-btn-brand:disabled` / `.kb-btn:disabled` 的「换令牌色」
+   * 是两套观感；透明底保持不变，只把字降为禁用色、描边收到最淡的 `--tc-edge`。 */
+  color: var(--td-text-color-disabled);
+  border-color: var(--tc-edge);
+  background-color: transparent;
   cursor: not-allowed;
 }
 
@@ -2498,17 +2510,31 @@ button.tc-ver-badge--action:hover {
   color: var(--td-text-color-secondary) !important;
 }
 
-/* ===== TDesign Button 按钮 ===== */
+/* ===== TDesign Button 按钮 =====
+ *
+ * 2026-12-28（按钮悬停统一·选项 A）：outline（TcButton 默认 intent=secondary）
+ * 与 `.tc-btn-secondary`（原生 button / 锚点）必须是**同一套**静态与悬停：
+ *   · 静态边框统一 `--tc-edge-strong` —— 原来这里用 `--td-component-stroke`，
+ *     玻璃态下它是 `--tc-hairline`（暗 8.5% 白）而 `.tc-btn-secondary` 是
+ *     `--tc-edge-strong`（暗 14% 白），同一屏两颗次按钮一边一深一浅；
+ *   · hover 只做中性微填充 `--tc-fill-hover`，边框/文字不变 —— 不再翻成品牌色
+ *     （品牌色暗色是 #e5e5e5，翻上去像选中态；底色 `--td-brand-color-light` 又
+ *     与选中态 `--tc-fill-selected` 同源）；
+ *   · active 走 `--tc-fill-pressed`，与列表行按下同一档。 */
 .t-button--variant-outline {
-  border-color: var(--td-component-stroke) !important;
+  border-color: var(--tc-edge-strong) !important;
   color: var(--td-text-color-primary) !important;
   background-color: transparent !important;
 }
 
-.t-button--variant-outline:hover {
-  border-color: var(--td-brand-color) !important;
-  color: var(--td-brand-color) !important;
-  background-color: var(--td-brand-color-light) !important;
+.t-button--variant-outline:hover:not(:disabled) {
+  border-color: var(--tc-edge-strong) !important;
+  color: var(--td-text-color-primary) !important;
+  background-color: var(--tc-fill-hover) !important;
+}
+
+.t-button--variant-outline:active:not(:disabled) {
+  background-color: var(--tc-fill-pressed) !important;
 }
 
 .t-button--variant-text {
@@ -2613,6 +2639,51 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
 
 .t-button--variant-base:hover {
   background-color: var(--td-bg-color-component-hover) !important;
+}
+
+/* ===== 危险意图按钮（TcButton intent="danger"，2026-12-28）=====
+ *
+ * 上面 `.t-button--variant-text` 与 `.t-button--variant-base:not(.t-button--theme-primary)`
+ * 两条 `!important` 中性化规则会把 TDesign 的危险红一起压成中性灰 ——
+ * `intent="danger"` 视觉上等于没生效（现存 15 处 variant="text" 的删除/清除 +
+ * 1 处 base 的「丢弃」）。这里按「危险语义由颜色携带」补回：
+ *   · 文字档 = 危险色文字（hover 同档中性微填充，与其它文字按钮同一 hover 语言）；
+ *   · 实底档 = 危险色实心 + `--tc-on-danger` 白字（与 ConfirmDialog 危险确认键一致）。
+ * 必须带 `!important` 且放在中性化规则之后：同权重 `!important` 后者胜。 */
+.t-button--variant-text.t-button--theme-danger {
+  color: var(--td-error-color) !important;
+  background-color: transparent !important;
+}
+
+.t-button--variant-text.t-button--theme-danger:hover:not(:disabled) {
+  color: var(--td-error-color-hover) !important;
+  background-color: var(--tc-fill-hover) !important;
+}
+
+.t-button--variant-text.t-button--theme-danger:disabled {
+  color: var(--td-text-color-disabled) !important;
+}
+
+.t-button--variant-base.t-button--theme-danger {
+  background-color: var(--td-error-color) !important;
+  color: var(--tc-on-danger) !important;
+  border-color: var(--td-error-color) !important;
+}
+
+.t-button--variant-base.t-button--theme-danger:hover:not(:disabled) {
+  background-color: var(--td-error-color-hover) !important;
+  border-color: var(--td-error-color-hover) !important;
+}
+
+.t-button--variant-base.t-button--theme-danger:active:not(:disabled) {
+  background-color: var(--td-error-color-active) !important;
+  border-color: var(--td-error-color-active) !important;
+}
+
+.t-button--variant-base.t-button--theme-danger:disabled {
+  background-color: var(--td-bg-color-component-disabled) !important;
+  color: var(--td-text-color-disabled) !important;
+  border-color: var(--td-bg-color-component-disabled) !important;
 }
 
 /* ===== 审批卡的操作按钮（P-2，2026-11-18 一次点击改造） =====

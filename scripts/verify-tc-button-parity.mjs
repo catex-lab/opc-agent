@@ -12,18 +12,18 @@
  * 所以 a124 全绿就等于零回归。
  *
  * 批5 是**跨组件替换**（原生 `<button>` → TDesign `<Button>`），TDesign 会额外
- * 挂上 `.t-button--variant-outline` 等类，而 `src/index.css:1812` 那组带
- * `!important` 的覆盖规则只对 `.t-button--variant-outline` 生效 ⇒ 迁移会**改变
- * hover 观感**。这个闸门就是来把这个差异量成数字，而不是靠「看起来一样」。
+ * 挂上 `.t-button--variant-outline` 等类，而 `src/index.css` 那组带 `!important`
+ * 的覆盖规则只对 `.t-button--variant-outline` 生效。2026-12-28 按钮悬停统一
+ * （选项 A）之前，这条差异会让迁移**改变 hover 观感**（品牌色翻边 vs 微灰底）；
+ * 统一之后两边静态与 hover 已完全相同，这个闸门守的就是「不要再分叉」。
  *
  * ## 判据
  *
  * 把同一个按钮的两种实现放进**同一个父容器**（继承链完全相同），逐属性比对：
  *
- *   · 常态：所有属性必须完全一致（边框色两边其实同为 7% 墨，只是变量名不同）；
- *   · hover：几何与字体必须一致；`background-color` / `border-color` / `color`
- *     允许不同，但**必须落在 KNOWN_HOVER_DIFF 里** —— 这是「统一到品牌色反馈」
- *     的已知后果，不是漏测。出现清单外的差异一律判红。
+ *   · 常态：所有属性必须完全一致（边框色两边同为 `--tc-edge-strong`，只是变量名不同）；
+ *   · hover：所有属性必须完全一致（两边同为中性微填充 `--tc-fill-hover`，边框/文字不变）。
+ *     任何差异都判红；`KNOWN_HOVER_DIFF` 留空作为登记口，将来若真有刻意差异必须显式登记。
  *
  * ## 为什么用 cloneNode
  *
@@ -49,18 +49,17 @@ const THEME = process.argv.includes('--dark') ? 'dark' : 'light';
 const TOL = 0.5;
 
 /**
- * 已知且**刻意**的 hover 差异。
+ * 已知且**刻意**的 hover 差异登记口。
  *
- * `src/index.css:1819` 有一条 `.t-button--variant-outline:hover { … !important }`，
- * 把 TDesign 的 outline 按钮 hover 统一成「品牌淡底 + 品牌色边 + 品牌色字」。
- * 原生 `<button class="tc-btn-secondary">` 走的是 `.tc-btn-secondary:hover`
- * 那套「微灰底 + 灰边 + 字色不变」。
- *
- * 批1–4 迁完的 87 处早就是品牌色反馈，所以批5 的 59 处迁过去 = 向多数派看齐，
- * 这正是「全局一套标准」要的结果。差异被显式列在这里，是为了让它**可见**，
- * 而不是把它藏进"反正闸门不看颜色"里。
+ * 2026-12-28（按钮悬停统一·选项 A）之前：`.t-button--variant-outline:hover`
+ * 把 TDesign outline 按钮 hover 成「品牌淡底 + 品牌色边 + 品牌色字」，而原生
+ * `<button class="tc-btn-secondary">` 走「微灰底 + 灰边 + 字色不变」，两者刻意
+ * 不同（当时登记 `backgroundColor` / `borderTopColor` / `color` 三项）。
+ * 统一后两边都是 `--tc-fill-hover` 中性微填充、边框与文字不变，**不再允许任何
+ * 差异**。保留这个常量作为登记口：将来若再出现刻意差异，必须在这里显式登记并
+ * 写明理由，否则闸门一律判红。
  */
-const KNOWN_HOVER_DIFF = new Set(['backgroundColor', 'borderTopColor', 'color']);
+const KNOWN_HOVER_DIFF = new Set();
 
 function resolveChrome() {
   const system = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
@@ -314,8 +313,7 @@ async function main() {
 
     if (!unexpectedNormal.length && !unexpectedHover.length) {
       pass++;
-      const known = hoverDiff.length ? `  [已知 hover 差异 ${hoverDiff.map(d => d.key).join('/')}]` : '';
-      console.log(`  ✓ ${label}：常态一致${known}`);
+      console.log(`  ✓ ${label}：常态与 hover 一致`);
     } else {
       fail++;
       const parts = [];
@@ -326,7 +324,7 @@ async function main() {
     }
 
     if (hoverDiff.length) {
-      console.log(`      已知 hover 差异（统一到品牌色反馈）：${fmt(hoverDiff)}`);
+      console.log(`      hover 差异明细：${fmt(hoverDiff)}`);
     }
   }
 
