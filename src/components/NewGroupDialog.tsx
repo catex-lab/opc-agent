@@ -520,7 +520,7 @@ export function NewGroupDialog({
                           <button
                             type="button"
                             onClick={() => toggle(id)}
-                            title={t('newGroup.remove', { name })}
+                            data-tip={t('newGroup.remove', { name })}
                             aria-label={t('newGroup.remove', { name })}
                             className="tc-icon-btn h-6 w-6 shrink-0"
                             style={{ color: 'var(--td-text-color-placeholder)' }}
@@ -580,7 +580,7 @@ export function NewGroupDialog({
                       <button
                         type="button"
                         onClick={() => toggle(id)}
-                        title={t('newGroup.remove', { name })}
+                        data-tip={t('newGroup.remove', { name })}
                         aria-label={t('newGroup.remove', { name })}
                         className="tc-icon-btn h-5 w-5 shrink-0"
                         style={{ color: 'var(--td-text-color-placeholder)' }}
@@ -640,7 +640,7 @@ export function NewGroupDialog({
                  用户（尤其第一次用的人）看不出是「还没选人」还是「坏了」。
                  `title` 是鼠标侧的解释，界面侧的解释写在右栏空态 /
                  窄屏已选条里。 */
-              title={selected.length === 0 ? t('newGroup.submitHint') : undefined}
+              data-tip={selected.length === 0 ? t('newGroup.submitHint') : undefined}
               data-new-group-submit
             >
               {t('newGroup.submit')}

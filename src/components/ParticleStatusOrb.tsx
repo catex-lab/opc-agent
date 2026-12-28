@@ -334,7 +334,7 @@ export const ParticleStatusOrb = memo(function ParticleStatusOrb({
       <span
         role={title ? 'img' : undefined}
         aria-label={title}
-        title={title}
+        data-tip={title}
         className={`inline-block shrink-0 animate-spin rounded-full ${className ?? ''}`}
         style={{
           width: size,

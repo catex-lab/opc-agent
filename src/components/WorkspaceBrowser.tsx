@@ -221,7 +221,7 @@ export function WorkspaceBrowser() {
           type="button"
           onClick={() => void goBack()}
           disabled={!nav.canGoBack}
-          title="后退"
+          data-tip="后退"
           aria-label="后退"
           className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--tc-hover-chrome)] disabled:opacity-40"
           style={{ color: 'var(--td-text-color-secondary)' }}
@@ -232,7 +232,7 @@ export function WorkspaceBrowser() {
           type="button"
           onClick={() => void goForward()}
           disabled={!nav.canGoForward}
-          title="前进"
+          data-tip="前进"
           aria-label="前进"
           className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--tc-hover-chrome)] disabled:opacity-40"
           style={{ color: 'var(--td-text-color-secondary)' }}
@@ -242,7 +242,7 @@ export function WorkspaceBrowser() {
         <button
           type="button"
           onClick={() => void reload()}
-          title="刷新"
+          data-tip="刷新"
           aria-label="刷新"
           className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--tc-hover-chrome)]"
           style={{ color: 'var(--td-text-color-secondary)' }}
@@ -281,7 +281,7 @@ export function WorkspaceBrowser() {
         <button
           type="button"
           onClick={() => void openDevTools()}
-          title="打开开发者工具（分离窗口）"
+          data-tip="打开开发者工具（分离窗口）"
           aria-label="打开开发者工具"
           className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--tc-hover-chrome)]"
           style={{ color: 'var(--td-text-color-secondary)' }}
@@ -304,7 +304,7 @@ export function WorkspaceBrowser() {
             void opc?.externalOpen?.(url);
           }}
           disabled={!nav.url || nav.url === 'about:blank'}
-          title="在系统浏览器打开"
+          data-tip="在系统浏览器打开"
           aria-label="在系统浏览器打开"
           className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--tc-hover-chrome)] disabled:opacity-40"
           style={{ color: 'var(--td-text-color-secondary)' }}
@@ -354,7 +354,7 @@ export function WorkspaceBrowser() {
         {cdp && (
           <span
             className="ml-auto shrink-0"
-            title={
+            data-tip={
               cdp.enabled
                 ? cdp.hasTarget
                   ? '远程调试端口已开放：Agent 可用 connectOverCDP 附着到同一个页面'

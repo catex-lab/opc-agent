@@ -936,7 +936,7 @@ function AppContent({
                           className="tc-split-close"
                           data-split-close
                           aria-label="关闭右侧会话"
-                          title="关闭右侧会话，回到单栏"
+                          data-tip="关闭右侧会话，回到单栏"
                           onPointerDown={e => e.stopPropagation()}
                           onClick={layout.closeSecondary}
                         >

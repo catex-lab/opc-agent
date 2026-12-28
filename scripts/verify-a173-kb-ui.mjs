@@ -839,7 +839,7 @@ try {
       minWidth: parseFloat(getComputedStyle(el).minWidth),
       width: el.getBoundingClientRect().width,
       text: el.textContent.trim(),
-      fullName: el.querySelector('span[title]')?.getAttribute('title') || '',
+      fullName: el.querySelector('span[data-tip]')?.getAttribute('data-tip') || '',
     }));
     ok(
       titleInfo.minWidth >= 96 && titleInfo.width >= titleInfo.minWidth - 0.5,

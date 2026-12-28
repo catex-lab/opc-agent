@@ -229,7 +229,7 @@ export const ComposerFooter = forwardRef<ComposerFooterHandle, ComposerFooterPro
           <button
             type="button"
             onClick={toggleAttachMenu}
-            title={t('chat.input.addAttachment')}
+            data-tip={t('chat.input.addAttachment')}
             aria-label={t('chat.input.addAttachment')}
             aria-expanded={!!attachMenu}
             aria-haspopup="menu"
@@ -388,7 +388,7 @@ export const ComposerFooter = forwardRef<ComposerFooterHandle, ComposerFooterPro
                   data-model-trigger
                   aria-haspopup="dialog"
                   aria-expanded={openSelect === 'model'}
-                  title={selectedModelName}
+                  data-tip={selectedModelName}
                   onClick={openModelPopup}
                   className="opc-chip flex h-8 max-w-[208px] min-w-[56px] shrink-0 items-center justify-between gap-1 rounded-lg px-2 text-body"
                   style={{
@@ -435,7 +435,7 @@ export const ComposerFooter = forwardRef<ComposerFooterHandle, ComposerFooterPro
                   backgroundColor: 'var(--td-bg-color-secondarycontainer)',
                   color: 'var(--td-text-color-placeholder)',
                 }}
-                title={t('chat.input.modelByAgentHint')}
+                data-tip={t('chat.input.modelByAgentHint')}
               >
                 {t('chat.input.modelByAgent')}
               </span>
@@ -568,7 +568,7 @@ export const ComposerFooter = forwardRef<ComposerFooterHandle, ComposerFooterPro
             type="button"
             data-composer-steer
             aria-label={t('chat.input.steerNow')}
-            title={t('chat.input.steerHint')}
+            data-tip={t('chat.input.steerHint')}
             disabled={!canSend}
             className="opc-composer-steer flex shrink-0 items-center gap-1 rounded-lg text-body"
             onClick={onSteerSend}
@@ -580,7 +580,7 @@ export const ComposerFooter = forwardRef<ComposerFooterHandle, ComposerFooterPro
           type="button"
           data-composer-stop
           aria-label={t('chat.input.stop')}
-          title={t('chat.input.stop')}
+          data-tip={t('chat.input.stop')}
           className="opc-composer-stop flex shrink-0 items-center gap-1 rounded-lg text-body"
           onClick={onStop}
         >
@@ -593,7 +593,7 @@ export const ComposerFooter = forwardRef<ComposerFooterHandle, ComposerFooterPro
           type="button"
           data-composer-send
           aria-label={t('chat.input.send')}
-          title={t('chat.input.send')}
+          data-tip={t('chat.input.send')}
           disabled={!canSend || modelRequired === true && !selectedModel}
           className="opc-composer-send flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
           onClick={onSend}

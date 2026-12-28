@@ -306,7 +306,7 @@ export function AgentDetailSections({
                   className="shrink-0"
                   onClick={() => onCancelProbe(agent.id)}
                   data-agent-probe-cancel
-                  title="取消这次探测（已完成的其它条目不受影响）"
+                  data-tip="取消这次探测（已完成的其它条目不受影响）"
                 >
                   取消
                 </TcButton>
@@ -318,7 +318,7 @@ export function AgentDetailSections({
                   disabled={probing}
                   aria-busy={probing}
                   data-agent-reprobe
-                  title="只探测当前条目，其他 Agent 的状态与时间戳保持不变"
+                  data-tip="只探测当前条目，其他 Agent 的状态与时间戳保持不变"
                 >
                   {probing ? (
                     <Loader2 size={14} className="animate-spin" />
@@ -333,7 +333,7 @@ export function AgentDetailSections({
                   className="shrink-0"
                   onClick={onRestart}
                   data-agent-restart
-                  title="回收常驻进程并按当前配置重建连接（有任务在跑时会拒绝）"
+                  data-tip="回收常驻进程并按当前配置重建连接（有任务在跑时会拒绝）"
                 >
                   <RotateCw size={14} />
                   重启连接
@@ -662,7 +662,7 @@ export function AgentDetailSections({
               <p
                 className="text-secondary leading-relaxed break-words"
                 style={{ color: 'var(--td-text-color-placeholder)' }}
-                title={asProvenance(account.provenance)?.note}
+                data-tip={asProvenance(account.provenance)?.note}
               >
                 {describeProvenance(account.provenance)}
               </p>
@@ -900,7 +900,7 @@ export function AgentDetailSections({
                         return (
                           <span
                             key={key}
-                            title={meta.hint}
+                            data-tip={meta.hint}
                             data-event-capability={key}
                             data-supported={supported ? '1' : '0'}
                             /* 有观测记录时才写这个属性：没有记录 ≠ 观察到 0 项 */
@@ -942,7 +942,7 @@ export function AgentDetailSections({
                       {observedProfile && (
                         <span
                           className="inline-flex cursor-help items-center"
-                          title={`最近一次运行（${observedProfile.key.model ?? '默认模型'} · ${observedProfile.key.gateway}）：${
+                          data-tip={`最近一次运行（${observedProfile.key.model ?? '默认模型'} · ${observedProfile.key.gateway}）：${
                             observedCaps.length > 0
                               ? `实际给出 ${observedCaps.map(k => EVENT_CAPABILITY_META[k].label).join('、')}`
                               : '只返回了最终回答，过程能力一项都没出现'
@@ -994,7 +994,7 @@ export function AgentDetailSections({
                             key={key}
                             data-session-capability={key}
                             data-state={decl?.state ?? 'unknown'}
-                            title={capabilityReason(agent.sessionCapabilities, key)}
+                            data-tip={capabilityReason(agent.sessionCapabilities, key)}
                             className={`${CHIP} box-border border border-transparent`}
                             style={
                               supported
@@ -1042,7 +1042,7 @@ export function AgentDetailSections({
                         <span
                           key={skill.id}
                           data-agent-skill={skill.id}
-                          title={skill.description || skill.name}
+                          data-tip={skill.description || skill.name}
                           className={`${CHIP} box-border border border-transparent`}
                           style={{
                             backgroundColor: 'color-mix(in srgb, var(--td-brand-color) 9%, transparent)',
@@ -1207,7 +1207,7 @@ function VersionValue({
           {base}
           <span
             className="tc-ver-badge tc-ver-badge--upgrading"
-            title={tail ? `${t('agentDetail.ver.upgradingHint')}\n${tail}` : t('agentDetail.ver.upgradingHint')}
+            data-tip={tail ? `${t('agentDetail.ver.upgradingHint')}\n${tail}` : t('agentDetail.ver.upgradingHint')}
             data-version-badge="upgrading"
           >
             <RefreshCw size={12} className="tc-ver-spin" />
@@ -1229,7 +1229,7 @@ function VersionValue({
           <span
             className="block max-w-full truncate text-secondary"
             style={{ color: 'var(--td-text-color-placeholder)' }}
-            title={tail}
+            data-tip={tail}
             data-version-upgrade-output
           >
             {tail}
@@ -1247,7 +1247,7 @@ function VersionValue({
         <span
           className="mt-1 block break-all text-secondary"
           style={{ color: 'var(--td-text-color-placeholder)' }}
-          title={(agent.installPaths ?? []).join('\n')}
+          data-tip={(agent.installPaths ?? []).join('\n')}
           data-agent-extra-installs
         >
           {t('agentDetail.ver.extraInstalls', { paths: extras.join('、') })}
@@ -1319,7 +1319,7 @@ function VersionValue({
         badge = (
           <span
             className="tc-ver-badge tc-ver-badge--muted"
-            title={tooltip || undefined}
+            data-tip={tooltip || undefined}
             data-version-badge="update-available"
           >
             {t('agentDetail.ver.vendorUpdate', { version: update.latestVersion ?? '' })}
@@ -1332,20 +1332,20 @@ function VersionValue({
           type="button"
           className="tc-ver-badge tc-ver-badge--update tc-ver-badge--action"
           onClick={() => onUpgrade?.(agent.id)}
-          title={t('agentDetail.ver.upgradeTitle')}
+          data-tip={t('agentDetail.ver.upgradeTitle')}
           data-version-upgrade
         >
           {t('agentDetail.ver.updateAvailable', { version: update.latestVersion ?? '' })}
         </button>
       ) : (
-        <span className="tc-ver-badge tc-ver-badge--update" title={tooltip || undefined} data-version-badge="update-available">
+        <span className="tc-ver-badge tc-ver-badge--update" data-tip={tooltip || undefined} data-version-badge="update-available">
           {t('agentDetail.ver.updateAvailable', { version: update.latestVersion ?? '' })}
         </span>
       );
       break;
     case 'up-to-date':
       badge = (
-        <span className="tc-ver-badge tc-ver-badge--latest" title={tooltip || undefined} data-version-badge="up-to-date">
+        <span className="tc-ver-badge tc-ver-badge--latest" data-tip={tooltip || undefined} data-version-badge="up-to-date">
           <Check size={12} />
           {t('agentDetail.ver.upToDate')}
         </span>
@@ -1353,7 +1353,7 @@ function VersionValue({
       break;
     case 'line-mismatch':
       badge = (
-        <span className="tc-ver-badge tc-ver-badge--muted" title={tooltip || undefined} data-version-badge="line-mismatch">
+        <span className="tc-ver-badge tc-ver-badge--muted" data-tip={tooltip || undefined} data-version-badge="line-mismatch">
           <AlertTriangle size={12} />
           {t('agentDetail.ver.lineMismatch')}
         </span>
@@ -1361,7 +1361,7 @@ function VersionValue({
       break;
     case 'check-failed': {
       badge = (
-        <span className="tc-ver-badge tc-ver-badge--failed" title={tooltip || undefined} data-version-badge="check-failed">
+        <span className="tc-ver-badge tc-ver-badge--failed" data-tip={tooltip || undefined} data-version-badge="check-failed">
           {checking ? (
             <>
               <Loader2 size={12} className="animate-spin" />
@@ -1379,7 +1379,7 @@ function VersionValue({
     }
     case 'no-source':
       badge = (
-        <span className="tc-ver-badge tc-ver-badge--muted" title={tooltip || undefined} data-version-badge="no-source">
+        <span className="tc-ver-badge tc-ver-badge--muted" data-tip={tooltip || undefined} data-version-badge="no-source">
           <Minus size={12} />
           {t('agentDetail.ver.noSource')}
         </span>
@@ -1405,7 +1405,7 @@ function VersionValue({
         </TcButton>
       )}
       {inline && (
-        <span className="tc-ver-src" title={tooltip || undefined} data-version-update-source>
+        <span className="tc-ver-src" data-tip={tooltip || undefined} data-version-update-source>
           {inline}
         </span>
       )}
@@ -1413,7 +1413,7 @@ function VersionValue({
         <span
           className="mt-1 block break-all text-secondary"
           style={{ color: 'var(--td-text-color-placeholder)' }}
-          title={(agent.installPaths ?? []).join('\n')}
+          data-tip={(agent.installPaths ?? []).join('\n')}
           data-agent-extra-installs
         >
           {t('agentDetail.ver.extraInstalls', { paths: extras.join('、') })}

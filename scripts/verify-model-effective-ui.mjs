@@ -157,7 +157,7 @@ const MODEL_PROBE = `(() => {
   if (!el) return { present: false, title: '', text: '' };
   return {
     present: true,
-    title: String(el.getAttribute('title') || ''),
+    title: String(el.getAttribute('data-tip') || ''),
     text: String(el.textContent || '').trim(),
   };
 })()`;

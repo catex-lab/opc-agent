@@ -2869,7 +2869,7 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   color: var(--td-text-color-secondary) !important;
 }
 
-/* ===== 统一文字提示（与全局 [title] 接管层共用 --tc-tooltip-* 令牌） ===== */
+/* ===== 统一文字提示（与全局 [data-tip] 渲染层共用 --tc-tooltip-* 令牌） ===== */
 .tc-global-tooltip {
   position: fixed;
   z-index: var(--tc-tooltip-z);

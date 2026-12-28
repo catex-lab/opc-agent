@@ -86,7 +86,7 @@ export function PathRow({
       <span
         className="min-w-0 flex-1 truncate font-mono text-caption"
         style={{ color: 'var(--td-text-color-secondary)' }}
-        title={path}
+        data-tip={path}
       >
         {path}
       </span>
@@ -94,8 +94,7 @@ export function PathRow({
         <button
           type="button"
           onClick={() => void onCopy()}
-          title={copied ? '已复制路径' : '复制路径'}
-          aria-label={copied ? '已复制路径' : '复制路径'}
+          data-tip={copied ? '已复制路径' : '复制路径'} aria-label={copied ? '已复制路径' : '复制路径'}
           className={ICON_BTN}
           style={{ color: copied ? 'var(--tc-status-ok)' : 'var(--td-text-color-secondary)' }}
           {...(copyData ?? { 'data-path-copy': '' })}
@@ -107,7 +106,7 @@ export function PathRow({
         <button
           type="button"
           onClick={() => revealInFolder(path)}
-          title="在文件夹中显示"
+          data-tip="在文件夹中显示"
           aria-label="在文件夹中显示"
           className={ICON_BTN}
           style={{ color: 'var(--td-text-color-secondary)' }}

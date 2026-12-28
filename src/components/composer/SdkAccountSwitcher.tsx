@@ -245,7 +245,7 @@ export function SdkAccountSwitcher({ agentId, disabled = false }: SdkAccountSwit
         type="button"
         onClick={toggleOpen}
         disabled={disabled}
-        title="切换 SDK 账号"
+        data-tip="切换 SDK 账号"
         data-sdk-account-trigger
         className="flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs transition-colors hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-50"
         style={{ color: 'var(--td-text-color-secondary)' }}
@@ -338,7 +338,7 @@ export function SdkAccountSwitcher({ agentId, disabled = false }: SdkAccountSwit
                           type="button"
                           disabled={busy}
                           onClick={() => void handleLogin(acc.id)}
-                          title="登录此账号"
+                          data-tip="登录此账号" aria-label="登录此账号"
                           className="rounded p-1 hover:bg-black/10 dark:hover:bg-white/10"
                           style={{ color: 'var(--td-brand-color)' }}
                         >
@@ -350,7 +350,7 @@ export function SdkAccountSwitcher({ agentId, disabled = false }: SdkAccountSwit
                           type="button"
                           disabled={busy}
                           onClick={() => void handleDelete(acc.id)}
-                          title="删除账号"
+                          data-tip="删除账号" aria-label="删除账号"
                           className="rounded p-1 opacity-60 hover:opacity-100"
                           style={{ color: 'var(--td-error-color)' }}
                         >

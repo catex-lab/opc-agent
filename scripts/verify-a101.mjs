@@ -167,7 +167,7 @@ const inThird = await steps.nth(2).locator('[data-trace-source]').count();
 ok(inThird === 0, '缺 source 的老数据不带标签、也不猜', String(inThird));
 
 console.log('\n[3] 标签说明');
-const tip = await tags.first().getAttribute('title');
+const tip = await tags.first().getAttribute('data-tip');
 ok(!!tip && tip.includes('纯文本'), '悬浮说明里写清楚「只输出纯文本」', (tip ?? '').slice(0, 30));
 ok(!!tip && tip.includes('可信度'), '说明里点出可信度差异', (tip ?? '').slice(0, 40));
 

@@ -179,7 +179,7 @@ export function UpdateReminder({ open, onOpenChange, blocked }: UpdateReminderPr
             type="button"
             className="tc-update-notes-close"
             aria-label={t('updateReminder.close')}
-            title={t('updateReminder.close')}
+            data-tip={t('updateReminder.close')}
             onClick={close}
             data-update-reminder-close
             data-dialog-close

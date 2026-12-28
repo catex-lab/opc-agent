@@ -448,7 +448,7 @@ console.log('\n[6] 设置页分区：互斥渲染 + 副标题跟着走');
   // 断言随之改读属性 —— 信息仍在，只是不再常驻占一行。
   const hint = await page.evaluate(() => {
     const nav = document.querySelector('[data-settings-section="agents"]');
-    return nav?.getAttribute('title') ?? '';
+    return nav?.getAttribute('data-tip') ?? '';
   });
   ok(hint.includes('本地提示词'), '分区说明保留在 title 上（A37：不再占一行）', hint);
 

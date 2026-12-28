@@ -153,7 +153,7 @@ export function PermissionCard({ item, sessionLabel, rest = 0, onResolve }: Perm
             <span
               className="text-caption px-1.5 rounded"
               data-permission-risk-unknown={badge.unknown ? '1' : undefined}
-              title={badge.note}
+              data-tip={badge.note}
               style={{ backgroundColor: badge.bg, color: badge.fg }}
             >
               {badge.text}
@@ -249,7 +249,7 @@ export function PermissionCard({ item, sessionLabel, rest = 0, onResolve }: Perm
                 theme={isAllow ? 'success' : 'danger'}
                 variant={isAlways ? 'outline' : 'text'}
                 onClick={() => onResolve(option)}
-                title={option.note}
+                data-tip={option.note}
                 data-permission-option={option.id}
                 data-permission-kind={option.kind}
               >
@@ -263,7 +263,7 @@ export function PermissionCard({ item, sessionLabel, rest = 0, onResolve }: Perm
               className="tc-permission-option"
               variant="outline"
               onClick={() => onResolve(allowOnce)}
-              title={allowOnce.note}
+              data-tip={allowOnce.note}
               data-permission-option={allowOnce.id}
               data-permission-kind="allow_once"
               data-permission-action="once"
@@ -277,7 +277,7 @@ export function PermissionCard({ item, sessionLabel, rest = 0, onResolve }: Perm
               className="tc-permission-option"
               variant="outline"
               onClick={() => onResolve(allowAlways)}
-              title={allowAlways.note}
+              data-tip={allowAlways.note}
               data-permission-option={allowAlways.id}
               data-permission-kind="allow_always"
               data-permission-action="session"
@@ -293,7 +293,7 @@ export function PermissionCard({ item, sessionLabel, rest = 0, onResolve }: Perm
                  （可撤销 + 门禁仍在）。没有两步流程可展开说明，悬停就是唯一位置。 */
               variant="outline"
               onClick={() => onResolve(allowAlways, { persistAgent: true })}
-              title={t('permission.scope.agentHint')}
+              data-tip={t('permission.scope.agentHint')}
               data-permission-option={allowAlways.id}
               data-permission-kind="allow_always"
               data-permission-action="agent"

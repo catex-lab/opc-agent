@@ -121,7 +121,7 @@ export function InlineEdit({
       <button
         type="button"
         className="tc-icon-btn tc-inline-edit-cancel"
-        title={cancelLabel}
+        data-tip={cancelLabel}
         aria-label={cancelLabel}
         onMouseDown={event => event.preventDefault()}
         onClick={cancel}

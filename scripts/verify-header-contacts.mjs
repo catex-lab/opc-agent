@@ -550,7 +550,7 @@ await shot('verify-contacts');
 // ============= [3b] 资料页：没有页标题，只有返回键（A23 用户要求）=============
 console.log('\n[3b] 通讯录资料页：去掉「详细资料」标题、资料区上提');
 {
-  await page.locator('button[title^="查看 "]').first().click();
+  await page.locator('button[data-tip^="查看 "]').first().click();
   await page.waitForTimeout(500);
 
   ok((await page.getByText('详细资料', { exact: true }).count()) === 0, '页头不再有「详细资料」文案');

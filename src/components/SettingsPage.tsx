@@ -715,7 +715,7 @@ export function SettingsPage({
                 // A37：每一项下面那行灰色小字去掉了（需求「取消组件内的小字」）。
                 // 信息没有丢 —— 挂到 title 上，悬停仍能看到这一区管什么；
                 // 常驻显示时它只是把三个按钮各撑高一行，读起来像目录。
-                title={t(hintKey)}
+                data-tip={t(hintKey)}
                 className="relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--tc-fill-hover)]"
                 style={{
                   backgroundColor: active ? 'var(--tc-fill-selected)' : 'transparent',
@@ -857,7 +857,7 @@ export function SettingsPage({
                   // 去掉 —— 三个按钮的标签本身已经说清了全部意思，
                   // 那行字只是把「跟随系统」四个字又解释了一遍。
                   // 需要时悬停仍能看到（title）。
-                  title={t(hintKey)}
+                  data-tip={t(hintKey)}
                   className="relative flex items-center gap-3 rounded-lg p-3 text-left transition-all"
                   style={{
                     // 选中态用品牌色描边 + 淡底，不用实心填充：
@@ -1466,7 +1466,7 @@ export function SettingsPage({
                             // 四个模板各一个高饱和色块，一屏看下来像四条色带，
                             // 而它们只是「快捷入口」—— 真正的身份色属于用户自己
                             // 创建的 Agent（下面「我的 Agent」里仍保留）。
-                            title={t(template.descKey)}
+                            data-tip={t(template.descKey)}
                             className="flex cursor-pointer items-center gap-3 rounded-lg p-3 transition-all hover:shadow-card"
                             style={{ backgroundColor: 'var(--td-bg-color-component)' }}
                             onClick={() => handleUseTemplate(template)}
@@ -1547,7 +1547,7 @@ export function SettingsPage({
                                 <div
                                   className="min-w-0 flex-1 truncate font-medium"
                                   style={{ color: 'var(--td-text-color-primary)' }}
-                                  title={agent.description || agent.systemPrompt.slice(0, 50) + '...'}
+                                  data-tip={agent.description || agent.systemPrompt.slice(0, 50) + '...'}
                                 >
                                   {agent.name}
                                 </div>
@@ -2509,7 +2509,7 @@ function AppearanceSliders() {
           // 那条断言依旧成立。
           data-glow-reset
           data-ui-prefs-reset
-          title={t('settings.glow.resetTitle')}
+          data-tip={t('settings.glow.resetTitle')}
           className="flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-caption transition-colors hover:bg-[var(--tc-hover-chrome)]"
           style={{
             color: 'var(--td-text-color-secondary)',
@@ -2596,7 +2596,7 @@ function GlowRange({
             <span
               className="tc-range-tick"
               style={{ left: pctOf(defaultValue), height: 3 }}
-              title={`${t('settings.common.default')} ${defaultValue}${unit}`}
+              data-tip={`${t('settings.common.default')} ${defaultValue}${unit}`}
               data-range-tick={dataId}
             />
           </div>
@@ -2832,7 +2832,7 @@ function PermissionGrantsSection() {
                       variant="text"
                       disabled={revoking === key}
                       onClick={() => void revoke(grant)}
-                      title={t('settings.permissionMgr.revoke')}
+                      data-tip={t('settings.permissionMgr.revoke')}
                       data-permission-revoke={grant.id}
                       data-permission-revoke-agent={grant.agent_id}
                       data-permission-revoke-tool={grant.tool_name}

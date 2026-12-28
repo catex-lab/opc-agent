@@ -375,7 +375,7 @@ export function WorkflowDialog({
                   type="button"
                   className="opc-wf__chip"
                   data-wf-member={id}
-                  title={`在光标处插入 ctx.assign('${id}', '')`}
+                  data-tip={`在光标处插入 ctx.assign('${id}', '')`}
                   onClick={() => insertAssign(id)}
                 >
                   {memberNames[i] || id}
@@ -391,7 +391,7 @@ export function WorkflowDialog({
                 className="opc-wf__chip"
                 data-wf-attach-pick
                 onClick={() => fileInputRef.current?.click()}
-                title="选择要带进这次运行的文件"
+                data-tip="选择要带进这次运行的文件"
               >
                 <Paperclip size={12} aria-hidden="true" />
                 <span>选择文件</span>
@@ -413,7 +413,7 @@ export function WorkflowDialog({
                   <button
                     type="button"
                     aria-label={`移除 ${f.name}`}
-                    title="移除"
+                    data-tip="移除"
                     onClick={() => setFiles(prev => prev.filter(x => x.path !== f.path))}
                     className="opc-wf__chipx"
                   >

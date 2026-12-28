@@ -97,7 +97,7 @@ const read = () => page.evaluate(() => {
     // 要用只存在于列表里的东西：会话列表的搜索框。
     columnInDom: !!document.querySelector('input[placeholder="搜索会话"]'),
     mainInDom: !!main,
-    backBtn: document.querySelectorAll('button[title="返回消息列表"]').length,
+    backBtn: document.querySelectorAll('button[data-tip="返回消息列表"]').length,
     chatText: document.querySelector('main')?.innerText ?? '',
   };
 });
@@ -137,7 +137,7 @@ record('窄屏 有返回键', r.backBtn, 1);
 record('窄屏 导航条 48px', r.navWidth, 48);
 
 // ── 返回 → 只剩列表 ──
-await page.locator('button[title="返回消息列表"]').first().click();
+await page.locator('button[data-tip="返回消息列表"]').first().click();
 await page.waitForTimeout(800);
 r = await read();
 record('窄屏 返回后内容已从 DOM 移除', r.mainInDom, false);
@@ -146,9 +146,9 @@ record('窄屏 返回后列表出现', r.columnInDom, true);
 // ── 深色下再量一次同色。先切回宽屏并打开会话，
 //    否则 main 不在 DOM 里，拿不到内容面的颜色。──
 await page.setViewportSize({ width: 1280, height: 800 });
-await page.locator('button[title="通讯录"]').first().click().catch(() => {});
+await page.locator('button[data-tip="通讯录"]').first().click().catch(() => {});
 await page.waitForTimeout(500);
-await page.locator('button[title="聊天"]').first().click();
+await page.locator('button[data-tip="聊天"]').first().click();
 await page.waitForTimeout(500);
 await page.locator('div[role="button"]').filter({ hasText: 'WorkBuddy' }).first().click();
 await page.waitForTimeout(800);
@@ -163,7 +163,7 @@ record('深色 框架面与内容面有色差（≥ 8）', diffLum(r.headerBgs[0
 // ── 设置页有外观分区 ──
 await page.setViewportSize({ width: 1280, height: 800 });
 await page.waitForTimeout(500);
-await page.locator('button[title="设置"]').first().click();
+await page.locator('button[data-tip="设置"]').first().click();
 await page.waitForTimeout(900);
 const hasAppearance = await page.evaluate(() => document.body.innerText.includes('外观'));
 record('设置页 有外观分区', hasAppearance, true);

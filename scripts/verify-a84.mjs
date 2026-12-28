@@ -395,7 +395,7 @@ const scanPage = () =>
       if (text) continue; // 有文字的按钮（主按钮 / 胶囊标签）不在本条范围内
       if (!el.querySelector('svg')) continue; // 没有图标也不是「图标按钮」
       const item = {
-        label: el.getAttribute('aria-label') || el.getAttribute('title') || String(el.className).trim().slice(0, 30),
+        label: el.getAttribute('aria-label') || el.getAttribute('data-tip') || String(el.className).trim().slice(0, 30),
         bg: cs.backgroundColor,
         html: el.outerHTML.slice(0, 120).replace(/\s+/g, ' '),
       };

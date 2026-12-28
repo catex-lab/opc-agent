@@ -109,7 +109,7 @@ function CaptionButton({
       onClick={() => bridge?.send(action)}
       data-caption-button={action}
       aria-label={label}
-      title={label}
+      data-tip={label}
       className="tc-caption-btn flex items-center justify-center"
       data-danger={danger ? '1' : undefined}
     >
@@ -311,7 +311,7 @@ export function TitleBar({
             data-popout-pin
             aria-label={pinned ? '取消置顶' : '置顶窗口'}
             aria-pressed={pinned}
-            title={pinned ? '取消置顶' : '置顶窗口'}
+            data-tip={pinned ? '取消置顶' : '置顶窗口'}
             onClick={() => {
               void chatWindowBridge.togglePin?.().then(value => {
                 if (typeof value === 'boolean') setPinned(value);

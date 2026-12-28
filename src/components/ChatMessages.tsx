@@ -527,7 +527,7 @@ function MessageActions({
            原来 4 个浅灰图标不悬停几乎看不见。悬停加深由 .tc-act-btn:hover
            的底色承担（index.css），这里只提默认一档。 */
         style={{ color: 'var(--td-text-color-secondary)' }}
-        title={t('chat.action.copyAnswer')}
+        data-tip={t('chat.action.copyAnswer')}
         aria-label={t('chat.action.copyAnswer')}
         onClick={() => copy(text, t('chat.copy.done'))}
       >
@@ -538,7 +538,7 @@ function MessageActions({
           type="button"
           className="tc-act-btn"
           style={{ color: 'var(--td-text-color-secondary)' }}
-          title={t('chat.action.regenerate')}
+          data-tip={t('chat.action.regenerate')}
           aria-label={t('chat.action.regenerate')}
           onClick={onRegenerate}
         >
@@ -549,7 +549,7 @@ function MessageActions({
         type="button"
         className="tc-act-btn"
         style={{ color: 'var(--td-text-color-secondary)' }}
-        title={t('chat.action.shareTitle')}
+        data-tip={t('chat.action.shareTitle')}
         aria-label={t('chat.action.share')}
         onClick={() => copy(shareText, t('chat.copy.shareDone'))}
       >
@@ -560,7 +560,7 @@ function MessageActions({
           type="button"
           className="tc-act-btn"
           style={{ color: 'var(--td-text-color-secondary)' }}
-          title={t('chat.action.branchTitle')}
+          data-tip={t('chat.action.branchTitle')}
           aria-label={t('chat.action.branch')}
           onClick={onBranch}
         >
@@ -634,7 +634,7 @@ function UserMessageActions({
         type="button"
         className="tc-act-btn"
         style={{ color: 'var(--td-text-color-secondary)' }}
-        title={t('chat.action.copyMessage')}
+        data-tip={t('chat.action.copyMessage')}
         aria-label={t('chat.action.copyMessage')}
         data-user-action="copy"
         onClick={afterClick(() => copy(text, t('chat.copy.done')))}
@@ -646,7 +646,7 @@ function UserMessageActions({
           type="button"
           className="tc-act-btn"
           style={{ color: 'var(--td-text-color-secondary)' }}
-          title={t('chat.action.editTitle')}
+          data-tip={t('chat.action.editTitle')}
           aria-label={t('chat.action.edit')}
           data-user-action="edit"
           onClick={afterClick(onEdit)}
@@ -658,7 +658,7 @@ function UserMessageActions({
         type="button"
         className="tc-act-btn"
         style={{ color: 'var(--td-text-color-secondary)' }}
-        title={t('chat.action.shareMessage')}
+        data-tip={t('chat.action.shareMessage')}
         aria-label={t('chat.action.share')}
         data-user-action="share"
         onClick={afterClick(() => copy(text, t('chat.copy.shareDone')))}
@@ -1516,7 +1516,7 @@ const MessageRow = memo(function MessageRow({
                   'color-mix(in srgb, #D54941 calc((1 - var(--opc-t, 0)) * 100%), rgb(213 73 65 / 0.14))',
                 color: 'color-mix(in srgb, #fff calc((1 - var(--opc-t, 0)) * 100%), #D54941)',
               }}
-              title={t('chat.msg.imageGeneration')}
+              data-tip={t('chat.msg.imageGeneration')}
             >
               <ImageIcon size={14} />
             </div>
@@ -1530,7 +1530,7 @@ const MessageRow = memo(function MessageRow({
                 if (onShowAgentDetail && id) onShowAgentDetail(id);
               }}
               disabled={!onShowAgentDetail}
-              title={msgAgent ? t('chat.msg.agentDetailTitle', { name: msgAgent.name }) : undefined}
+              data-tip={msgAgent ? t('chat.msg.agentDetailTitle', { name: msgAgent.name }) : undefined}
               aria-label={msgAgent ? t('chat.msg.agentDetailAria', { name: msgAgent.name }) : undefined}
               data-agent-avatar={message.agentId || msgAgent?.id || undefined}
               className="shrink-0 rounded-full transition-transform hover:scale-105 disabled:cursor-default disabled:hover:scale-100"
@@ -1567,7 +1567,7 @@ const MessageRow = memo(function MessageRow({
             <span
               className="tc-chip-brand shrink-0"
               data-msg-subagent={message.subagentName}
-              title={t('chat.msg.subagentTitle', { name: message.subagentName })}
+              data-tip={t('chat.msg.subagentTitle', { name: message.subagentName })}
             >
               {t('chat.msg.subagent', { name: message.subagentName })}
             </span>
@@ -1671,7 +1671,7 @@ const MessageRow = memo(function MessageRow({
                 className="tc-ctx"
                 data-ctx-level={contextView.level}
                 data-ctx-percent={contextView.percent ?? ''}
-                title={contextView.tooltip}
+                data-tip={contextView.tooltip}
               >
                 {typeof contextView.percent === 'number' && (
                   <span className="tc-ctx-meter" aria-hidden="true">

@@ -212,7 +212,7 @@ export function GroupReviewPanel({
               {slot.files.length > 0 && (
                 <ul className="grp-files" data-review-files>
                   {slot.files.slice(0, 6).map(f => (
-                    <li key={f} title={f}>{f}</li>
+                    <li key={f} data-tip={f}>{f}</li>
                   ))}
                   {slot.files.length > 6 && <li>…</li>}
                 </ul>
@@ -238,7 +238,7 @@ export function GroupReviewPanel({
                     <span
                       className="grp-score-detail"
                       data-review-scores={slot.scores.length}
-                      title={slot.scores
+                      data-tip={slot.scores
                         .map(s => `${s.reviewerName || s.reviewerId} ${s.score}${s.note ? `：${s.note}` : ''}`)
                         .join('\n')}
                     >

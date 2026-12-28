@@ -596,7 +596,7 @@ export function ChatComposer({
                       type="button"
                       data-queue-remove={i}
                       aria-label={t('chat.input.queueRemove')}
-                      title={t('chat.input.queueRemove')}
+                      data-tip={t('chat.input.queueRemove')}
                       onClick={() => onQueueRemove(i)}
                       className="shrink-0 rounded p-0.5 transition-opacity hover:opacity-70"
                       style={{ color: 'var(--td-text-color-placeholder)' }}

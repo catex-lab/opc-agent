@@ -144,7 +144,7 @@ async function newPage() {
 const openSettings = async (page, from = '/chat/s1') => {
   await gotoReady(page, base + from);
   await page.waitForTimeout(900);
-  await page.locator('button[title="设置"]').first().click();
+  await page.locator('button[data-tip="设置"]').first().click();
   await page.waitForSelector('[data-settings-modal]', { timeout: 8000 });
   await page.waitForTimeout(400);
 };
@@ -163,7 +163,7 @@ console.log('\n[1] 设置是弹窗：主界面在下面，关闭回到来路');
   await page.waitForTimeout(900);
 
   const before = await page.locator('.tc-list-item').count();
-  await page.locator('button[title="设置"]').first().click();
+  await page.locator('button[data-tip="设置"]').first().click();
   await page.waitForSelector('[data-settings-modal]', { timeout: 8000 });
   await page.waitForTimeout(400);
 
@@ -210,7 +210,7 @@ console.log('\n[1] 设置是弹窗：主界面在下面，关闭回到来路');
   ok(page.url().includes('/chat/s1'), '回到打开设置前的会话（不是跳首页）', page.url().replace(base, ''));
 
   // 遮罩关闭
-  await page.locator('button[title="设置"]').first().click();
+  await page.locator('button[data-tip="设置"]').first().click();
   await page.waitForSelector('[data-settings-modal]', { timeout: 8000 });
   await page.waitForTimeout(300);
   await page.mouse.click(30, 500); // 左侧遮罩区域
@@ -218,7 +218,7 @@ console.log('\n[1] 设置是弹窗：主界面在下面，关闭回到来路');
   ok((await page.locator('[data-settings-modal]').count()) === 0, '点遮罩也能关');
 
   // Esc 关闭
-  await page.locator('button[title="设置"]').first().click();
+  await page.locator('button[data-tip="设置"]').first().click();
   await page.waitForSelector('[data-settings-modal]', { timeout: 8000 });
   await page.waitForTimeout(300);
   await page.keyboard.press('Escape');
@@ -238,7 +238,7 @@ console.log('\n[2] 分区导航：只剩图标 + 标签');
     [...document.querySelectorAll('[data-settings-section]')].map(el => ({
       key: el.getAttribute('data-settings-section'),
       text: (el.textContent || '').trim(),
-      title: el.getAttribute('title') || '',
+      title: el.getAttribute('data-tip') || '',
       height: Math.round(el.getBoundingClientRect().height),
     }))
   );
@@ -518,7 +518,7 @@ console.log('\n[9] 通讯录右侧栏：无小字');
   await gotoReady(page, base + '/');
   await page.waitForTimeout(700);
   // 点导航进通讯录
-  await page.locator('button[title="通讯录"]').first().click();
+  await page.locator('button[data-tip="通讯录"]').first().click();
   await page.waitForTimeout(900);
 
   const t = await page.evaluate(() => document.body.innerText);

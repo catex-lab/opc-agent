@@ -427,7 +427,7 @@ export function GroupSettingsPanel({
             ref={closeRef}
             type="button"
             onClick={onClose}
-            title={t('groupSettings.close')}
+            data-tip={t('groupSettings.close')}
             aria-label={t('groupSettings.closeAria')}
             data-dialog-close
             className="tc-icon-btn h-7 w-7 shrink-0"
@@ -509,8 +509,7 @@ export function GroupSettingsPanel({
               }}
               aria-haspopup="true"
               aria-expanded={avatarMenuOpen}
-              title={t('groupAvatar.hoverChange')}
-              aria-label={t('groupAvatar.hoverChange')}
+              data-tip={t('groupAvatar.hoverChange')} aria-label={t('groupAvatar.hoverChange')}
               data-group-avatar-entry
               data-group-avatar-preview
               className="group/gav flex w-full items-center justify-between gap-2.5 rounded-lg px-1 py-1.5 text-left transition-colors hover:bg-[var(--tc-hover-chrome)]"
@@ -551,7 +550,7 @@ export function GroupSettingsPanel({
                   data-group-avatar-upload
                   // 格式与 2MB 约束挂在这一行的悬停提示上；越权输入由服务端
                   // 校验 + 错误提示兜底（原有链路）。
-                  title={t('groupAvatar.uploadHint')}
+                  data-tip={t('groupAvatar.uploadHint')}
                   className={`${MENU_ITEM_SM_CLASS} disabled:cursor-not-allowed disabled:opacity-50`}
                 >
                   <Upload size={14} aria-hidden="true" />
@@ -649,7 +648,7 @@ export function GroupSettingsPanel({
                 <div
                   key={m.id}
                   className="group/member flex items-center gap-2.5 rounded-lg px-1 py-1.5"
-                  title={m.name}
+                  data-tip={m.name}
                   data-settings-member={m.id}
                 >
                   <div className="relative shrink-0">
@@ -668,7 +667,7 @@ export function GroupSettingsPanel({
                       type="button"
                       disabled={lastOne}
                       onClick={() => removeMember(m.id)}
-                      title={
+                      data-tip={
                         lastOne
                           ? t('groupSettings.lastMember')
                           : t('groupSettings.removeMember', { name: remarks[m.id] || m.name })
@@ -719,7 +718,7 @@ export function GroupSettingsPanel({
               onClick={() => setInviteOpen(v => !v)}
               aria-expanded={inviteOpen}
               aria-label={t('groupSettings.inviteAria')}
-              title={t('groupSettings.inviteAria')}
+              data-tip={t('groupSettings.inviteAria')}
               data-settings-invite-toggle
               className="flex items-center gap-2.5 rounded-lg px-1 py-1.5 text-left transition-colors"
             >

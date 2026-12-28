@@ -169,7 +169,7 @@ export function NavRail({
               key={key}
               type="button"
               onClick={() => onNavigate(key)}
-              title={label}
+              data-tip={label}
               aria-label={label}
               /* A84：把「当前在哪一栏」显式暴露给辅助技术。
                  原先选中态只由底色 + 左侧那条 3px 指示条表达 —— 纯视觉。
@@ -217,7 +217,7 @@ export function NavRail({
           type="button"
           onClick={onOpenKnowledge}
           disabled={knowledgeDisabled}
-          title={knowledgeDisabled ? t('nav.knowledgeDisabled') : t('nav.knowledge')}
+          data-tip={knowledgeDisabled ? t('nav.knowledgeDisabled') : t('nav.knowledge')}
           aria-label={t('nav.knowledge')}
           aria-current={isActive('knowledge') ? 'page' : undefined}
           data-nav-knowledge
@@ -257,7 +257,7 @@ export function NavRail({
           <button
             type="button"
             onClick={onOpenNotices}
-            title={t('upgrade.notice.navLabel')}
+            data-tip={t('upgrade.notice.navLabel')}
             aria-label={t('upgrade.notice.navLabel')}
             data-nav-notice
             className={`
@@ -280,7 +280,7 @@ export function NavRail({
           <button
             type="button"
             onClick={onOpenUpdateReminder}
-            title={updateLabel}
+            data-tip={updateLabel}
             aria-label={updateLabel}
             data-nav-update
             data-nav-update-phase={updatePhase ?? undefined}
@@ -305,7 +305,7 @@ export function NavRail({
         <button
           type="button"
           onClick={onOpenSettings}
-          title={t('nav.settings')}
+          data-tip={t('nav.settings')}
           aria-label={t('nav.settings')}
           aria-current={isActive('settings') ? 'page' : undefined}
           className={`

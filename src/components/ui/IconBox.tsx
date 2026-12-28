@@ -30,7 +30,7 @@ export function IconBox({
       data-icon-box-size={size}
       className={['ui-icon-box', className].filter(Boolean).join(' ')}
       style={{ '--ui-icon-box-size': `${size}px`, ...style } as CSSProperties}
-      title={title}
+      data-tip={title}
       aria-hidden={ariaHidden}
     >
       {children}

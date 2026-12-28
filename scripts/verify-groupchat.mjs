@@ -210,7 +210,7 @@ check('标题字号/字重符合 PanelHeader 规范（16px/600，compact 单行�
 const stack = await page.evaluate(() => {
   const out = { hermes: null, opencode: null };
   for (const img of document.querySelectorAll('img')) {
-    const title = img.closest('[title]')?.getAttribute('title') || '';
+    const title = img.closest('[data-tip]')?.getAttribute('data-tip') || '';
     if (title.startsWith('Hermes') && !out.hermes) out.hermes = img.getAttribute('src');
     if (title.startsWith('OpenCode') && !out.opencode) out.opencode = img.getAttribute('src');
   }

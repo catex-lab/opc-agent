@@ -206,7 +206,7 @@ function ResumeDialog({
             ref={closeRef}
             type="button"
             aria-label={t('chat.resume.closeKeep')}
-            title={t('chat.resume.closeKeep')}
+            data-tip={t('chat.resume.closeKeep')}
             onClick={onClose}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-body-lg"
             style={{ color: 'var(--td-text-color-secondary)' }}
@@ -333,7 +333,7 @@ export function ResumeNotice({ info, onChoose, sidebarVisible = true }: ResumeNo
             <span
               className="min-w-0 flex-1 truncate text-caption"
               style={{ color: 'var(--td-text-color-secondary)' }}
-              title={info.reason}
+              data-tip={info.reason}
             >
               · {info.reason}
             </span>

@@ -577,7 +577,7 @@ try {
 
   // ── [6] 手动固定深色（系统仍是浅色 —— 割裂出现的场合）──
   console.log('\n[5] 在设置里固定「深色」（系统保持浅色）');
-  await page.locator('button[title="设置"]').first().click();
+  await page.locator('button[data-tip="设置"]').first().click();
   // A28 之后设置默认落在「我的资料」；主题卡片在「外观」分区。
   await page.locator('[data-settings-section="appearance"]').first().click();
   // 主题卡片用「锚点 or 旧文案」兜底：这两个脚本跑的是**已打包的应用**，

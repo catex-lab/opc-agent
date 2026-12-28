@@ -204,7 +204,7 @@ export function DataSafetyPanel() {
                 <span
                   className="min-w-0 flex-1 truncate font-mono text-caption"
                   style={{ color: 'var(--tc-text-caption)' }}
-                  title={b.name}
+                  data-tip={b.name}
                 >
                   {b.name}
                 </span>

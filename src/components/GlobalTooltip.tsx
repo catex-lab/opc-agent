@@ -1,16 +1,18 @@
 /**
- * 全站统一文字提示（Tooltip）接管层。
+ * 全站统一文字提示（Tooltip）渲染层。
  *
- * 背景：HTML 原生 `title` 属性触发的是 Chromium / Electron 绘制的系统提示，
- * 方形硬边 + 亮描边，不受 CSS 令牌控制，深浅主题下观感都与设计系统脱节。
- * 这里在指针进入带 `title` 的元素时临时把文案转存到 `data-opc-tip-title`
- * 并摘掉 `title`（抑制系统提示），由本组件按 `--tc-tooltip-*` 令牌渲染唯一浮层；
- * 指针离开时把 `title` 原样还回去，因此既有代码与依赖 `[title]` 选择器的
- * 测试、无障碍 `aria-label` 都不受影响。
+ * ## 为什么不再接管原生 `[title]`（tooltip 根治）
  *
- * 样式与 TDesign `<Tooltip>`、图谱节点提示共用同一套 `--tc-tooltip-*` 令牌。
+ * 原生 `title` 由 Chromium / Electron / Windows 系统绘制：直角 + 亮描边 +
+ * 紧内边距，不受 `--tc-tooltip-*` 令牌控制；更关键的是，一旦渲染进程把提示
+ * 文本交给浏览器进程画出，**后续删除 `title` 也撤不回已显示的原生浮层**。
+ * 曾用 `pointerover` 临时摘 `title` 来压制，但滚动后指针下的命中目标会变化、
+ * React 重渲染又会把 `title` 写回，导致「统一浮层 + 系统原生浮层」同时出现。
+ *
+ * 根治：需要悬停提示的元素统一写 `data-tip`，DOM 里**不留原生 `title`**；
+ * 无障碍名称由 `aria-label` 独立承担。本组件是唯一浮层来源，与 TDesign
+ * `<Tooltip>`、图谱节点提示共用同一套 `--tc-tooltip-*` 令牌。
  */
-
 import { useEffect, useState } from 'react';
 
 interface TooltipView {
@@ -23,6 +25,7 @@ interface TooltipView {
 /** 悬停多久才出提示：太快会在鼠标扫过按钮时频繁闪现 */
 const SHOW_DELAY_MS = 320;
 const VIEWPORT_PAD = 8;
+const TIP_ATTR = 'data-tip';
 
 function estimateWidth(text: string): number {
   let width = 0;
@@ -30,21 +33,9 @@ function estimateWidth(text: string): number {
   return Math.min(240, Math.max(48, width + 24));
 }
 
-function suppressNativeTitle(el: Element): string | null {
-  const saved = el.getAttribute('title');
-  if (saved === null || saved.trim() === '') return null;
-  el.setAttribute('data-opc-tip-title', saved);
-  el.removeAttribute('title');
-  return saved.trim();
-}
-
-function restoreNativeTitle(el: Element | null): void {
-  if (!el) return;
-  const saved = el.getAttribute('data-opc-tip-title');
-  if (saved !== null) {
-    el.setAttribute('title', saved);
-    el.removeAttribute('data-opc-tip-title');
-  }
+function tipOf(el: Element | null): string | null {
+  const value = el?.getAttribute(TIP_ATTR)?.trim();
+  return value ? value : null;
 }
 
 /** 已有自绘悬浮卡（如 AgentHoverCard）时不叠第二层文字提示 */
@@ -72,6 +63,7 @@ export function GlobalTooltip() {
   useEffect(() => {
     let hovered: Element | null = null;
     let timer: number | null = null;
+    const pointer = { x: -1, y: -1 };
 
     const clearTimer = () => {
       if (timer !== null) {
@@ -82,69 +74,71 @@ export function GlobalTooltip() {
 
     const hide = () => {
       clearTimer();
-      restoreNativeTitle(hovered);
       hovered = null;
       setTip(null);
     };
 
-    const onPointerOver = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      const el = target.closest('[title], [data-opc-tip-title]');
+    const showFor = (el: Element | null) => {
+      // 同一目标重复触发（如 scroll 与 pointerover 先后到达）时不要清掉已排队的计时器
       if (!el || el === hovered) return;
-      hide();
-      const text = suppressNativeTitle(el) ?? el.getAttribute('data-opc-tip-title')?.trim();
+      clearTimer();
+      hovered = el;
+      const text = tipOf(el);
       if (!text) {
-        restoreNativeTitle(el);
+        hovered = null;
+        setTip(null);
         return;
       }
-      hovered = el;
-      clearTimer();
       timer = window.setTimeout(() => {
         if (hovered !== el || hasRichTooltip()) return;
         setTip(placeTooltip(el, text));
       }, SHOW_DELAY_MS);
     };
 
+    const onPointerOver = (event: PointerEvent) => {
+      pointer.x = event.clientX;
+      pointer.y = event.clientY;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const el = target.closest(`[${TIP_ATTR}]`);
+      // 滚动会产生乱序的 pointerout/pointerover；只有命中带 data-tip 的元素才切目标，
+      // 不要因为无关元素的滞后事件清掉已经排队的提示。
+      if (el) showFor(el);
+    };
+
     const onPointerOut = (event: PointerEvent) => {
       if (!hovered) return;
+      const from = event.target;
+      // 忽略来自「旧 hovered 元素」的滞后 pointerout（滚动后 hovered 已由 onScroll 更新）
+      if (from instanceof Node && from !== hovered && !hovered.contains(from)) return;
       const related = event.relatedTarget;
       if (related instanceof Node && hovered.contains(related)) return;
       hide();
+    };
+
+    // 滚动时内容会从静态指针下经过，pointerover 不会重新触发；
+    // 按最后一次指针坐标重新命中，避免出现「该出提示却没出」的漏口。
+    const onScroll = () => {
+      const hit = pointer.x >= 0 ? document.elementFromPoint(pointer.x, pointer.y) : null;
+      showFor(hit instanceof Element ? hit.closest(`[${TIP_ATTR}]`) : null);
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') hide();
     };
 
-    // React 重渲染若把 title 写回来，继续压住系统提示（不会重复显示）
-    const observer = new MutationObserver(records => {
-      if (!hovered) return;
-      for (const record of records) {
-        if (record.target === hovered && hovered.getAttribute('title')) {
-          suppressNativeTitle(hovered);
-        }
-      }
-    });
-    observer.observe(document.body, {
-      attributes: true,
-      attributeFilter: ['title'],
-      subtree: true,
-    });
-
     document.addEventListener('pointerover', onPointerOver, true);
     document.addEventListener('pointerout', onPointerOut, true);
     document.addEventListener('pointerdown', hide, true);
-    document.addEventListener('scroll', hide, true);
+    document.addEventListener('scroll', onScroll, true);
     document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('blur', hide);
 
     return () => {
-      observer.disconnect();
       document.removeEventListener('pointerover', onPointerOver, true);
       document.removeEventListener('pointerout', onPointerOut, true);
       document.removeEventListener('pointerdown', hide, true);
-      document.removeEventListener('scroll', hide, true);
+      document.removeEventListener('scroll', onScroll, true);
       document.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('blur', hide);
       hide();

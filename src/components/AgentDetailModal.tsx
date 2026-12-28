@@ -167,7 +167,7 @@ export function AgentDetailModal({
             ref={closeRef}
             type="button"
             onClick={onClose}
-            title={t('agentDetail.close')}
+            data-tip={t('agentDetail.close')}
             aria-label={t('agentDetail.close')}
             data-dialog-close
             className="tc-icon-btn -mr-1 -mt-1 h-8 w-8 shrink-0"
@@ -216,7 +216,7 @@ export function AgentDetailModal({
                 intent="primary"
                 onClick={() => onStartChat(agent.id)}
                 disabled={!canChat}
-                title={canChat ? undefined : t('agentDetail.cannotChat')}
+                data-tip={canChat ? undefined : t('agentDetail.cannotChat')}
                 className="ml-auto"
                 data-agent-detail-start-chat
               >

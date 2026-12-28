@@ -326,7 +326,7 @@ export function ProjectDetail({
           <button
             type="button"
             onClick={onBack}
-            title="返回项目列表"
+            data-tip="返回项目列表"
             aria-label="返回项目列表"
             className="-ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--tc-hover-chrome)]"
             style={{ color: 'var(--td-text-color-secondary)' }}
@@ -359,7 +359,7 @@ export function ProjectDetail({
             <h1
               className="truncate text-title-lg font-semibold"
               style={{ color: 'var(--td-text-color-primary)' }}
-              title={project.name}
+              data-tip={project.name}
               data-project-title
             >
               {project.name}
@@ -368,7 +368,7 @@ export function ProjectDetail({
           <p
             className="truncate text-caption"
             style={{ color: 'var(--td-text-color-secondary)' }}
-            title={project.path}
+            data-tip={project.path}
             data-project-path
           >
             {project.path}
@@ -446,8 +446,7 @@ export function ProjectDetail({
           <button
             type="button"
             onClick={() => void copyPath()}
-            title={copiedPath ? '已复制路径' : '复制项目路径'}
-            aria-label={copiedPath ? '已复制路径' : '复制项目路径'}
+            data-tip={copiedPath ? '已复制路径' : '复制项目路径'} aria-label={copiedPath ? '已复制路径' : '复制项目路径'}
             className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--tc-hover-chrome)]"
             style={{ color: copiedPath ? 'var(--td-success-color)' : 'var(--td-text-color-secondary)' }}
             data-project-copy-path
@@ -462,8 +461,7 @@ export function ProjectDetail({
             <button
               type="button"
               onClick={() => revealInFolder(project.path)}
-              title="在资源管理器中打开"
-              aria-label="在资源管理器中打开"
+              data-tip="在资源管理器中打开" aria-label="在资源管理器中打开"
               className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--tc-hover-chrome)]"
               style={{ color: 'var(--td-text-color-secondary)' }}
               data-project-reveal
@@ -474,7 +472,7 @@ export function ProjectDetail({
           <button
             type="button"
             onClick={() => setRenaming(true)}
-            title="重命名项目"
+            data-tip="重命名项目"
             aria-label="重命名项目"
             className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--tc-hover-chrome)]"
             style={{ color: 'var(--td-text-color-secondary)' }}
@@ -485,7 +483,7 @@ export function ProjectDetail({
           <button
             type="button"
             onClick={() => setConfirmDelete(true)}
-            title="移除项目"
+            data-tip="移除项目"
             aria-label="移除项目"
             className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--tc-hover-chrome)]"
             style={{ color: 'var(--td-text-color-secondary)' }}
@@ -632,7 +630,7 @@ export function ProjectDetail({
                     <button
                       type="button"
                       onClick={() => cycleTask(t)}
-                      title={`${label} · 点击改为「${done ? '待办' : doing ? '已完成' : '进行中'}」`}
+                      data-tip={`${label} · 点击改为「${done ? '待办' : doing ? '已完成' : '进行中'}」`}
                       aria-label={`任务状态：${label}`}
                       data-project-task-toggle
                       className="shrink-0"
@@ -662,7 +660,7 @@ export function ProjectDetail({
                       <button
                         type="button"
                         onClick={() => setAssignFor(v => (v === t.id ? null : t.id))}
-                        title={assigneeOf(t) ? `指派给 ${assigneeNameOf(t)}（点击改派）` : '指派给成员'}
+                        data-tip={assigneeOf(t) ? `指派给 ${assigneeNameOf(t)}（点击改派）` : '指派给成员'}
                         aria-label={assigneeOf(t) ? `改派任务` : '指派任务'}
                         data-project-task-assign={t.id}
                         className="flex items-center gap-1 rounded-full px-1.5 py-0.5 text-caption opacity-60 transition-opacity hover:opacity-100"
@@ -729,7 +727,7 @@ export function ProjectDetail({
                     <button
                       type="button"
                       onClick={() => removeTask(t)}
-                      title="删除任务"
+                      data-tip="删除任务"
                       aria-label="删除任务"
                       data-project-task-delete
                       className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100"

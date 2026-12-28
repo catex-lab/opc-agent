@@ -250,7 +250,7 @@ export function ExtensionPanel({
           <span
             className="mt-0.5 block truncate text-caption"
             style={{ color: rowDisabled ? 'var(--td-text-color-placeholder)' : 'var(--td-text-color-secondary)' }}
-            title={it.description ?? it.name}
+            data-tip={it.description ?? it.name}
           >
             {it.description || it.name}
           </span>
@@ -261,7 +261,7 @@ export function ExtensionPanel({
           <span
             className="mt-1 shrink-0 text-caption tabular-nums"
             style={{ color: 'var(--td-text-color-secondary)' }}
-            title={`在 ${it.sourceCount} 个 Agent 目录里找到同一份：${it.sources
+            data-tip={`在 ${it.sourceCount} 个 Agent 目录里找到同一份：${it.sources
               .map(s => s.agentId)
               .join('、')}`}
             data-ext-source-count={it.sourceCount}
@@ -293,7 +293,7 @@ export function ExtensionPanel({
             <span
               className="text-caption leading-none"
               style={{ color: 'var(--td-text-color-placeholder)' }}
-              title="本机没有能接收这一条的 Agent（目标目录不存在或没有挂载通道）"
+              data-tip="本机没有能接收这一条的 Agent（目标目录不存在或没有挂载通道）"
               data-ext-no-target
             >
               无可分发
@@ -334,7 +334,7 @@ export function ExtensionPanel({
         <button
           type="button"
           onClick={handleRefresh}
-          title="重新读取列表并检查本机源文件有没有变化"
+          data-tip="重新读取列表并检查本机源文件有没有变化"
           aria-label="重新读取列表"
           className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--tc-hover-chrome)]"
           style={{ color: 'var(--td-text-color-secondary)' }}
@@ -346,7 +346,7 @@ export function ExtensionPanel({
           type="button"
           onClick={onImport}
           disabled={importing}
-          title="扫描本机所有 Agent 目录，把技能与 MCP 收进 OPC"
+          data-tip="扫描本机所有 Agent 目录，把技能与 MCP 收进 OPC"
           aria-label="从本机 Agent 导入"
           className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-caption transition-colors hover:bg-[var(--tc-hover-chrome)] disabled:cursor-not-allowed disabled:opacity-60"
           style={{ color: 'var(--td-brand-color)' }}
@@ -375,7 +375,7 @@ export function ExtensionPanel({
               <span
                 className="min-w-0 flex-1 truncate text-body"
                 style={{ color: 'var(--td-text-color-primary)' }}
-                title={driftBreakdown}
+                data-tip={driftBreakdown}
                 data-ext-drift-summary
               >
                 {driftCounts.total} 处变化
@@ -646,7 +646,7 @@ function GroupLabel({
           <span
             className="text-caption tabular-nums"
             style={{ color: 'var(--td-text-color-secondary)' }}
-            title={`${disabledCount} 条已关闭，不参与分发或注入`}
+            data-tip={`${disabledCount} 条已关闭，不参与分发或注入`}
             data-ext-group-disabled
           >
             · 关 {disabledCount}

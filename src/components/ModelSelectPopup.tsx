@@ -654,7 +654,7 @@ export function ModelSelectPopup({
                         data-model-recent-tag
                         role="img"
                         aria-label="最近使用"
-                        title="最近使用"
+                        data-tip="最近使用"
                         className="size-1.5 shrink-0 rounded-full"
                         style={{ backgroundColor: 'var(--td-brand-color)' }}
                       />
@@ -817,7 +817,7 @@ export function ModelSelectPopup({
                   <span
                     className="block truncate text-caption leading-4"
                     style={{ color: 'var(--td-text-color-secondary)' }}
-                    title={m.source}
+                    data-tip={m.source}
                   >
                     {m.source}
                   </span>

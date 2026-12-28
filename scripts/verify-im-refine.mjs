@@ -167,7 +167,7 @@ await go('/chat/s1');
     const header = document.querySelector('header');
     const input = document.querySelector('input[placeholder="搜索会话"]');
     const pill = input?.parentElement ?? null;
-    const btn = document.querySelector('header button[title="新建"]');
+    const btn = document.querySelector('header button[data-tip="新建"]');
     const firstRow = document.querySelector('.tc-list-item');
     const p = box(pill);
     const b = box(btn);
@@ -244,7 +244,7 @@ console.log('\n[2] 最左侧导航条：收窄、无角标');
 console.log('\n[3] 群聊：点群名就地改名');
 await go('/chat/g1');
 {
-  const nameBtn = page.locator('main header button[title="点击修改群名"]');
+  const nameBtn = page.locator('main header button[data-tip="点击修改群名"]');
   // goto 只保证页面打开，群名按钮要等会话头加载完；不 wait 时偶发 count()=0，
   // 下一条 click() 却会自动等待并成功 —— 抖动过的断言会假红（首轮整链绿、次轮红）。
   await nameBtn.waitFor({ state: 'visible' });
@@ -273,7 +273,7 @@ await go('/chat/g1');
 
 // Esc 取消：改名不生效
 {
-  await page.locator('main header button[title="点击修改群名"]').click();
+  await page.locator('main header button[data-tip="点击修改群名"]').click();
   await page.waitForTimeout(150);
   const input = page.locator('main header input[aria-label="群聊名称"]');
   await input.fill('不该被保存');

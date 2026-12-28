@@ -131,7 +131,7 @@ export function NewChatView({
                   type="button"
                   data-scenario={s.id}
                   onClick={() => onSelectScenario(isSelected ? undefined : s.id)}
-                  title={SCENARIO_TEXT[s.id] ? t(SCENARIO_TEXT[s.id].desc) : s.description}
+                  data-tip={SCENARIO_TEXT[s.id] ? t(SCENARIO_TEXT[s.id].desc) : s.description}
                   className={`tc-choice-card flex flex-col items-start gap-1.5 p-2.5 text-left${isSelected ? ' is-selected' : ''}`}
                   style={
                     isSelected

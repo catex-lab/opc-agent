@@ -94,12 +94,12 @@ export function SubagentTrace({ blocks }: { blocks: readonly CapabilityBlock[] }
             <span className="text-caption">{n.status}</span>
           </div>
           {n.input && (
-            <div className="text-caption truncate" data-subagent-input title={n.input}>
+            <div className="text-caption truncate" data-subagent-input data-tip={n.input}>
               输入：{n.input}
             </div>
           )}
           {n.output && (
-            <div className="text-caption truncate" data-subagent-output title={n.output}>
+            <div className="text-caption truncate" data-subagent-output data-tip={n.output}>
               输出：{n.output}
             </div>
           )}

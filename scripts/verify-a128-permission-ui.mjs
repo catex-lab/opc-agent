@@ -203,7 +203,7 @@ console.log('\n[1] 四档目录 → 拒绝两颗原样 + 三个一次点击动�
       kind: el.getAttribute('data-permission-kind'),
       action: el.getAttribute('data-permission-action'),
       label: el.textContent.trim(),
-      title: el.getAttribute('title'),
+      title: el.getAttribute('data-tip'),
       x: Math.round(el.getBoundingClientRect().x),
     }))
   );

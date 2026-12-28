@@ -295,8 +295,7 @@ export function WorkspaceTerminal({ cwd }: WorkspaceTerminalProps) {
                 else setError(res.error ?? '启动失败');
               });
             }}
-            title="启动 shell"
-            aria-label="启动 shell"
+            data-tip="启动 shell"
             className="flex h-6 items-center gap-1 rounded-md px-1.5 transition-colors hover:bg-[var(--tc-hover-chrome)]"
             style={{ color: 'var(--td-text-color-secondary)' }}
           >
@@ -310,7 +309,7 @@ export function WorkspaceTerminal({ cwd }: WorkspaceTerminalProps) {
             if (termRef.current) termRef.current.clear();
             else setOutput('');
           }}
-          title="清空输出"
+          data-tip="清空输出"
           aria-label="清空输出"
           className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--tc-hover-chrome)]"
           style={{ color: 'var(--td-text-color-secondary)' }}
@@ -321,7 +320,7 @@ export function WorkspaceTerminal({ cwd }: WorkspaceTerminalProps) {
           <button
             type="button"
             onClick={() => void killTerminal()}
-            title="结束 shell"
+            data-tip="结束 shell"
             aria-label="结束 shell"
             className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--tc-hover-chrome)]"
             style={{ color: 'var(--td-text-color-secondary)' }}

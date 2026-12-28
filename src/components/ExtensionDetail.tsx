@@ -430,7 +430,7 @@ export function ExtensionDetail({
           <button
             type="button"
             onClick={onBack}
-            title="返回扩展列表"
+            data-tip="返回扩展列表"
             aria-label="返回扩展列表"
             className="-ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--tc-hover-chrome)]"
             style={{ color: 'var(--td-text-color-secondary)' }}
@@ -450,7 +450,7 @@ export function ExtensionDetail({
           <h1
             className="truncate text-title-lg font-semibold"
             style={{ color: 'var(--td-text-color-primary)' }}
-            title={item.name}
+            data-tip={item.name}
             data-ext-title
           >
             {item.title || item.name}
@@ -471,7 +471,7 @@ export function ExtensionDetail({
             type="button"
             onClick={() => void refreshFromSource()}
             disabled={refreshing}
-            title="重新读一遍源文件，按判定表决定是否更新"
+            data-tip="重新读一遍源文件，按判定表决定是否更新"
             className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-body transition-colors hover:bg-[var(--tc-hover-chrome)] disabled:opacity-60"
             style={{ color: 'var(--td-text-color-secondary)', border: '1px solid var(--tc-edge-strong)' }}
             data-ext-refresh-source
@@ -553,7 +553,7 @@ export function ExtensionDetail({
                   <span
                     key={meta.state}
                     className="flex items-center gap-1"
-                    title={meta.hint}
+                    data-tip={meta.hint}
                     data-ext-matrix-dist-state={meta.state}
                     data-count={count}
                   >
@@ -616,7 +616,7 @@ export function ExtensionDetail({
                           return next;
                         })
                       }
-                      title={meta.hint}
+                      data-tip={meta.hint}
                       className="ext-matrix-head w-full rounded-lg text-left transition-colors hover:bg-[var(--tc-hover-chrome)]"
                       data-ext-matrix-group-toggle
                     >
@@ -686,7 +686,7 @@ export function ExtensionDetail({
                               <div
                                 key={spec.agentId}
                                 className="ext-matrix-row"
-                                title={`${rowMeta?.hint ?? ''}${spec.note ? `（${spec.note}）` : ''}${
+                                data-tip={`${rowMeta?.hint ?? ''}${spec.note ? `（${spec.note}）` : ''}${
                                   agentView ? ` · Agent 状态：${agentView.label}` : ''
                                 }`}
                                 data-ext-matrix-row={spec.agentId}

@@ -124,7 +124,8 @@ export function GroupMemberStrip({
         data-mention-name={m.name}
         data-mention-presence={online ? 'online' : 'offline'}
         data-group-member-avatar={m.id}
-        title={`${used ? '取消 @' : '@'}${m.name} · ${label}`}
+        data-tip={`${used ? '取消 @' : '@'}${m.name} · ${label}`}
+        aria-label={`${used ? '取消 @' : '@'}${m.name} · ${label}`}
         className="opc-member-strip-avatar"
         style={{ backgroundColor: used ? 'var(--td-brand-color-light)' : undefined }}
       >
@@ -166,7 +167,7 @@ export function GroupMemberStrip({
         data-group-member-expand
         aria-label={open ? collapseLabel : expandLabel}
         aria-expanded={open}
-        title={open ? collapseLabel : expandLabel}
+        data-tip={open ? collapseLabel : expandLabel}
         onClick={() => setOpen(v => !v)}
       >
         <MoreHorizontal size={16} aria-hidden="true" />
@@ -180,7 +181,7 @@ export function GroupMemberStrip({
               type="button"
               className="opc-member-strip-pop-close"
               aria-label={collapseLabel}
-              title={collapseLabel}
+              data-tip={collapseLabel}
               onClick={() => setOpen(false)}
             >
               <X size={13} aria-hidden="true" />
@@ -211,7 +212,7 @@ export function GroupMemberStrip({
                     onClick={() => onToggle(m)}
                     aria-pressed={used}
                     data-group-member-chip={m.id}
-                    title={`${used ? '取消 @' : '@'}${m.name} · ${label}`}
+                    data-tip={`${used ? '取消 @' : '@'}${m.name} · ${label}`}
                     className="opc-member-strip-row"
                     style={{
                       backgroundColor: used ? 'var(--td-brand-color-light)' : undefined,

@@ -367,7 +367,7 @@ export function ConversationList({
           <button
             type="button"
             onClick={() => setAddMenuOpen(v => !v)}
-            title="新建"
+            data-tip="新建"
             aria-label="新建"
             aria-expanded={addMenuOpen}
             data-conversation-add
@@ -644,7 +644,7 @@ export function ConversationList({
                                 ? 'var(--td-text-color-disabled)'
                                 : 'var(--td-error-color)',
                             }}
-                            title="有新消息"
+                            data-tip="有新消息"
                           />
                         )}
                       </span>

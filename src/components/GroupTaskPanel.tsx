@@ -77,7 +77,7 @@ export function GroupTaskPanel({
             className="gtp-close"
             data-panel-close
             aria-label={t('chat.flow.panel.tasksClose')}
-            title={t('chat.flow.panel.tasksClose')}
+            data-tip={t('chat.flow.panel.tasksClose')}
             onClick={onClose}
           >
             <X size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -105,7 +105,7 @@ export function GroupTaskPanel({
                     className="gtp-chip is-review"
                     data-review-jump
                     aria-label={t('chat.review.jump')}
-                    title={t('chat.review.jump')}
+                    data-tip={t('chat.review.jump')}
                     onClick={() => reviewRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })}
                   >
                     {t('chat.flow.panel.stateReview')} {summary.review}
@@ -133,7 +133,7 @@ export function GroupTaskPanel({
                 >
                   <span className="gtp-dot" data-task-state-dot aria-hidden="true" />
                   <div className="gtp-row-main">
-                    <span className="gtp-row-title" title={row.title}>{row.title}</span>
+                    <span className="gtp-row-title" data-tip={row.title}>{row.title}</span>
                     <span className="gtp-row-meta">
                       {row.agentIds.join(t('contacts.memberSeparator')) || '—'}
                       {row.pendingChanges > 0 && (

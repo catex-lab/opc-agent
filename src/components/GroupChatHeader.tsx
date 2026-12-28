@@ -258,18 +258,18 @@ export function GroupChatHeader({
           <button
             type="button"
             onClick={startRename}
-            title="点击修改群名"
+            data-tip="点击修改群名"
             aria-label={`群名：${title}，点击修改`}
             className="group/name -mx-1 flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-[var(--tc-hover-chrome)]"
           >
             {/* 群名允许截断，但截断后的全名要能读回来（原生悬停提示）。
                 h1 自带 truncate，这里再套一层只为挂 title —— 与单聊头部一致。 */}
-            <span className="min-w-0 truncate" title={title}>{title}</span>
+            <span className="min-w-0 truncate" data-tip={title}>{title}</span>
             <span
               data-chat-status
               className="shrink-0 whitespace-nowrap text-body font-normal"
               style={{ color: 'var(--td-text-color-placeholder)' }}
-              title={`${onlineCount} 个成员在线`}
+              data-tip={`${onlineCount} 个成员在线`}
             >
               {/* 一个模板字符串而不是 `（{n}）`：后者会拆成三个文本节点，
                   取 innerText 时变成「（ 2 ）」，对断言和读屏都更糟 */}

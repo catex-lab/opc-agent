@@ -239,7 +239,7 @@ await row.click({ button: 'right', position: { x: 200, y: 20 } });
 await page.waitForTimeout(250);
 await page.getByRole('menuitem', { name: '标记未读' }).click();
 await page.waitForTimeout(300);
-ok((await row.locator('[title="有新消息"]').count()) === 1, '标记未读后出现红点');
+ok((await row.locator('[data-tip="有新消息"]').count()) === 1, '标记未读后出现红点');
 
 // ============= [4b] 右键头像 → 修改备注（A24 用户要求）=============
 console.log('\n[4b] 消息列表：右键改备注');

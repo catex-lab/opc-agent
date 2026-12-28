@@ -72,7 +72,7 @@ export function TimelineBar({
             className={`kb-graph-timeline-stop${item.index === cursor ? ' is-active' : ''}`}
             data-kb-graph-timeline-stop={item.index}
             aria-current={item.index === cursor ? 'step' : undefined}
-            title={item.timeEnd}
+            data-tip={item.timeEnd}
             onClick={() => onSeek(item.index)}
           >
             {item.label}
@@ -85,7 +85,7 @@ export function TimelineBar({
           type="button"
           data-kb-graph-timeline-play
           disabled={total === 0 || reduceMotion}
-          title={reduceMotion ? '系统已开启减少动态效果，自动播放已禁用' : undefined}
+          data-tip={reduceMotion ? '系统已开启减少动态效果，自动播放已禁用' : undefined}
           onClick={onTogglePlay}
         >
           {playing ? <Pause size={13} strokeWidth={1.6} /> : <Play size={13} strokeWidth={1.6} />}

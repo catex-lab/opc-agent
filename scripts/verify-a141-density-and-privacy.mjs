@@ -339,7 +339,7 @@ console.log('\n[3] 模型芯片宽度随名字自适应');
       nameW: +nb.width.toFixed(1),
       truncated: nameEl.scrollWidth > nameEl.clientWidth + 1,
       text: nameEl.textContent,
-      title: el.getAttribute('title'),
+      title: el.getAttribute('data-tip'),
     };
   });
 
@@ -783,7 +783,7 @@ console.log('\n[6] 输入区四颗选择器的箭头统一 14px');
           };
         }
         return {
-          name: b.getAttribute('aria-label') || b.getAttribute('title') || '',
+          name: b.getAttribute('aria-label') || b.getAttribute('data-tip') || '',
           hasIcon: !!svg,
           text: span ? span.textContent.trim() : '',
           icon,

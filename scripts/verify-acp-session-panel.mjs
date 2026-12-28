@@ -424,7 +424,7 @@ console.log('\n[B] 全声明：三个分区都可用，真实点击能分支');
   const capText = await h.page.locator('[data-acp-caps]').innerText();
   ok(capText.includes('分支') && capText.includes('会话列表') && !capText.includes('additionalDirectories'),
     'B-D8 能力芯片显示中文短名，不摆协议原话', capText.replace(/\s+/g, ' ').slice(0, 80));
-  const rawTitle = await h.page.locator('[data-acp-cap="additionalDirectories:on"]').getAttribute('title');
+  const rawTitle = await h.page.locator('[data-acp-cap="additionalDirectories:on"]').getAttribute('data-tip');
   ok(Boolean(rawTitle && rawTitle.includes('additionalDirectories')), 'B-D9 协议原话保留在 title 供排查', String(rawTitle));
   const cwdChip = h.page.locator('[data-acp-cwd-chip]');
   eq(await cwdChip.count(), 1, 'B-D10 当前目录行有独立中性标记');

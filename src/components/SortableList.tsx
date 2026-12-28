@@ -71,7 +71,7 @@ export function SortableList<T extends string>({
           <span
             {...sort.handleProps(id)}
             className="opc-sortable__handle"
-            title={handleLabel}
+            data-tip={handleLabel}
             aria-label={handleLabel}
           >
             <GripVertical size={13} aria-hidden="true" />

@@ -86,7 +86,7 @@ export function ImageBubble({ image }: ImageBubbleProps) {
           style={{ color: 'var(--td-text-color-placeholder)' }}
         >
           {caption && (
-            <span className="truncate" title={caption} style={{ maxWidth: 320 }}>
+            <span className="truncate" data-tip={caption} style={{ maxWidth: 320 }}>
               {caption}
             </span>
           )}

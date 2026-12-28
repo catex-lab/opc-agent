@@ -5,8 +5,8 @@ import { StatusDot } from './StatusDot';
 
 /**
  * 由 AgentHoverCard 在其触发区提供：名片内已有完整的「名字 + ● 在线」文字，
- * 头像再挂浏览器原生 title（`名字 · 在线`）会延迟弹出并盖住名片卡头，
- * 且信息与名片 100% 重复。名片内置 true 关掉原生 title，其余场景仍保留。
+ * 头像再挂悬停提示（`名字 · 在线`）会盖住名片卡头，且信息与名片 100% 重复。
+ * 名片内置 true 关掉 `data-tip`，其余场景仍保留。
  * Context 穿透 portal，触发区头像与名片内大头像一并生效。
  */
 export const AgentAvatarNoTitleContext = createContext(false);
@@ -120,7 +120,7 @@ export function AgentAvatar({
     <div
       className="relative shrink-0 select-none"
       style={{ width: size, height: size }}
-      title={noTitle ? undefined : `${name}${meta ? ` · ${meta.label}` : ''}`}
+      data-tip={noTitle ? undefined : `${name}${meta ? ` · ${meta.label}` : ''}`}
     >
       <div
         className="h-full w-full overflow-hidden rounded-full"

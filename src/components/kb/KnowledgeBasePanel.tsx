@@ -1060,7 +1060,7 @@ export function KnowledgeBasePanel({
               data-kb-scope-picker
               aria-haspopup="listbox"
               aria-expanded={scopeMenuOpen}
-              title="切换检索与图谱范围"
+              data-tip="切换检索与图谱范围"
               onClick={() => setScopeMenuOpen(value => !value)}
             >
               范围 <strong>{KB_SCOPE_LABEL[scope]}</strong>
@@ -1208,7 +1208,7 @@ export function KnowledgeBasePanel({
                   <div className="kb-graph-zoom" aria-label="图谱工具">
                     <button
                       type="button"
-                      title={graphRightCollapsed ? '展开详情栏' : '收起详情栏'}
+                      data-tip={graphRightCollapsed ? '展开详情栏' : '收起详情栏'}
                       aria-label={graphRightCollapsed ? '展开详情栏' : '收起详情栏'}
                       aria-pressed={!graphRightCollapsed}
                       data-kb-graph-detail-toggle
@@ -1225,7 +1225,7 @@ export function KnowledgeBasePanel({
                     </button>
                     <button
                       type="button"
-                      title="图谱设置"
+                      data-tip="图谱设置"
                       aria-label="图谱设置"
                       aria-expanded={graphSettingsOpen}
                       data-kb-graph-cluster-settings
@@ -1235,7 +1235,7 @@ export function KnowledgeBasePanel({
                     </button>
                     <button
                       type="button"
-                      title="重播生长动画"
+                      data-tip="重播生长动画"
                       aria-label="重播生长动画"
                       data-kb-graph-replay
                       onClick={replayGraph}
@@ -1244,7 +1244,7 @@ export function KnowledgeBasePanel({
                     </button>
                     <button
                       type="button"
-                      title="更多"
+                      data-tip="更多"
                       aria-label="更多"
                       aria-expanded={graphMoreOpen}
                       data-kb-graph-more
@@ -1258,7 +1258,7 @@ export function KnowledgeBasePanel({
                     <span className="kb-graph-zoom-sep" aria-hidden="true" />
                     <button
                       type="button"
-                      title="适应画布"
+                      data-tip="适应画布"
                       aria-label="适应画布"
                       data-kb-graph-zoom="fit"
                       onClick={() => graphCanvasRef.current?.fit()}
@@ -1628,7 +1628,7 @@ export function KnowledgeBasePanel({
                         </div>
                         <div className="kb-status-row" data-kb-stat="last">
                           <span className="kb-stat-label">最近索引</span>
-                          <span className="kb-stat-value" title={formatTime(status.lastBackfillAt)}>
+                          <span className="kb-stat-value" data-tip={formatTime(status.lastBackfillAt)}>
                             {formatShortTime(status.lastBackfillAt)}
                           </span>
                         </div>
@@ -1676,7 +1676,7 @@ export function KnowledgeBasePanel({
                       </div>
                       <div className="kb-stat" data-kb-index-stat="last">
                         <span className="kb-stat-label">最近索引</span>
-                        <span className="kb-stat-value" title={formatTime(status.lastBackfillAt)}>
+                        <span className="kb-stat-value" data-tip={formatTime(status.lastBackfillAt)}>
                           {formatShortTime(status.lastBackfillAt)}
                         </span>
                       </div>

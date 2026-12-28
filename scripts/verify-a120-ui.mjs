@@ -158,7 +158,7 @@ async function main() {
         '[4] Agent 详情弹窗拖拽后 transform 发生变化',
         `${detailBefore} → ${detailAfter}`
       );
-      await page.click('[data-agent-detail-overlay] button[title="关闭"]');
+      await page.click('[data-agent-detail-overlay] button[data-tip="关闭"]');
       await page.waitForSelector('[data-agent-detail-overlay]', { state: 'detached', timeout: 3000 });
     }
   }
@@ -194,7 +194,7 @@ async function main() {
 
   // 点第一个最近目录的删除图标
   const firstRecent = recentItems[0];
-  const removeBtn = await firstRecent.locator('span[title="从最近目录中移除"]').first();
+  const removeBtn = await firstRecent.locator('span[data-tip="从最近目录中移除"]').first();
   if (await removeBtn.isVisible().catch(() => false)) {
     await removeBtn.click();
     await page.waitForTimeout(300);

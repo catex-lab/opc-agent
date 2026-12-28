@@ -113,7 +113,7 @@ export function ProjectPanel({
         <button
           type="button"
           onClick={onRefresh}
-          title="刷新项目列表"
+          data-tip="刷新项目列表"
           aria-label="刷新项目列表"
           className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--tc-hover-chrome)]"
           style={{ color: 'var(--td-text-color-secondary)' }}
@@ -124,7 +124,7 @@ export function ProjectPanel({
         <button
           type="button"
           onClick={startAdd}
-          title="添加项目（选一个目录）"
+          data-tip="添加项目（选一个目录）"
           aria-label="添加项目"
           className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--tc-hover-chrome)]"
           style={{ color: 'var(--td-text-color-secondary)' }}
@@ -275,7 +275,7 @@ export function ProjectPanel({
                         唯一视觉线索，比多一行字省地方。 */}
                     {p.memory?.exists && (
                       <span
-                        title={`有项目记忆（${p.memory.coreTokens}/${p.memory.coreBudget} tokens）`}
+                        data-tip={`有项目记忆（${p.memory.coreTokens}/${p.memory.coreBudget} tokens）`}
                         className="h-1.5 w-1.5 shrink-0 rounded-full"
                         style={{ backgroundColor: 'var(--td-brand-color)' }}
                         data-project-memory-dot
@@ -285,7 +285,7 @@ export function ProjectPanel({
                   <span
                     className="mt-0.5 block truncate text-caption"
                     style={{ color: 'var(--td-text-color-secondary)' }}
-                    title={p.path}
+                    data-tip={p.path}
                   >
                     {p.path}
                   </span>

@@ -418,7 +418,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                   <span
                     className="w-44 shrink-0 truncate text-body"
                     style={{ color: 'var(--td-text-color-primary)' }}
-                    title={row.label}
+                    data-tip={row.label}
                     data-catalog-agent={row.id}
                   >
                     {row.label}
@@ -428,7 +428,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                     <span
                       className="min-w-0 flex-1 truncate text-right text-caption"
                       style={{ color: 'var(--td-error-color)' }}
-                      title={row.issue.reason}
+                      data-tip={row.issue.reason}
                       data-catalog-issue={row.id}
                     >
                       {row.issue.reason}
@@ -479,7 +479,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                     <div
                       className="mb-2 flex min-w-0 items-center gap-1.5 text-caption"
                       style={{ color: 'var(--td-text-color-secondary)' }}
-                      title={row.source}
+                      data-tip={row.source}
                       data-catalog-source={row.id}
                     >
                       <span className="shrink-0">{t('settings.models.colSource')}</span>
@@ -517,7 +517,7 @@ export function ModelCatalogSettings({ onRefreshed }: ModelCatalogSettingsProps)
                               key={m.modelId}
                               className="flex items-center gap-2 truncate py-1 text-body"
                               style={{ color: 'var(--td-text-color-primary)' }}
-                              title={m.modelId}
+                              data-tip={m.modelId}
                               data-catalog-model={m.modelId}
                             >
                               <span className="truncate">{m.name}</span>

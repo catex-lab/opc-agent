@@ -1756,9 +1756,10 @@ html[data-opc-glass='1'].dark {
 }
 
 /* ── 统一文字提示（Tooltip）令牌 ──
- * 全站原生 `[title]` 由 GlobalTooltip 接管，与 TDesign `<Tooltip>`、
- * 图谱节点自绘提示共用这一套表面 / 边线 / 几何，消除 Chromium/Electron
- * 系统原生提示的方角亮边。全部由既有令牌派生，深浅主题与窗口玻璃自动跟随。 */
+ * 全站悬停提示统一写 `data-tip`，由 GlobalTooltip 渲染（DOM 不留原生 `title`，
+ * 避免 Chromium/Electron 系统绘制的方角亮边浮层）；与 TDesign `<Tooltip>`、
+ * 图谱节点自绘提示共用这一套表面 / 边线 / 几何。
+ * 全部由既有令牌派生，深浅主题与窗口玻璃自动跟随。 */
 :root {
   --tc-tooltip-surface: var(--tc-overlay-surface-strong);
   --tc-tooltip-border: color-mix(in srgb, var(--tc-hairline) 70%, transparent);

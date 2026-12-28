@@ -261,8 +261,8 @@ async function run() {
     await appPage.getByRole('tab', { name: '文件' }).click();
     const panel = appPage.locator('aside').last();
     await panel.locator(`text=${token}-alpha.txt`).waitFor({ timeout: 15_000 });
-    const entries = await panel.locator('button[title]').evaluateAll(els =>
-      els.map(e => e.getAttribute('title')).filter(Boolean)
+    const entries = await panel.locator('button[data-tip]').evaluateAll(els =>
+      els.map(e => e.getAttribute('data-tip')).filter(Boolean)
     );
     ok(entries.some(t => t.includes(`${token}-alpha.txt`)), '文件面板：会话 cwd 的条目真的列出来了', `${entries.length} 个条目`);
     ok(entries.some(t => t.includes(`${token}-beta.txt`)), '文件面板：第二个文件也在');

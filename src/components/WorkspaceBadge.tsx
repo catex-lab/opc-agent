@@ -274,7 +274,7 @@ export function WorkspaceBadge({ cwd, onChange, openNonce }: WorkspaceBadgeProps
               cursor: busy ? 'default' : 'pointer',
             }}
             disabled={busy}
-            title={t('workspace.createHint')}
+            data-tip={t('workspace.createHint')}
             data-workspace-create
           >
             <FolderPlus size={14} />
@@ -292,7 +292,7 @@ export function WorkspaceBadge({ cwd, onChange, openNonce }: WorkspaceBadgeProps
             cursor: hasCwd ? 'pointer' : 'default',
           }}
           disabled={!hasCwd}
-          title={hasCwd ? t('workspace.clearHint') : t('workspace.clearDisabled')}
+          data-tip={hasCwd ? t('workspace.clearHint') : t('workspace.clearDisabled')}
           data-workspace-clear
         >
           <X size={14} />
@@ -308,7 +308,7 @@ export function WorkspaceBadge({ cwd, onChange, openNonce }: WorkspaceBadgeProps
             cursor: hasCwd ? 'pointer' : 'default',
           }}
           disabled={!hasCwd}
-          title={hasCwd ? t('workspace.revealHint') : t('workspace.revealDisabled')}
+          data-tip={hasCwd ? t('workspace.revealHint') : t('workspace.revealDisabled')}
           data-workspace-reveal
         >
           <ExternalLink size={14} />
@@ -362,7 +362,7 @@ export function WorkspaceBadge({ cwd, onChange, openNonce }: WorkspaceBadgeProps
                       /* 选中回显态：这是「当前目录」那一行，允许有底色 */
                       backgroundColor: active ? 'var(--tc-fill-selected)' : undefined,
                     }}
-                    title={dir}
+                    data-tip={dir}
                     data-workspace-recent
                   >
                     <Folder size={14} style={{ color: active ? 'var(--td-brand-color)' : undefined }} />
@@ -381,7 +381,7 @@ export function WorkspaceBadge({ cwd, onChange, openNonce }: WorkspaceBadgeProps
                           e.stopPropagation();
                           void handleRemoveRecent(dir);
                         }}
-                        title={t('workspace.removeRecent')}
+                        data-tip={t('workspace.removeRecent')}
                       >
                         <X size={12} />
                       </span>
@@ -395,7 +395,7 @@ export function WorkspaceBadge({ cwd, onChange, openNonce }: WorkspaceBadgeProps
                 onClick={() => void handleRestoreAll()}
                 className={`${MENU_ITEM_CLASS} text-caption`}
                 style={{ color: 'var(--td-text-color-placeholder)' }}
-                title={t('workspace.restoreHint')}
+                data-tip={t('workspace.restoreHint')}
                 data-workspace-restore
               >
                 <RotateCcw size={12} />

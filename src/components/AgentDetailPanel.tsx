@@ -174,7 +174,7 @@ export function AgentDetailPanel({
         <button
           type="button"
           onClick={onBack}
-          title="返回通讯录"
+          data-tip="返回通讯录"
           aria-label="返回通讯录"
           data-detail-back
           className="tc-icon-btn h-8 w-8"
@@ -209,7 +209,7 @@ export function AgentDetailPanel({
               />
               <button
                 type="button"
-                title={uploadingLogo ? '上传中…' : '更换 Logo'}
+                data-tip={uploadingLogo ? '上传中…' : '更换 Logo'}
                 aria-label={uploadingLogo ? '上传中…' : '更换 Logo'}
                 disabled={uploadingLogo}
                 data-agent-logo-upload
@@ -272,7 +272,7 @@ export function AgentDetailPanel({
                   className="underline underline-offset-2"
                   style={{ color: 'var(--td-brand-color)' }}
                   data-agent-open-login
-                  title={canChat ? t('login.terminal.reopenHint') : undefined}
+                  data-tip={canChat ? t('login.terminal.reopenHint') : undefined}
                   onClick={() => setLoginOpen(true)}
                 >
                   {canChat ? t('login.terminal.reopen') : t('login.terminal.open')}

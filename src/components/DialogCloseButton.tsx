@@ -24,7 +24,7 @@ export function DialogCloseButton({ onClick, label = '关闭', className = '' }:
       type="button"
       onClick={onClick}
       aria-label={label}
-      title={label}
+      data-tip={label}
       data-dialog-close
       className={`tc-dialog-close ${className}`.trim()}
     >

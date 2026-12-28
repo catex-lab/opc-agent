@@ -245,7 +245,7 @@ try {
   // 窄屏/首页默认可能把通讯录收起来，先把侧栏展开再点「+」。
   const goContacts = page.getByRole('button', { name: '打开通讯录' });
   if (await goContacts.count()) await goContacts.click();
-  await page.locator('button[title="添加"]').first().click();
+  await page.locator('button[data-tip="添加"]').first().click();
   await page.waitForSelector('[data-contacts-get-agents]', { timeout: 10000 });
   await page.locator('[data-contacts-get-agents]').click();
   await page.waitForSelector('[data-get-agents]', { timeout: 10000 });

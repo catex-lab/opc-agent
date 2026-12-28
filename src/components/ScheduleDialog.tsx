@@ -265,7 +265,7 @@ export function ScheduleDialog({ open, session, onClose }: ScheduleDialogProps) 
                     </span>
                   )}
                   {!task.runtime.running && task.lastStatus && (
-                    <span className="text-caption" style={{ color: STATUS_COLOR[task.lastStatus] }} title={task.lastError}>
+                    <span className="text-caption" style={{ color: STATUS_COLOR[task.lastStatus] }} data-tip={task.lastError}>
                       {t(`sched.status.${task.lastStatus}` as MessageKey)}
                     </span>
                   )}
@@ -281,7 +281,7 @@ export function ScheduleDialog({ open, session, onClose }: ScheduleDialogProps) 
                 <p
                   className="mt-1.5 line-clamp-2 text-body"
                   style={{ color: 'var(--td-text-color-primary)' }}
-                  title={task.prompt}
+                  data-tip={task.prompt}
                 >
                   {task.prompt}
                 </p>

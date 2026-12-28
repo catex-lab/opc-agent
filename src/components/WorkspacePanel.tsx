@@ -598,7 +598,7 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
               style={{
                 color: rel ? 'var(--td-text-color-secondary)' : 'var(--td-text-color-primary)',
               }}
-              title={data?.root || cwd}
+              data-tip={data?.root || cwd}
             >
               {folderName}
             </button>
@@ -673,7 +673,7 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
                       );
                       e.dataTransfer.effectAllowed = 'copy';
                     }}
-                    title={isDir ? `拖入输入框作为附件 · ${entry.abs}` : undefined}
+                    data-tip={isDir ? `拖入输入框作为附件 · ${entry.abs}` : undefined}
                   >
                     <button
                       type="button"
@@ -685,7 +685,7 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
                       onDoubleClick={() => {
                         if (!isDir) void openExternal(entry);
                       }}
-                      title={isDir ? entry.name : `单击预览 · 双击用系统程序打开\n${entry.abs}`}
+                      data-tip={isDir ? entry.name : `单击预览 · 双击用系统程序打开\n${entry.abs}`}
                       className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-[5px] text-left"
                     >
                       {isDir ? (
@@ -709,7 +709,7 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
                       <button
                         type="button"
                         onClick={() => bridge.revealInFolder?.(entry.abs)}
-                        title="在文件夹中显示"
+                        data-tip="在文件夹中显示"
                         aria-label={`在文件夹中显示 ${entry.name}`}
                         className="hidden h-6 w-6 shrink-0 items-center justify-center rounded group-hover:flex hover:bg-[var(--tc-hover-chrome)]"
                         style={{ color: 'var(--td-text-color-secondary)' }}
@@ -827,7 +827,7 @@ function FilePreview({
         <button
           type="button"
           onClick={onClose}
-          title="返回目录"
+          data-tip="返回目录"
           aria-label="返回目录"
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--tc-hover-chrome)]"
           style={{ color: 'var(--td-text-color-secondary)' }}
@@ -838,7 +838,7 @@ function FilePreview({
         <span
           className="min-w-0 flex-1 truncate text-caption"
           style={{ color: 'var(--td-text-color-primary)' }}
-          title={entry.abs}
+          data-tip={entry.abs}
         >
           {entry.name}
         </span>
@@ -880,7 +880,7 @@ function FilePreview({
         <button
           type="button"
           onClick={onOpenExternal}
-          title="用系统程序打开"
+          data-tip="用系统程序打开"
           aria-label="用系统程序打开"
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--tc-hover-chrome)]"
           style={{ color: 'var(--td-text-color-secondary)' }}
@@ -961,7 +961,7 @@ function FilePreview({
             <iframe
               className="min-h-0 w-full flex-1"
               style={{ border: 0, background: 'var(--tc-content-canvas)' }}
-              title={`${entry.name} 预览`}
+              data-tip={`${entry.name} 预览`}
               sandbox=""
               referrerPolicy="no-referrer"
               srcDoc={buildSafeHtmlDocument(data.content ?? '')}

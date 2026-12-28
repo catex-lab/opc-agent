@@ -36,7 +36,7 @@ export function ComposerQuoteBar({ quote, onClear }: ComposerQuoteBarProps) {
         <div
           className="mt-0.5 truncate text-caption"
           style={{ color: 'var(--td-text-color-secondary)' }}
-          title={quote.text}
+          data-tip={quote.text}
         >
           {summaryOf(quote.text)}
         </div>
@@ -45,7 +45,7 @@ export function ComposerQuoteBar({ quote, onClear }: ComposerQuoteBarProps) {
         type="button"
         onClick={onClear}
         data-composer-quote-clear
-        title={t('chat.input.quoteClear')}
+        data-tip={t('chat.input.quoteClear')}
         aria-label={t('chat.input.quoteClear')}
         className="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--tc-hover-chrome)]"
         style={{ color: 'var(--td-text-color-placeholder)' }}

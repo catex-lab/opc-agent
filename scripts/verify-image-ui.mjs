@@ -218,7 +218,7 @@ ok((await page.getByText('图像无法加载', { exact: false }).count()) === 1,
 ok((await page.getByText('尝试打开原始链接', { exact: false }).count()) === 1, '降级界面给出原始链接入口');
 
 console.log('\n[5] 生图消息专属头像');
-const imageAvatars = await page.locator('[title="图像生成"]').count();
+const imageAvatars = await page.locator('[data-tip="图像生成"]').count();
 ok(imageAvatars === 2, '两条生图消息都用专属头像（不是 Hermes 头像）', `count=${imageAvatars}`);
 
 console.log('\n[6] 输入区切到生图模式');

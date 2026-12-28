@@ -236,7 +236,7 @@ const MEASURE = () => {
     docClientW: de.clientWidth,
     bodyScrollW: document.body.scrollWidth,
     mainR, inputR, navR,
-    backBtn: document.querySelectorAll('button[title="返回消息列表"]').length,
+    backBtn: document.querySelectorAll('button[data-tip="返回消息列表"]').length,
     listInDom: !!document.querySelector('input[placeholder="搜索会话"]'),
     clippedOverflow,
     hiddenClipped,
@@ -288,7 +288,7 @@ console.log('\n[2] 窄屏（320/520）：单栏切换、返回键、导航按钮
     ok(m.backBtn === 1, `${w}px 有返回键`, String(m.backBtn));
     // 返回键真实可点：用鼠标坐标 + elementFromPoint 自证
     const back = await page.evaluate(() => {
-      const b = document.querySelector('button[title="返回消息列表"]');
+      const b = document.querySelector('button[data-tip="返回消息列表"]');
       if (!b) return null;
       const r = b.getBoundingClientRect();
       const cx = r.left + r.width / 2;
@@ -304,14 +304,14 @@ console.log('\n[2] 窄屏（320/520）：单栏切换、返回键、导航按钮
     // 导航栏按钮真实可点（聊天 / 通讯录 / 设置）
     for (const title of ['聊天', '通讯录', '设置']) {
       const hit = await page.evaluate(t => {
-        const b = document.querySelector(`button[title="${t}"]`);
+        const b = document.querySelector(`button[data-tip="${t}"]`);
         if (!b) return { ok: false, why: 'not found' };
         const r = b.getBoundingClientRect();
         const cx = r.left + r.width / 2;
         const cy = r.top + r.height / 2;
         const el = document.elementFromPoint(cx, cy);
         return {
-          ok: !!el && (el === b || b.contains(el) || el.closest(`button[title="${t}"]`) === b),
+          ok: !!el && (el === b || b.contains(el) || el.closest(`button[data-tip="${t}"]`) === b),
           cx, cy, w: Math.round(r.width), h: Math.round(r.height),
           inside: r.left >= -1 && r.right <= window.innerWidth + 1,
         };
@@ -415,7 +415,7 @@ console.log('\n[6] 通讯录 / 设置页：320 与 1440 下无横向溢出、主
       await page.setViewportSize({ width: w, height: 800 });
       await page.waitForTimeout(200);
       // 窄屏时导航栏可能收起，直接按可见的按钮点
-      const btn = page.locator(`button[title="${navTitle}"]`).first();
+      const btn = page.locator(`button[data-tip="${navTitle}"]`).first();
       await btn.click({ timeout: 6000 }).catch(() => {});
       await page.waitForTimeout(700);
       const m = await page.evaluate(() => {

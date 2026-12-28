@@ -192,7 +192,7 @@ console.log('\n[1] 状态圆点：不描边');
     );
   }
 
-  await page.click('nav button[title="通讯录"]');
+  await page.click('nav button[data-tip="通讯录"]');
   await page.waitForTimeout(1000);
   const inContacts = await collect();
   ok(inContacts.length > 0, '通讯录的头像也带状态圆点', `${inContacts.length} 个`);

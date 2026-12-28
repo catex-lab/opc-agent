@@ -767,7 +767,7 @@ export function ModelChannelSettings() {
                         className={`tc-channel-badge ${synced ? 'tc-channel-badge--ok' : 'tc-channel-badge--warn'}`}
                         data-channel-sync-agent={entry.agentId}
                         data-sync-status={entry.status}
-                        title={
+                        data-tip={
                           entry.write?.file
                             ? `${entry.write.file}${entry.write.error ? ` · ${entry.write.error}` : ''}`
                             : entry.env && entry.env.length > 0
@@ -940,7 +940,7 @@ export function ModelChannelSettings() {
                     className={`tc-chip ${active ? 'is-active' : ''}`}
                     aria-pressed={active}
                     disabled={unavailable}
-                    title={unavailable ? t('settings.channel.field.protocolNotInPreset') : undefined}
+                    data-tip={unavailable ? t('settings.channel.field.protocolNotInPreset') : undefined}
                     style={unavailable ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
                     data-channel-protocol-toggle={p}
                     data-protocol-unavailable={unavailable ? '1' : '0'}

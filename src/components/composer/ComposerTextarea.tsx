@@ -398,7 +398,7 @@ export function ComposerTextarea({
         aria-valuenow={manualHeightRef.current ?? undefined}
         tabIndex={0}
         data-composer-resizer
-        title="拖动调整输入框高度，双击恢复自动增高"
+        data-tip="拖动调整输入框高度，双击恢复自动增高"
         className={`opc-composer-resizer${resizing ? ' is-dragging' : ''}`}
         onPointerDown={onResizePointerDown}
         onPointerMove={onResizePointerMove}
@@ -425,7 +425,7 @@ export function ComposerTextarea({
           disabled={disabled}
           rows={1}
           spellCheck={false}
-          title={urlHint}
+          data-tip={urlHint}
           aria-autocomplete={completion ? 'list' : undefined}
           onChange={handleChange}
           onKeyDown={handleKeyDown}

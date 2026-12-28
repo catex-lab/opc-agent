@@ -171,7 +171,7 @@ export function InlinePermissionCard({ request, onResolve }: InlinePermissionCar
             backgroundColor: 'var(--td-bg-color-component)',
             color: 'var(--td-text-color-primary)'
           }}
-          title={mainInfo}
+          data-tip={mainInfo}
         >
           {mainInfo}
         </code>
@@ -182,7 +182,7 @@ export function InlinePermissionCard({ request, onResolve }: InlinePermissionCar
         <span
           className="text-xs px-2 py-0.5 rounded"
           data-permission-risk-unknown={badge.unknown ? '1' : undefined}
-          title={badge.note}
+          data-tip={badge.note}
           style={{
             backgroundColor: badge.bg,
             color: badge.fg,
@@ -218,7 +218,7 @@ export function InlinePermissionCard({ request, onResolve }: InlinePermissionCar
               theme={isAllow ? 'success' : 'danger'}
               variant={isPrimary ? 'base' : isAlways ? 'outline' : 'text'}
               onClick={() => onResolve(option)}
-              title={option.note}
+              data-tip={option.note}
               data-permission-option={option.id}
               data-permission-kind={option.kind}
             >

@@ -163,7 +163,7 @@ export function PlanConfirmDialog({
                       <span
                         className="truncate text-xs"
                         style={{ color: 'var(--td-text-color-placeholder)' }}
-                        title={item.workDir}
+                        data-tip={item.workDir}
                       >
                         {item.workDir}
                       </span>

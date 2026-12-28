@@ -219,7 +219,7 @@ export function PanelHeader({
           <button
             type="button"
             onClick={onBack}
-            title={backLabel}
+            data-tip={backLabel}
             aria-label={backLabel}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--td-text-color-secondary)] transition-colors hover:bg-[var(--tc-hover-chrome)] hover:text-[var(--td-text-color-primary)]"
           >

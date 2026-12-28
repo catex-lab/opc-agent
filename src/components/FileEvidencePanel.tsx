@@ -188,7 +188,7 @@ export function FileEvidencePanel({ sessionId, messageId, onStateChange }: FileE
                     key={`${it.blockId}-${it.file}`}
                     className="tc-verify-result"
                     data-file-verdict={it.verdict}
-                    title={it.file || undefined}
+                    data-tip={it.file || undefined}
                   >
                     <div className="tc-verify-result-head">
                       <span className="tc-verify-result-label">{it.display || t('chat.evidence.noPath')}</span>
@@ -197,7 +197,7 @@ export function FileEvidencePanel({ sessionId, messageId, onStateChange }: FileE
                       </span>
                       {it.lines != null && <span className="tc-verify-result-code">{t('chat.evidence.lines', { n: it.lines })}</span>}
                       {it.laterModified && (
-                        <span className="tc-verify-result-dur" title={t('chat.evidence.laterModifiedTitle')}>
+                        <span className="tc-verify-result-dur" data-tip={t('chat.evidence.laterModifiedTitle')}>
                           {t('chat.evidence.laterModified')}
                         </span>
                       )}

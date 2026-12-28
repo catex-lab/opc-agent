@@ -283,7 +283,7 @@ console.log('\n[3] 「永久允许」的 title 写明边界：可撤销 + 门禁
 
   // 两步流程退役后没有「选中后再说明」的位置：悬停 title 是唯一承载点
   eq(await page.locator('[data-permission-scope-hint]').count(), 0, '不再渲染常驻边界说明行');
-  const hint = await page.locator('[data-permission-action="agent"]').getAttribute('title');
+  const hint = await page.locator('[data-permission-action="agent"]').getAttribute('data-tip');
   ok(/撤销/.test(hint ?? '') && /门禁/.test(hint ?? ''),
     'title 写明两件事：可在设置撤销 + 高危仍被门禁拦', hint ?? '');
   await page.screenshot({ path: join(OUT, 'scope-agent-hint.png'), fullPage: false });

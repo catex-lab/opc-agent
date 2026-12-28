@@ -405,7 +405,7 @@ export function AnswerChartCard({ table, chart }: { table: AnswerTableSegment; c
       <div className="tc-answer-chart-body">
         {chart.rows.map((row, idx) => (
           <div className="tc-answer-chart-row" key={idx} data-chart-row>
-            <span className="tc-answer-chart-label" title={row.label}>
+            <span className="tc-answer-chart-label" data-tip={row.label}>
               {row.label}
             </span>
             <span className="tc-answer-chart-track">

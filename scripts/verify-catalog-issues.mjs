@@ -135,7 +135,7 @@ console.log('\n[1] 带失败项：行内、展开区、刷新 toast 都要说清
     [...document.querySelectorAll('[data-catalog-agent]')].map(el => ({
       id: el.getAttribute('data-catalog-agent'),
       text: String(el.textContent || '').trim(),
-      title: el.getAttribute('title') || '',
+      title: el.getAttribute('data-tip') || '',
       clipped: el.scrollWidth > el.clientWidth + 1,
     }))
   );

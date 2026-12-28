@@ -734,7 +734,7 @@ async function watchChatMounts() {
 }
 
 // 先切到设置页
-await page.locator('button[title="设置"]').click();
+await page.locator('button[data-tip="设置"]').click();
 await page.waitForTimeout(500);
 ok(page.url().endsWith('/settings'), '进入了设置页', page.url());
 
@@ -753,12 +753,12 @@ await page.waitForTimeout(700);
   ok((await page.locator('[data-chat-page]').count()) === 1, '关掉设置后仍停在原会话（改完外观接着看）');
 }
 
-await page.locator('button[title="设置"]').click();
+await page.locator('button[data-tip="设置"]').click();
 await page.waitForTimeout(500);
 await page.keyboard.press('Escape');
 await page.waitForTimeout(400);
 await watchChatMounts();
-await page.locator('button[title="通讯录"]').click();
+await page.locator('button[data-tip="通讯录"]').click();
 await page.waitForTimeout(700);
 {
   // 从「正在看的会话」切到通讯录：切完右侧不该还挂着会话页。

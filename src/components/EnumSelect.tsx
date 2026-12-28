@@ -349,7 +349,7 @@ export function EnumSelect<T extends string>({
               data-disabled={disabled ? '1' : undefined}
               data-active={open && index === activeIndex ? 'true' : 'false'}
               className="opc-select__option"
-              title={hint}
+              data-tip={hint}
               onClick={() => choose(index)}
               onMouseEnter={() => !disabled && setActiveIndex(index)}
               {...(optionAttrs ? optionAttrs(optionValue) : {})}

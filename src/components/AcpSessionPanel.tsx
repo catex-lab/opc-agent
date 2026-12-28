@@ -428,7 +428,7 @@ export function AcpSessionPanel({
                         key={String(row.key)}
                         data-acp-cap={`${String(row.key)}:${on ? 'on' : 'off'}`}
                         data-on={on ? '1' : '0'}
-                        title={`${String(row.key)} · ${t(on ? 'acp.declared' : 'acp.undeclared')}`}
+                        data-tip={`${String(row.key)} · ${t(on ? 'acp.declared' : 'acp.undeclared')}`}
                         className="tc-acp-cap-chip"
                       >
                         <i className="tc-acp-cap-dot" aria-hidden="true" />
@@ -505,7 +505,7 @@ export function AcpSessionPanel({
                         className="flex items-center gap-2 rounded-lg px-3 py-2"
                         style={{ border: '1px solid var(--tc-edge)' }}
                       >
-                        <span className="min-w-0 flex-1 truncate text-body" title={dir} style={{ color: 'var(--td-text-color-primary)' }}>
+                        <span className="min-w-0 flex-1 truncate text-body" data-tip={dir} style={{ color: 'var(--td-text-color-primary)' }}>
                           {dir}
                         </span>
                         <button
@@ -609,7 +609,7 @@ export function AcpSessionPanel({
                                 </span>
                               )}
                             </div>
-                            <div className="truncate text-secondary" title={row.cwd} style={{ color: 'var(--td-text-color-secondary)' }}>
+                            <div className="truncate text-secondary" data-tip={row.cwd} style={{ color: 'var(--td-text-color-secondary)' }}>
                               {row.cwd || '—'}
                               {row.updatedAt ? ` · ${row.updatedAt.slice(0, 16).replace('T', ' ')}` : ''}
                             </div>
@@ -631,7 +631,7 @@ export function AcpSessionPanel({
                                 disabled={!probe.caps.resume || !!rowBusy}
                                 onClick={() => void runLifecycle(row, 'resume')}
                                 data-acp-resume={row.sessionId}
-                                title={t('acp.sessionResumeHint')}
+                                data-tip={t('acp.sessionResumeHint')}
                                 className="flex items-center gap-1 text-secondary disabled:opacity-40"
                                 style={{ color: 'var(--td-text-color-secondary)' }}
                               >
@@ -644,7 +644,7 @@ export function AcpSessionPanel({
                                 disabled={!probe.caps.close || !!rowBusy}
                                 onClick={() => void runLifecycle(row, 'close')}
                                 data-acp-close={row.sessionId}
-                                title={t('acp.sessionCloseHint')}
+                                data-tip={t('acp.sessionCloseHint')}
                                 className="flex items-center gap-1 text-secondary disabled:opacity-40"
                                 style={{ color: 'var(--td-text-color-secondary)' }}
                               >
@@ -684,7 +684,7 @@ export function AcpSessionPanel({
                                 onClick={() => void runLifecycle(row, 'delete')}
                                 data-acp-delete={row.sessionId}
                                 aria-label={t('acp.sessionDelete')}
-                                title={t('acp.sessionDelete')}
+                                data-tip={t('acp.sessionDelete')}
                                 className="disabled:opacity-40"
                                 style={{ color: 'var(--td-text-color-secondary)' }}
                               >

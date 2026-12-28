@@ -108,7 +108,7 @@ export function GroupStageStrip({
               data-stage-id={e.stageId}
               data-state={e.state}
               // 失败/退回的原因只在悬停时展开：进度条要短，原因要全
-              title={e.reason || `${e.index + 1}/${e.total} ${e.name}`}
+              data-tip={e.reason || `${e.index + 1}/${e.total} ${e.name}`}
               className="flex shrink-0 items-center gap-1 rounded px-2 py-1 text-caption"
               style={{
                 color: `var(${tone})`,

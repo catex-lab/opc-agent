@@ -553,7 +553,7 @@ const iconAction = selector => page.locator(selector).first().evaluate(el => {
     w: Math.round(r.width),
     h: Math.round(r.height),
     text: (el.innerText || '').trim(),
-    name: (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim(),
+    name: (el.getAttribute('aria-label') || el.getAttribute('data-tip') || '').trim(),
   };
 }).catch(() => null);
 

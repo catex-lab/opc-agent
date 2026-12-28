@@ -137,7 +137,7 @@ export function GraphSettingsPanel(props: GraphSettingsPanelProps): JSX.Element 
             className="kb-graph-settings-icon-btn"
             data-kb-graph-settings-reset
             aria-label="恢复默认设置"
-            title="恢复默认设置"
+            data-tip="恢复默认设置"
             onClick={onResetSettings}
           >
             <RotateCcw size={13} strokeWidth={1.7} aria-hidden="true" />
@@ -148,7 +148,7 @@ export function GraphSettingsPanel(props: GraphSettingsPanelProps): JSX.Element 
               className="kb-graph-settings-icon-btn kb-graph-settings-close"
               data-kb-graph-settings-close
               aria-label="关闭图谱设置"
-              title="关闭"
+              data-tip="关闭"
               onClick={onClose}
             >
               <X size={13} strokeWidth={1.7} aria-hidden="true" />
@@ -516,7 +516,7 @@ export function GraphSidebar(props: GraphSidebarProps): JSX.Element {
                     type="button"
                     className="kb-graph-topic-edit"
                     aria-label={`重命名主题 ${topic.name}`}
-                    title={topicNames[sourceName] ? '已重命名，可继续修改' : '重命名主题'}
+                    data-tip={topicNames[sourceName] ? '已重命名，可继续修改' : '重命名主题'}
                     data-kb-graph-topic-rename={sourceName}
                     onClick={() => {
                       setRenameTopic(sourceName);

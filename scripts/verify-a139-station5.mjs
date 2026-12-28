@@ -237,7 +237,7 @@ console.log('\n[1] 发起群聊：未选成员时「完成」禁用，且说清�
   ok(await page.locator('[data-new-group-dialog]').count() === 1,
     '禁用态点「完成」不会建群（真实鼠标点击后弹窗仍在）');
 
-  const title = await submit.getAttribute('title');
+  const title = await submit.getAttribute('data-tip');
   ok(!!title && /先勾选/.test(title), '禁用态带 title 说明原因', `title=${JSON.stringify(title)}`);
 
   // 界面侧的解释：不能只靠 hover
@@ -251,7 +251,7 @@ console.log('\n[1] 发起群聊：未选成员时「完成」禁用，且说清�
     attr: el.hasAttribute('disabled'),
     cls: el.classList.contains('t-is-disabled'),
     tag: el.tagName,
-    title: el.getAttribute('title'),
+    title: el.getAttribute('data-tip'),
   }));
   ok(!after.attr && !after.cls, '勾 1 人后「完成」可用',
     `tag=${after.tag} disabled=""=${after.attr} .t-is-disabled=${after.cls}`);
@@ -311,12 +311,12 @@ console.log('\n[3] 项目详情：复制路径复制的是 path，不是 name');
       `实得=${JSON.stringify(copied[0])}`);
 
     // 跨状态：先有「已复制」，再复位 —— 只验一帧的话「永远显示已复制」也会绿
-    const lit = await btn.evaluate(el => ({ copied: el.dataset.copied, title: el.getAttribute('title') }));
+    const lit = await btn.evaluate(el => ({ copied: el.dataset.copied, title: el.getAttribute('data-tip') }));
     ok(lit.copied === '1', '点击后进入「已复制」态');
     ok(/已复制路径/.test(lit.title || ''), '「已复制」态改 title（悬停可复现）', `title=${JSON.stringify(lit.title)}`);
 
     await page.waitForTimeout(1600);
-    const reset = await btn.evaluate(el => ({ copied: el.dataset.copied, title: el.getAttribute('title') }));
+    const reset = await btn.evaluate(el => ({ copied: el.dataset.copied, title: el.getAttribute('data-tip') }));
     ok(reset.copied === undefined, '1.5s 后复位（否则下一次点击没有反馈）', `data-copied=${JSON.stringify(reset.copied)}`);
     ok(/复制项目路径/.test(reset.title || ''), '复位后 title 也回到「复制项目路径」');
   }

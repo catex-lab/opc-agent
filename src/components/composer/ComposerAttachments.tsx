@@ -59,7 +59,7 @@ export function ComposerAttachments({
             return (
               <span
                 key={a.path}
-                title={a.path}
+                data-tip={a.path}
                 data-attachment={a.path}
                 data-attachment-kind={a.kind}
                 className="group relative h-14 w-14 overflow-hidden rounded-lg border"
@@ -68,7 +68,7 @@ export function ComposerAttachments({
                 <button
                   type="button"
                   onClick={() => onPreviewImage(a.previewUrl)}
-                  title={t('chat.input.previewImage', { name: a.name })}
+                  data-tip={t('chat.input.previewImage', { name: a.name })}
                   aria-label={t('chat.input.previewImage', { name: a.name })}
                   className="h-full w-full"
                 >
@@ -77,7 +77,7 @@ export function ComposerAttachments({
                 <button
                   type="button"
                   onClick={() => onRemove(a.path)}
-                  title={t('chat.input.removeAttachment')}
+                  data-tip={t('chat.input.removeAttachment')}
                   aria-label={t('chat.input.removeAttachmentNamed', { name: a.name })}
                   className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full transition-opacity hover:bg-[var(--tc-hover-chrome)] sm:opacity-0 sm:group-hover:opacity-100"
                   style={{ backgroundColor: 'var(--td-bg-color-secondarycontainer)' }}
@@ -98,7 +98,7 @@ export function ComposerAttachments({
                 style={{ backgroundColor: 'var(--td-bg-color-secondarycontainer)' }}
               >
                 <FileCode2 size={12} className="shrink-0" style={{ color: 'var(--td-brand-color)' }} />
-                <span className="min-w-0 truncate" title={a.name}>
+                <span className="min-w-0 truncate" data-tip={a.name}>
                   {a.name}
                 </span>
                 <span className="shrink-0 tabular-nums opacity-60">{formatSize(a.size)}</span>
@@ -106,7 +106,7 @@ export function ComposerAttachments({
                   type="button"
                   data-attachment-preview
                   onClick={() => setPreviewing(a)}
-                  title={t('chat.input.snippetPreview')}
+                  data-tip={t('chat.input.snippetPreview')}
                   aria-label={t('chat.input.snippetPreview')}
                   className="flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-[var(--tc-hover-chrome)]"
                 >
@@ -116,7 +116,7 @@ export function ComposerAttachments({
                   type="button"
                   data-attachment-expand
                   onClick={() => onExpandSnippet(a)}
-                  title={t('chat.input.snippetExpand')}
+                  data-tip={t('chat.input.snippetExpand')}
                   className="shrink-0 underline-offset-2 hover:underline"
                   style={{ color: 'var(--td-brand-color)' }}
                 >
@@ -125,7 +125,7 @@ export function ComposerAttachments({
                 <button
                   type="button"
                   onClick={() => onRemove(a.path)}
-                  title={t('chat.input.removeAttachment')}
+                  data-tip={t('chat.input.removeAttachment')}
                   aria-label={t('chat.input.removeAttachmentNamed', { name: a.name })}
                   className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full hover:bg-[var(--tc-hover-chrome)]"
                 >
@@ -139,7 +139,7 @@ export function ComposerAttachments({
           return (
             <span
               key={a.path}
-              title={a.path}
+              data-tip={a.path}
               data-attachment={a.path}
               data-attachment-kind={a.kind}
               className="flex max-w-[260px] items-center gap-1.5 rounded-lg px-2 py-1 text-caption"
@@ -153,7 +153,7 @@ export function ComposerAttachments({
                 type="button"
                 data-attachment-preview
                 onClick={() => setPreviewing(a)}
-                title={t('chat.input.filePreview', { name: a.name })}
+                data-tip={t('chat.input.filePreview', { name: a.name })}
                 className="min-w-0 truncate text-left hover:underline"
               >
                 {a.name}
@@ -164,7 +164,7 @@ export function ComposerAttachments({
               <button
                 type="button"
                 onClick={() => onRemove(a.path)}
-                title={t('chat.input.removeAttachment')}
+                data-tip={t('chat.input.removeAttachment')}
                 aria-label={t('chat.input.removeAttachmentNamed', { name: a.name })}
                 className="ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full hover:bg-[var(--tc-hover-chrome)]"
               >

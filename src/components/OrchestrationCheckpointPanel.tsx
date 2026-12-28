@@ -89,14 +89,14 @@ export function OrchestrationCheckpointPanel({
             <div className="ckp-row" key={cp.id} data-ckpt-row={cp.id}>
               <div className="ckp-line">
                 <span className="ckp-seq" data-ckpt-seq={cp.seq}>#{cp.seq || '—'}</span>
-                <span className="ckp-agent" title={`${cp.agent_id}${cp.stage_id ? ` / ${cp.stage_id}` : ''}`}>
+                <span className="ckp-agent" data-tip={`${cp.agent_id}${cp.stage_id ? ` / ${cp.stage_id}` : ''}`}>
                   {cp.agent_id}
                 </span>
                 {cp.phase && <span className="ckp-phase">{cp.phase}</span>}
                 <span
                   className={`ckp-state is-${cp.status}`}
                   data-ckpt-status={cp.status}
-                  title={cp.reason ?? undefined}
+                  data-tip={cp.reason ?? undefined}
                 >
                   {t(STATUS_LABEL[cp.status])}
                 </span>

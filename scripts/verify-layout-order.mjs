@@ -162,7 +162,7 @@ const MEASURE = () => {
   const nav = document.querySelector('nav');
   const listInput = document.querySelector('input[placeholder="搜索会话"]');
   const main = document.querySelector('main');
-  const back = document.querySelector('button[title="返回消息列表"]');
+  const back = document.querySelector('button[data-tip="返回消息列表"]');
   const precedes = (a, b) => !!(a && b && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING));
   return {
     vw: window.innerWidth,
@@ -259,7 +259,7 @@ console.log('\n[2] 窄屏单栏（760/520/320）：列表不在 DOM、返回键�
     ok(m.backR && m.backR.l >= -1 && m.backR.r <= m.vw + 1, `${w}px 返回键在视口内`, JSON.stringify(m.backR));
     ok(m.docScrollW <= m.docClientW + 1, `${w}px 无横向溢出`, `${m.docScrollW}/${m.docClientW}`);
 
-    const back = await realClick(page, 'button[title="返回消息列表"]');
+    const back = await realClick(page, 'button[data-tip="返回消息列表"]');
     ok(back.ok, `${w}px 返回键真实命中`, JSON.stringify(back));
     await page.waitForTimeout(450);
     m = await page.evaluate(MEASURE);

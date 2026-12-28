@@ -146,7 +146,7 @@ export function InfoHint({ items, text, label, title, note, className, warn }: I
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-describedby={open ? panelId : undefined}
-        title={label}
+        data-tip={label}
         className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--tc-hover-chrome)] ${className ?? ''}`}
         style={{
           color: warn ? 'var(--td-warning-color)' : 'var(--td-text-color-placeholder)',

@@ -325,7 +325,7 @@ export function AgentSubagentsPanel({
                       <span
                         className="min-w-0 flex-1 truncate text-body"
                         style={{ color: 'var(--td-text-color-primary)' }}
-                        title={entry.name}
+                        data-tip={entry.name}
                       >
                         {entry.name}
                       </span>
@@ -345,7 +345,7 @@ export function AgentSubagentsPanel({
                           intent="text"
                           data-subagents-dispatch={entry.name}
                           disabled={!canDispatch}
-                          title={canDispatch ? undefined : t('subagents.dispatchNoSession')}
+                          data-tip={canDispatch ? undefined : t('subagents.dispatchNoSession')}
                           onClick={() => {
                             setDispatchTask('');
                             /* 目录项只有名字与分组：描述留空，人设按名字写 ——
@@ -420,7 +420,7 @@ export function AgentSubagentsPanel({
                           intent="text"
                           data-subagents-dispatch-custom={d.name || `new-${i}`}
                           disabled={!canDispatch || !/^[a-z][a-z0-9_-]{0,39}$/.test(d.name)}
-                          title={canDispatch ? undefined : t('subagents.dispatchNoSession')}
+                          data-tip={canDispatch ? undefined : t('subagents.dispatchNoSession')}
                           onClick={() => {
                             setDispatchTask('');
                             setDispatchTarget({ name: d.name, description: d.description });

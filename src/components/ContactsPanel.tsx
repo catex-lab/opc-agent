@@ -438,7 +438,7 @@ export function ContactsPanel({
               <button
                 type="button"
                 onClick={() => setKeyword('')}
-                title={t('contacts.clearSearch')}
+                data-tip={t('contacts.clearSearch')}
                 aria-label={t('contacts.clearSearch')}
                 data-contacts-search-clear
                 className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[var(--tc-hover-chrome)]"
@@ -458,7 +458,7 @@ export function ContactsPanel({
             <button
               type="button"
               onClick={() => setAddMenuOpen(v => !v)}
-              title={t('contacts.add')}
+              data-tip={t('contacts.add')}
               aria-label={t('contacts.add')}
               aria-expanded={addMenuOpen}
               className={`relative z-30 ${ROUND_ADD_CLASS}`}
@@ -666,7 +666,7 @@ export function ContactsPanel({
                 onClick={handleCancelProbe}
                 data-contacts-probe-cancel
                 aria-label={t('contacts.cancelProbe')}
-                title={t('contacts.cancelProbe')}
+                data-tip={t('contacts.cancelProbe')}
                 className="shrink-0 underline decoration-dotted underline-offset-2"
                 style={{ color: 'var(--td-text-color-secondary)' }}
               >
@@ -1073,8 +1073,7 @@ function ContactRow({ agent, probeItem, onViewDetail, onEdit, onRemove, onHide, 
             if (diagAction.action === 'open_login' && agent.login && onOpenLogin) onOpenLogin();
             else onViewDetail();
           }}
-          title={loginActionLabel}
-          aria-label={loginActionLabel}
+          data-tip={loginActionLabel}
           data-agent-diag-action={agent.id}
           className="shrink-0 rounded-md px-1 py-0.5 text-caption transition-colors hover:bg-[var(--tc-hover-chrome)]"
           style={{ color: view.color }}
@@ -1101,7 +1100,7 @@ function ContactRow({ agent, probeItem, onViewDetail, onEdit, onRemove, onHide, 
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
         }}
-        title={t('contacts.viewProfile', { name: displayName })}
+        data-tip={t('contacts.viewProfile', { name: displayName })}
         className={rowClass}
       >
         {body}
@@ -1240,7 +1239,7 @@ function GroupRow({ session, getAgent, onOpen, pinned = false, onTogglePin, onRe
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
         }}
-        title={t('contacts.openGroup', { title })}
+        data-tip={t('contacts.openGroup', { title })}
         data-group-row={session.id}
         className="tc-list-item flex w-full items-center gap-2.5 px-2.5 py-2.5 text-left"
       >

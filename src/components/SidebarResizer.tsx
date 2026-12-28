@@ -108,7 +108,7 @@ export function SidebarResizer({ onCommit }: SidebarResizerProps) {
         // A135：服务端那份也要清，否则下次启动又变回用户刚放弃的宽度
         pushPrefs({ sidebarWidth: null });
       }}
-      title="拖动调整宽度，双击恢复默认"
+      data-tip="拖动调整宽度，双击恢复默认"
       className="group relative z-10 -mr-1 w-[5px] shrink-0 cursor-col-resize"
       style={{
         // A103：父级容器加了 6px 的缝（--tc-column-gap）。这条负边距先把缝

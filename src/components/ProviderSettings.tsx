@@ -552,7 +552,7 @@ export function ProviderSettings({ onChanged, autoOpen }: ProviderSettingsProps)
                 className="mt-1 truncate text-secondary"
                 style={{ color: 'var(--tc-type-help-color)' }}
                 data-provider-final-url
-                title={finalUrl}
+                data-tip={finalUrl}
               >
                 {t('settings.provider.modelsUrl', { url: modelsUrlOf(draft.baseUrl) })}
                 <br />

@@ -59,7 +59,7 @@ export function UserAvatar({
         boxShadow: 'inset 0 0 0 1px var(--agent-logo-tile-ring)',
         userSelect: 'none',
       }}
-      title={title ?? (nickname || '我')}
+      data-tip={title ?? (nickname || '我')}
       aria-label={nickname || '我'}
       data-user-avatar={customSrc ? 'image' : preset?.id ?? (nickname ? 'initial' : 'me')}
     >
@@ -108,8 +108,7 @@ export function AvatarPickerGrid({
           <button
             key={p.id}
             type="button"
-            title={p.label}
-            aria-label={p.label}
+            data-tip={p.label}
             aria-pressed={active}
             data-avatar-option={p.id}
             onClick={() => onChange(p.id)}
@@ -244,7 +243,7 @@ export function GroupAvatar({
             // 群聊头部的成员位标记：与旧的成员堆叠共用同一个锚点，
             // 「点头像看该成员详情」的手势不变（p7 闸门按它点）
             data-member-avatar={m.id}
-            title={m.name}
+            data-tip={m.name}
             aria-label={`查看 ${m.name} 的详情`}
             className="flex items-center justify-center rounded-full"
           >
@@ -288,7 +287,7 @@ export function GroupAvatar({
           boxShadow: 'inset 0 0 0 1px var(--agent-logo-tile-ring)',
           userSelect: 'none',
         }}
-        title={title}
+        data-tip={title}
         aria-hidden={!title ? true : undefined}
         aria-label={title}
         data-group-avatar="image"
@@ -320,7 +319,7 @@ export function GroupAvatar({
           boxShadow: 'inset 0 0 0 1px var(--agent-logo-tile-ring)',
           userSelect: 'none',
         }}
-        title={title}
+        data-tip={title}
         aria-hidden={!title ? true : undefined}
         aria-label={title}
         data-group-avatar={preset.id}
@@ -352,7 +351,7 @@ export function GroupAvatar({
           boxShadow: 'inset 0 0 0 1px var(--agent-logo-tile-ring)',
           userSelect: 'none',
         }}
-        title={title}
+        data-tip={title}
         aria-hidden={!title ? true : undefined}
         aria-label={title}
         data-group-avatar="collage"
@@ -377,7 +376,7 @@ export function GroupAvatar({
         boxShadow: 'inset 0 0 0 1px var(--agent-logo-tile-ring)',
         userSelect: 'none',
       }}
-      title={title}
+      data-tip={title}
       aria-hidden={!title ? true : undefined}
       aria-label={title}
       data-group-avatar="default"

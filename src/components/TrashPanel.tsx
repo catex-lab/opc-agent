@@ -263,7 +263,7 @@ export function TrashPanel() {
                 data-trash-search-clear
                 className="tc-trash-search-clear"
                 onClick={() => setQuery('')}
-                title={t('settings.trash.searchClear')}
+                data-tip={t('settings.trash.searchClear')}
                 aria-label={t('settings.trash.searchClear')}
               >
                 <X size={12} aria-hidden />
@@ -289,7 +289,7 @@ export function TrashPanel() {
           <TcButton
             intent="secondary"
             data-trash-sort
-            title={t('settings.trash.sortHint')}
+            data-tip={t('settings.trash.sortHint')}
             icon={<ArrowDownUp size={14} aria-hidden />}
             onClick={() => setSort(s => (s === 'recent' ? 'expiring' : 'recent'))}
           >
@@ -349,7 +349,7 @@ export function TrashPanel() {
               >
                 <div className="tc-trash-row-main">
                   <div className="tc-trash-row-titleline">
-                    <span className="tc-trash-row-title" title={item.label}>
+                    <span className="tc-trash-row-title" data-tip={item.label}>
                       {item.label}
                     </span>
                     {item.kind === 'messages' && typeof item.messageCount === 'number' && (

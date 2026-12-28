@@ -57,7 +57,7 @@ export function ExtensionSwitch({
       aria-label={label}
       aria-disabled={disabled || undefined}
       disabled={disabled}
-      title={title}
+      data-tip={title}
       onClick={e => {
         /* 列表行本身是按钮：开关点击不能触发行选中 —— 这是开关，不是跳转。 */
         e.stopPropagation();

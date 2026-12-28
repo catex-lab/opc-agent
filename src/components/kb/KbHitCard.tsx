@@ -62,7 +62,7 @@ export function KbHitCard({
           type="button"
           className="tc-chip"
           disabled={!messageId}
-          title={messageId ? '回到这段来源所在的会话消息' : '来源没有可定位的消息主键'}
+          data-tip={messageId ? '回到这段来源所在的会话消息' : '来源没有可定位的消息主键'}
           onClick={() => messageId && onOpenConversation(hit.sessionId, messageId)}
         >
           回到原对话

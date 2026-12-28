@@ -296,7 +296,7 @@ export function ExecutionTrace({
         role="button"
         tabIndex={0}
         aria-expanded={!folded}
-        title={folded ? t('chat.trace.foldDone') : t('chat.trace.collapse')}
+        data-tip={folded ? t('chat.trace.foldDone') : t('chat.trace.collapse')}
         onClick={() => setManualFold(!folded)}
         onKeyDown={e => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -597,7 +597,7 @@ function StepLine({ item, t }: { item: ResolvedTraceItem; t: Translate }) {
             {redacted ? t('chat.trace.redacted') : verbText(item.verb, t, item.status === 'running')}
           </span>
           {isThink && item.thinking?.format === 'summary' && (
-            <span className="et-badge" data-trace-think-badge="summary" title={t('chat.trace.summaryBadge')}>
+            <span className="et-badge" data-trace-think-badge="summary" data-tip={t('chat.trace.summaryBadge')}>
               {t('chat.trace.summaryBadge')}
             </span>
           )}

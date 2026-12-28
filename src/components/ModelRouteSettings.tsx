@@ -333,7 +333,7 @@ export function ModelRouteSettings() {
                   <span
                     className="truncate text-body"
                     style={{ color: 'var(--td-text-color-primary)' }}
-                    title={routeKey(route)}
+                    data-tip={routeKey(route)}
                   >
                     {routeLabel(route)}
                   </span>

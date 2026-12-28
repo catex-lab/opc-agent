@@ -231,7 +231,7 @@ const sweepSurface = async (name, marker, sel) => {
 
 await page.evaluate(() => document.documentElement.classList.remove('dark'));
 await page.waitForTimeout(400);
-if (await clickIf('button[title="通讯录"]')) {
+if (await clickIf('button[data-tip="通讯录"]')) {
   // 标志物用 `data-contacts-list` 钩子，**不要用界面文案**。
   // A37 之前这里的标志物是「在线」，它能命中纯属巧合：那句话来自右侧空态的
   // 「本机共有 N 个 Agent 处于在线状态」，跟通讯录列表本身毫无关系。
@@ -242,11 +242,11 @@ if (await clickIf('button[title="通讯录"]')) {
   await sweepSurface('通讯录列表', '[data-contacts-list]', '[data-contacts-list]');
   // 资料页的标志物用返回键（`data-detail-back`）而不是标题文字：
   // A23 之后那页的「详细资料」标题已被去掉，只剩返回键与资料本身。
-  if (await clickIf('button[title^="查看 "]')) await sweepSurface('通讯录资料页', '基本信息');
+  if (await clickIf('button[data-tip^="查看 "]')) await sweepSurface('通讯录资料页', '基本信息');
 }
-await clickIf('button[title="聊天"]');
+await clickIf('button[data-tip="聊天"]');
 // 方案 B 后登录配置并入「模型与连接」，文案易随分区改名漂移；按本文件约定改用设置页关闭按钮钩子。
-if (await clickIf('button[title="设置"]')) await sweepSurface('设置页', '[data-settings-close]', '[data-settings-close]');
+if (await clickIf('button[data-tip="设置"]')) await sweepSurface('设置页', '[data-settings-close]', '[data-settings-close]');
 
 const rgb = s => s && s.startsWith('#') ? s.toLowerCase() : s;
 

@@ -136,7 +136,7 @@ export function GroupMemberPanel({ members, allAgents, onMembersChange }: GroupM
         <button
           type="button"
           onClick={() => setCollapsed(false)}
-          title="展开群成员"
+          data-tip="展开群成员"
           aria-label="展开群成员"
           aria-expanded={false}
           className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full opacity-0 shadow-card transition-opacity duration-150 group-hover/edge:opacity-100 focus-visible:opacity-100"
@@ -193,7 +193,7 @@ export function GroupMemberPanel({ members, allAgents, onMembersChange }: GroupM
             setSearching(v => !v);
             if (searching) setKeyword('');
           }}
-          title={searching ? '关闭搜索' : '搜索成员'}
+          data-tip={searching ? '关闭搜索' : '搜索成员'}
           aria-label={searching ? '关闭成员搜索' : '搜索成员'}
           className="ml-auto flex h-6 w-6 items-center justify-center rounded-md transition-colors"
           style={{ color: 'var(--td-text-color-secondary)' }}
@@ -205,7 +205,7 @@ export function GroupMemberPanel({ members, allAgents, onMembersChange }: GroupM
         <button
           type="button"
           onClick={() => setInviting(v => !v)}
-          title="邀请成员"
+          data-tip="邀请成员"
           aria-label="邀请成员"
           aria-expanded={inviting}
           className="flex h-6 w-6 items-center justify-center rounded-md transition-colors"
@@ -222,7 +222,7 @@ export function GroupMemberPanel({ members, allAgents, onMembersChange }: GroupM
         <button
           type="button"
           onClick={() => setCollapsed(true)}
-          title="折叠成员栏"
+          data-tip="折叠成员栏"
           aria-label="折叠成员栏"
           aria-expanded
           className="flex h-6 w-6 items-center justify-center rounded-md transition-colors"
@@ -331,7 +331,7 @@ export function GroupMemberPanel({ members, allAgents, onMembersChange }: GroupM
               <div
                 key={member.id}
                 className="tc-list-item group flex items-center gap-2 px-2 py-1.5"
-                title={`${member.name} · ${meta.label}`}
+                data-tip={`${member.name} · ${meta.label}`}
                 data-member-row={member.id}
               >
                 <AgentHoverCard agent={member}>
