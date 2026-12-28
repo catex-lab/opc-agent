@@ -953,7 +953,11 @@ registerImageRoutes(app);
 // 只有 OPC_ENGINE=v2 时才注册 /api/v2/runs/*（台账 / SSE 回放 / 停止 / 审批）。
 // 关闭时 registerEngine 立即返回 null：不建表、不碰数据库，v1 行为一字不变。
 // 开关与 v1 并存的窗口到 P5 结束（届时删 v1 路径与本开关）。
-registerEngine(app, { db: db.getDb() });
+// R-16：审批等待超时来自偏好（preferences.json），每次起 run 现取，改设置无需重启。
+registerEngine(app, {
+  db: db.getDb(),
+  defaults: () => ({ permissionWaitMs: loadPrefs().permissionWaitMs ?? 0 }),
+});
 
 // ============= 静态资源：打包后由本进程直接托管前端 =============
 //

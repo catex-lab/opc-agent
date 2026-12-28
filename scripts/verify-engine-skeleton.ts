@@ -118,8 +118,9 @@ const runDelay = (ms: number): Promise<void> => new Promise(r => setTimeout(r, m
 async function outcomeOf(done: Promise<RunOutcome>, realMs = 5000): Promise<RunOutcome | null> {
   let timer: NodeJS.Timeout | undefined;
   const guard = new Promise<null>(resolve => {
+    // 不能 unref：done 永远不落定时（例如超时没触发）这就是唯一还活着的句柄，
+    // unref 会让进程直接退出、连失败汇总都不打（假绿）。
     timer = setTimeout(() => resolve(null), realMs);
-    timer.unref?.();
   });
   const out = await Promise.race([done, guard]);
   if (timer) clearTimeout(timer);
@@ -312,6 +313,130 @@ async function sectionApproval(): Promise<void> {
   const out = await outcomeOf(run.done);
   say('任务继续并正常完成', out?.state === 'completed', out ? `${out.state}/${out.errorClass ?? '-'}` : 'no outcome');
   say('端口确实收到了答复', port.replies.length === 1 && port.replies[0].decision.behavior === 'allow');
+
+  // ── R-16：显式 permissionWaitMs 才启用审批等待超时（默认不限时契约在上面守住）──
+  console.log('  ── R-16 审批等待超时 ──');
+  {
+    // 16-1 到期自动拒绝并中止：failed / permission_timeout，端口收到 deny(timeout)
+    const c1 = new FakeClock();
+    const p1 = new MockPort({
+      script: [
+        { wait: 60_000 },
+        { emit: text('before') },
+        { permission: 'req-t1', toolName: 'Bash' },
+        { wait: 60_000 },
+        { emit: text('after') },
+        { emit: { type: 'done' } as AgentEvent },
+      ],
+      sleep: fakeSleep(c1),
+    });
+    const r1 = supervise(p1, openCtx('perm-timeout'), input, {}, { clock: c1, permissionWaitMs: 10 * 60_000 });
+    await settle();
+    await c1.advance(60_000, 1_000);
+    say('R-16 进入 awaiting_permission', r1.state() === 'awaiting_permission', `state=${r1.state()}`);
+    say('R-16 审批等待计时器已挂起', c1.pending() === 1, `pending=${c1.pending()}`);
+    const entry1 = c1.now();
+    await c1.advance(entry1 + 9 * 60_000 - c1.now(), 60_000);
+    say(
+      'R-16 9 分钟时仍在等审批（未到 10 分钟）',
+      r1.state() === 'awaiting_permission' && c1.now() - entry1 === 9 * 60_000,
+      `state=${r1.state()} elapsed=${Math.round((c1.now() - entry1) / 60000)}m`
+    );
+    await c1.advance(entry1 + 10 * 60_000 - c1.now(), 10_000);
+    const o1 = await outcomeOf(r1.done);
+    say('R-16 10 分钟整进入 failed', o1?.state === 'failed', o1 ? `${o1.state}/${o1.errorClass ?? '-'}` : 'no outcome');
+    say('R-16 归类为 permission_timeout', o1?.errorClass === 'permission_timeout', `class=${o1?.errorClass}`);
+    say(
+      'R-16 文案带等待分钟数',
+      /等待审批超过 10 分钟/.test(o1?.errorMessage ?? ''),
+      o1?.errorMessage
+    );
+    const deny = p1.replies.find(x => x.requestId === 'req-t1')?.decision;
+    say(
+      'R-16 端口收到 deny + reasonCode=timeout',
+      deny?.behavior === 'deny' && deny?.reasonCode === 'timeout',
+      JSON.stringify(deny)
+    );
+    say('R-16 超时后端口已关闭（中止兜底生效）', p1.closes >= 1 && p1.cancels >= 1, `closes=${p1.closes} cancels=${p1.cancels}`);
+  }
+  {
+    // 16-2 超时前答复：定时器被取消，任务继续完成
+    const c2 = new FakeClock();
+    const p2 = new MockPort({
+      script: [
+        { wait: 60_000 },
+        { emit: text('before') },
+        { permission: 'req-t2', toolName: 'Bash' },
+        { wait: 60_000 },
+        { emit: text('after') },
+        { emit: { type: 'done' } as AgentEvent },
+      ],
+      sleep: fakeSleep(c2),
+    });
+    const r2 = supervise(p2, openCtx('perm-early'), input, {}, { clock: c2, permissionWaitMs: 10 * 60_000 });
+    await settle();
+    await c2.advance(120_000, 1_000);
+    say('R-16(提前答复) 进入 awaiting_permission', r2.state() === 'awaiting_permission', `state=${r2.state()}`);
+    await c2.advance(60_000, 10_000);
+    const ok2 = r2.respondPermission('req-t2', { behavior: 'allow' });
+    say('R-16(提前答复) 答复命中', ok2);
+    await settle();
+    say('R-16(提前答复) 答复后恢复 running', r2.state() === 'running', `state=${r2.state()}`);
+    await c2.advance(12 * 60_000, 60_000);
+    const o2 = await outcomeOf(r2.done);
+    say(
+      'R-16(提前答复) 越过等待窗口仍正常完成（定时器已取消）',
+      o2?.state === 'completed',
+      o2 ? `${o2.state}/${o2.errorClass ?? '-'}` : 'no outcome'
+    );
+  }
+  {
+    // 16-3 两次审批：答复后再次进入审批重新计时（不累计）
+    const c3 = new FakeClock();
+    const p3 = new MockPort({
+      script: [
+        { wait: 60_000 },
+        { emit: text('a') },
+        { permission: 'req-t3a', toolName: 'Bash' },
+        { wait: 60_000 },
+        { permission: 'req-t3b', toolName: 'Bash' },
+        { emit: text('b') },
+        { emit: { type: 'done' } as AgentEvent },
+      ],
+      sleep: fakeSleep(c3),
+    });
+    const r3 = supervise(p3, openCtx('perm-rearm'), input, {}, { clock: c3, permissionWaitMs: 10 * 60_000 });
+    await settle();
+    await c3.advance(120_000, 1_000);
+    say('R-16(二次审批) 首次进入 awaiting_permission', r3.state() === 'awaiting_permission', `state=${r3.state()}`);
+    // 第一次审批在 2 分钟时就答复（t=2min）；随后 1 分钟等待，第二次审批在 t=3min 进入
+    const ok3a = r3.respondPermission('req-t3a', { behavior: 'allow' });
+    say('R-16(二次审批) 首次答复命中', ok3a);
+    await settle();
+    await c3.advance(60_000, 10_000);
+    say('R-16(二次审批) 再次进入 awaiting_permission', r3.state() === 'awaiting_permission', `state=${r3.state()}`);
+    const t2 = c3.now();
+    // 从第二次进入起已过 9 分钟：仍应在等（若按首次进入累计，早已在 10 分钟处超时）
+    await c3.advance(9 * 60_000, 60_000);
+    say(
+      'R-16(二次审批) 第二次 9 分钟仍在等（重新计时，不累计）',
+      r3.state() === 'awaiting_permission',
+      `state=${r3.state()} elapsed=${Math.round((c3.now() - t2) / 60000)}m`
+    );
+    await c3.advance(60_000, 10_000);
+    const o3 = await outcomeOf(r3.done);
+    say(
+      'R-16(二次审批) 第二次满 10 分钟超时',
+      o3?.state === 'failed' && o3?.errorClass === 'permission_timeout',
+      o3 ? `${o3.state}/${o3.errorClass ?? '-'}` : 'no outcome'
+    );
+    const denyB = p3.replies.find(x => x.requestId === 'req-t3b')?.decision;
+    say(
+      'R-16(二次审批) 第二条请求收到 deny(timeout)',
+      denyB?.behavior === 'deny' && denyB?.reasonCode === 'timeout',
+      JSON.stringify(denyB)
+    );
+  }
 }
 
 // ════════════════════════════════════════════════════════════════════════════

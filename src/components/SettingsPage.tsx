@@ -27,6 +27,7 @@ import { AgentCredentialSettings } from './AgentCredentialSettings';
 import { WorkbuddyProfileSettings } from './WorkbuddyProfileSettings';
 import { type CloseBehavior, readCloseBehavior, saveCloseBehavior } from '../closeBehavior';
 import { bootPref, pushPrefs } from '../prefs';
+import type { PermissionWaitMs } from '../../shared/permission-wait';
 import { type LinkOpenMode, readLinkOpenMode, saveLinkOpenMode } from '../answer/linkRouter';
 import { readCdpEnabled, saveCdpEnabled } from '../cdpPref';
 import { readMcpExitEnabled, saveMcpExitEnabled } from '../mcpExitPref';
@@ -820,6 +821,10 @@ export function SettingsPage({
             {/* A228：远程审批。管的是同一件事的「人不在场」那一半 ——
                 门禁决策仍走本机，这里只是把请求递到手机上 */}
             <RemoteApprovalSection />
+            <GroupDivider />
+            {/* R-16：审批等待超时（人离开多久算放弃等待） */}
+            <h3 className="tc-settings-group-title">{t('settings.permissionWait.group')}</h3>
+            <PermissionWaitSetting />
           </div>
         )}
 
@@ -1735,6 +1740,68 @@ function SendShortcutSetting() {
           }}
         />
       </div>
+    </div>
+  );
+}
+
+/**
+ * R-16：审批等待超时。
+ *
+ * 默认「不限时」——与加这个设置之前逐字节一致（等待审批期间空闲计时暂停）。
+ * 可选 15 / 30 / 60 分钟：到点由引擎对挂起审批自动拒绝（reasonCode=timeout）
+ * 并中止本轮（failed / permission_timeout）。仅对由引擎监管审批的通道生效。
+ */
+type PermissionWaitKey = 'off' | '15' | '30' | '60';
+const PERMISSION_WAIT_MS: Record<PermissionWaitKey, PermissionWaitMs> = {
+  off: 0,
+  '15': 15 * 60_000,
+  '30': 30 * 60_000,
+  '60': 60 * 60_000,
+};
+const PERMISSION_WAIT_KEYS: readonly PermissionWaitKey[] = ['off', '15', '30', '60'];
+
+function PermissionWaitSetting() {
+  const { t } = useTranslation();
+  const [value, setValue] = useState<PermissionWaitKey>(() => {
+    const boot = bootPref('permissionWaitMs');
+    return PERMISSION_WAIT_KEYS.find(key => PERMISSION_WAIT_MS[key] === boot) ?? 'off';
+  });
+  const options: Array<{ value: PermissionWaitKey; label: string; hint: string }> = [
+    {
+      value: 'off',
+      label: t('settings.permissionWait.off'),
+      hint: t('settings.permissionWait.offHint'),
+    },
+    { value: '15', label: t('settings.permissionWait.m15'), hint: t('settings.permissionWait.m15Hint') },
+    { value: '30', label: t('settings.permissionWait.m30'), hint: t('settings.permissionWait.m30Hint') },
+    { value: '60', label: t('settings.permissionWait.m60'), hint: t('settings.permissionWait.m60Hint') },
+  ];
+  return (
+    <div className="opc-enum-setting" data-permission-wait-setting>
+      <div className="opc-enum-setting__row">
+        <div className="opc-enum-setting__text">
+          <div className="opc-enum-setting__title">
+            <label className="opc-enum-setting__label" id="opc-permission-wait-label">
+              {t('settings.permissionWait.label')}
+            </label>
+          </div>
+        </div>
+        <EnumSelect
+          id="opc-permission-wait"
+          labelledBy="opc-permission-wait-label"
+          triggerAttrs={{ 'data-permission-wait-select': '' }}
+          optionAttrs={v => ({ 'data-permission-wait': v })}
+          value={value}
+          options={options}
+          onChange={next => {
+            setValue(next);
+            pushPrefs({ permissionWaitMs: PERMISSION_WAIT_MS[next] });
+          }}
+        />
+      </div>
+      <p className="tc-hint mt-2" data-permission-wait-note>
+        {t('settings.permissionWait.note')}
+      </p>
     </div>
   );
 }

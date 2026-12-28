@@ -46,10 +46,11 @@ interface LiveRun {
 
 export class RunService {
   private readonly store: RunStore;
-  private readonly defaults: SuperviseOptions;
+  /** 全局默认监管参数；传函数时每次 start 现取（偏好热更新无需重启） */
+  private readonly defaults: SuperviseOptions | (() => SuperviseOptions);
   private readonly live = new Map<string, LiveRun>();
 
-  constructor(store: RunStore, defaults: SuperviseOptions = {}) {
+  constructor(store: RunStore, defaults: SuperviseOptions | (() => SuperviseOptions) = {}) {
     this.store = store;
     this.defaults = defaults;
   }
@@ -69,6 +70,7 @@ export class RunService {
       }
     };
 
+    const defaults = typeof this.defaults === 'function' ? this.defaults() : this.defaults;
     const run = supervise(
       input.port,
       input.open,
@@ -96,7 +98,7 @@ export class RunService {
         },
         onResumeToken: token => this.store.setResumeToken(runId, token),
       },
-      { ...this.defaults, ...(input.options ?? {}) }
+      { ...defaults, ...(input.options ?? {}) }
     );
 
     this.live.set(runId, { run, listeners, agentId: input.agentId });

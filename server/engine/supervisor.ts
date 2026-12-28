@@ -3,7 +3,8 @@
  *
  * 规则（与 Codex / Hermes 现行做法一致）：
  *   · 只按空闲判死：任何 Agent 事件都重置空闲窗口（默认 ENGINE_IDLE_TIMEOUT_MS）。
- *   · 等待审批期间**暂停**空闲计时，审批本身不设超时。
+ *   · 等待审批期间**暂停**空闲计时；审批本身默认不设超时（R-16：显式传
+ *     `permissionWaitMs` 才在到期时自动拒绝并中止，终态 `permission_timeout`）。
  *   · 端口可声明启动看门狗 `startupStallMs`：从尝试开始到首个实质事件（非 init /
  *     capability / note）超时即判「这个进程没起来」，按可重试错误（startup_timeout）
  *     关掉会话换新进程重来（WorkBuddy CLI 启动期死锁的兜底）。
@@ -45,6 +46,11 @@ export interface SuperviseOptions {
   retryMaxDelayMs?: number;
   /** 启动卡死看门狗；未设则读端口声明的 `startupStallMs`；<= 0 / 非有限 = 不启用 */
   startupStallMs?: number;
+  /**
+   * R-16：审批等待超时；未设 / <= 0 / 非有限 = 不限时（默认，保持现契约）。
+   * 到期对仍挂起的审批自动拒绝（reasonCode = timeout）并中止本轮。
+   */
+  permissionWaitMs?: number;
   clock?: Clock;
 }
 
@@ -89,7 +95,11 @@ const STALL_IGNORED_EVENTS: ReadonlySet<AgentEvent['type']> = new Set<AgentEvent
 
 const RETRYABLE_CLASSES: ReadonlySet<RunErrorClass> = new Set<RunErrorClass>(['network']);
 
-type Stop = { kind: 'idle' } | { kind: 'budget' } | { kind: 'cancel' };
+type Stop =
+  | { kind: 'idle' }
+  | { kind: 'budget' }
+  | { kind: 'cancel' }
+  | { kind: 'permission_timeout' };
 
 class Aborted extends Error {
   constructor() {
@@ -138,6 +148,8 @@ export function supervise(
   const retryCap = opts.retryMaxDelayMs ?? ENGINE_RETRY_MAX_DELAY_MS;
   const stallRaw = opts.startupStallMs ?? port.startupStallMs ?? 0;
   const startupStallMs = stallRaw > 0 && Number.isFinite(stallRaw) ? stallRaw : 0;
+  const waitRaw = opts.permissionWaitMs ?? 0;
+  const permissionWaitMs = waitRaw > 0 && Number.isFinite(waitRaw) ? waitRaw : 0;
 
   let state: RunState = 'queued';
   let session: PortSession | null = null;
@@ -147,6 +159,7 @@ export function supervise(
   let stallTimer: TimerHandle | null = null;
   let attemptStalled = false;
   let budgetTimer: TimerHandle | null = null;
+  let permissionTimer: TimerHandle | null = null;
   let wakeRetrySleep: (() => void) | null = null;
   let attempt = 0;
   let totalEvents = 0;
@@ -178,6 +191,43 @@ export function supervise(
   const disarmStall = (): void => {
     stallTimer?.cancel();
     stallTimer = null;
+  };
+
+  const disarmPermission = (): void => {
+    permissionTimer?.cancel();
+    permissionTimer = null;
+  };
+
+  /**
+   * R-16：审批等待超时（只在调用方显式配置 permissionWaitMs > 0 时启用）。
+   * 从进入 awaiting_permission 的首个待审批请求起表；所有挂起请求都答复后
+   * disarm，下一次进入审批重新计时（不累计）。
+   * 到期：对仍挂起的每个 requestId 走正常答复通道发 deny（reasonCode = timeout），
+   * 再 halt 兜底 —— 端口不响应答复时按取消路径 abort + cancel + close。
+   */
+  const armPermission = (): void => {
+    disarmPermission();
+    if (!(permissionWaitMs > 0)) return;
+    permissionTimer = clock.after(permissionWaitMs, () => {
+      permissionTimer = null;
+      if (stop || pendingPermissions.size === 0) return;
+      const s = currentSession();
+      if (s) {
+        for (const id of [...pendingPermissions]) {
+          try {
+            s.respondPermission(id, {
+              behavior: 'deny',
+              reasonCode: 'timeout',
+              message: 'permission_wait_timeout',
+            });
+          } catch {
+            /* 端口答复失败不影响下面的中止兜底 */
+          }
+        }
+      }
+      pendingPermissions.clear();
+      halt({ kind: 'permission_timeout' });
+    });
   };
 
   /**
@@ -238,6 +288,7 @@ export function supervise(
     budgetTimer = null;
     disarmIdle();
     disarmStall();
+    disarmPermission();
     const s = currentSession();
     if (final !== 'completed' && s) {
       try {
@@ -260,6 +311,12 @@ export function supervise(
 
   const finishStopped = (s: Stop): Promise<RunOutcome> => {
     if (s.kind === 'cancel') return finish('cancelled', null);
+    if (s.kind === 'permission_timeout') {
+      return finish('failed', {
+        cls: 'permission_timeout',
+        message: `等待审批超过 ${Math.max(1, Math.round(permissionWaitMs / 60000))} 分钟，已自动拒绝并中止`,
+      });
+    }
     if (s.kind === 'budget') {
       return finish('failed', {
         cls: 'budget_exceeded',
@@ -315,6 +372,8 @@ export function supervise(
               pendingPermissions.add(ev.requestId);
               disarmIdle();
               if (currentState() !== 'awaiting_permission') setState('awaiting_permission');
+              // 首个待审批请求起表；同时挂多条时共用同一只表，不各自累计
+              if (!permissionTimer) armPermission();
             } else {
               if (currentState() === 'awaiting_permission' && pendingPermissions.size === 0) {
                 setState('running');
@@ -371,6 +430,7 @@ export function supervise(
       } finally {
         disarmIdle();
         disarmStall();
+        disarmPermission();
         attemptAbort = null;
       }
 
@@ -424,9 +484,12 @@ export function supervise(
       const hit = s.respondPermission(requestId, decision);
       if (!hit) return false;
       pendingPermissions.delete(requestId);
-      if (pendingPermissions.size === 0 && state === 'awaiting_permission') {
-        setState('running');
-        armIdle();
+      if (pendingPermissions.size === 0) {
+        disarmPermission();
+        if (state === 'awaiting_permission') {
+          setState('running');
+          armIdle();
+        }
       }
       return true;
     },

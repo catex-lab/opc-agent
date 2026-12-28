@@ -14,7 +14,10 @@
  *       cleanupWorktrees 带 keep 不删现场、主区内容不被污染；
  *   [5] failed（提交失败）：检出与改动原样保留（A244 反转的核心断言）；
  *   [6] 身份兜底：仓库无 user.name/email 也能提交（注入 OPC Agent）；
- *   [7] 清理反转：全部清完时根目录才删。
+ *   [7] 清理反转：全部清完时根目录才删；
+ *   [9] R-15：add 失败即 failed 保留现场、commit 后复核残留；
+ *   [10] R-13：会话列 group_env_hydrate 读写；
+ *   [11] R-14：隔离边界口径（zh/en tooltip 与群聊 note 都说明只隔离源代码）。
  *
  * 运行：npx tsx scripts/verify-worktree.ts（本机需有 git，秒级）
  */
@@ -25,6 +28,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * 身份兜底测试要求「全局 git 配置缺席」。把 GIT_CONFIG_GLOBAL 指到空文件
@@ -363,6 +367,47 @@ const repo2 = makeRepo('conflict');
   ok(db.getSession(id)?.group_env_hydrate === 1, 'R-13：updateSession 可落库 group_env_hydrate=1');
   db.updateSession(id, { group_env_hydrate: 0 });
   ok(db.getSession(id)?.group_env_hydrate === 0, 'R-13：updateSession 可关闭 group_env_hydrate=0');
+}
+
+// ── [11] R-14：隔离边界口径（只隔离源代码，node_modules 与主区共享）──
+{
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const zh = fs.readFileSync(path.join(root, 'src/i18n/zh.ts'), 'utf8');
+  const en = fs.readFileSync(path.join(root, 'src/i18n/en.ts'), 'utf8');
+  const groupTs = fs.readFileSync(path.join(root, 'server/routes/chat/group.ts'), 'utf8');
+  const lineOf = (src: string, key: string): string => {
+    const m = src.match(new RegExp(`'${key}':\\s*'([^']*)'`));
+    return m?.[1] ?? '';
+  };
+  const zhOn = lineOf(zh, 'header.worktreeOnTip');
+  const zhAuto = lineOf(zh, 'header.worktreeAutoTip');
+  const enOn = lineOf(en, 'header.worktreeOnTip');
+  const enAuto = lineOf(en, 'header.worktreeAutoTip');
+  ok(
+    /只隔离源代码/.test(zhOn) && /node_modules/.test(zhOn),
+    'R-14：zh 开启态 tooltip 说明只隔离源代码、node_modules 共享',
+    zhOn
+  );
+  ok(
+    /只隔离源代码/.test(zhAuto) && /node_modules/.test(zhAuto),
+    'R-14：zh 自动态 tooltip 说明只隔离源代码、node_modules 共享',
+    zhAuto
+  );
+  ok(
+    /source only/i.test(enOn) && /node_modules/.test(enOn),
+    'R-14：en 开启态 tooltip 说明 source only、node_modules shared',
+    enOn
+  );
+  ok(
+    /source only/i.test(enAuto) && /node_modules/.test(enAuto),
+    'R-14：en 自动态 tooltip 说明 source only、node_modules shared',
+    enAuto
+  );
+  ok(
+    /只隔离源代码/.test(groupTs) && /node_modules 与主区共享/.test(groupTs),
+    'R-14：群聊 note 含隔离边界口径',
+    groupTs.match(/并行隔离只隔离源代码[^'"]*/)?.[0] ?? ''
+  );
 }
 
 // ── 收尾：删临时仓库与残留数据 ───────────────────────────────────

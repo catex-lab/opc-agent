@@ -30,8 +30,8 @@ import type { SuperviseOptions } from './supervisor.js';
 export interface EngineOptions {
   /** 复用 db.ts 的同一个 DatabaseSync（同一进程里两个连接会撞 SQLITE_BUSY） */
   db: DatabaseSync;
-  /** 全局默认监管参数（空闲窗口、重试次数）；各 run 仍可单独覆盖 */
-  defaults?: SuperviseOptions;
+  /** 全局默认监管参数（空闲窗口、重试次数、审批等待超时）；各 run 仍可单独覆盖 */
+  defaults?: SuperviseOptions | (() => SuperviseOptions);
 }
 
 /**

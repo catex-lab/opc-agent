@@ -219,6 +219,7 @@ try {
       workspaceOpen: true,
       glow: { enabled: true, size: 520, brightness: 120 },
       defaultModel: 'glm-4.6',
+      permissionWaitMs: 1800000,
     };
     const r = await fetch(`${base}/api/preferences`, {
       method: 'PATCH',
@@ -226,8 +227,9 @@ try {
       body: JSON.stringify(wanted),
     });
     const saved = await json(r);
-    ok(r.status === 200, 'PATCH 七项全部接受', `status=${r.status}`);
+    ok(r.status === 200, 'PATCH 八项全部接受', `status=${r.status}`);
     ok(saved.transparency === 64 && saved.glow?.size === 520, '响应回显写入后的值');
+    ok(saved.permissionWaitMs === 1800000, 'R-16：permissionWaitMs 合法档位被接受', `got ${saved.permissionWaitMs}`);
 
     const file = path.join(DATA, 'preferences.json');
     ok(fs.existsSync(file), '落到 dataDir/preferences.json（不是数据库）', file);
@@ -246,6 +248,7 @@ try {
     ok(after.transparency === 64, '★ 重启后透明度还是 64（不是默认值 0）', `got ${after.transparency}`);
     ok(after.theme === 'dark' && after.sidebarWidth === 380, '★ 主题与栏宽也还在');
     ok(after.glow?.enabled === true && after.glow?.size === 520, '★ 光斑设置还在');
+    ok(after.permissionWaitMs === 1800000, '★ R-16：审批等待超时重启后还在', `got ${after.permissionWaitMs}`);
   }
 
   console.log('\n[2] 非法值一律 400，且不动原值');
@@ -263,6 +266,8 @@ try {
       [{ glow: { enabled: 'yes' } }, 'glow.enabled 非布尔'],
       [{ glow: { enabled: true, size: 10 } }, 'glow.size 越界'],
       [{ defaultModel: '' }, 'defaultModel 空串'],
+      [{ permissionWaitMs: 12345 }, 'permissionWaitMs 非枚举档位'],
+      [{ permissionWaitMs: '900000' }, 'permissionWaitMs 字符串'],
     ];
     for (const [body, label] of bad) {
       const r = await fetch(`${base}/api/preferences`, {
@@ -274,7 +279,7 @@ try {
       ok(r.status === 400 && typeof j.error === 'string', `${label} → 400`, `status=${r.status}`);
     }
     const now = await json(await fetch(`${base}/api/preferences`));
-    ok(now.transparency === 64, '★ 12 次非法请求之后原值仍是 64（没被夹紧改写）', `got ${now.transparency}`);
+    ok(now.transparency === 64, '★ 14 次非法请求之后原值仍是 64（没被夹紧改写）', `got ${now.transparency}`);
 
     // null = 清空这一项（回到「没设过」），与 undefined（不动）区分
     const r = await fetch(`${base}/api/preferences`, {
@@ -320,6 +325,7 @@ try {
     }
     ok(parsed?.transparency === 64, '注入值与磁盘一致', `transparency=${parsed?.transparency}`);
     ok(parsed?.glow?.size === 520, '嵌套对象（glow）也完整注入');
+    ok(parsed?.permissionWaitMs === 1800000, 'R-16：permissionWaitMs 同样注入首帧');
     const locale = html.match(/window\.__OPC_SYSTEM_LOCALE__=("(?:\\.|[^"\\])*");/)?.[1];
     ok(
       !!locale && locale.length > 2,

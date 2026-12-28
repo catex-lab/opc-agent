@@ -37,6 +37,7 @@ import {
   MAX_STARTUP_PROBE_AGENTS,
   type StartupProbeMode,
 } from '../shared/startup-probe.js';
+import { isPermissionWaitMs, type PermissionWaitMs } from '../shared/permission-wait.js';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 
@@ -89,6 +90,12 @@ export interface Prefs {
   linkOpenMode?: LinkOpenMode;
   /** Phase 3：Enter 发送 / Ctrl(Cmd)+Enter 发送。缺键 = enter */
   sendShortcut?: 'enter' | 'mod-enter';
+  /**
+   * R-16：审批等待超时（毫秒）。缺键 / 0 = 不限时（默认，与加这个设置前一致）；
+   * 可选 15 / 30 / 60 分钟（见 `shared/permission-wait.ts`）。到点由 Supervisor
+   * 自动拒绝挂起审批并中止本轮（failed / permission_timeout）。
+   */
+  permissionWaitMs?: PermissionWaitMs;
   /**
    * 每次 OPC Agent 进程启动是否自动探测 Agent。缺键 = true。
    *
@@ -204,6 +211,7 @@ export function normalizePrefs(input: unknown): Prefs {
   if (isCloseBehavior(o.closeBehavior)) out.closeBehavior = o.closeBehavior;
   if (isLinkOpenMode(o.linkOpenMode)) out.linkOpenMode = o.linkOpenMode;
   if (o.sendShortcut === 'enter' || o.sendShortcut === 'mod-enter') out.sendShortcut = o.sendShortcut;
+  if (isPermissionWaitMs(o.permissionWaitMs)) out.permissionWaitMs = o.permissionWaitMs;
   if (isAnswerLanguage(o.answerLanguage)) out.answerLanguage = o.answerLanguage;
   if (isInterfaceLanguage(o.interfaceLanguage)) out.interfaceLanguage = o.interfaceLanguage;
   // C6：出口开关必须从磁盘读回来；漏这一行会让「设置页打开了、重启后失效」。
@@ -395,6 +403,16 @@ export function validatePrefsPatch(input: unknown): PrefsValidation {
           return {
             ok: false,
             error: `sendShortcut 只能是 enter / mod-enter，收到 ${JSON.stringify(v)}`,
+          };
+        }
+        break;
+      case 'permissionWaitMs':
+        if (v === null) patch.permissionWaitMs = null;
+        else if (isPermissionWaitMs(v)) patch.permissionWaitMs = v;
+        else {
+          return {
+            ok: false,
+            error: `permissionWaitMs 只能是 0 / 900000 / 1800000 / 3600000（毫秒），收到 ${JSON.stringify(v)}`,
           };
         }
         break;

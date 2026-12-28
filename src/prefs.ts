@@ -32,6 +32,7 @@ import type { LinkOpenMode } from './answer/linkRouter';
 import type { AnswerLanguage } from '../shared/answer-language';
 import type { InterfaceLanguage } from '../shared/interface-language';
 import type { StartupProbeMode } from '../shared/startup-probe';
+import type { PermissionWaitMs } from '../shared/permission-wait';
 import { api } from './api';
 
 /** 与 `server/preferences.ts` 的 `Prefs` 一一对应（那边是事实来源） */
@@ -77,6 +78,11 @@ export interface Prefs {
    * 与 Shift+Enter 永远换行、输入法组合中的 Enter 永不发送并行不悖。
    */
   sendShortcut?: 'enter' | 'mod-enter';
+  /**
+   * R-16：审批等待超时（毫秒）。缺键 / 0 = 不限时；可选 15 / 30 / 60 分钟。
+   * 仅对由引擎监管审批的通道生效；SDK / CLI 适配器自带 5 分钟超时保持不动。
+   */
+  permissionWaitMs?: PermissionWaitMs;
 }
 
 export type PrefsPatch = { [K in keyof Prefs]?: Prefs[K] | null };
