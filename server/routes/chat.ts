@@ -445,9 +445,18 @@ app.post("/api/permission-response", (req, res) => {
   }
 
   // P6：审批只有一个出口 —— v2 的 run（registry 兜底已删除）
-  const hit = getEngineService()?.respondPermissionAnywhere(requestId.trim(), decision);
+  const engine = getEngineService();
+  const hit = engine?.respondPermissionAnywhere(requestId.trim(), decision);
 
   if (!hit) {
+    // R-19：查审批台账，把「已因重启/收尾失效」和「已处理」与「从不存在」分开说
+    const ledger = engine?.getPermissionRequest(requestId.trim());
+    if (ledger?.status === 'interrupted') {
+      return res.status(409).json({ error: '该审批已因应用重启失效，请重新发起任务' });
+    }
+    if (ledger && ledger.status !== 'pending') {
+      return res.status(409).json({ error: '该审批已处理（可能已答复或已超时）' });
+    }
     console.log(`[Permission] Request not found: ${requestId}`);
     return res.status(404).json({ error: "权限请求不存在或已超时" });
   }

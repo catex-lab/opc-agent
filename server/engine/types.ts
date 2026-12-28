@@ -33,6 +33,7 @@ export type RunErrorClass =
   | 'port_error'
   | 'startup_timeout'
   | 'permission_timeout'
+  | 'interrupted'
   | 'empty';
 
 /** 多模态提示块：端口按 capabilities() 声明决定能送哪些。 */

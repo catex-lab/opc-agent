@@ -63,7 +63,7 @@
  * 状态上继续写，撤回起来说不清。
  */
 
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { promises as fsPromises } from 'node:fs';
@@ -410,6 +410,32 @@ export async function worktreeChangedFiles(slot: WorktreeSlot): Promise<string[]
     .split('\n')
     .map(line => line.trim())
     .filter(Boolean);
+}
+
+/**
+ * 同步版改动清单（R-18 启动对账用）。
+ *
+ * 启动对账在 listen 之前同步跑完，且只在「上次崩溃时仍 active」的槽位上调用，
+ * 正常启动一次 git 都不会起。与异步版共用同一份 HYDRATE_EXCLUDES 口径。
+ * 读不到（git 失败）返回 null，由调用方决定是否回填——不把「读不到」伪装成「没改动」。
+ */
+export function worktreeChangedFilesSync(dir: string): string[] | null {
+  try {
+    const out = execFileSync('git', ['status', '--porcelain', '--', ...HYDRATE_EXCLUDES], {
+      cwd: dir,
+      timeout: GIT_TIMEOUT_MS,
+      windowsHide: true,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: gitEnv(),
+    });
+    return String(out ?? '')
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean);
+  } catch {
+    return null;
+  }
 }
 
 export type MergeOutcome =

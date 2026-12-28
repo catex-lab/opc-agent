@@ -66,6 +66,12 @@ export interface SuperviseHooks {
   onState?(state: RunState, detail: StateDetail): void;
   onEvent?(event: AgentEvent): void;
   onResumeToken?(token: string | null): void;
+  /**
+   * R-19：一条待审批请求已有结论（用户答复 / R-16 超时自动拒绝 / 本轮收尾失效）。
+   * 由 RunService 落库到 permission_requests（approved / denied / expired / interrupted）。
+   * 回调失败不影响审批链本身。
+   */
+  onPermissionResolved?(requestId: string, decision: PermissionDecision): void;
 }
 
 export interface SupervisedRun {
@@ -212,17 +218,24 @@ export function supervise(
       permissionTimer = null;
       if (stop || pendingPermissions.size === 0) return;
       const s = currentSession();
-      if (s) {
-        for (const id of [...pendingPermissions]) {
+      const ids = [...pendingPermissions];
+      const decision: PermissionDecision = {
+        behavior: 'deny',
+        reasonCode: 'timeout',
+        message: 'permission_wait_timeout',
+      };
+      for (const id of ids) {
+        if (s) {
           try {
-            s.respondPermission(id, {
-              behavior: 'deny',
-              reasonCode: 'timeout',
-              message: 'permission_wait_timeout',
-            });
+            s.respondPermission(id, decision);
           } catch {
-            /* 端口答复失败不影响下面的中止兜底 */
+            /* 端口答复失败不影响下面的中止兜底与落库收口 */
           }
+        }
+        try {
+          hooks.onPermissionResolved?.(id, decision);
+        } catch {
+          /* 落库失败不影响中止 */
         }
       }
       pendingPermissions.clear();
@@ -289,6 +302,24 @@ export function supervise(
     disarmIdle();
     disarmStall();
     disarmPermission();
+    // R-19：本轮收尾时仍挂着的审批请求没有结论 —— 落「失效（interrupted）」，
+    // 不能让它们永远停在 pending（例如用户取消、空闲超时、预算超限、端口结束）。
+    if (pendingPermissions.size > 0) {
+      const ids = [...pendingPermissions];
+      pendingPermissions.clear();
+      const decision: PermissionDecision = {
+        behavior: 'deny',
+        reasonCode: 'cancelled',
+        message: 'run_ended',
+      };
+      for (const id of ids) {
+        try {
+          hooks.onPermissionResolved?.(id, decision);
+        } catch {
+          /* 落库失败不影响收尾 */
+        }
+      }
+    }
     const s = currentSession();
     if (final !== 'completed' && s) {
       try {
@@ -484,6 +515,11 @@ export function supervise(
       const hit = s.respondPermission(requestId, decision);
       if (!hit) return false;
       pendingPermissions.delete(requestId);
+      try {
+        hooks.onPermissionResolved?.(requestId, decision);
+      } catch {
+        /* 落库失败不影响答复本身 */
+      }
       if (pendingPermissions.size === 0) {
         disarmPermission();
         if (state === 'awaiting_permission') {

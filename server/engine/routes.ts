@@ -152,8 +152,18 @@ export function registerEngineRoutes(app: Express, deps: EngineRoutesDeps): void
     res.json({
       cancelled,
       state: service.get(id)?.state ?? row.state,
-      // 已经结束的 run 再点停止：不是错误，如实说「它本来就不在跑」
-      ...(cancelled ? {} : { reason: isTerminal(row.state) ? 'run 已结束' : 'run 不在本进程内（可能已重启）' }),
+      // 已经结束的 run 再点停止：不是错误，如实说「它本来就不在跑」。
+      // R-17：interrupted 不是终态（将来可续跑）但也不在本进程内，单独给一句人话。
+      ...(cancelled
+        ? {}
+        : {
+            reason:
+              row.state === 'interrupted'
+                ? 'run 已中断（应用重启时未完成，不会自动继续）'
+                : isTerminal(row.state)
+                  ? 'run 已结束'
+                  : 'run 不在本进程内（可能已重启）',
+          }),
     });
   });
 
@@ -178,7 +188,14 @@ export function registerEngineRoutes(app: Express, deps: EngineRoutesDeps): void
     }
     const ok = service.respondPermission(id, requestId, decision);
     if (!ok) {
-      res.status(409).json({ error: '没有待处理的审批请求（可能已答复或已随任务结束）' });
+      // R-19：区分「重启/收尾后已失效」与「已答复或已随任务结束」，不让人以为还能再点
+      const ledger = service.getPermissionRequest(requestId);
+      const invalidated = ledger?.status === 'interrupted';
+      res.status(409).json({
+        error: invalidated
+          ? '该审批已因任务中断失效（应用重启或本轮已结束），请重新发起任务'
+          : '没有待处理的审批请求（可能已答复或已随任务结束）',
+      });
       return;
     }
     res.json({ ok: true });

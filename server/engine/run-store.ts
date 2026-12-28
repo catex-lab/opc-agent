@@ -55,6 +55,21 @@ export function ensureEngineSchema(db: DatabaseSync): void {
       PRIMARY KEY (run_id, seq)
     );
     CREATE INDEX IF NOT EXISTS idx_runs_engine_state ON runs(engine, state);
+
+    -- R-19：待审批请求台账（与持久授权 permission_grants 是两回事）。
+    -- 只记录「某一次待答复请求」的生命周期：pending → approved / denied / expired / interrupted。
+    -- 重启时所有 pending 一律置 interrupted（不自动批准、不静默消失）。
+    CREATE TABLE IF NOT EXISTS permission_requests (
+      request_id   TEXT PRIMARY KEY,
+      run_id       TEXT NOT NULL,
+      session_id   TEXT,
+      agent_id     TEXT,
+      tool_name    TEXT,
+      status       TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'denied', 'expired', 'interrupted')),
+      created_at   TEXT NOT NULL,
+      resolved_at  TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_permission_requests_status ON permission_requests(status);
   `);
 }
 
@@ -78,6 +93,19 @@ export interface StoredEvent {
   seq: number;
   at: string;
   event: AgentEvent;
+}
+
+export type PermissionRequestStatus = 'pending' | 'approved' | 'denied' | 'expired' | 'interrupted';
+
+export interface PermissionRequestRow {
+  requestId: string;
+  runId: string;
+  sessionId: string | null;
+  agentId: string | null;
+  toolName: string | null;
+  status: PermissionRequestStatus;
+  createdAt: string;
+  resolvedAt: string | null;
 }
 
 type Raw = Record<string, unknown>;
@@ -219,5 +247,144 @@ export class RunStore {
   /** 删除某个 run 的事件（会话删除时由调用方同步调用） */
   deleteEvents(id: string): void {
     this.db.prepare('DELETE FROM run_events WHERE run_id = ?').run(id);
+  }
+
+  /**
+   * R-17：启动恢复 —— 把上一代进程遗留的 v2 非终态 Run 统一迁到 interrupted。
+   *
+   * 只动 `engine = 'v2'` 的行（旧 v1 行由 M01 的 sweepInterruptedRuns 只改
+   * status，不碰 state/engine）；不覆盖 attempts / resume_token（保留将来续跑
+   * 的线索），但把错误归类与文案写成诚实的「已中断、未自动重跑」。
+   * 返回受影响行数（幂等：第二次调用为 0）。
+   */
+  reconcileInterruptedOnBoot(now: Date = new Date()): number {
+    const iso = now.toISOString();
+    const info = this.db
+      .prepare(
+        `UPDATE runs SET
+           state = 'interrupted',
+           status = 'interrupted',
+           error_class = 'interrupted',
+           error_message = ?,
+           finished_at = COALESCE(finished_at, ?)
+         WHERE engine = 'v2'
+           AND state NOT IN ('completed', 'failed', 'cancelled', 'interrupted')`
+      )
+      .run('应用重启时任务未完成（已标记中断，未自动重跑）', iso);
+    return Number(info.changes ?? 0);
+  }
+
+  // ── R-19：待审批请求台账 ──────────────────────────────────────────────
+
+  /**
+   * 记入一条待审批请求（`permission_request` 事件到达时调用）。
+   * `ON CONFLICT DO NOTHING`：同一 requestId 重复到达不覆盖已处理状态。
+   */
+  recordPermissionRequest(
+    input: {
+      requestId: string;
+      runId: string;
+      sessionId?: string | null;
+      agentId?: string | null;
+      toolName?: string | null;
+    },
+    now: Date = new Date()
+  ): void {
+    const requestId = input.requestId?.trim();
+    if (!requestId || !input.runId) return;
+    this.db
+      .prepare(
+        `INSERT INTO permission_requests
+           (request_id, run_id, session_id, agent_id, tool_name, status, created_at, resolved_at)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL)
+         ON CONFLICT(request_id) DO NOTHING`
+      )
+      .run(
+        requestId,
+        input.runId,
+        input.sessionId ?? null,
+        input.agentId ?? null,
+        input.toolName ?? null,
+        now.toISOString()
+      );
+  }
+
+  /**
+   * 收口一条待审批请求。只允许 `pending → 终态`（已处理的不再被覆盖）。
+   * 返回是否真的命中了一条 pending。
+   */
+  resolvePermissionRequest(
+    requestId: string,
+    status: Exclude<PermissionRequestStatus, 'pending'>,
+    now: Date = new Date()
+  ): boolean {
+    const id = requestId?.trim();
+    if (!id) return false;
+    const info = this.db
+      .prepare(
+        `UPDATE permission_requests
+           SET status = ?, resolved_at = ?
+         WHERE request_id = ? AND status = 'pending'`
+      )
+      .run(status, now.toISOString(), id);
+    return Number(info.changes ?? 0) > 0;
+  }
+
+  /** 启动恢复：所有仍 pending 的审批请求一律置 interrupted（绝不自动批准）。 */
+  interruptPendingPermissions(now: Date = new Date()): number {
+    const info = this.db
+      .prepare(
+        `UPDATE permission_requests
+           SET status = 'interrupted', resolved_at = ?
+         WHERE status = 'pending'`
+      )
+      .run(now.toISOString());
+    return Number(info.changes ?? 0);
+  }
+
+  /** 清理已收口的旧审批记录：超过 retentionMs 或超过 maxResolved 条的最旧记录 */
+  prunePermissionRequests(
+    now: Date = new Date(),
+    retentionMs = 7 * 24 * 60 * 60 * 1000,
+    maxResolved = 2000
+  ): number {
+    const cutoff = new Date(now.getTime() - retentionMs).toISOString();
+    const a = this.db
+      .prepare(
+        `DELETE FROM permission_requests
+          WHERE status <> 'pending' AND resolved_at IS NOT NULL AND resolved_at < ?`
+      )
+      .run(cutoff);
+    const b = this.db
+      .prepare(
+        `DELETE FROM permission_requests
+          WHERE request_id IN (
+            SELECT request_id FROM permission_requests
+             WHERE status <> 'pending'
+             ORDER BY COALESCE(resolved_at, created_at) DESC
+             LIMIT -1 OFFSET ?
+          )`
+      )
+      .run(maxResolved);
+    return Number(a.changes ?? 0) + Number(b.changes ?? 0);
+  }
+
+  getPermissionRequest(requestId: string): PermissionRequestRow | null {
+    const id = requestId?.trim();
+    if (!id) return null;
+    const r = this.db
+      .prepare('SELECT * FROM permission_requests WHERE request_id = ?')
+      .get(id) as Raw | undefined;
+    if (!r) return null;
+    return {
+      requestId: String(r.request_id),
+      runId: String(r.run_id),
+      sessionId: str(r.session_id),
+      agentId: str(r.agent_id),
+      toolName: str(r.tool_name),
+      status: String(r.status) as PermissionRequestStatus,
+      createdAt: String(r.created_at),
+      resolvedAt: str(r.resolved_at),
+    };
   }
 }

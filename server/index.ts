@@ -129,6 +129,8 @@ import { registerChatRoutes, type ChatRoutesDeps } from "./routes/chat.js";
 import { registerVendorComponentRoutes } from "./routes/vendor-components.js";
 // 重做 P1：新执行层（OPC_ENGINE=v2 时才注册 /api/v2/runs/*，默认关闭）
 import { registerEngine } from "./engine/index.js";
+import { reconcileStartupState } from "./engine/recovery.js";
+import { worktreeChangedFilesSync } from "./worktree.js";
 // A207：CLI 会话里的悬空回合识别（切模型/续接前先问用户）。
 // A208：HTTP 直连型 Agent 的历史装配（复用 kb 的 token 估算与预算思路）。
 // CapabilityProfile 类型随名册 helper 迁 server/routes/agent-roster.ts（F0-02②）。
@@ -954,7 +956,7 @@ registerImageRoutes(app);
 // 关闭时 registerEngine 立即返回 null：不建表、不碰数据库，v1 行为一字不变。
 // 开关与 v1 并存的窗口到 P5 结束（届时删 v1 路径与本开关）。
 // R-16：审批等待超时来自偏好（preferences.json），每次起 run 现取，改设置无需重启。
-registerEngine(app, {
+const engineService = registerEngine(app, {
   db: db.getDb(),
   defaults: () => ({ permissionWaitMs: loadPrefs().permissionWaitMs ?? 0 }),
 });
@@ -1103,6 +1105,28 @@ try {
   if (swept > 0) console.log(`[Runs] 启动清算：${swept} 条进行中回合已记为中断`);
 } catch (e) {
   console.warn('[Runs] 启动清算失败（不影响启动）:', (e as Error).message);
+}
+// 第 4 轮 R-17/R-18/R-19：启动恢复对账（单一收口，幂等，失败只告警不阻断启动）。
+//   · v2 遗留 Run → interrupted（不自动重跑）
+//   · 群聊 running 任务 → blocked；active 槽位 → 目录还在 = pending_review（回填改动清单），
+//     目录没了 = abandoned（不删现场）
+//   · 仍 pending 的审批 → interrupted（绝不自动放行）
+// 放在 sweepInterruptedRuns 之后：v1 旧台账由它收口，v2 引擎台账由这里收口。
+try {
+  const rec = reconcileStartupState({
+    db: db.getDb(),
+    store: engineService.getStore(),
+    changedFiles: worktreeChangedFilesSync,
+  });
+  if (rec.runs + rec.groupTasks + rec.groupWorkspaces + rec.pendingPermissions > 0) {
+    console.log(
+      `[Recovery] 启动对账：run 中断 ${rec.runs} · 群任务 blocked ${rec.groupTasks} · ` +
+        `槽位收口 ${rec.groupWorkspaces} · 审批失效 ${rec.pendingPermissions} · 清理 ${rec.prunedPermissions}`
+    );
+  }
+  for (const err of rec.errors) console.warn('[Recovery] 对账告警:', err);
+} catch (e) {
+  console.warn('[Recovery] 启动对账失败（不影响启动）:', (e as Error).message);
 }
 // A38：索引自愈。文件是唯一事实来源，索引随时可重建，失败不阻断启动。
 bootMemory();

@@ -94,7 +94,30 @@ export class RunService {
         },
         onEvent: event => {
           const seq = this.store.appendEvent(runId, event);
+          // R-19：审批请求一到达就记入台账（pending），重启对账时据此把仍挂起的
+          // 请求置为 interrupted —— 不留「日志里有过、台账查不到」的孤儿审批
+          if (event.type === 'permission_request') {
+            this.store.recordPermissionRequest({
+              requestId: event.requestId,
+              runId,
+              sessionId: input.sessionId,
+              agentId: input.agentId,
+              toolName: event.toolName,
+            });
+          }
           fan({ kind: 'event', runId, seq, event });
+        },
+        // R-19：答复/超时/收尾三种收口路径都落到台账；落库失败不影响审批主链
+        onPermissionResolved: (requestId, decision) => {
+          const status =
+            decision.behavior === 'allow'
+              ? 'approved'
+              : decision.reasonCode === 'timeout'
+                ? 'expired'
+                : decision.reasonCode === 'cancelled'
+                  ? 'interrupted'
+                  : 'denied';
+          this.store.resolvePermissionRequest(requestId, status);
         },
         onResumeToken: token => this.store.setResumeToken(runId, token),
       },
@@ -208,6 +231,16 @@ export class RunService {
 
   get(runId: string): RunRow | null {
     return this.store.get(runId);
+  }
+
+  /** R-17/R-19：供启动对账（recovery.ts）与旧审批路由查台账，共用同一个 RunStore */
+  getStore(): RunStore {
+    return this.store;
+  }
+
+  /** R-19：按 requestId 查审批台账（判断「已处理 / 已因重启失效」） */
+  getPermissionRequest(requestId: string) {
+    return this.store.getPermissionRequest(requestId);
   }
 
   isLive(runId: string): boolean {
