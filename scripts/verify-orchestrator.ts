@@ -52,6 +52,15 @@ function makeDeps(opts: {
   skillScore?: (agentId: string, prompt: string) => number;
   /** 针对 (agentId, phase) 返回失败原因；返回 undefined = 这一棒成功（A244） */
   fail?: (agentId: string, phase: TurnPhase) => string | undefined;
+  /**
+   * R-05：带结局状态（error / aborted）与**部分输出**的失败。
+   * 真实链路里 CLI 可能先吐出 `ROUTE: xxx` 再异常退出 / 被停止，
+   * `turn-runner` 会把已累积的正文一起返回 —— 这里如实模拟那种返回。
+   */
+  failWith?: (
+    agentId: string,
+    phase: TurnPhase
+  ) => { error: string; status: 'error' | 'aborted'; text?: string } | undefined;
 } = {}) {
   const calls: Call[] = [];
   const notes: string[] = [];
@@ -66,6 +75,10 @@ function makeDeps(opts: {
       // 让出一个微任务，若实现是串行 await 则顺序会被观察到
       await new Promise(r => setTimeout(r, 0));
       finished.push(agentId);
+      const failed = opts.failWith?.(agentId, phase);
+      if (failed) {
+        return { text: failed.text ?? '', error: failed.error, status: failed.status };
+      }
       const failReason = opts.fail?.(agentId, phase);
       if (failReason !== undefined) {
         return { text: '', error: failReason, status: 'error' as const };
@@ -478,6 +491,88 @@ function makeDeps(opts: {
     deps3
   );
   eq(calls3[0]!.agentId, 'ctrl', '主控可选：非法主控 id 回落第一个成员');
+}
+
+// ── 21. R-05 分派：规划调用失败的部分输出不得被当成指派（即使长得合法） ──
+{
+  const { deps, calls, notes } = makeDeps({
+    failWith: (id, phase) =>
+      id === 'ctrl' && phase === 'route'
+        ? { error: 'CLI 异常退出', status: 'error', text: 'ROUTE: w2' }
+        : undefined,
+  });
+  await runOrchestration({ mode: 'dispatch', members: ['ctrl', 'w1', 'w2'], prompt: 'x' }, deps);
+  eq(
+    calls.map(c => `${c.agentId}:${c.phase}`),
+    ['ctrl:route', 'w1:broadcast', 'w2:broadcast'],
+    'R-05 分派失败：不得按失败文本派给 w2，应退化为广播'
+  );
+  ok(
+    notes.some(n => n.includes('规划失败') && n.includes('CLI 异常退出') && n.includes('退化为广播')),
+    'R-05 分派失败：note 说清失败原因与降级，而不是「没有给出可识别的指派」',
+    notes.join(' | ')
+  );
+}
+
+// ── 22. R-05 分派：主控被中止时不再降级广播（停止 ≠ 全员开跑） ──────────
+{
+  const { deps, calls, notes } = makeDeps({
+    failWith: (id, phase) =>
+      id === 'ctrl' && phase === 'route'
+        ? { error: '已停止', status: 'aborted', text: 'ROUTE: w2' }
+        : undefined,
+  });
+  await runOrchestration({ mode: 'dispatch', members: ['ctrl', 'w1', 'w2'], prompt: 'x' }, deps);
+  eq(calls.map(c => `${c.agentId}:${c.phase}`), ['ctrl:route'], 'R-05 分派中止：不得再派发任何成员');
+  ok(
+    notes.some(n => n.includes('被中止') && n.includes('不再派发')),
+    'R-05 分派中止：note 说明本轮不再派发',
+    notes.join(' | ')
+  );
+  ok(
+    !notes.some(n => n.includes('退化为广播')),
+    'R-05 分派中止：不得出现降级广播的说明'
+  );
+}
+
+// ── 23. R-05 带队：主控规划失败时不得按部分计划派发 ────────────────────
+{
+  const planJson = '{"assignments":[{"agentId":"w1","subtask":"写代码"},{"agentId":"w2","subtask":"写文档"}]}';
+  const { deps, calls, notes } = makeDeps({
+    failWith: (id, phase) =>
+      id === 'boss' && phase === 'route'
+        ? { error: '进程崩溃', status: 'error', text: planJson }
+        : undefined,
+  });
+  await runOrchestration({ mode: 'leader', members: ['boss', 'w1', 'w2'], prompt: '项目' }, deps);
+  eq(
+    calls.map(c => `${c.agentId}:${c.phase}`),
+    ['boss:route', 'w1:broadcast', 'w2:broadcast'],
+    'R-05 带队失败：不得按失败的部分计划派给 w1/w2，应退化为广播'
+  );
+  ok(
+    notes.some(n => n.includes('规划失败') && n.includes('进程崩溃') && n.includes('退化为广播')),
+    'R-05 带队失败：note 说清失败原因与降级',
+    notes.join(' | ')
+  );
+}
+
+// ── 24. R-05 带队：主控被中止时不再降级广播 ────────────────────────────
+{
+  const planJson = '{"assignments":[{"agentId":"w1","subtask":"写代码"}]}';
+  const { deps, calls, notes } = makeDeps({
+    failWith: (id, phase) =>
+      id === 'boss' && phase === 'route'
+        ? { error: '已停止', status: 'aborted', text: planJson }
+        : undefined,
+  });
+  await runOrchestration({ mode: 'leader', members: ['boss', 'w1', 'w2'], prompt: '项目' }, deps);
+  eq(calls.map(c => `${c.agentId}:${c.phase}`), ['boss:route'], 'R-05 带队中止：不得再派发任何成员');
+  ok(
+    notes.some(n => n.includes('被中止') && n.includes('不再派发')),
+    'R-05 带队中止：note 说明本轮不再派发',
+    notes.join(' | ')
+  );
 }
 
 // ── 汇总 ─────────────────────────────────────────────────────────

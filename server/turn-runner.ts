@@ -27,6 +27,7 @@ import type { PermissionMode } from './agents/definitions.js';
 import { publishRunEvent, runHub } from './run-hub.js';
 import { getEngineService } from './engine/index.js';
 import { createPort } from './engine/port-factory.js';
+import { createConcurrencyGate } from './concurrency-gate.js';
 import { startPortRun } from './engine/port-run.js';
 import { loadAnswerLanguage } from './answer-language.js';
 import { findDef } from './agents/definitions.js';
@@ -202,29 +203,9 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
 
   // ── A244 闸门①：并发信号量 ──────────────────────────────────────
   // 0/undefined = 不限（工作流路径保持原行为；群聊传 3）。
-  const maxConcurrent = deps.maxConcurrency ?? 0;
-  let activeCount = 0;
-  const waiters: Array<() => void> = [];
-  const acquireSlot = (): Promise<void> => {
-    if (!maxConcurrent) return Promise.resolve();
-    return new Promise(resolve => {
-      if (activeCount < maxConcurrent) {
-        activeCount += 1;
-        resolve();
-      } else {
-        waiters.push(resolve);
-      }
-    });
-  };
-  const releaseSlot = (): void => {
-    if (!maxConcurrent) return;
-    activeCount -= 1;
-    const next = waiters.shift();
-    if (next) {
-      activeCount += 1;
-      next();
-    }
-  };
+  // R-02（2026-12-28）：信号量抽到 concurrency-gate.ts 并支持取消 ——
+  // 排队中的一棒收到停止信号必须立刻返回 aborted，而不是等到名额后照常起进程。
+  const gate = createConcurrencyGate(deps.maxConcurrency);
   /**
    * A175：同一请求的首轮只检索一次。
    *
@@ -274,6 +255,13 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     slot?: TurnSlot,
     turnAttachments?: readonly AttachmentRef[]
   ): Promise<AgentTurnResult> => {
+    /* R-02（2026-12-28）：这一棒如果已经在排队期间被停止，绝不能再起进程/建 run。
+       放在最前面：runHub.create / markRunStarted / startPortRun 都在后面，
+       此处返回 aborted 是零副作用的（不落库、不发事件、不记台账）。
+       runAgent 包装层已经查过一次，这里兜的是「拿到名额后、真正起跑前」被 abort 的窗口。 */
+    if (deps.signal.aborted) {
+      return { text: '', error: '已停止', status: 'aborted' };
+    }
     /* M2：预算熔断。触顶后**不再起进程**——已经在跑的那几棒会自然收尾，
        但它们的花费已记进台账，所以下一次检查必然继续为真。 */
     const exceeded = budgetExceeded ? '预算已用尽' : budgetReason();
@@ -649,12 +637,22 @@ export function createTurnRunner(deps: TurnRunnerDeps): TurnRunner {
 
   // 对外暴露的 runAgent：过并发信号量（A244 闸门①）。排队中的棒不计入
   // activeRuns——它还没开始跑，断线宽限与「停止」都不需要看见它。
+  //
+  // R-02（2026-12-28）：信号量可取消。排队期间收到停止信号 → acquire 直接
+  // 返回 false（未占名额、不起进程、不建 run），返回 aborted 而不是等到名额
+  // 后再照常跑完。拿到名额后、起跑前再复查一次，兜住 acquire 与起跑之间的窗口。
   const runAgent: TurnRunner['runAgent'] = async (agentId, prompt, phase, round, slot, attachments) => {
-    await acquireSlot();
+    const granted = await gate.acquire(deps.signal);
+    if (!granted) {
+      return { text: '', error: '已停止', status: 'aborted' };
+    }
     try {
+      if (deps.signal.aborted) {
+        return { text: '', error: '已停止', status: 'aborted' };
+      }
       return await runAgentImpl(agentId, prompt, phase, round, slot, attachments);
     } finally {
-      releaseSlot();
+      gate.release();
     }
   };
 

@@ -796,15 +796,24 @@ async function runLeader(
     leaderPlanPrompt(prompt, candidates, deps.displayName),
     'route'
   );
+  // R-05（2026-12-28）：先判调用结局，再谈解析。失败调用的部分输出（哪怕
+  // 碰巧长成合法 JSON）不得成为派发依据；被中止时更不能再降级成广播
+  // （否则用户点停止反而把全员拉起）。
+  if (plan.status === 'aborted') {
+    deps.note(`主控 ${deps.displayName(leader)} 被中止，本轮不再派发`);
+    return;
+  }
+  if (plan.status !== 'ok') {
+    deps.note(
+      `主控 ${deps.displayName(leader)} 规划失败${plan.error ? `：${plan.error}` : ''}，已退化为广播（所有候选成员各自作答）`
+    );
+    await runBroadcast(candidates, prompt, deps);
+    return;
+  }
   const parsed = parseLeaderPlan(plan.text, candidates, deps.displayName);
 
   if (!parsed) {
-    // A244：降级原因要说全——主控自己挂了和「没给出可解析的计划」是两回事
-    deps.note(
-      plan.status !== 'ok'
-        ? `主控 ${deps.displayName(leader)} 分工规划失败${plan.error ? `：${plan.error}` : ''}，已退化为广播（所有候选成员各自作答）`
-        : '主控没有给出可解析的分工，已退化为广播（所有候选成员各自作答）'
-    );
+    deps.note('主控没有给出可解析的分工，已退化为广播（所有候选成员各自作答）');
     await runBroadcast(candidates, prompt, deps);
     return;
   }
@@ -892,6 +901,20 @@ async function runDispatch(
     routePrompt(prompt, routingCandidates, deps.displayName),
     'route'
   );
+
+  // R-05（2026-12-28）：同 runLeader —— 失败调用的部分输出不得被解析成指派；
+  // 被中止时直接收手，不再降级成广播（停止后绝不把候选全员拉起）。
+  if (route.status === 'aborted') {
+    deps.note(`主控 ${deps.displayName(controller)} 被中止，本轮不再派发`);
+    return;
+  }
+  if (route.status !== 'ok') {
+    deps.note(
+      `主控 ${deps.displayName(controller)} 规划失败${route.error ? `：${route.error}` : ''}，已退化为广播（所有候选成员各自作答）`
+    );
+    await runBroadcast(routingCandidates, prompt, deps);
+    return;
+  }
 
   const chosen = parseRouting(route.text, routingCandidates, deps.displayName);
 
