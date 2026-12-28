@@ -379,9 +379,10 @@ export function allowedCredentialEnvNames(agentId: string): string[] {
  */
 export function agentSpawnEnv(
   agentId: string,
-  extra: Record<string, string | undefined> = {}
+  extra: Record<string, string | undefined> = {},
+  model?: string | null
 ): NodeJS.ProcessEnv {
-  const channelEnv = channelEnvFor(agentId);
+  const channelEnv = channelEnvFor(agentId, model);
   return agentChildEnv(
     { ...credentialEnvFor(agentId), ...channelEnv, ...extra },
     {
@@ -400,9 +401,10 @@ export function agentSpawnEnv(
  */
 export function agentSdkEnv(
   agentId: string,
-  extra: Record<string, string | undefined> = {}
+  extra: Record<string, string | undefined> = {},
+  model?: string | null
 ): Record<string, string> {
-  const channelEnv = channelEnvFor(agentId);
+  const channelEnv = channelEnvFor(agentId, model);
   return agentSdkEnvOverlay(
     { ...credentialEnvFor(agentId), ...channelEnv, ...extra },
     {
@@ -480,8 +482,8 @@ export function credentialRefAvailable(ref: string): boolean {
  * 某个 Agent 生效的 base_url 覆盖：模型通道优先，其次是「登录配置」里保存的 baseUrl。
  * 给 WorkBuddy 的 SDK endpoint 与 Codex 的启动参数用（这两家不走 baseUrlEnv 注入）。
  */
-export function savedBaseUrlFor(agentId: string): string {
-  const fromChannel = channelBaseUrlFor(agentId);
+export function savedBaseUrlFor(agentId: string, model?: string | null): string {
+  const fromChannel = channelBaseUrlFor(agentId, model);
   if (fromChannel) return fromChannel;
   return getRawCredential(agentId).baseUrl;
 }

@@ -386,8 +386,13 @@ export class SdkAdapter implements AgentProvider {
    * 就能生效，不必重启应用（原来是构造器里算一次的死快照）。
    */
   private get runtime(): SdkRuntime {
+    return this.runtimeFor();
+  }
+
+  /** 按本轮模型解析运行参数：模型属于通道时用通道 endpoint，自带模型用登录配置 endpoint。 */
+  private runtimeFor(model?: string | null): SdkRuntime {
     return resolveSdkRuntime(applyWorkbuddyProfile(this.runtimeDef, this.descriptor.id), {
-      endpointOverride: savedBaseUrlFor(this.descriptor.id),
+      endpointOverride: savedBaseUrlFor(this.descriptor.id, model),
     });
   }
 
@@ -900,13 +905,14 @@ export class SdkAdapter implements AgentProvider {
     // 一个它不认识的参数。resolveFallbackModel 保证 fallback !== model，
     // 否则 SDK 的 process-transport.js 会直接抛错。
     const fallback = isCustomModelId(ctx.model) ? resolveFallbackModel(ctx.model) : undefined;
+    const modelRuntime = this.runtimeFor(ctx.model);
     const options = {
       // A155：产品三要素（environment / endpoint / env）必须跟着会话走。
       // 少这三项的后果不是报错，而是**连到另一个产品**上继续跑。
-      ...this.runtime,
+      ...modelRuntime,
       // B5：SDK 合并 env 时 options.env 覆盖 process.env；undefined = 不传给
       // 子进程（实测 spawnSync 确认）。CLI 子进程不需要本机 API token。
-      env: agentSdkEnv(this.descriptor.id, this.runtime.env),
+      env: agentSdkEnv(this.descriptor.id, modelRuntime.env, ctx.model),
       cwd: ctx.cwd || process.cwd(),
       model: ctx.model,
       ...(fallback ? { fallbackModel: fallback } : {}),
@@ -1289,14 +1295,15 @@ export class SdkAdapter implements AgentProvider {
     });
     try {
       const fallback = isCustomModelId(ctx.model) ? resolveFallbackModel(ctx.model) : undefined;
+      const modelRuntime = this.runtimeFor(ctx.model);
       const stream = query({
         prompt: ctx.prompt,
         options: {
           // A155：回退路径同样要带产品三要素，否则关掉会话池
           // （OPC_SDK_SESSION_POOL=0）就立刻退回「接到另一个产品」。
-          ...this.runtime,
+          ...modelRuntime,
           // B5：同会话池路径，回退 one-shot 也不能把本机 token 交给 CLI 子进程。
-          env: agentSdkEnv(this.descriptor.id, this.runtime.env),
+          env: agentSdkEnv(this.descriptor.id, modelRuntime.env, ctx.model),
           cwd: ctx.cwd || process.cwd(),
           model: ctx.model,
           ...(fallback ? { fallbackModel: fallback } : {}),

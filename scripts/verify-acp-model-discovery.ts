@@ -299,17 +299,18 @@ console.log('\n[6] 边界：没有引入被暂缓的三件事');
     const openHead = openAnchor >= 0 ? portSrc.slice(openAnchor, openAnchor + 600) : '';
     ok(
       /const cwd = ctx\.cwd \|\| process\.cwd\(\)/.test(openHead) &&
-        /this\.spawnViaDefinition\(cwd\)/.test(openHead),
-      '6-2g AcpPort.open 以会话 cwd 启动 ACP 进程',
+        /this\.spawnViaDefinition\(cwd,\s*ctx\.model\)/.test(openHead),
+      '6-2g AcpPort.open 以会话 cwd + 本轮模型启动 ACP 进程',
       openHead ? '' : '未找到 AcpPort.open'
     );
     ok(
-      /spawnViaDefinition\(cwd: string\)[\s\S]{0,160}cwd,/.test(portSrc),
-      '6-2h spawnViaDefinition 把 cwd 传进 spawn 选项'
+      /spawnViaDefinition\(cwd: string, model\?: string \| null\)[\s\S]{0,160}cwd,/.test(portSrc) &&
+        /spawnViaDefinition\(cwd: string, model\?: string \| null\)[\s\S]{0,200}acpSpawnSpec\(this\.def, model\)/.test(portSrc),
+      '6-2h spawnViaDefinition 把 cwd 与本轮模型传进 spawn 选项与通道 env'
     );
-    const mutantOpen = portSrc.replace('this.spawnViaDefinition(cwd)', 'this.spawnViaDefinition()');
+    const mutantOpen = portSrc.replace('this.spawnViaDefinition(cwd, ctx.model)', 'this.spawnViaDefinition()');
     ok(
-      mutantOpen !== portSrc && !/this\.spawnViaDefinition\(cwd\)/.test(mutantOpen),
+      mutantOpen !== portSrc && !/this\.spawnViaDefinition\(cwd, ctx\.model\)/.test(mutantOpen),
       '★ 6-2g 反向探针：把 spawn 传参去掉真的会变红'
     );
   }

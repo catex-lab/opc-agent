@@ -286,7 +286,7 @@ export class CodexAppServerPort implements AgentPort {
   async open(ctx: OpenContext): Promise<PortSession> {
     const child = this.spawnChild
       ? this.spawnChild()
-      : this.spawnViaBinary(channelProviderKeyForModel(this.agentId, ctx.model));
+      : this.spawnViaBinary(channelProviderKeyForModel(this.agentId, ctx.model), ctx.model);
     this.child = child;
     this.exitPromise = new Promise<void>(resolve => {
       child.once('exit', () => resolve());
@@ -665,7 +665,10 @@ export class CodexAppServerPort implements AgentPort {
     return this.exitPromise;
   }
 
-  private spawnViaBinary(providerKey?: string | null): ChildProcessWithoutNullStreams {
+  private spawnViaBinary(
+    providerKey?: string | null,
+    model?: string | null
+  ): ChildProcessWithoutNullStreams {
     const bin = this.binPath ?? bundledBinary();
     if (!bin) {
       throw new PortError('Codex 运行组件未就绪（找不到 codex 可执行文件）', false, 'not_installed');
@@ -673,17 +676,18 @@ export class CodexAppServerPort implements AgentPort {
     const accountEnv = sdkAccountEnvFor(this.agentId);
     // 模型通道 / 设置页保存的 base_url 走启动参数（新版 Codex 只认 Responses 协议，
     // 且地址由配置键 openai_base_url 决定；旧的环境变量注入已失效）。
+    // 只有本轮模型属于通道才给通道地址（否则自带模型会被指到通道地址）；
     // 本轮模型属于已写配置的通道时再补 `-c model_provider="opc-<id>"`：
     // config.toml 只写 provider 表、不写顶层键（见 channel-writers codex 分支注释）。
     const configArgs = [
-      ...codexBaseUrlConfigArgs(savedBaseUrlFor(this.agentId)),
+      ...codexBaseUrlConfigArgs(savedBaseUrlFor(this.agentId, model)),
       ...codexModelProviderConfigArgs(providerKey),
     ];
     return spawn(bin, ['app-server', ...configArgs], {
       cwd: process.cwd(),
       // 统一走 agentChildEnv 出口：剔除本机 token / 别家 Key / CDP 等敏感变量，
-      // 只注入该 Agent 自己的凭据与 SDK 账号变量。
-      env: agentSpawnEnv(this.agentId, accountEnv),
+      // 只注入该 Agent 自己的凭据、本轮模型所属通道变量与 SDK 账号变量。
+      env: agentSpawnEnv(this.agentId, accountEnv, model),
       shell: false,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],

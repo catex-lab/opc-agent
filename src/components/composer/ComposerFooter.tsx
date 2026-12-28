@@ -28,6 +28,7 @@ import { SdkAccountSwitcher } from './SdkAccountSwitcher';
 import { MENU_ITEM_SM_CLASS } from '../menuItem';
 import { useTranslation, type MessageKey } from '../../i18n';
 import type { AgentModelSource, CliConfiguredModel, Model, PermissionMode } from '../../types';
+import { parseModelRef } from '../../../shared/model-ref';
 
 export interface ComposerFooterProps {
   agentId?: string;
@@ -192,7 +193,8 @@ export const ComposerFooter = forwardRef<ComposerFooterHandle, ComposerFooterPro
       ? t('chat.input.modelByAgent')
       : models.find(m => m.modelId === selectedModel)?.name
         || configuredModels?.find(m => m.id === selectedModel)?.label
-        || configuredModels?.find(m => m.id === selectedModel)?.id
+        // 清单没刷新出来时也不把 `opc-ch-…` / `m:…` 传输引用原样摆上按钮：解码回裸模型名
+        || parseModelRef(selectedModel).model
         || t('chat.input.chooseModel');
 
   const currentModeConfig = PERMISSION_MODE_CONFIG[permissionMode];

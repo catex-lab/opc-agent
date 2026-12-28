@@ -321,7 +321,7 @@ export function describeCliFailure(input: CliFailureInput): string {
  * 导出给能力标定（P3）复用：标定也必须用同一套环境起子进程，
  * 否则会出现「标定说 JSON 解析不了、正常对话却好好的」这种口径不一致。
  */
-export function childEnv(agentId?: string): NodeJS.ProcessEnv {
+export function childEnv(agentId?: string, model?: string | null): NodeJS.ProcessEnv {
   const extra = {
     NO_COLOR: '1',
     FORCE_COLOR: '0',
@@ -330,9 +330,9 @@ export function childEnv(agentId?: string): NodeJS.ProcessEnv {
     // 部分 CLI 会因 stdin 非 TTY 而进入交互模式，显式关掉
     NODE_NO_WARNINGS: '1',
   };
-  // 传了 agentId：走按需注入（只带该 Agent 自己的凭据 + 剔除别家 Key）；
+  // 传了 agentId：走按需注入（只带该 Agent 自己的凭据 + 本轮模型所属通道的变量）；
   // 没传（如跨 Agent 的工具调用）：只做剔除，不注入任何凭据。
-  return agentId ? agentSpawnEnv(agentId, extra) : agentChildEnv(extra);
+  return agentId ? agentSpawnEnv(agentId, extra, model) : agentChildEnv(extra);
 }
 
 /**
@@ -1022,7 +1022,7 @@ export class CliAdapter implements AgentProvider {
         // 挂一个看不见的窗口，stdout 永远不出东西。
         // A176：会话 id 由宿主注入，MCP 配置里不写死；kb.search 只信任这个环境变量。
         env: {
-          ...childEnv(this.descriptor.id),
+          ...childEnv(this.descriptor.id, ctx.model),
           ...(ctx.sessionId ? { OPC_KB_SESSION_ID: ctx.sessionId } : {}),
           ...(target.env ?? {}),
         },

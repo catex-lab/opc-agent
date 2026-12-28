@@ -834,7 +834,7 @@ export interface AcpSpawnSpec {
  * A119 的 IDE 启动器守卫必须在这里：ACP 是长连接，接错目标不会「报错」，
  * 而是拉起一个 IDE 窗口然后 stdin 永远等不到 initialize 应答（表现成握手超时）。
  */
-export function acpSpawnSpec(def: AgentDefinition): AcpSpawnSpec {
+export function acpSpawnSpec(def: AgentDefinition, model?: string | null): AcpSpawnSpec {
   const binPath = resolveAcpBin(def);
   if (!binPath) throw new Error(`未找到 ${def.descriptor.command}`);
   const target = resolveAnyLaunchTarget(binPath);
@@ -860,7 +860,7 @@ export function acpSpawnSpec(def: AgentDefinition): AcpSpawnSpec {
     ...(def.acp?.env ?? {}),
     NO_COLOR: '1',
     FORCE_COLOR: '0',
-  });
+  }, model);
   for (const key of def.acp?.deleteEnv ?? []) delete env[key];
   return { binPath, target, command: target.command, args: [...target.prefixArgs, ...acpArgs], env };
 }

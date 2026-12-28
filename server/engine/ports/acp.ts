@@ -236,7 +236,7 @@ export class AcpPort implements AgentPort {
     // `directory_not_allowed`（OPC 侧只看到 -32603 Internal error）；进程按会话目录
     // 启动后两边一致。其它 ACP 实现不依赖进程 cwd，按会话目录启动无副作用。
     const cwd = ctx.cwd || process.cwd();
-    const child = this.spawnChild ? this.spawnChild() : this.spawnViaDefinition(cwd);
+    const child = this.spawnChild ? this.spawnChild() : this.spawnViaDefinition(cwd, ctx.model);
     this.child = child;
     this.exitPromise = new Promise<void>(resolve => {
       child.once('exit', () => resolve());
@@ -570,8 +570,8 @@ export class AcpPort implements AgentPort {
     return this.exitPromise;
   }
 
-  private spawnViaDefinition(cwd: string): ChildProcessWithoutNullStreams {
-    const spec = acpSpawnSpec(this.def);
+  private spawnViaDefinition(cwd: string, model?: string | null): ChildProcessWithoutNullStreams {
+    const spec = acpSpawnSpec(this.def, model);
     return spawn(spec.command, spec.args, {
       cwd,
       env: spec.env,

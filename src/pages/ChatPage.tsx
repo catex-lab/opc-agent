@@ -1355,6 +1355,7 @@ export function ChatPage({
                 <ChatMessages
                 messages={currentSession!.messages}
                 models={models}
+                configuredModels={configuredModels}
                 messagesEndRef={messagesEndRef}
                 getAgent={getAgent}
                 agent={currentAgent}

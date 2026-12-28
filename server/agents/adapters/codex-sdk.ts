@@ -315,12 +315,12 @@ export class CodexSdkAdapter implements AgentProvider {
         const { Codex } = await loadSdk();
         // 与 v2 app-server 端口同口径：净化后的 env（只带该 Agent 自己的凭据/通道变量）
         // + baseUrl 走 SDK 的 --config openai_base_url 覆盖。
-        const rawEnv = agentSpawnEnv(this.descriptor.id);
+        const rawEnv = agentSpawnEnv(this.descriptor.id, {}, ctx.model);
         const childEnv: Record<string, string> = {};
         for (const [k, v] of Object.entries(rawEnv)) {
           if (typeof v === 'string') childEnv[k] = v;
         }
-        const baseUrl = savedBaseUrlFor(this.descriptor.id);
+        const baseUrl = savedBaseUrlFor(this.descriptor.id, ctx.model);
         // 模型通道：config.toml 只写 [model_providers.opc-<id>] 表，不再写顶层
         // model_provider/model（否则用户顶层键被表头吞掉，Codex 报 is ignored）。
         // 本轮选的是通道模型时用 --config 把 provider 指到受管表；普通模型不覆盖，

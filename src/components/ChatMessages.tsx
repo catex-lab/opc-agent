@@ -2,7 +2,8 @@ import { Fragment, memo, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { Loading, MessagePlugin } from 'tdesign-react';
 import { Brain, Copy, GitBranch, PencilLine, Quote, RefreshCw, Share2, TextSelect, Image as ImageIcon } from 'lucide-react';
-import { Message, Model, RegisteredAgent, Block, ThinkingBlock } from '../types';
+import { Message, Model, CliConfiguredModel, RegisteredAgent, Block, ThinkingBlock } from '../types';
+import { describeModelForDisplay, type ModelDisplayView } from '../utils/modelDisplay';
 import { runActivity, textOfBlocks, type CapabilityBlock, type KbCitationRef } from '../../shared/blocks';
 import { partitionMessageBlocks } from '../../shared/partition';
 import { ExecutionTrace } from './trace/ExecutionTrace';
@@ -1354,7 +1355,7 @@ interface MessageRowProps {
   resolveAgent: (id?: string) => RegisteredAgent | undefined;
   toBlocks: (message: Message) => Block[];
   messageToMarkdown: (message: Message) => string;
-  formatModelName: (modelId: string) => string;
+  describeModel: (modelId: string) => ModelDisplayView;
   /**
    * 助手正文。签名里带上 isLastAssistant 是**必要的**：正文渲染依赖它
    * （思考块默认展开）。如果只靠闭包读最新值，被 memo 跳过的旧行会一直
@@ -1389,7 +1390,7 @@ const MessageRow = memo(function MessageRow({
   resolveAgent,
   toBlocks,
   messageToMarkdown,
-  formatModelName,
+  describeModel,
   renderContent,
   onShowAgentDetail,
   onEditMessage,
@@ -1553,14 +1554,40 @@ const MessageRow = memo(function MessageRow({
           >
             {msgIsImage ? t('chat.msg.imageGeneration') : msgAgent?.name || 'Agent'}
           </span>
-          {!msgIsImage && message.model && (
-            <span
-              className="shrink-0 text-caption"
-              style={{ color: 'var(--td-text-color-placeholder)' }}
-            >
-              · {formatModelName(message.model)}
-            </span>
-          )}
+          {!msgIsImage && message.model && (() => {
+            const view = describeModel(message.model);
+            if (!view.label) return null;
+            return (
+              <span
+                className="flex min-w-0 items-center gap-1 text-caption"
+                style={{ color: 'var(--td-text-color-placeholder)' }}
+                data-msg-model={message.model}
+                data-msg-model-channel={view.isChannel ? '1' : '0'}
+                data-tip={
+                  view.isChannel
+                    ? view.channelName
+                      ? t('chat.msg.channelModelTitle', { name: view.channelName })
+                      : t('chat.msg.channelModelTitleUnknown')
+                    : undefined
+                }
+              >
+                <span className="shrink-0">·</span>
+                <span className="min-w-0 truncate">{view.label}</span>
+                {view.isChannel && (
+                  <span
+                    className="shrink-0 rounded px-1"
+                    style={{
+                      color: 'var(--td-text-color-secondary)',
+                      backgroundColor: 'var(--td-bg-color-component)',
+                    }}
+                    data-msg-channel-tag
+                  >
+                    {t('chat.msg.channelTag')}
+                  </span>
+                )}
+              </span>
+            );
+          })()}
           {/* B8：子代理归因。流式期间来自 run_start，刷新后来自消息列 ——
               同一个值、同一个位置，用户不会因为刷新而失去「这是谁说的」。 */}
           {!msgIsImage && message.subagentName && (
@@ -1711,6 +1738,8 @@ const MessageRow = memo(function MessageRow({
 interface ChatMessagesProps {
   messages: Message[];
   models: Model[];
+  /** 平级可选组（含模型通道条目）：把 message.model 的通道引用翻译回裸模型名与通道名 */
+  configuredModels?: CliConfiguredModel[];
   messagesEndRef: React.RefObject<HTMLDivElement>;
   /**
    * 按 agentId 反查注册表条目。
@@ -1783,6 +1812,7 @@ interface ChatMessagesProps {
 export function ChatMessages({
   messages,
   models,
+  configuredModels,
   messagesEndRef,
   getAgent,
   agent,
@@ -1871,14 +1901,10 @@ export function ChatMessages({
     },
     [getAgent, agent]
   );
-  const formatModelName = useCallback((modelId: string) => {
-    const model = models.find(m => m.modelId === modelId);
-    const name = model?.name || modelId;
-    return name
-      .replace(/^(Claude|GPT|Gemini|Kimi|DeepSeek|Qwen|GLM)\s*/i, '')
-      .replace(/-/g, ' ')
-      .trim() || name;
-  }, [models]);
+  const describeModel = useCallback(
+    (modelId: string) => describeModelForDisplay(modelId, models, configuredModels),
+    [models, configuredModels]
+  );
 
   /**
    * 旧消息 → 块序列。
@@ -2573,7 +2599,7 @@ export function ChatMessages({
           resolveAgent={resolveAgent}
           toBlocks={toBlocks}
           messageToMarkdown={messageToMarkdown}
-          formatModelName={formatModelName}
+          describeModel={describeModel}
           renderContent={renderContent}
           onShowAgentDetail={onShowAgentDetail}
           onEditMessage={onEditMessage}

@@ -65,6 +65,7 @@ import {
   type WriteChannelInput,
 } from './channel-writers.js';
 import { managedKey } from './channel-writer-formats.js';
+import { channelOwnsModel } from '../shared/model-ref.js';
 
 export interface ModelChannelRecord {
   id: string;
@@ -858,15 +859,26 @@ function toolKeyAppliesTo(record: ToolKeyRecord, agentId: string): boolean {
  *   同一 Agent 被多条通道覆盖时，后保存的那条生效（界面「编辑后保存」即切换）。
  * - 工具 Key：作用域内全部注入；同名时后保存的覆盖先保存的。
  */
-export function channelEnvFor(agentId: string): Record<string, string> {
+export function channelEnvFor(
+  agentId: string,
+  model?: string | null
+): Record<string, string> {
   const store = readStore();
   const out: Record<string, string> = {};
   const target = channelTarget(agentId);
+  // 2026-12-28 注入缺口修复：按**本轮模型**判定是否注入通道地址/Key。
+  // 以前按 Agent 粒度无条件注入：用户在 Claude / WorkBuddy / CodeBuddy Code
+  // 里选回 Agent 自带模型时，请求仍被通道的 base_url 与 Key 接管（打到通道网关、
+  // 用通道额度，或地址不通直接失败）。model 未传时保持旧的 Agent 粒度语义
+  // （探测 / 登录 / 凭据检查等不区分模型的调用方仍拿通道视图）。
+  const modelScoped = typeof model === 'string' && model.trim() !== '';
+  const owns = (ch: ModelChannelRecord): boolean => !modelScoped || channelOwnsModel(ch, model);
   if (target) {
     const candidates = store.channels
-      .filter(ch => channelAppliesTo(ch, agentId))
+      .filter(ch => channelAppliesTo(ch, agentId) && ch.apiKey.trim() && ch.baseUrl.trim())
       .sort((a, b) => b.updatedAt - a.updatedAt);
-    if (candidates[0]) Object.assign(out, targetEnv(target, candidates[0]));
+    const chosen = candidates.find(owns);
+    if (chosen) Object.assign(out, targetEnv(target, chosen));
     /* 写配置 + 运行时环境变量混合路（2026-12-24 CodeBuddy Code）：
        models.json 只声明模型清单（字面量 url/apiKey 实测无效），Key 与地址必须经
        CODEBUDDY_API_KEY / CODEBUDDY_BASE_URL 在 spawn 时注入。只对真正授权写过配置的
@@ -881,7 +893,8 @@ export function channelEnvFor(agentId: string): Record<string, string> {
             Boolean(writtenTargetsOf(ch.id)[agentId])
         )
         .sort((a, b) => b.updatedAt - a.updatedAt);
-      if (writtenCandidates[0]) Object.assign(out, targetEnv(target, writtenCandidates[0]));
+      const chosen = writtenCandidates.find(owns);
+      if (chosen) Object.assign(out, targetEnv(target, chosen));
     }
   }
   Object.assign(out, channelWriteFileEnvFor(agentId));
@@ -915,13 +928,20 @@ export function channelEnvNamesFor(agentId: string): string[] {
   return Object.keys(channelEnvFor(agentId));
 }
 
-/** 该 Agent 生效通道的 base_url（没有返回空串）。 */
-export function channelBaseUrlFor(agentId: string): string {
+/** 该 Agent 生效通道的 base_url（没有返回空串）。传 model 时只认拥有该模型的通道。 */
+export function channelBaseUrlFor(agentId: string, model?: string | null): string {
   const store = readStore();
   const target = channelTarget(agentId);
   if (!target) return '';
+  const modelScoped = typeof model === 'string' && model.trim() !== '';
   const candidates = store.channels
-    .filter(ch => channelAppliesTo(ch, agentId) && ch.apiKey.trim() && ch.baseUrl.trim())
+    .filter(
+      ch =>
+        channelAppliesTo(ch, agentId) &&
+        ch.apiKey.trim() &&
+        ch.baseUrl.trim() &&
+        (!modelScoped || channelOwnsModel(ch, model))
+    )
     .sort((a, b) => b.updatedAt - a.updatedAt);
   return candidates[0]?.baseUrl.trim() ?? '';
 }
@@ -998,7 +1018,7 @@ export function channelProviderKeyForModel(
     )
     .sort((a, b) => b.updatedAt - a.updatedAt)[0];
   if (!channel) return null;
-  return channel.models.includes(m) ? managedKey(channel.id) : null;
+  return channelOwnsModel(channel, m) ? managedKey(channel.id) : null;
 }
 
 /** 是否已存在提供该变量名的通道 / 工具 Key（凭据闸查询用，只回布尔）。 */

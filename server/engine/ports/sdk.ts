@@ -199,14 +199,15 @@ export class WorkbuddySdkPort implements AgentPort {
     // 答复槽属于**会话**，不属于某一轮：respondPermission 是 session 上的方法，
     // 放在 send() 里会让前端的答复永远找不到对象。
     const replies = new PendingReplies<PermissionDecision>();
+    // 模型通道的 endpoint / Key 只在「本轮模型属于通道」时生效；自带模型回落登录配置。
     const runtime = resolveSdkRuntime(applyWorkbuddyProfile(this.def.sdk, this.agentId), {
-      endpointOverride: savedBaseUrlFor(this.agentId),
+      endpointOverride: savedBaseUrlFor(this.agentId, ctx.model),
     });
     const accountEnv = sdkAccountEnvFor(this.agentId);
     const options: Record<string, unknown> = {
       ...runtime,
       // 腾讯 SDK 会自己合并 process.env：传覆盖层（敏感变量置 undefined 抹掉 + 该 Agent 凭据）
-      env: agentSdkEnv(this.agentId, { ...runtime.env, ...accountEnv }),
+      env: agentSdkEnv(this.agentId, { ...runtime.env, ...accountEnv }, ctx.model),
       cwd: ctx.cwd || process.cwd(),
       model: ctx.model,
       includePartialMessages: true,
@@ -433,7 +434,7 @@ export class ClaudeSdkPort implements AgentPort {
           prompt: local.prompt,
           // Claude SDK 的 options.env 是**整份替换**（不传才回落 {...process.env}）：
           // 必须传净化后的完整 env，否则本机 token 与别家 Key 会随宿主环境漏进 CLI。
-          env: agentSpawnEnv(port.agentId, accountEnv),
+          env: agentSpawnEnv(port.agentId, accountEnv, ctx.model),
           ...(ctx.model ? { model: ctx.model } : {}),
           ...(token ? { resume: token } : {}),
           abortController: ac,

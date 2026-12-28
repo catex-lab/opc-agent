@@ -249,7 +249,7 @@ export class CliPort implements AgentPort {
           return (yield* q);
         }
         const env: Record<string, string> = {
-          ...(childEnv(port.agentId) as Record<string, string>),
+          ...(childEnv(port.agentId, ctx.model) as Record<string, string>),
           ...(target.env ?? {}),
           NO_COLOR: '1',
           FORCE_COLOR: '0',
@@ -259,7 +259,12 @@ export class CliPort implements AgentPort {
            OPC 管理的凭据 / 模型通道必须经 `--settings` 覆盖才生效；基址同时去掉
            末尾 `/v1`（claude CLI 自己拼 `/v1/messages`）。只对 claude 生效。 */
         if (port.agentId === 'claude') {
-          const opcEnv = { ...credentialEnvFor(port.agentId), ...channelEnvFor(port.agentId) };
+          // 本轮模型属于通道才注入通道 Key/baseURL（`--settings` 优先级高于进程 env）；
+          // 选自带模型时回落登录配置（credentialEnvFor），不被通道接管。
+          const opcEnv = {
+            ...credentialEnvFor(port.agentId),
+            ...channelEnvFor(port.agentId, ctx.model),
+          };
           const override: Record<string, string> = {};
           for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) {
             const v = (opcEnv[k] ?? '').trim();
