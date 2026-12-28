@@ -556,6 +556,25 @@ async function sectionSubscribe(): Promise<void> {
   say('订阅能回放已落库事件', seen.length >= 1 && seen[0] === 1, `seqs=${seen.join(',')}`);
   say('订阅后登记为 1 个监听者', service.listenerCount(runId) === 1, `listeners=${service.listenerCount(runId)}`);
 
+  // R-12：回放期写失败的订阅者（返回 false）不得留在 listeners 里（否则死订阅残留）
+  service.subscribe(runId, 0, () => false);
+  say(
+    'R-12：回放期写失败的订阅不留死订阅',
+    service.listenerCount(runId) === 1,
+    `listeners=${service.listenerCount(runId)}`
+  );
+
+  // R-12：回放后实时到达的事件与回放不重复、按序（此刻库里有 seq 1..2，推进 60s 后新增 seq 3）
+  const replayCount = seen.length;
+  await clock.advance(60_000, 60_000); // 到 e2
+  await settle();
+  const strictlyAscending = seen.every((s, i) => i === 0 || s > seen[i - 1]);
+  say(
+    'R-12：回放 + 实时恰好一次且升序',
+    strictlyAscending && seen.length === replayCount + 1 && seen[seen.length - 1] === replayCount + 1,
+    `seqs=${seen.join(',')} replay=${replayCount}`
+  );
+
   const before = seen.length;
   unsubscribe();
   say('退订后监听者清零', service.listenerCount(runId) === 0, `listeners=${service.listenerCount(runId)}`);
@@ -566,13 +585,20 @@ async function sectionSubscribe(): Promise<void> {
   say('退订不影响任务（跑完了）', out?.state === 'completed', out ? `${out.state}/${out.errorClass ?? '-'}` : 'no outcome');
   say('退订后没有再收到事件', seen.length === before, `before=${before} after=${seen.length}`);
 
-  // after 续订：只补 seq > N
+  // after 续订（终态）：只补 seq > N、带终态 state、不留监听者
   const tail: number[] = [];
+  let terminalState = '';
   service.subscribe(runId, 2, msg => {
     if (msg.kind === 'event') tail.push(msg.seq);
+    else terminalState = msg.state;
   })();
   say('after=N 只补 N 之后的事件', tail.every(s => s > 2), `seqs=${tail.join(',')}`);
   say('事件序号连续递增', tail.length === 0 || tail[0] === 3, `first=${tail[0]}`);
+  say(
+    '终态 run 订阅收到终态 state 且不留监听者',
+    terminalState === 'completed' && service.listenerCount(runId) === 0,
+    `state=${terminalState} listeners=${service.listenerCount(runId)}`
+  );
 }
 
 // ════════════════════════════════════════════════════════════════════════════

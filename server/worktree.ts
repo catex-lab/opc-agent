@@ -427,7 +427,14 @@ export async function mergeWorktree(batch: WorktreeBatch, slot: WorktreeSlot, me
   //    钩子与 gpg 一律跳过——它们拦的是「人要提交的工作」，不该拦汇合。
   //    身份探一次、commit 与 merge 共用：merge --no-ff 自己也要创建汇合提交，
   //    只给 commit 注入的话，merge 阶段照样会死在「Committer identity unknown」。
-  await git(['add', '-A', '--', ...HYDRATE_EXCLUDES], slot.dir);
+  //    暂存失败必须中止：忽略 `git add` 的返回值时，若暂存部分失败（权限/锁/
+  //    路径错误）而检出里已有预暂存内容，commit 仍可能成功、merge 成功、随后
+  //    cleanupSlot 删掉检出 —— 未暂存的改动就随现场一起丢了。
+  //    原则：**merge 成功 ≠ Agent 的全部工作已汇合**。
+  const add = await git(['add', '-A', '--', ...HYDRATE_EXCLUDES], slot.dir);
+  if (!add.ok) {
+    return { kind: 'failed', reason: `暂存改动失败：${(add.stderr || add.stdout || '未知原因').trim()}` };
+  }
   const identityArgs: string[] = [];
   const who = await git(['config', 'user.name'], batch.baseDir);
   if (!who.ok || !who.stdout.trim()) identityArgs.push('-c', 'user.name=OPC Agent');
@@ -439,6 +446,15 @@ export async function mergeWorktree(batch: WorktreeBatch, slot: WorktreeSlot, me
   );
   if (!commit.ok) {
     return { kind: 'failed', reason: (commit.stderr || '提交改动失败').trim() };
+  }
+  // 提交后复核：检出里不许再残留未提交改动（含暂存但未提交）。有残留说明
+  // 暂存/提交没有完整覆盖 Agent 的改动，继续 merge + 清理就会丢东西。
+  const left = await git(['status', '--porcelain', '--', ...HYDRATE_EXCLUDES], slot.dir);
+  if (!left.ok) {
+    return { kind: 'failed', reason: (left.stderr || '复核检出状态失败').trim() };
+  }
+  if (left.stdout.trim()) {
+    return { kind: 'failed', reason: '提交后检出仍有未提交改动，已中止汇合' };
   }
 
   // 3. 主区合并。--no-ff：汇合是「一次群聊的产出」这个事实，值得留一个节点。

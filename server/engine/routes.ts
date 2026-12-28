@@ -99,9 +99,15 @@ export function registerEngineRoutes(app: Express, deps: EngineRoutesDeps): void
       }
     };
 
-    // 写失败（客户端已断）→ 立刻退订，别让死连接留在 listeners 里
-    const send = (msg: RunMessage): void => {
-      if (!write(sseFrame(msg))) unsubscribe?.();
+    // 写失败（客户端已断）→ 立刻退订，别让死连接留在 listeners 里。
+    // 返回 false 告诉 RunService 回放/派发都停下并自退订（回放阶段 unsubscribe
+    // 还是 null，单靠下面这句挡不住死订阅被登记）。
+    const send = (msg: RunMessage): boolean => {
+      if (!write(sseFrame(msg))) {
+        unsubscribe?.();
+        return false;
+      }
+      return true;
     };
 
     try {

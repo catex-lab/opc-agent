@@ -24,7 +24,8 @@ export type RunMessage =
       retry?: StateDetail['retry'];
     };
 
-export type RunListener = (msg: RunMessage) => void;
+/** 监听器返回 `false` 表示「写失败/已关闭」：service 会停止派发并自退订 */
+export type RunListener = (msg: RunMessage) => void | boolean;
 
 export interface StartRunInput {
   sessionId: string;
@@ -114,23 +115,67 @@ export class RunService {
   subscribe(runId: string, afterSeq: number, listener: RunListener): () => void {
     const row = this.store.get(runId);
     if (!row) throw new Error(`run 不存在: ${runId}`);
-    for (const e of this.store.eventsAfter(runId, afterSeq)) {
-      listener({ kind: 'event', runId, seq: e.seq, event: e.event });
-    }
-    const fresh = this.store.get(runId) ?? row;
-    listener({
-      kind: 'state',
-      runId,
-      state: fresh.state,
-      attempt: fresh.attempts,
-      ...(fresh.errorClass ? { errorClass: fresh.errorClass } : {}),
-      ...(fresh.errorMessage ? { message: fresh.errorMessage } : {}),
-    });
+    let lastSentSeq = Math.max(0, Math.floor(afterSeq) || 0);
+    let closed = false;
+    let wrapped: RunListener | null = null;
     const live = this.live.get(runId);
-    if (!live || isTerminal(fresh.state)) return () => {};
-    live.listeners.add(listener);
+    const detach = (): void => {
+      if (live && wrapped) live.listeners.delete(wrapped);
+    };
+    const deliver = (msg: RunMessage): boolean => {
+      if (closed) return false;
+      if (msg.kind === 'event') {
+        // 回放与实时流可能各送来一次同一个 seq：按 seq 去重，保证恰好一次、按序
+        if (msg.seq <= lastSentSeq) return true;
+        lastSentSeq = msg.seq;
+      }
+      let keep = true;
+      try {
+        keep = listener(msg) !== false;
+      } catch (err) {
+        // 单个订阅者写失败（客户端已断开）不能影响 run 与其他订阅者
+        console.warn('[Engine] 订阅者回调失败:', (err as Error)?.message);
+        keep = false;
+      }
+      if (!keep) {
+        closed = true;
+        detach();
+        return false;
+      }
+      return true;
+    };
+
+    // 先挂载、再回放：即便将来回放或派发变异步，注册前产生的事件也会进入回放，
+    // 或经实时流到达后被 seq 去重 —— 「读完库、还没挂监听」的空窗不再存在。
+    if (live) {
+      wrapped = (msg: RunMessage): void => {
+        deliver(msg);
+      };
+      live.listeners.add(wrapped);
+    }
+
+    for (const e of this.store.eventsAfter(runId, lastSentSeq)) {
+      if (!deliver({ kind: 'event', runId, seq: e.seq, event: e.event })) break;
+    }
+    if (!closed) {
+      const fresh = this.store.get(runId) ?? row;
+      deliver({
+        kind: 'state',
+        runId,
+        state: fresh.state,
+        attempt: fresh.attempts,
+        ...(fresh.errorClass ? { errorClass: fresh.errorClass } : {}),
+        ...(fresh.errorMessage ? { message: fresh.errorMessage } : {}),
+      });
+      if (!closed && (!live || isTerminal(fresh.state))) {
+        // 终态（或 run 已不在内存里）：发完回放与终态 state 就收口，不留死订阅
+        closed = true;
+        detach();
+      }
+    }
     return () => {
-      live.listeners.delete(listener);
+      closed = true;
+      detach();
     };
   }
 

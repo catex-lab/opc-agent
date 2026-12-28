@@ -302,6 +302,32 @@ const repo2 = makeRepo('conflict');
   ok(fs.existsSync(batchB.root), '编排失败：有保留槽位时根目录不删');
 }
 
+// ── [9] 暂存失败（R-15）：add 失败即 failed，绝不继续 commit/merge/清理 ──
+{
+  const repo5 = makeRepo('addfail');
+  const batch5 = await createWorktrees(repo5, ['addfail'], 'addfail-22222222');
+  const slot5 = batch5.slots.get('addfail')!;
+  fs.writeFileSync(path.join(slot5.dir, 'work.txt'), 'agent work\n');
+  // 在检出自己的 index 旁放 index.lock：git add 必然失败（"Unable to create index.lock"）
+  const idxPath = gitSync(['rev-parse', '--git-path', 'index'], slot5.dir).trim();
+  const idxAbs = path.isAbsolute(idxPath) ? idxPath : path.resolve(slot5.dir, idxPath);
+  fs.mkdirSync(path.dirname(idxAbs), { recursive: true });
+  fs.writeFileSync(`${idxAbs}.lock`, '');
+  const headBefore = gitSync(['rev-parse', 'HEAD'], repo5).trim();
+  const out = await mergeWorktree(batch5, slot5, 'AddFail');
+  ok(out.kind === 'failed', 'R-15：git add 失败如实报 failed（不再继续 commit/merge）', JSON.stringify(out));
+  ok(out.kind === 'failed' && /^暂存改动失败/.test(out.reason), 'R-15：失败原因指向暂存阶段（不是 commit 阶段的报错）', out.kind === 'failed' ? out.reason : '');
+  ok(gitSync(['rev-parse', 'HEAD'], repo5).trim() === headBefore, 'R-15：主区 HEAD 未动（没有把半截改动合进来）');
+  ok(fs.existsSync(slot5.dir) && fs.existsSync(path.join(slot5.dir, 'work.txt')), 'R-15：检出与改动原样保留');
+  ok(gitSync(['branch', '--list', slot5.branch], repo5).trim() !== '', 'R-15：分支保留');
+  ok(!fs.existsSync(path.join(repo5, 'work.txt')), 'R-15：Agent 改动未被合并进主区');
+  // 清掉锁后重试：同一槽位可正常汇合（证明失败只因锁，不是夹具坏了）
+  fs.rmSync(`${idxAbs}.lock`, { force: true });
+  const retry = await mergeWorktree(batch5, slot5, 'AddFail');
+  ok(retry.kind === 'merged', 'R-15：解除失败条件后同一槽位可正常汇合', JSON.stringify(retry));
+  ok(fs.readFileSync(path.join(repo5, 'work.txt'), 'utf8').replace(/\r\n/g, '\n') === 'agent work\n', 'R-15：解除后改动完整进入主区');
+}
+
 // ── 收尾：删临时仓库与残留数据 ───────────────────────────────────
 for (const dir of tempRepos) {
   try {
