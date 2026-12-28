@@ -8,6 +8,7 @@ import type { Express } from "express";
 import { v4 as uuidv4 } from "uuid";
 import * as db from "../../db.js";
 import { startSseHeartbeat } from "../../sse-heartbeat.js";
+import { createSseWriter } from "../../sse-write.js";
 import { GROUP_TURN_IDLE_TIMEOUT_MS } from "../../../shared/timing.js";
 import { registry } from "../../agents/registry.js";
 import { scoreAgentSkills } from "../../agents/types.js";
@@ -269,8 +270,10 @@ app.post("/api/group-chat", async (req, res) => {
     res.flushHeaders?.();
     startSseHeartbeat(res);
 
+    // R-07（2026-12-28）：SSE 写缓冲（背压入队 + drain 续写 + 超限断开）
+    const writer = createSseWriter(res);
     const sse = (payload: Record<string, unknown>) => {
-      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      writer.write(`data: ${JSON.stringify(payload)}\n\n`);
     };
 
     // C4 期一：一轮群聊从开始就有任务 id。失败/中止也要收口状态，
@@ -310,6 +313,8 @@ app.post("/api/group-chat", async (req, res) => {
     // 不中止（旧的 20s 断线宽限已删除）。
     const ac = new AbortController();
     res.on('close', () => {
+      // R-07：连接已关，丢弃未写的队列并摘掉 drain 监听（run 照常跑完落库）
+      writer.close();
       if (res.writableEnded) return;
       console.log('[GroupChat] 客户端断开：run 与连接无关，保持运行');
     });
@@ -356,11 +361,9 @@ app.post("/api/group-chat", async (req, res) => {
       },
       emitBlocks: events => {
         for (const e of events) {
-          try {
-            res.write(`id: ${e.seq}\ndata: ${JSON.stringify(e)}\n\n`);
-          } catch {
-            // 客户端已断开：继续跑完并落库，事件仍在 runHub 里等重连
-          }
+          // R-07：背压由 writer 接管；客户端已断开时 writer 静默忽略，
+          // 本轮继续跑完并落库，事件仍在 runHub 里等重连
+          writer.write(`id: ${e.seq}\ndata: ${JSON.stringify(e)}\n\n`);
         }
       },
       emitFrame: sse,
@@ -386,7 +389,8 @@ app.post("/api/group-chat", async (req, res) => {
       // 探测期间用户可能已经点了停止/关掉面板；别再对着已关闭的 SSE 跑一整场。
       if (ac.signal.aborted) {
         console.log('[GroupChat] 探测期间客户端离开，跳过本轮');
-        return res.end();
+        writer.end();
+        return;
       }
     }
 
@@ -674,7 +678,7 @@ app.post("/api/group-chat", async (req, res) => {
 
     sse({ type: 'done' });
     console.log(`[GroupChat] 请求完成 ✓ (${orchestration})`);
-    res.end();
+    writer.end();
   } finally {
     // A244：互斥锁只在真正结束时释放（探测期间离开、500、编排异常全都会经过）
     groupChatBusy.delete(session.id);

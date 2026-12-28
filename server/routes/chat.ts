@@ -10,6 +10,7 @@ import type { Express } from "express";
 import { v4 as uuidv4 } from "uuid";
 import * as db from "../db.js";
 import { startSseHeartbeat } from "../sse-heartbeat.js";
+import { createSseWriter } from "../sse-write.js";
 import { BUILTIN_NOTE, PERMISSION_RULES_PATH, loadPermissionRules, savePermissionRules } from "../permission-rules.js";
 import { type RunEvent } from "../../shared/blocks.js";
 import { parsePermissionBody } from "../../shared/permissions.js";
@@ -653,26 +654,25 @@ app.get("/api/runs/:runId/stream", (req, res) => {
   res.flushHeaders?.();
   startSseHeartbeat(res);
 
-  let closed = false;
+  // R-07（2026-12-28）：SSE 写缓冲——res.write 返回 false 时排队等 drain，
+  // 超限主动断开慢客户端；不引入 await，保持下面 replay → isFinished →
+  // subscribe 的同步顺序（R-01 契约，verify-sse-backpressure 静态守卫）。
+  const writer = createSseWriter(res);
   const write = (ev: RunEvent) => {
-    if (closed || res.writableEnded) return;
-    try {
-      res.write(`id: ${ev.seq}\ndata: ${JSON.stringify(ev)}\n\n`);
-    } catch {
-      closed = true;
-    }
+    writer.write(`id: ${ev.seq}\ndata: ${JSON.stringify(ev)}\n\n`);
   };
 
   for (const ev of backlog) write(ev);
 
   if (runHub.isFinished(runId)) {
-    res.end();
+    // 先冲完队列（含慢客户端积压的 backlog）再结束连接
+    writer.end();
     return;
   }
 
   let unsubscribe: (() => void) | null = null;
   const cleanup = () => {
-    closed = true;
+    writer.close();
     unsubscribe?.();
     unsubscribe = null;
   };
@@ -680,14 +680,17 @@ app.get("/api/runs/:runId/stream", (req, res) => {
   unsubscribe = runHub.subscribe(runId, ev => {
     write(ev);
     if (ev.type === 'run_end') {
-      cleanup();
-      if (!res.writableEnded) res.end();
+      // 先退订，再让 writer 把队列（含这条 run_end）冲完并收尾连接；
+      // 不能先 cleanup（会 close 丢弃队列里的 run_end，慢客户端就收不到收尾）
+      unsubscribe?.();
+      unsubscribe = null;
+      writer.end();
     }
   });
 
   // 订阅失败（run 在 replay 与 subscribe 之间被清理）：直接结束，前端会走 404 兜底
   if (!unsubscribe) {
-    res.end();
+    writer.end();
     return;
   }
 
