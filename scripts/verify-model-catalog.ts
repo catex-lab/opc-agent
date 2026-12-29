@@ -1532,8 +1532,9 @@ function honestEmptySummary(catalogSrc: string): boolean {
     '启动刷新：开启时必须走统一失效入口（清 24h 磁盘缓存并后台重枚举，不绕过半失效）'
   );
   ok(
-    bootSrc.includes('ensureCatalogLoaded()'),
-    '启动刷新：关闭时仍保留原预热（首次打开模型菜单不必等）'
+    bootSrc.includes('ensureCatalogLoaded()') &&
+      bootSrc.includes('OPC_SKIP_STARTUP_MODEL_CATALOG_REFRESH'),
+    '启动刷新：关闭/夹具跳过时仍保留原预热（首次打开模型菜单不必等）'
   );
   ok(
     !/await\s+loadCatalog\(|probeAcpModels\(/.test(bootSrc),

@@ -228,7 +228,8 @@ if (!ready) {
 /* ---- [2] 专用夹具服务端 ----
    只把数据目录与 HOME 换成仓库内固定夹具，主服务端环境一个字都不动：
    [7] 的平台清单 /api/models 仍走真实 SDK 缓存，别为了修 [2] 把 [7] 带红。
-   PATH 里剔掉本机 Agent CLI 目录，目录快照在 24h TTL 内也不会触发后台刷新。 */
+   PATH 里剔掉本机 Agent CLI 目录；同时关掉启动自动刷新（OPC_SKIP_STARTUP_MODEL_CATALOG_REFRESH=1），
+   否则 12-29 新增的启动失效会清掉这里预置的目录快照，夹具结果就不再确定。 */
 console.log('\n[1f] 起固定夹具服务端（cursor 目录快照 + ZCode HOME 夹具）');
 const fixturePort = await freePort();
 const fixtureBase = `http://127.0.0.1:${fixturePort}`;
@@ -248,6 +249,7 @@ const fixtureChild = spawn('npx tsx server/index.ts', {
     HOME: FIXTURE_HOME,
     PATH: cleanPath,
     NODE_OPTIONS: '',
+    OPC_SKIP_STARTUP_MODEL_CATALOG_REFRESH: '1',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });

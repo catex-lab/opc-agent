@@ -1176,7 +1176,12 @@ setCatalogModelLookup(isCatalogModel);
 // 启动自动刷新（默认开）：清掉内存 + 磁盘 24h 缓存，invalidateCatalog 内部会
 // 后台重跑 CLI 枚举，不 await、不阻塞 listen、不弹 toast；WorkBuddy SDK 清单
 // 本就不落盘，首次 GET /api/models 会现取。ACP 现场发现刻意不并进来（握手 20s+）。
-if ((loadPrefs().startupModelCatalogRefresh ?? STARTUP_MODEL_CATALOG_REFRESH_DEFAULT) !== false) {
+// 测试夹具可通过 OPC_SKIP_STARTUP_MODEL_CATALOG_REFRESH=1 保留自己预置的磁盘目录快照，
+// 不影响真实用户默认行为。
+if (
+  process.env.OPC_SKIP_STARTUP_MODEL_CATALOG_REFRESH !== '1' &&
+  (loadPrefs().startupModelCatalogRefresh ?? STARTUP_MODEL_CATALOG_REFRESH_DEFAULT) !== false
+) {
   invalidateAllModelCaches('启动自动刷新模型清单');
 } else {
   ensureCatalogLoaded();

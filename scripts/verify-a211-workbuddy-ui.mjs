@@ -277,6 +277,13 @@ try {
   // 整条 UI 闸门全红时先证明页面开了（ErrorBoundary 会让 20 条一起假红）
   ok(await page.locator('[data-settings-panel="login"]').count() === 1,
     '★ 设置页的登录分区真的渲染了（不是 ErrorBoundary 空白）');
+  // 12-29：WorkBuddy 登录卡瘦身，版本状态组件收进 <details data-wb-advanced>；
+  // 真鼠标点开折叠区后再断言「状态真的可见」。
+  const advSummary = page.locator('[data-wb-advanced] summary').first();
+  if (await advSummary.count()) {
+    await advSummary.click();
+    await page.waitForTimeout(200);
+  }
   await page.waitForSelector('[data-wb-state]', { timeout: 30000 });
   eq(await page.locator('[data-wb-state]').getAttribute('data-active-id'), '.workbuddy-ai',
     '页面上的生效版本与服务端一致');
@@ -327,6 +334,11 @@ try {
     status: 200, contentType: 'application/json', body: '{}',
   }));
   await page.goto(`${base}/settings?section=login`, { waitUntil: 'domcontentloaded' });
+  // 重新加载后折叠区复位，先展开再断言错误行可见
+  if (await advSummary.count()) {
+    await advSummary.click();
+    await page.waitForTimeout(200);
+  }
   await page.waitForSelector('[data-wb-error]', { timeout: 30000 });
   // 这里的意图是「整页没被 ErrorBoundary 连导航一起吞掉」，不是「分区恰好八项」。
   // 所以期望值取自契约清单（scripts/lib/settings-sections.mjs），加分区不用改这里。
