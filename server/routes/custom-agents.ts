@@ -49,7 +49,11 @@ import { probeCapabilities } from '../agents/capability-probe.js';
 import { getVerdicts, mergeOfficialExtras, probeModels, readOfficialModels } from '../agents/modelAvailability.js';
 import { readAgentConfigModels } from '../agents/agentConfigModels.js';
 import { reconcileWorkbuddyResumeTokens } from '../agents/wbRootEpoch.js';
-import { loginFlowStatus, startLoginFlow } from '../agents/loginFlow.js';
+import { loginFlowStatus, logoutSdkSession, startLoginFlow } from '../agents/loginFlow.js';
+import { applyWorkbuddyProfile } from '../agents/wbProductProfile.js';
+import { expandHome, scrubChannelEndpointFromWorkbuddySettings } from '../agents/sdkRuntime.js';
+import { isKnownChannelBaseUrl } from '../model-channels.js';
+import { sanitizeChannelBaseUrlFromCredentials } from '../agent-credentials.js';
 import { verifyCredential } from '../credential-verify.js';
 import { modelRoutesForAgent } from '../modelRoutes.js';
 import { channelModelEntriesFor } from '../model-channels.js';
@@ -345,6 +349,39 @@ app.delete("/api/agents/custom-cli/:agentId", (req, res) => {
  * 与最终结果。单飞在 loginFlow 模块里，重复点击不会起第二个 CLI。
  * 必须注册在 `/api/agents/:agentId` 之前（与 custom 路由同一条规矩）。
  */
+/** 官方 SDK 账号切换第一步：清缓存 token，随后再走 /login/start 重新授权。 */
+app.post("/api/agents/:agentId/logout", async (req, res) => {
+  try {
+    const agentId = String(req.params.agentId ?? "");
+    if (!isValidAgentId(agentId)) return res.status(400).json({ error: "agentId 非法" });
+    const agent = registry.get(agentId);
+    if (!agent) return res.status(404).json({ error: "Agent 不存在" });
+    if (agent.kind !== "sdk") return res.status(400).json({ error: "该 Agent 不支持登出" });
+    await logoutSdkSession(agentId);
+    invalidateAllModelCaches(`POST /api/agents/${agentId}/logout`);
+    res.json({ ok: true });
+  } catch (error: any) {
+    console.error("[Agent] Logout error:", error);
+    res.status(500).json({ error: error?.message || "登出失败" });
+  }
+});
+
+/** 一键清理 WorkBuddy 通道端点残留（settings.json + 登录配置里误存的通道地址）。 */
+app.post("/api/workbuddy/clean-channel-endpoint", (_req, res) => {
+  try {
+    const wbSpec = applyWorkbuddyProfile(findDef("workbuddy")?.sdk, "workbuddy");
+    const removedEndpoint = wbSpec?.configDir
+      ? scrubChannelEndpointFromWorkbuddySettings(expandHome(wbSpec.configDir), isKnownChannelBaseUrl)
+      : null;
+    const clearedSavedBaseUrl = sanitizeChannelBaseUrlFromCredentials("workbuddy");
+    invalidateAllModelCaches("POST /api/workbuddy/clean-channel-endpoint");
+    res.json({ ok: true, removedEndpoint, clearedSavedBaseUrl });
+  } catch (error: any) {
+    console.error("[WorkBuddy] Clean channel endpoint error:", error);
+    res.status(500).json({ error: error?.message || "清理通道端点残留失败" });
+  }
+});
+
 app.post("/api/agents/:agentId/login/start", async (req, res) => {
   try {
     const agentId = String(req.params.agentId ?? "");

@@ -137,8 +137,8 @@ console.log('\n[2] 源码契约：适配器与 HTTP 路由都走同一份 runtim
   ok(hardcoded.length === 0, '★ 适配器与 index.ts 都没有写死 environment: external',
     hardcoded.length ? hardcoded.slice(0, 2).join(' | ') : '0 处');
 
-  // 适配器三处调用都要带 runtime：probe / createEntry / runOneShotTurn
-  const runtimeSpreads = sdk.filter(l => l.includes('...this.runtime')).length;
+  // 适配器三处调用都要带 runtime：probe（this.runtime）/ createEntry / runOneShotTurn（按模型 runtimeFor）
+  const runtimeSpreads = sdk.filter(l => l.includes('...this.runtime') || l.includes('...modelRuntime')).length;
   ok(runtimeSpreads === 3, '★ 适配器三处（探测 / 池会话 / 回退 query）都注入 runtime',
     `n=${runtimeSpreads}`);
   /* A211：构造器的 spec 不再直接吃定义表，而是先过

@@ -401,6 +401,13 @@ async function main() {
   await page.waitForTimeout(700);
   await page.locator('[data-settings-section="connection"]').first().click();
   await page.waitForTimeout(900);
+  // 12-29：WorkBuddy 登录卡瘦身，手动环境变量收进 <details data-wb-advanced>；
+  // 在①分组量测前先展开折叠区，让「配置环境变量」仍被真鼠标量到（不在①b展开后量）。
+  const advSummary = page.locator('[data-wb-advanced] summary').first();
+  if (await advSummary.count()) {
+    await advSummary.click();
+    await page.waitForTimeout(200);
+  }
   const addVendor = page.getByRole('button', { name: /添加厂商/ }).first();
   if (await addVendor.count()) {
     await addVendor.click();

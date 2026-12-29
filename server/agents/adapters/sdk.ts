@@ -54,7 +54,7 @@ import { appendFailureAdvice } from '../recovery.js';
 // （见 node_modules/@tencent-ai/agent-sdk/lib/transport/process-transport.js），
 // 不走我们的 agentChildEnv 收口。必须在 options.env 里用 undefined 覆盖掉
 // 本机 token —— SDK 正是用 `undefined` 表示该变量不传给子进程（类型也允许）。
-import { agentSdkEnv, credentialLookupEnv, savedBaseUrlFor } from '../../agent-credentials.js';
+import { agentSdkEnv, credentialLookupEnv, officialSdkEndpointFor } from '../../agent-credentials.js';
 // P5 修2：首内容等待说明的看门狗（与 claude/codex 同一份）
 // A222：登录流全局单飞。探测必须先让路，且只在流活着时下发它的 URL。
 import { activeLoginFlowAuthUrl, isLoginFlowActive } from '../loginFlow.js';
@@ -392,7 +392,7 @@ export class SdkAdapter implements AgentProvider {
   /** 按本轮模型解析运行参数：模型属于通道时用通道 endpoint，自带模型用登录配置 endpoint。 */
   private runtimeFor(model?: string | null): SdkRuntime {
     return resolveSdkRuntime(applyWorkbuddyProfile(this.runtimeDef, this.descriptor.id), {
-      endpointOverride: savedBaseUrlFor(this.descriptor.id, model),
+      endpointOverride: officialSdkEndpointFor(this.descriptor.id, model),
     });
   }
 

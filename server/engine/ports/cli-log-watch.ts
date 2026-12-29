@@ -9,7 +9,11 @@
  *
  * 约束：
  *   · 不在端口里使用 setTimeout/setInterval（verify-engine-skeleton 静态契约：
- *     活性计时只归 RunSupervisor）；本模块用事件驱动的 `fs.watch`（非持久句柄）。
+ *     活性计时只归 RunSupervisor）；本模块用事件驱动的 `fs.watch` + `fs.watchFile`
+ *     Stat 兜底轮询（均非持久句柄，计时器在 Node 核心，不在端口源码里）。
+ *     12-29 真机证实：Windows 的目录 `fs.watch` 会漏掉 39MB 日志的单次追加，
+ *     只靠事件驱动让 `Free usage limit reached` 晚了 8 分半才上报；1 秒 Stat
+ *     兜底保证几秒内报错终止，同时不破坏端口零计时器静态契约。
  *   · 偏移量从启动时刻的文件末尾开始，绝不翻旧账命中历史报错。
  *   · 归属判定收紧：已知会话令牌（ses_...）只认 `session.id=<token>` 的行；
  *     尚未拿到令牌（新会话零 stdout）时按 `providerID` + `modelID` 精确匹配本轮模型，
@@ -133,6 +137,9 @@ export interface CliLogWatchOptions {
   onFatal: (message: string) => void;
   /** 测试接缝：注入假 watch（默认 fs.watch） */
   watchImpl?: typeof fs.watch;
+  /** 测试接缝：注入假 Stat 兜底轮询（默认 fs.watchFile） */
+  watchFileImpl?: typeof fs.watchFile;
+  unwatchFileImpl?: typeof fs.unwatchFile;
 }
 
 export interface CliLogWatchHandle {
@@ -150,6 +157,21 @@ export function startCliLogWatch(opts: CliLogWatchOptions): CliLogWatchHandle {
   let polling = false;
   let again = false;
   let watcher: fs.FSWatcher | null = null;
+  const watchedFiles = new Set<string>();
+  const watchFile = opts.watchFileImpl ?? fs.watchFile;
+  const unwatchFile = opts.unwatchFileImpl ?? fs.unwatchFile;
+
+  /** 每个日志文件挂一个非持久 Stat 轮询兜底，防 Windows 目录 watch 漏事件 */
+  function ensureFileWatched(file: string): void {
+    if (stopped || watchedFiles.has(file)) return;
+    watchedFiles.add(file);
+    try {
+      watchFile(file, { interval: 1000, persistent: false }, () => poll());
+    } catch {
+      /* 文件刚轮转/被删：下轮 poll 会再尝试 */
+      watchedFiles.delete(file);
+    }
+  }
 
   const poll = (): void => {
     if (stopped) return;
@@ -163,6 +185,7 @@ export function startCliLogWatch(opts: CliLogWatchOptions): CliLogWatchHandle {
         again = false;
         for (const file of listLogFiles(dir)) {
           if (stopped) return;
+          ensureFileWatched(file);
           const prev = offsets.get(file);
           // 启动后才新建的文件从 0 开始；已存在的文件只读本次启动之后追加的字节
           const { text, nextOffset } = readLogDelta(file, prev === undefined ? 0 : prev);
@@ -195,7 +218,17 @@ export function startCliLogWatch(opts: CliLogWatchOptions): CliLogWatchHandle {
       /* 已关闭 */
     }
     watcher = null;
+    for (const file of watchedFiles) {
+      try {
+        unwatchFile(file);
+      } catch {
+        /* 已注销 */
+      }
+    }
+    watchedFiles.clear();
   }
+
+  for (const file of listLogFiles(dir)) ensureFileWatched(file);
 
   try {
     const w = (opts.watchImpl ?? fs.watch)(dir, { persistent: false }, () => {

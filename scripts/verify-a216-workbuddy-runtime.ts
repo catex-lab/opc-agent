@@ -284,8 +284,8 @@ group('5. 源码契约：剥注释 + 锚行首 + 反向探针');
     existsCheck: hasLine(rt, /fs\.existsSync\(configPath\)/),
     /** 官方声明的变量名出现在运行时 */
     envName: hasLine(rt, /ACC_PRODUCT_CONFIG_PATH/),
-    /** 池路径与 one-shot 路径都展开了 runtime（env 能到 CLI） */
-    envForward: (sk.match(/\.\.\.this\.runtime,/g) ?? []).length >= 2,
+    /** 池路径与 one-shot 路径都展开了按本轮模型解析的 runtime（env 能到 CLI） */
+    envForward: (sk.match(/\.\.\.modelRuntime,/g) ?? []).length >= 2 && sk.includes('...this.runtime,'),
   });
 
   const good = probeSrc(runtime, sdk);
@@ -293,7 +293,7 @@ group('5. 源码契约：剥注释 + 锚行首 + 反向探针');
   ok(good.injectPath, '★ ACC_PRODUCT_CONFIG_PATH 注入语句确实在');
   ok(good.existsCheck, '注入前先校验快照可读（不指不存在的文件）');
   ok(good.envName, '运行时使用了官方声明的变量名');
-  ok(good.envForward, '★ 池路径与 one-shot 路径都展开了 this.runtime（env 能到 CLI）');
+  ok(good.envForward, '★ 池路径与 one-shot 路径都展开了按模型 runtime（env 能到 CLI）');
 
   ok(hasLine(profile, /productConfigPath: configPath/),
     '★ applyWorkbuddyProfile 把快照路径写进 spec');

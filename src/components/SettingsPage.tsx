@@ -399,6 +399,8 @@ export function SettingsPage({
     baseUrl: '',
   });
   const [savingEnv, setSavingEnv] = useState(false);
+  const [wbSwitching, setWbSwitching] = useState(false);
+  const [wbCleaning, setWbCleaning] = useState(false);
 
   // 检查登录状态
   const checkLoginStatus = useCallback(async () => {
@@ -468,6 +470,74 @@ export function SettingsPage({
       setSavingEnv(false);
     }
   };
+
+  // 官方 SDK 账号切换第一步先 logout 清缓存 token，再起登录流并打开一次性链接。
+  const handleWorkbuddySwitchAccount = useCallback(async () => {
+    setWbSwitching(true);
+    try {
+      const out = await api.post('/api/agents/workbuddy/logout', {
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      if (!out.ok) {
+        const body = await out.json().catch(() => ({}));
+        throw new Error(body.error || '登出失败');
+      }
+      const res = await api.post('/api/agents/workbuddy/login/start', {
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      if (!res.ok) throw new Error('启动登录失败');
+      // 等最多 10 秒拿 authUrl；只在用户点过之后打开一次，避免旧 state 死链接
+      for (let i = 0; i < 20; i++) {
+        const status = await api.get('/api/agents/workbuddy/login/status', { cache: 'no-store' });
+        if (!status.ok) break;
+        const snap = await status.json();
+        const url = typeof snap?.authUrl === 'string' ? snap.authUrl.trim() : '';
+        if (/^https?:\/\//i.test(url)) {
+          const bridge = (window as unknown as {
+            opc?: { externalOpen?: (target: string) => Promise<boolean> };
+          }).opc?.externalOpen;
+          if (typeof bridge === 'function') void bridge(url);
+          else window.open(url, '_blank', 'noopener');
+          MessagePlugin.success(t('settings.login.wbLoginOpened'));
+          break;
+        }
+        if (snap?.state === 'failed' || snap?.state === 'timed-out') {
+          throw new Error(t('settings.login.wbLoginFailed'));
+        }
+        await new Promise(r => window.setTimeout(r, 500));
+      }
+      void checkLoginStatus();
+    } catch (error: any) {
+      MessagePlugin.error(error?.message || t('settings.login.wbLoginFailed'));
+    } finally {
+      setWbSwitching(false);
+    }
+  }, [checkLoginStatus, t]);
+
+  // 一键清理通道端点残留（settings.json + 登录配置里误存的通道地址）
+  const handleCleanChannelEndpoint = useCallback(async () => {
+    setWbCleaning(true);
+    try {
+      const res = await api.post('/api/workbuddy/clean-channel-endpoint', {
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '清理失败');
+      if (data.removedEndpoint || data.clearedSavedBaseUrl) {
+        MessagePlugin.success(t('settings.login.wbCleaned'));
+      } else {
+        MessagePlugin.info(t('settings.login.wbCleanNothing'));
+      }
+      void checkLoginStatus();
+    } catch (error: any) {
+      MessagePlugin.error(error?.message || t('settings.login.wbCleanFailed'));
+    } finally {
+      setWbCleaning(false);
+    }
+  }, [checkLoginStatus, t]);
 
   // 初始化时检查登录状态
   useEffect(() => {
@@ -1041,11 +1111,36 @@ export function SettingsPage({
               </>
             )}
           </div>
+          {/* 12-29：WorkBuddy 官方登录收敛为极简操作卡；手动环境变量 / 产品版本
+              全部收进下方折叠区，避免与模型通道混在一起占满整页。 */}
+          <div className="mt-4 flex items-center gap-2" data-wb-login-actions>
+            <TcButton
+              intent="primary"
+              loading={wbSwitching}
+              onClick={handleWorkbuddySwitchAccount}
+            >
+              {t('settings.login.wbSwitchAccount')}
+            </TcButton>
+            <TcButton
+              intent="secondary"
+              loading={wbCleaning}
+              onClick={handleCleanChannelEndpoint}
+            >
+              {t('settings.login.wbCleanEndpoint')}
+            </TcButton>
+          </div>
+          <p className="tc-hint mt-3" data-wb-quick-hint>
+            {t('settings.login.wbQuickHint')}
+          </p>
+
           {/* T5-2：其余 Agent 的登录态各有凭据行，这里只留一行摘要指向下方凭据组 */}
           <p className="tc-hint mb-6" data-login-others-summary>
             {t('settings.login.othersSummary')}
           </p>
 
+          <details className="mb-6" data-wb-advanced>
+            <summary className="tc-hint cursor-pointer">{t('settings.login.wbAdvanced')}</summary>
+            <div className="mt-4">
           {/* 环境变量配置 */}
           <div className="mb-6">
             {/* A115（需求「设置页的菜单文字高亮、提高对比度」）：
@@ -1227,6 +1322,8 @@ export function SettingsPage({
             </h3>
             <WorkbuddyProfileSettings onChanged={onCredentialsSaved} />
           </div>
+            </div>
+          </details>
 
           <GroupDivider />
 

@@ -38,11 +38,11 @@
  * resolve / reject 的假实现，就能在没有真 CLI、没有网络的情况下把整条状态机
  * 跑一遍，并用反向探针证明断言不是恒绿。生产代码永远不传这个参数。
  */
-import { unstable_v2_authenticate } from '@tencent-ai/agent-sdk';
+import { unstable_v2_authenticate, unstable_v2_logout } from '@tencent-ai/agent-sdk';
 import { findDef } from './definitions.js';
 import { applyWorkbuddyProfile, invalidateWorkbuddyProfile } from './wbProductProfile.js';
 import { resolveSdkRuntime, sdkAuthChildFor, type SdkRuntime } from './sdkRuntime.js';
-import { agentSdkEnv, savedBaseUrlFor } from '../agent-credentials.js';
+import { agentSdkEnv, savedOfficialBaseUrlFor } from '../agent-credentials.js';
 
 /** 与 SDK 默认 300000 对齐：给用户在浏览器里完成登录留出真实时间 */
 export const LOGIN_FLOW_TIMEOUT_MS = 300_000;
@@ -173,7 +173,9 @@ export function startLoginFlow(
   const runtime =
     options.runtime ??
     resolveSdkRuntime(applyWorkbuddyProfile(findDef(agentId)?.sdk, agentId), {
-      endpointOverride: savedBaseUrlFor(agentId),
+      // 登录流只认官方登录地址；已知通道地址不能当 selfhosted 端点注入，
+      // 否则浏览器登录后 token 与通道域不匹配，仍报 Authentication required。
+      endpointOverride: savedOfficialBaseUrlFor(agentId),
     });
   const timeoutMs = options.timeoutMs ?? LOGIN_FLOW_TIMEOUT_MS;
   const authenticate =
@@ -235,6 +237,28 @@ export function startLoginFlow(
   })();
 
   return snapshotOf(flow);
+}
+
+/**
+ * 官方账号切换第一步：`unstable_v2_logout()` 清除 CLI 缓存 token，
+ * 再走 `startLoginFlow()` 重新登录（SDK 参考明确「有有效 token 就直接返回，
+ * 不会触发登录」，所以不 logout 就换不了账号）。
+ *
+ * 与登录流共用设置源 shim 和净化 env，确保登出的是同一个官方登录态；
+ * 绝不注入通道地址，避免把 selfhosted 认证状态带进登录流程。
+ */
+export async function logoutSdkSession(agentId: string): Promise<void> {
+  if (isLoginFlowActive()) throw new Error('登录流程进行中，请稍后再切换账号');
+  const runtime = resolveSdkRuntime(applyWorkbuddyProfile(findDef(agentId)?.sdk, agentId), {
+    endpointOverride: savedOfficialBaseUrlFor(agentId),
+  });
+  const authChild = sdkAuthChildFor(runtime);
+  await (unstable_v2_logout as unknown as (options: Record<string, unknown>) => Promise<void>)({
+    ...runtime,
+    ...authChild,
+    env: agentSdkEnv(agentId, authChild.env),
+  });
+  invalidateWorkbuddyProfile();
 }
 
 // ============= 纯函数：给闸门做行为断言，不依赖 SDK / 网络 =============

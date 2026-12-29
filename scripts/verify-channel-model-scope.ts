@@ -31,6 +31,7 @@ import {
   agentSdkEnv,
   agentSpawnEnv,
   clearCredential,
+  officialSdkEndpointFor,
   saveCredential,
   savedBaseUrlFor,
 } from '../server/agent-credentials.js';
@@ -192,6 +193,10 @@ async function main() {
   eq(wbBuiltinEnv.CODEBUDDY_API_KEY, KEY_LOGIN, '3-9 WorkBuddy 自带模型：SDK env Key 回落登录 Key');
   eq(savedBaseUrlFor('workbuddy', 'sensenova-6.9-flash'), 'https://ch-wb.example.com/v1', '3-10 WorkBuddy 通道模型 savedBaseUrlFor 用通道');
   eq(savedBaseUrlFor('workbuddy', 'hy4flash-free'), 'https://login-wb.example.com/v1', '3-11 WorkBuddy 自带模型 savedBaseUrlFor 回落登录地址');
+  eq(officialSdkEndpointFor('workbuddy', 'sensenova-6.9-flash'), 'https://ch-wb.example.com/v1', '3-11a 官方 SDK endpoint：通道模型用通道地址');
+  eq(officialSdkEndpointFor('workbuddy', 'hy4flash-free'), 'https://login-wb.example.com/v1', '3-11b 官方 SDK endpoint：自带模型用登录地址');
+  saveCredential('workbuddy', { key: KEY_LOGIN, baseUrl: 'https://ch-wb.example.com/v1' });
+  ok(officialSdkEndpointFor('workbuddy', 'hy4flash-free') === '', '3-11c 登录配置误存通道地址时自带模型不注入通道端点');
 
   // 3C Codex
   eq(channelEnvFor('codex', 'gpt-5-codex').OPENAI_API_KEY, KEY_CH, '3-12 Codex 通道模型：注入通道 Key');
@@ -246,7 +251,7 @@ async function main() {
   ok(!/channelEnvFor\(port\.agentId\)\s*\}/.test(cliPort), '4-3 反向探针：claude --settings 不再存在不带模型的 channelEnvFor');
 
   const sdkPort = read('server/engine/ports/sdk.ts');
-  ok(/savedBaseUrlFor\(this\.agentId,\s*ctx\.model\)/.test(sdkPort), '4-4 WorkbuddySdkPort endpointOverride 按 ctx.model');
+  ok(/officialSdkEndpointFor\(this\.agentId,\s*ctx\.model\)/.test(sdkPort), '4-4 WorkbuddySdkPort endpointOverride 按 ctx.model 且拒绝误存通道地址');
   ok(/agentSdkEnv\(this\.agentId,\s*\{\s*\.\.\.runtime\.env,\s*\.\.\.accountEnv\s*\},\s*ctx\.model\)/.test(sdkPort), '4-5 WorkbuddySdkPort SDK env 按 ctx.model');
 
   const codexPort = read('server/engine/ports/codex-appserver.ts');

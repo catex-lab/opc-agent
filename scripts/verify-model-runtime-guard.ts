@@ -229,6 +229,44 @@ async function runLogWatchTests(): Promise<void> {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
+  section('B2b. Windows 目录 watch 漏事件时，fs.watchFile Stat 兜底仍能命中');
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-logwatch-fallback-'));
+    try {
+      const file = path.join(dir, 'opencode.log');
+      fs.writeFileSync(file, 'timestamp=2026-12-29T00:00:00Z level=INFO init\n', 'utf8');
+      let hits = 0;
+      let unwatched = false;
+      const fileCallbacks = new Map<string, () => void>();
+      const handle = startCliLogWatch({
+        dir,
+        agentName: 'OpenCode',
+        model: 'opencode/deepseek-v4.1-flash-free',
+        getSessionToken: () => null,
+        onFatal: () => { hits++; },
+        // 目录 watch 完全不吐事件（复现真机 Windows 漏事件）
+        watchImpl: ((() => {
+          const fake = new EventEmitter() as EventEmitter & { close: () => void; unref: () => void };
+          fake.close = () => {};
+          fake.unref = () => {};
+          return fake;
+        }) as never),
+        watchFileImpl: (((p: string, _opts: unknown, cb: () => void) => {
+          fileCallbacks.set(p, cb);
+        }) as never),
+        unwatchFileImpl: ((() => { unwatched = true; }) as never),
+      });
+      ok(fileCallbacks.has(file), '每个日志文件都挂了 Stat 兜底轮询');
+      fs.appendFileSync(file, REAL_FREE_LIMIT_LINE.replace('flint-v1.1-free', 'deepseek-v4.1-flash-free') + '\n', 'utf8');
+      ok(hits === 0, '兜底回调尚未触发前不报（证明事件驱动没有替它干活）');
+      fileCallbacks.get(file)!();
+      ok(hits === 1 && unwatched, '兜底回调触发即命中并注销 Stat 轮询');
+      handle.stop();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   section('B3. CliPort 集成：上游静默挂死时端口数秒内吐 error 并终止子进程');
   {
     const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-cliport-log-'));

@@ -54,6 +54,7 @@ import {
   channelBaseUrlFor,
   channelEnvFor,
   channelProvidesEnvName,
+  isKnownChannelBaseUrl,
 } from './model-channels.js';
 
 export { maskCredential };
@@ -486,6 +487,38 @@ export function savedBaseUrlFor(agentId: string, model?: string | null): string 
   const fromChannel = channelBaseUrlFor(agentId, model);
   if (fromChannel) return fromChannel;
   return getRawCredential(agentId).baseUrl;
+}
+
+/**
+ * 「登录配置」里保存的**官方**接入地址：命中已知模型通道地址的一律不认。
+ *
+ * 2026-12-29 真机根因（WorkBuddy 自带模型持续报 Authentication required）：
+ * 用户早先在「登录配置」里填过通道地址 `https://token.sensenova.cn/v1`，
+ * `savedBaseUrlFor` 在自带模型时回落到它并作为 SDK `endpoint` 传给 initialize；
+ * CLI 随即 `applyEnterpriseEndpoint` 把它写回 `~/.workbuddy-ai/settings.json` 的
+ * `enterpriseEndpoint`、把认证切到 selfhosted，官方登录态不再被采用。
+ * 启动前清 settings.json 治标 —— initialize 会立刻写回，必须在这里切断注入源。
+ */
+export function savedOfficialBaseUrlFor(agentId: string): string {
+  const saved = getRawCredential(agentId).baseUrl.trim();
+  return saved && !isKnownChannelBaseUrl(saved) ? saved : '';
+}
+
+/** SDK 会话的官方/通道端点：仅本轮模型归属通道时才注入通道地址，否则用官方登录地址。 */
+export function officialSdkEndpointFor(agentId: string, model?: string | null): string {
+  return channelBaseUrlFor(agentId, model) || savedOfficialBaseUrlFor(agentId);
+}
+
+/**
+ * 启动自愈：清掉「登录配置」里被误存成官方 baseUrl 的已知通道地址（保留 Key）。
+ * 加密凭据要等 harness 注入主密钥后才可读，因此放在服务启动阶段执行。
+ */
+export function sanitizeChannelBaseUrlFromCredentials(agentId = 'workbuddy'): boolean {
+  const saved = getRawCredential(agentId).baseUrl.trim();
+  if (!saved || !isKnownChannelBaseUrl(saved)) return false;
+  saveCredential(agentId, { baseUrl: '' });
+  console.log(`[Credentials] 已清除 ${agentId} 登录配置里误存的通道地址（保留 API Key）`);
+  return true;
 }
 
 // 让 credential-ref.ts 的 hasCredentialRef 能看到应用内保存的凭据 / 通道 Key。

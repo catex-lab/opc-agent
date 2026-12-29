@@ -1303,6 +1303,15 @@ export const zh = {
   'settings.login.openTerminal': '打开登录终端',
   // T5-3 修正：WorkBuddy 无 CLI 登录命令，改桌面端登录指引
   'settings.login.workbuddyGuide': 'WorkBuddy 复用桌面端登录态：请先在桌面端登录（必要时重登），再回到这里点「重新检测」。',
+  'settings.login.wbSwitchAccount': '去登录 / 切换账号',
+  'settings.login.wbCleanEndpoint': '清理通道端点残留',
+  'settings.login.wbAdvanced': '高级设置（手动环境变量 / 产品版本）',
+  'settings.login.wbQuickHint': '官方登录与模型通道互不干扰。',
+  'settings.login.wbLoginOpened': '已打开登录页面，请在浏览器中完成授权',
+  'settings.login.wbLoginFailed': '登录未完成，请重试',
+  'settings.login.wbCleaned': '已清理通道端点残留',
+  'settings.login.wbCleanNothing': '没有发现通道端点残留',
+  'settings.login.wbCleanFailed': '清理失败',
   // T5-7：自定义模型厂商区的补充入口说明
   'settings.login.providerAddHint': '也可从通讯录右上角 ＋ 添加',
   'settings.login.method1': '环境变量',

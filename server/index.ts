@@ -80,7 +80,8 @@ import {
   loadAgentCredentials,
   maskCredential,
   saveCredential,
-  savedBaseUrlFor,
+  savedOfficialBaseUrlFor,
+  sanitizeChannelBaseUrlFromCredentials,
 } from "./agent-credentials.js";
 // auth 类错误（401/凭据失效）的自动善后：对该 Agent 立刻 re-probe 一次。
 // 与群聊 turn-runner 走同一个模块 —— 单聊、群聊的口径必须一致。
@@ -370,7 +371,9 @@ function isDangerousWritePath(pathname: string): boolean {
     pathname.startsWith('/agent-credentials/') ||
     // SDK 多账号：新建账号会带 apiKey 落盘、login 会带隔离目录起 PTY，
     // 与 agent-credentials 同属「改写凭据 / 拉起进程」这一档。
-    pathname.startsWith('/sdk-accounts/')
+    pathname.startsWith('/sdk-accounts/') ||
+    pathname === '/workbuddy/clean-channel-endpoint' ||
+    /^\/agents\/[^/]+\/logout$/.test(pathname)
   );
 }
 app.use('/api', (req, res, next) => {
@@ -562,8 +565,9 @@ function sdkRuntimeFor(agentId: string) {
   // 运行时派生（其它 SDK Agent 原样）。与 SdkAdapter 构造器共用同一个函数，
   // 避免两处各自解析再次分叉。
   return resolveSdkRuntime(applyWorkbuddyProfile(findDef(agentId)?.sdk, agentId), {
-    // 设置页 / 模型通道保存的 baseUrl 必须进 SDK endpoint（以前存而不注入）
-    endpointOverride: savedBaseUrlFor(agentId),
+    // 登录探测 / 模型清单只认官方登录地址；通道地址由本轮模型归属注入，
+    // 不能因为「登录配置」里误存过通道地址就把登录态切到 selfhosted。
+    endpointOverride: savedOfficialBaseUrlFor(agentId),
   });
 }
 
@@ -1127,6 +1131,13 @@ try {
   for (const err of rec.errors) console.warn('[Recovery] 对账告警:', err);
 } catch (e) {
   console.warn('[Recovery] 启动对账失败（不影响启动）:', (e as Error).message);
+}
+// 启动自愈：清除「登录配置」里被误存成官方 baseUrl 的已知通道地址（保留 Key）。
+// 放在这里是因为 harness 已注入凭据主密钥，通道库可读；失败只告警不阻断启动。
+try {
+  sanitizeChannelBaseUrlFromCredentials('workbuddy');
+} catch (e) {
+  console.warn('[Credentials] WorkBuddy 通道地址自愈告警（不影响启动）:', (e as Error).message);
 }
 // A38：索引自愈。文件是唯一事实来源，索引随时可重建，失败不阻断启动。
 bootMemory();

@@ -61,10 +61,14 @@ import {
   clearCredential,
   credentialLookupEnv,
   credentialRefAvailable,
+  getRawCredential,
   listCredentials,
   maskCredential,
+  officialSdkEndpointFor,
+  sanitizeChannelBaseUrlFromCredentials,
   saveCredential,
   savedBaseUrlFor,
+  savedOfficialBaseUrlFor,
 } from '../server/agent-credentials.js';
 import { hasCredentialRef } from '../server/credential-ref.js';
 import { codexBaseUrlConfigArgs, codexModelProviderConfigArgs } from '../server/codex-launch.js';
@@ -613,6 +617,17 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
     models: ['wb-model'], scope: { mode: 'selected', agents: ['workbuddy'] },
   }));
   eq(savedBaseUrlFor('workbuddy'), 'https://wb-channel.example.com/v1', 'WorkBuddy 地址：模型通道地址优先于登录配置');
+  // 12-29 真机根因：登录配置里误存通道地址时，官方登录/自带模型绝不能把它当 endpoint 传给 SDK
+  eq(savedOfficialBaseUrlFor('workbuddy'), 'https://wb-saved.example.com/', '官方登录地址：非通道 baseUrl 保留');
+  eq(officialSdkEndpointFor('workbuddy', 'wb-model'), 'https://wb-channel.example.com/v1', '通道模型：SDK endpoint 用通道地址');
+  eq(officialSdkEndpointFor('workbuddy', 'hy4flash-free'), 'https://wb-saved.example.com/', '自带模型：SDK endpoint 回落官方登录地址');
+  saveCredential('workbuddy', { key: 'wb-saved-key-1234567890', baseUrl: 'https://wb-channel.example.com/v1' });
+  ok(savedOfficialBaseUrlFor('workbuddy') === '', '误存通道地址被官方登录地址拒绝（反向探针）');
+  ok(officialSdkEndpointFor('workbuddy', 'hy4flash-free') === '', '自带模型不会把误存通道地址注入 SDK endpoint');
+  ok(sanitizeChannelBaseUrlFromCredentials('workbuddy'), '启动自愈清掉登录配置里误存的通道 baseUrl');
+  eq(getRawCredential('workbuddy').baseUrl, '', '自愈后 baseUrl 为空');
+  eq(getRawCredential('workbuddy').key, 'wb-saved-key-1234567890', '自愈保留用户 API Key');
+  saveCredential('workbuddy', { key: 'wb-saved-key-1234567890', baseUrl: 'https://wb-saved.example.com/' });
   const runtime = resolveSdkRuntime(
     { environment: 'internal', endpoint: 'https://www.workbuddy.cn', configDir: '~/.workbuddy' },
     { endpointOverride: savedBaseUrlFor('workbuddy') }
@@ -694,14 +709,14 @@ function chatChannel(overrides: Record<string, unknown> = {}) {
   );
   ok(turnSrc.includes("from '../shared/model-route.js'"), '前置断裂②：turn-runner 引入了 parseModelRouteValue');
 
-  // ④ WorkBuddy endpoint 覆盖四处调用点
-  for (const [label, src] of [
-    ['server/index.ts', indexSrc],
-    ['adapters/sdk.ts', sdkAdapterSrc],
-    ['engine/ports/sdk.ts', sdkPortSrc],
-    ['agents/loginFlow.ts', loginFlowSrc],
+  // ④ WorkBuddy endpoint 覆盖四处调用点（会话按本轮模型，登录流只认官方地址）
+  for (const [label, src, anchor] of [
+    ['server/index.ts', indexSrc, 'endpointOverride: savedOfficialBaseUrlFor('],
+    ['adapters/sdk.ts', sdkAdapterSrc, 'endpointOverride: officialSdkEndpointFor('],
+    ['engine/ports/sdk.ts', sdkPortSrc, 'endpointOverride: officialSdkEndpointFor('],
+    ['agents/loginFlow.ts', loginFlowSrc, 'endpointOverride: savedOfficialBaseUrlFor('],
   ] as const) {
-    ok(src.includes('endpointOverride: savedBaseUrlFor('), `前置断裂④：${label} 传 endpointOverride`);
+    ok(src.includes(anchor), `前置断裂④：${label} 传 endpointOverride（${anchor}）`);
   }
   ok(sdkAdapterSrc.includes('private get runtime()') && sdkAdapterSrc.includes('resolveSdkRuntime('),
     '前置断裂④：SdkAdapter 每次取 runtime 都重解析（编辑通道后立即生效）');

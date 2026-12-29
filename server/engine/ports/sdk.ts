@@ -38,7 +38,7 @@ import type { AgentDefinition } from '../../agents/definitions.js';
 import type { AgentEvent, PermissionDecision, SendContext } from '../../agents/types.js';
 import { PendingReplies } from '../../agents/channel.js';
 import { asAppendPrompt, mapSdkMessage, cliOverride, type TurnState } from '../../agents/adapters/sdk.js';
-import { agentSdkEnv, agentSpawnEnv, savedBaseUrlFor } from '../../agent-credentials.js';
+import { agentSdkEnv, agentSpawnEnv, officialSdkEndpointFor } from '../../agent-credentials.js';
 import {
   mapClaudeSdkMessage,
   loadSdk as loadClaudeSdk,
@@ -209,7 +209,9 @@ export class WorkbuddySdkPort implements AgentPort {
       if (removed) console.log(`[WorkBuddy] 已清理 settings.json 里残留的通道 enterpriseEndpoint（${removed}）`);
     }
     const runtime = resolveSdkRuntime(wbSpec, {
-      endpointOverride: savedBaseUrlFor(this.agentId, ctx.model),
+      // 自带模型绝不把「登录配置」里误存的通道地址当官方 endpoint 注入，
+      // 否则 CLI initialize 会把它写回 settings.json 并切到 selfhosted 认证。
+      endpointOverride: officialSdkEndpointFor(this.agentId, ctx.model),
     });
     const accountEnv = sdkAccountEnvFor(this.agentId);
     const options: Record<string, unknown> = {
