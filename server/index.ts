@@ -115,6 +115,9 @@ import { registerUserProfileRoutes } from "./routes/user-profile.js";
 import { registerAvatarRoutes } from "./routes/avatars.js";
 import { registerPreferencesRoutes } from "./routes/preferences.js";
 import { registerMcpExitRoutes } from "./routes/mcp-exit.js";
+// 远程中继（BYOS，批次 2）：本地管理 API + 启动时按配置外连中继（默认关闭，零新增监听端口）
+import { registerRemoteRelayRoutes } from "./routes/remote-relay.js";
+import { startRemoteRelay, stopRemoteRelay } from "./remote-relay/service.js";
 import { registerAgentRosterRoutes } from "./routes/agent-roster.js";
 import { registerImageRoutes } from "./routes/image.js";
 import { registerVerifyRoutes } from "./routes/verify.js";
@@ -895,6 +898,8 @@ registerAvatarRoutes(app);
 registerPreferencesRoutes(app);
 // C6：外部 agent 的 localhost MCP 出口（默认关，x-opc-token 鉴权，只走回环）
 registerMcpExitRoutes(app);
+// 远程中继（BYOS）：设置页用的本地管理 API（状态 / 配置 / 配对 / 吊销 / 审计）
+registerRemoteRelayRoutes(app);
 
 // ============= 用户自建 Agent（A114）=============
 // F0-02②：25 条自建/登录/账户/能力路由已原样迁 server/routes/custom-agents.ts
@@ -1209,6 +1214,14 @@ server = app.listen(PORT, HOST, () => {
   serverPort = actualPort;
   startScheduler({ port: actualPort, host: HOST });
 
+  // 远程中继（BYOS）：按已保存配置决定是否外连中继。未开启 / 未配置时
+  // 不建立任何连接、不新开监听端口；关闭开关即断开并停止重连。
+  try {
+    startRemoteRelay({ port: actualPort });
+  } catch (err) {
+    console.warn('[RemoteRelay] 启动失败（不影响本地功能）:', (err as Error)?.message);
+  }
+
   // A228：上次已开启远程审批（且没配反代基址）→ 启动时就恢复局域网审批小监听。
   // 未开启的用户不会多监听任何端口，也不会多弹一次防火墙授权。
   {
@@ -1309,6 +1322,8 @@ export function shutdown(signal: string) {
   try {
     // A224：先停调度循环，避免清理期间又触发一轮
     stopScheduler();
+    // 远程中继：断开外连、停止重连（不新增监听端口）
+    stopRemoteRelay();
     registry.disposeAll();
   } catch (err) {
     console.error('[Server] 清理失败:', (err as Error).message);

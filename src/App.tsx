@@ -172,6 +172,7 @@ function AppContent({
     handleOpenCredential,
     handleCloseSettings,
     handleAddProvider,
+    handleOpenRemoteRelay,
     handleDeleteCustomAgent,
     handleHideBuiltinAgent,
     handleShowBuiltinAgent,
@@ -572,6 +573,7 @@ function AppContent({
                 compact={compact}
                 onOpenCredential={handleOpenCredential}
                 onAddProvider={handleAddProvider}
+                onOpenRemoteRelay={handleOpenRemoteRelay}
                 keyword={contactsKeyword}
                 onKeywordChange={setContactsKeyword}
                 onNoMatchChange={setContactsNoMatch}

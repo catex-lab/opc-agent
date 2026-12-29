@@ -1745,6 +1745,16 @@ export function useAppState(sessionIdOverride?: string | null) {
   }, [navigate, location.pathname]);
 
   /**
+   * 远程入口（批次 2）：从通讯录「远程入口」分组直达设置页「远程访问」分区。
+   * 与 `handleAddProvider` 同一套返回逻辑 —— 关掉设置后回到原来的页面。
+   */
+  const handleOpenRemoteRelay = useCallback(() => {
+    const here = location.pathname;
+    if (here && here !== '/settings') settingsReturnRef.current = here;
+    navigate('/settings?section=remote');
+  }, [navigate, location.pathname]);
+
+  /**
    * 删除一个自建 Agent（A114）。
    *
    * 后端会一并清掉定义、Key 与内存态。删完必须重拉名册，否则通讯录里
@@ -2199,6 +2209,7 @@ export function useAppState(sessionIdOverride?: string | null) {
     handleOpenCredential,
     handleCloseSettings,
     handleAddProvider,
+    handleOpenRemoteRelay,
     handleDeleteCustomAgent,
     handleHideBuiltinAgent,
     handleShowBuiltinAgent,

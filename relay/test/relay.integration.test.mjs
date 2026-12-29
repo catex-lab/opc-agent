@@ -173,6 +173,11 @@ test('配对 → 换票据 → 命令往返：OPC 收到白名单帧，远程端
   assert.equal(delivered.v, 1);
   assert.equal(delivered.enc, null);
   assert.equal(delivered.payload.message, 'hello');
+  // 批次 2：转发时附来源远程端元数据（OPC 写审计 / 二次权限校验用）
+  assert.equal(delivered.from?.clientId, client.clientId);
+  assert.equal(delivered.from?.name, 'Muse 手机端');
+  assert.equal(delivered.from?.type, 'muse');
+  assert.deepEqual(delivered.from?.permissions, { read: true, dispatch: true, approve: false });
   respond(opc, delivered, { ok: true, pong: true, echo: delivered.payload.message });
   const res = await pending;
   assert.equal(res.status, 200);

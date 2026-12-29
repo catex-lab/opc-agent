@@ -16,7 +16,7 @@ import {
   Switch,
   Checkbox
 } from 'tdesign-react';
-import { Bot, Sparkles, Code, FileText, Globe, Lightbulb, Monitor, Sun, Moon, X, Brain, ShieldAlert, Layers, Info, UserRound, Plus, PencilLine, Trash2, Check, CircleCheck, CircleX, RefreshCw, Power, Minimize2, HelpCircle, Database, Network } from 'lucide-react';
+import { Bot, Sparkles, Code, FileText, Globe, Lightbulb, Monitor, Sun, Moon, X, Brain, ShieldAlert, Layers, Info, UserRound, Plus, PencilLine, Trash2, Check, CircleCheck, CircleX, RefreshCw, Power, Minimize2, HelpCircle, Database, Network, Radio } from 'lucide-react';
 import { EnumSelect, type EnumSelectOption } from './EnumSelect';
 import { TcButton } from './TcButton';
 import { EmptyState } from './EmptyState';
@@ -59,6 +59,7 @@ import { LoginTerminalDialog } from './LoginTerminalDialog';
 import AboutPanel from './AboutPanel';
 import { TrashPanel } from './TrashPanel';
 import { DataSafetyPanel } from './DataSafetyPanel';
+import { RemoteRelaySettings } from './RemoteRelaySettings';
 import { AVAILABILITY_META, CustomAgent, PermissionMode, ThemePreference, RegisteredAgent } from '../types';
 import {
   TRANSPARENCY_DEFAULT,
@@ -163,6 +164,7 @@ type SettingsSectionKey =
   | 'appearance'
   | 'startup'
   | 'connection'
+  | 'remote'
   | 'agents'
   | 'trash'
   | 'data'
@@ -228,6 +230,14 @@ const SETTINGS_SECTIONS: Array<{
     labelKey: 'settings.section.connection',
     hintKey: 'settings.section.connectionHint',
     Icon: Network,
+  },
+  // 远程访问（批次 2）：用自己的服务器中继，手机/远程端远程指挥本机 OPC。
+  // 默认关闭、不新开端口；放在「模型与连接」之后，同属「外部怎么连进来」。
+  {
+    key: 'remote',
+    labelKey: 'settings.section.remote',
+    hintKey: 'settings.section.remoteHint',
+    Icon: Radio,
   },
   { key: 'agents', labelKey: 'settings.section.agents', hintKey: 'settings.section.agentsHint', Icon: Bot },
   // B1：删除的东西去哪了。放在「关于」之前 —— 它是数据类设置，
@@ -1411,6 +1421,11 @@ export function SettingsPage({
           </div>
         </div>
         )}
+
+        {/* ── 远程访问（批次 2）────────────────────────────────────
+            用自己的服务器中继，远程端（Muse / 3D 办公室 / 通用 bot）配对后
+            按白名单命令远程指挥本机 OPC。默认关闭、不新开端口。 */}
+        {section === 'remote' && <RemoteRelaySettings />}
 
         {/* ── 自定义助手（T7-1 改名：原「助手人设」，更早叫「自定义 Agent」） */}
         {section === 'agents' && (

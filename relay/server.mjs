@@ -238,7 +238,22 @@ export async function createRelayServer(options = {}) {
       sentByDevice.set(entry.deviceId, map);
     }
     map.set(entry.frame.id, entry.key);
-    const ok = conn.send(entry.frame);
+    // 转发时附上来源远程端元数据（批次 2）：OPC 侧要据此写审计（远程端名）
+    // 并按本机名单做二次权限校验。覆盖客户端自带的同名字段，防伪造。
+    // 只加在投递副本上，队列里保留原帧（幂等重投时重新附）。
+    const client = store.getClient(entry.clientId);
+    const wireFrame = client
+      ? {
+          ...entry.frame,
+          from: {
+            clientId: client.clientId,
+            name: client.name,
+            type: client.type,
+            permissions: normalizePermissions(client.permissions),
+          },
+        }
+      : entry.frame;
+    const ok = conn.send(wireFrame);
     if (!ok) {
       map.delete(entry.frame.id);
       entry.state = 'queued';

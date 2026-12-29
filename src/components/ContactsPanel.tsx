@@ -16,7 +16,19 @@ import {
   MessagesSquare,
   Pin,
   PinOff,
+  Smartphone,
+  Sparkles,
+  Monitor,
+  Globe,
 } from 'lucide-react';
+import { MessagePlugin } from 'tdesign-react';
+import {
+  formatRelayTime,
+  notifyRemoteRelayChanged,
+  useRemoteRelaySnapshot,
+  type RelayConnectionStatus,
+  type RemoteRelayClientView,
+} from '../remoteRelayState';
 import { AgentAvatar } from './AgentAvatar';
 import { AgentHoverCard } from './AgentHoverCard';
 import { GetAgentsDialog, isInstallable } from './GetAgentsDialog';
@@ -26,6 +38,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { AddCustomCliDialog } from './AddCustomCliDialog';
 import { LoginTerminalDialog } from './LoginTerminalDialog';
 import { EmptyState } from './EmptyState';
+import { TcButton } from './TcButton';
 import { useAgentRemarks, setAgentRemark } from '../agentRemarks';
 import {
   SEARCH_PILL_CLASS,
@@ -123,9 +136,37 @@ interface ContactsPanelProps {
    */
   keyword?: string;
   onKeywordChange?: (keyword: string) => void;
+  /**
+   * 远程入口（批次 2，方案 §14.1）：点远程端卡片 / 分组状态灯直达设置页
+   * 「远程访问」分区。不传时卡片仍可点开详情，只是详情里的入口不渲染。
+   */
+  onOpenRemoteRelay?: () => void;
 }
 
 type Tab = 'agents' | 'groups';
+
+/** 远程入口（批次 2）：按远程端自报类型给图标，未知类型用通用地球图标 */
+function RemoteTypeIcon({ type }: { type: string }) {
+  const kind = (type || '').toLowerCase();
+  const style = { color: 'var(--td-brand-color)' };
+  if (kind === 'muse') return <Sparkles size={14} style={style} />;
+  if (kind === 'office' || kind === '3d-office' || kind === '3doffice') return <Monitor size={14} style={style} />;
+  return <Globe size={14} style={style} />;
+}
+
+/** 远程入口分组标题旁的中继状态：已连接绿灯 / 断线黄灯 / 未开启灰灯 */
+function remoteRelayStatusView(status: RelayConnectionStatus): { color: string; key: MessageKey } {
+  if (status === 'connected') {
+    return { color: 'var(--td-success-color)', key: 'contacts.remoteStatusConnected' };
+  }
+  if (status === 'error') {
+    return { color: 'var(--td-error-color)', key: 'contacts.remoteStatusDisconnected' };
+  }
+  if (status === 'connecting' || status === 'reconnecting') {
+    return { color: 'var(--td-warning-color)', key: 'contacts.remoteStatusDisconnected' };
+  }
+  return { color: 'var(--td-text-color-placeholder)', key: 'contacts.remoteStatusOff' };
+}
 
 /**
  * 通讯录 —— IM 范式下 Agent 的主界面。
@@ -196,6 +237,7 @@ export function ContactsPanel({
   onNoMatchChange,
   keyword: keywordProp,
   onKeywordChange,
+  onOpenRemoteRelay,
 }: ContactsPanelProps) {
   const { t } = useTranslation();
   /** Agent 备注（本地别名）。排序按「用户看到的名字」= 备注优先，与行内显示同源 */
@@ -241,6 +283,10 @@ export function ContactsPanel({
   const [hideTarget, setHideTarget] = useState<{ id: string; name: string } | null>(null);
   /** P2：登录代管终端（open_login 且该 Agent 有已核实登录命令时直开） */
   const [loginTerminalAgent, setLoginTerminalAgent] = useState<RegisteredAgent | null>(null);
+  /** 远程入口（批次 2）：中继状态与已配对远程端；点卡片看详情 */
+  const { state: relayState, applySnapshot: applyRelaySnapshot } = useRemoteRelaySnapshot(15000);
+  const [remoteDetailId, setRemoteDetailId] = useState<string | null>(null);
+  const [remoteRevokeTarget, setRemoteRevokeTarget] = useState<string | null>(null);
 
   const filter = (list: RegisteredAgent[]) =>
     keyword
@@ -388,6 +434,52 @@ export function ContactsPanel({
     onNoMatchChange(noMatch);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keyword, tab, visibleAgents, visibleGroups, onNoMatchChange]);
+
+  // ── 远程入口（批次 2，方案 §14.1）────────────────────────────────────
+  // 独立分组：只列已配对且未吊销的远程端，不混进 Agent 好友列表。
+  const visibleRemoteClients = useMemo(() => {
+    const list = relayState.clients.filter(c => c.revokedAt === null);
+    if (!keyword.trim()) return list;
+    const kw = keyword.trim().toLowerCase();
+    return list.filter(c => (c.name || c.clientId).toLowerCase().includes(kw));
+  }, [relayState.clients, keyword]);
+  const showRemoteGroup = relayState.configured || visibleRemoteClients.length > 0;
+  const remoteStatusView = remoteRelayStatusView(relayState.status);
+  const remoteDetailClient: RemoteRelayClientView | null =
+    remoteDetailId !== null
+      ? relayState.clients.find(c => c.clientId === remoteDetailId) ?? null
+      : null;
+  const remoteDetailAudit = remoteDetailClient
+    ? relayState.audit.filter(a => a.clientId === remoteDetailClient.clientId).slice(0, 20)
+    : [];
+  const remotePermText = (permissions: RemoteRelayClientView['permissions']): string => {
+    const parts: string[] = [];
+    if (permissions.read) parts.push(t('settings.remoteRelay.permRead'));
+    if (permissions.dispatch) parts.push(t('settings.remoteRelay.permDispatch'));
+    if (permissions.approve) parts.push(t('settings.remoteRelay.permApprove'));
+    return parts.length ? parts.join(' / ') : t('contacts.remoteDetailNoPerm');
+  };
+
+  const handleRemoteRevoke = async (clientId: string) => {
+    try {
+      const res = await api.post(`/api/remote-relay/clients/${encodeURIComponent(clientId)}/revoke`, {});
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok) {
+        const msg =
+          typeof data.error === 'string' && data.error
+            ? data.error
+            : t('contacts.remoteDetailRevokeFailed');
+        MessagePlugin.error(msg);
+        return;
+      }
+      if (data.state) applyRelaySnapshot(data.state);
+      notifyRemoteRelayChanged();
+      MessagePlugin.success(t('contacts.remoteDetailRevoked'));
+      setRemoteDetailId(null);
+    } catch {
+      MessagePlugin.error(t('contacts.remoteDetailRevokeFailed'));
+    }
+  };
 
   return (
     <div
@@ -712,6 +804,90 @@ export function ContactsPanel({
 
       {/* 列表区 */}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {/* 远程入口（批次 2，方案 §14.1）：联系人列表顶部的独立分组，与 Agent
+            好友列表分开 —— Agent 是「干活的」，远程端是「下指令的」。没有中继
+            配置且没有已配对远程端时整组不渲染，老界面零变化。 */}
+        {showRemoteGroup && (
+          <section className="mb-2 pt-1" data-contacts-remote-group>
+            <div className="mb-1 flex items-center justify-between gap-2 px-2">
+              <span className="flex items-center gap-1.5 text-caption" style={{ color: 'var(--tc-text-caption)' }}>
+                <Smartphone size={12} />
+                {t('contacts.remoteGroup')}
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpenRemoteRelay?.()}
+                className="flex items-center gap-1 text-caption"
+                style={{ color: 'var(--td-text-color-secondary)' }}
+                data-contacts-remote-status={relayState.status}
+                data-tip={t('contacts.remoteStatusTip')}
+                aria-label={t('contacts.remoteStatusTip')}
+              >
+                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: remoteStatusView.color }} />
+                {t(remoteStatusView.key)}
+              </button>
+            </div>
+            {visibleRemoteClients.length > 0 && (
+              <div className="flex flex-col gap-0.5">
+                {visibleRemoteClients.map(client => (
+                  <button
+                    key={client.clientId}
+                    type="button"
+                    onClick={() => setRemoteDetailId(client.clientId)}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[var(--tc-hover-chrome)]"
+                    data-remote-entry={client.clientId}
+                  >
+                    <span
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                      style={{ backgroundColor: 'var(--td-bg-color-secondarycontainer)' }}
+                    >
+                      <RemoteTypeIcon type={client.type} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate text-body" style={{ color: 'var(--td-text-color-primary)' }}>
+                          {client.name || client.clientId}
+                        </span>
+                        <span
+                          className="shrink-0 rounded px-1.5 py-0.5 text-caption"
+                          style={{
+                            backgroundColor: 'color-mix(in srgb, var(--td-brand-color) 12%, transparent)',
+                            color: 'var(--td-brand-color)',
+                          }}
+                        >
+                          {t('contacts.remoteBadge')}
+                        </span>
+                      </span>
+                      <span
+                        className="mt-0.5 flex items-center gap-1 text-caption"
+                        style={{ color: 'var(--td-text-color-secondary)' }}
+                      >
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{
+                            backgroundColor: client.online
+                              ? 'var(--td-success-color)'
+                              : 'var(--td-warning-color)',
+                          }}
+                        />
+                        <span className="truncate">
+                          {client.online
+                            ? t('contacts.remoteDetailOnline')
+                            : t('contacts.remoteDetailOffline')}
+                          {' · '}
+                          {remotePermText(client.permissions)}
+                          {' · '}
+                          {formatRelayTime(client.lastSeenAt)}
+                        </span>
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
         {/* A71：一条都没就绪时给一条提示。这是**新用户的第一屏** ——
             安装包里只有定义、没有任何 CLI，所以他看到的是整列灰点。
             不提示的话，用户会以为应用坏了，而不是"需要自己装"。
@@ -931,6 +1107,161 @@ export function ContactsPanel({
         <p>
           {t('contacts.hideAgentConfirm', { name: hideTarget?.name ?? '' })}
         </p>
+      </ConfirmDialog>
+
+      {/* 远程端详情（批次 2，方案 §14.1）：权限级、该远程端的操作记录、吊销。
+          权限开关（生成配对码时授予新远程端的默认权限）与全局审计在设置页
+          「远程访问」里，这里只做单远程端的查看与吊销。 */}
+      {remoteDetailClient && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ backgroundColor: 'var(--tc-mask-soft)' }}
+          onClick={() => setRemoteDetailId(null)}
+          data-remote-detail-overlay
+        >
+          <div
+            className="w-full max-w-md rounded-xl p-4"
+            style={{ backgroundColor: 'var(--td-bg-color-container)', border: '1px solid var(--tc-edge)' }}
+            onClick={e => e.stopPropagation()}
+            data-remote-detail={remoteDetailClient.clientId}
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <RemoteTypeIcon type={remoteDetailClient.type} />
+                <span className="truncate text-title" style={{ color: 'var(--td-text-color-primary)' }}>
+                  {remoteDetailClient.name || remoteDetailClient.clientId}
+                </span>
+                <span
+                  className="shrink-0 rounded px-1.5 py-0.5 text-caption"
+                  style={{
+                    backgroundColor: 'color-mix(in srgb, var(--td-brand-color) 12%, transparent)',
+                    color: 'var(--td-brand-color)',
+                  }}
+                >
+                  {t('contacts.remoteBadge')}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRemoteDetailId(null)}
+                aria-label={t('contacts.remoteDetailClose')}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
+                style={{ color: 'var(--td-text-color-secondary)' }}
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <div className="mb-2 flex flex-col gap-1 text-body" style={{ color: 'var(--td-text-color-secondary)' }}>
+              <div className="flex items-center gap-1.5">
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{
+                    backgroundColor: remoteDetailClient.online
+                      ? 'var(--td-success-color)'
+                      : 'var(--td-warning-color)',
+                  }}
+                />
+                <span>
+                  {remoteDetailClient.online
+                    ? t('contacts.remoteDetailOnline')
+                    : t('contacts.remoteDetailOffline')}
+                </span>
+                <span>
+                  {t('contacts.remoteDetailLastSeen', {
+                    time: formatRelayTime(remoteDetailClient.lastSeenAt),
+                  })}
+                </span>
+              </div>
+              <div>
+                {t('contacts.remoteDetailPermissions')}
+                {'：'}
+                <span style={{ color: 'var(--td-text-color-primary)' }}>
+                  {remotePermText(remoteDetailClient.permissions)}
+                </span>
+              </div>
+              <div>
+                {t('contacts.remoteDetailPairedAt', {
+                  time: formatRelayTime(remoteDetailClient.pairedAt),
+                })}
+              </div>
+            </div>
+
+            <div className="mb-2">
+              <div className="mb-1 text-caption" style={{ color: 'var(--tc-text-caption)' }}>
+                {t('contacts.remoteDetailAudit')}
+              </div>
+              {remoteDetailAudit.length === 0 ? (
+                <p className="tc-hint">{t('contacts.remoteDetailAuditEmpty')}</p>
+              ) : (
+                <div className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+                  {remoteDetailAudit.map((entry, index) => (
+                    <div
+                      key={`${entry.ts}-${index}`}
+                      className="flex items-start gap-2 rounded-lg px-2 py-1.5"
+                      style={{ backgroundColor: 'var(--td-bg-color-secondarycontainer)' }}
+                    >
+                      <span
+                        className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{
+                          backgroundColor: entry.ok ? 'var(--td-success-color)' : 'var(--td-error-color)',
+                        }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2">
+                          <code className="font-mono text-caption" style={{ color: 'var(--td-text-color-primary)' }}>
+                            {entry.command}
+                          </code>
+                          <span className="text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
+                            {formatRelayTime(entry.ts)}
+                          </span>
+                        </div>
+                        <div className="tc-hint break-all">{entry.summary}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              {onOpenRemoteRelay && (
+                <TcButton
+                  onClick={() => {
+                    setRemoteDetailId(null);
+                    onOpenRemoteRelay();
+                  }}
+                  data-remote-detail-settings
+                >
+                  {t('contacts.remoteDetailOpenSettings')}
+                </TcButton>
+              )}
+              <TcButton
+                intent="danger"
+                onClick={() => setRemoteRevokeTarget(remoteDetailClient.clientId)}
+                data-remote-detail-revoke
+              >
+                {t('contacts.remoteDetailRevoke')}
+              </TcButton>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={remoteRevokeTarget !== null}
+        title={t('contacts.remoteDetailRevoke')}
+        danger
+        confirmText={t('contacts.remoteDetailRevoke')}
+        cancelText={t('contacts.remoteDetailClose')}
+        onConfirm={() => {
+          const id = remoteRevokeTarget;
+          setRemoteRevokeTarget(null);
+          if (id) void handleRemoteRevoke(id);
+        }}
+        onCancel={() => setRemoteRevokeTarget(null)}
+      >
+        <p>{t('contacts.remoteDetailRevokeConfirm')}</p>
       </ConfirmDialog>
     </div>
   );

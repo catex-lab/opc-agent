@@ -93,6 +93,14 @@ export interface RelayPermissions {
   approve: boolean;
 }
 
+/** 中继转发命令帧时附带的来源远程端元数据（批次 2；OPC 写审计与二次权限校验用） */
+export interface RelayFrameFrom {
+  clientId: string;
+  name?: string;
+  type?: string;
+  permissions?: RelayPermissions;
+}
+
 export interface RelayFrame {
   v: number;
   id: string;
@@ -102,6 +110,7 @@ export interface RelayFrame {
   enc: null;
   payload: Record<string, unknown>;
   replyTo?: string;
+  from?: RelayFrameFrom;
 }
 
 export const OPC_HELLO_TYPE = 'opc.hello';
