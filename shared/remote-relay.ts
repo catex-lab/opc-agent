@@ -111,6 +111,9 @@ export interface RelayFrame {
   payload: Record<string, unknown>;
   replyTo?: string;
   from?: RelayFrameFrom;
+  /** 方案 §14.2 预留：多中继 / 多设备共用同一中继时区分来源 */
+  relayId?: string;
+  deviceId?: string;
 }
 
 export const OPC_HELLO_TYPE = 'opc.hello';

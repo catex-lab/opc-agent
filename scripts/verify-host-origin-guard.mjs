@@ -177,6 +177,29 @@ try {
     });
     ok(r.status === 401, '[1-11b] 无 token 时写路由 sdk-accounts → 401（fail-closed）', `${r.status} ${r.body}`);
   }
+  {
+    // 远程中继管理写路由：改配置 / 权限 / 配对码 / 吊销等同远程指挥权，无 token 一律 401
+    const rrWrites = [
+      { method: 'POST', url: '/api/remote-relay/relays', body: '{"url":"wss://relay.example.com"}' },
+      { method: 'PATCH', url: '/api/remote-relay/relays/rl_test1234', body: '{"enabled":true}' },
+      { method: 'DELETE', url: '/api/remote-relay/relays/rl_test1234' },
+      { method: 'POST', url: '/api/remote-relay/relays/rl_test1234/activate', body: '{}' },
+      { method: 'PUT', url: '/api/remote-relay/pair-permissions', body: '{"read":true,"dispatch":false,"approve":false}' },
+      { method: 'POST', url: '/api/remote-relay/pair-code', body: '{}' },
+      { method: 'POST', url: '/api/remote-relay/clients/rc_test/revoke', body: '{}' },
+    ];
+    for (const [i, w] of rrWrites.entries()) {
+      const r = await request(dp, {
+        method: w.method,
+        url: w.url,
+        headers: { 'content-type': 'application/json' },
+        body: w.body,
+      });
+      ok(r.status === 401, `[1-11c-${i}] 无 token 时中继写路由 ${w.method} ${w.url} → 401（fail-closed）`, `${r.status} ${r.body}`);
+    }
+    ok((await request(dp, { url: '/api/remote-relay/state' })).status === 200,
+      '[1-11c-read] 无 token 时中继只读 GET /api/remote-relay/state 保持放行');
+  }
   ok((await request(dp, { url: '/api/sessions' })).status === 200,
     '[1-12] 无 token 时只读 GET 仍放行（开发态可用性）');
   {

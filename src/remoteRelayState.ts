@@ -56,8 +56,16 @@ export interface RemoteRelayRelayView {
   name: string;
   url: string;
   enabled: boolean;
+  /** 主中继（登记提示 / 默认配对目标），不代表其它中继离线 */
   active: boolean;
+  status: RelayConnectionStatus;
+  detail?: string;
+  relayVersion?: string;
+  protocolVersion?: number;
+  nextRetryAt?: number;
+  keyProtection: 'encrypted' | 'plaintext' | 'none';
   deviceId: string;
+  registerCommand: string;
   createdAt: number;
 }
 
@@ -89,7 +97,13 @@ export interface RemoteRelayStateView {
   activeRelayId: string | null;
   clients: RemoteRelayClientView[];
   pairPermissions: RelayPermissionsView;
-  pairCode: { code: string; expiresAt: number; permissions: RelayPermissionsView } | null;
+  pairCode: {
+    code: string;
+    expiresAt: number;
+    permissions: RelayPermissionsView;
+    relayId?: string;
+    relayName?: string;
+  } | null;
   audit: RemoteRelayAuditView[];
   keyProtection: 'encrypted' | 'plaintext' | 'none';
   encryptionReady: boolean;
@@ -175,15 +189,27 @@ export function normalizeRemoteRelaySnapshot(raw: unknown): RemoteRelayStateView
       : null;
 
   const relays: RemoteRelayRelayView[] = Array.isArray(raw.relays)
-    ? raw.relays.filter(isRecord).map(r => ({
-        id: str(r.id),
-        name: str(r.name),
-        url: str(r.url),
-        enabled: r.enabled === true,
-        active: r.active === true,
-        deviceId: str(r.deviceId),
-        createdAt: num(r.createdAt),
-      }))
+    ? raw.relays.filter(isRecord).map(r => {
+        const statusRaw = str(r.status, r.enabled === true ? 'connecting' : 'disabled');
+        const protectionRaw = str(r.keyProtection, 'none');
+        return {
+          id: str(r.id),
+          name: str(r.name),
+          url: str(r.url),
+          enabled: r.enabled === true,
+          active: r.active === true,
+          status: (STATUSES as string[]).includes(statusRaw) ? (statusRaw as RelayConnectionStatus) : 'connecting',
+          ...(typeof r.detail === 'string' ? { detail: r.detail } : {}),
+          ...(typeof r.relayVersion === 'string' ? { relayVersion: r.relayVersion } : {}),
+          ...(typeof r.protocolVersion === 'number' ? { protocolVersion: r.protocolVersion } : {}),
+          ...(typeof r.nextRetryAt === 'number' ? { nextRetryAt: r.nextRetryAt } : {}),
+          keyProtection:
+            protectionRaw === 'encrypted' || protectionRaw === 'plaintext' ? protectionRaw : 'none',
+          deviceId: str(r.deviceId),
+          registerCommand: str(r.registerCommand),
+          createdAt: num(r.createdAt),
+        };
+      })
     : [];
 
   const clients: RemoteRelayClientView[] = Array.isArray(raw.clients)
@@ -222,6 +248,8 @@ export function normalizeRemoteRelaySnapshot(raw: unknown): RemoteRelayStateView
           code: pairCodeRaw.code,
           expiresAt: pairCodeRaw.expiresAt,
           permissions: permissionsOf(pairCodeRaw.permissions),
+          ...(typeof pairCodeRaw.relayId === 'string' ? { relayId: pairCodeRaw.relayId } : {}),
+          ...(typeof pairCodeRaw.relayName === 'string' ? { relayName: pairCodeRaw.relayName } : {}),
         }
       : null;
 

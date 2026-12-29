@@ -70,6 +70,8 @@ export interface ActiveRun {
 
 class RunHub {
   private runs = new Map<string, RunRecord>();
+  /** 全局事件订阅（远程中继事件推送用；不参与 replay，只收实时增量） */
+  private globalSubscribers = new Set<(event: RunEvent) => void>();
   private sweeper: NodeJS.Timeout;
 
   constructor() {
@@ -117,6 +119,19 @@ class RunHub {
         console.warn('[RunHub] 订阅者回调失败:', (err as Error)?.message);
       }
     }
+    for (const fn of [...this.globalSubscribers]) {
+      try {
+        fn(event);
+      } catch (err) {
+        console.warn('[RunHub] 全局订阅者回调失败:', (err as Error)?.message);
+      }
+    }
+  }
+
+  /** 订阅所有 run 的实时事件；返回退订函数（远程中继事件翻译器用） */
+  subscribeAll(fn: (event: RunEvent) => void): () => void {
+    this.globalSubscribers.add(fn);
+    return () => this.globalSubscribers.delete(fn);
   }
 
   /**

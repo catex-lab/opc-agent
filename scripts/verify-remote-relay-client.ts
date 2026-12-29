@@ -1,15 +1,18 @@
 /**
- * 远程中继客户端（批次 2）闸门：
+ * 远程中继客户端（批次 2 + 批次 3 / 多中继并行）闸门：
  *   1. 纯函数：中继地址校验（明文 ws:// 公网拒绝 / 本机允许 / https→wss 归一化）、
  *      配对码生成与摘要、设备身份签名可被中继验签、落盘规范化与审计裁剪、
  *      设备私钥加密与无密钥锁定、工作目录授权；
  *   2. RelayClient 单测（假 WebSocket）：首帧 opc.hello 签名、握手成功/失败、
  *      心跳 ping、中继 ping → pong、命令响应 replyTo、request 超时、指数退避重连；
+ *   2b. 事件桥单测：run.started / run.progress（脱敏+节流）/ run.finished /
+ *      approval.requested（按审批权限门控）/ agent.status（变化才发）；
  *   3. 本地联调（真中继 `relay/server.mjs` + 真 `RemoteRelayService`）：
- *      登记设备 → 长连接 → 配对码 → 远程端配对/换票据 → 白名单命令往返
- *      （agents.list / runs.active / run.status / chat.send / run.stop / ping）→
- *      权限不足拦截、批次 3 命令回 unsupported、重复 id 幂等、吊销即时生效、
- *      关开关断开、重新开启重连、审计不含消息正文、状态快照与版本协商；
+ *      登记设备 → 长连接 → 配对码 → 远程端配对/换票据 → 8 条白名单命令往返
+ *      （含 group.send / approval.respond）→ 事件帧经中继 /events 送达并按权限过滤 →
+ *      多中继并行（两条中继同时在线、各自配对/吊销、总开关与单条启停）→
+ *      权限不足拦截、重复 id 幂等、吊销即时生效、关开关断开、重新开启重连、
+ *      审计不含消息正文、状态快照与版本协商；
  *   4. 反向探针：临时放宽明文地址拦截（同目录副本），校验必须判红。
  *
  * 运行：npx tsx scripts/verify-remote-relay-client.ts
@@ -150,6 +153,9 @@ async function main(): Promise<void> {
   const storeMod = await import('../server/remote-relay/store.js');
   const clientMod = await import('../server/remote-relay/client.js');
   const serviceMod = await import('../server/remote-relay/service.js');
+  const eventsMod = await import('../server/remote-relay/events.js');
+  const runHubMod = await import('../server/run-hub.js');
+  const permissionMetaMod = await import('../server/agents/permissionMeta.js');
   const cryptoMod = await import('../server/credential-crypto.js');
   const dbMod = await import('../server/db.js');
   const relayMod = await import(pathToFileURL(path.join(ROOT, 'relay/server.mjs')).href);
@@ -439,8 +445,92 @@ async function main(): Promise<void> {
   failClient.stop();
   // 默认退避计算：1s 起步 ×2 上限 60s（通过不传 min/max 的实例间接验证：只检查选项默认常量不在这里断言）
 
+  // ── 2b. 事件桥单测（RunHub / 审批 → 精简事件帧） ─────────────────────────
+  console.log('\n[2b] 事件桥：run.* / approval.requested / agent.status（精简 + 脱敏 + 节流）');
+  const emitted: Array<Record<string, unknown>> = [];
+  let clock = 10_000;
+  let hasApprover = false;
+  const agentStatusFetch = (async (input: unknown) => {
+    if (String(input).endsWith('/api/agents')) {
+      return new Response(
+        JSON.stringify({
+          agents: [
+            { id: 'agent-a', name: 'A', status: { availability: 'ready' } },
+            { id: 'agent-b', name: 'B', status: { availability: 'needs-auth' } },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+  const bridge = new eventsMod.RemoteRelayEventBridge({
+    publish: f => emitted.push(f as unknown as Record<string, unknown>),
+    hasApprover: () => hasApprover,
+    baseUrl: () => 'http://127.0.0.1:1',
+    fetchImpl: agentStatusFetch,
+    now: () => clock,
+    randomUUID: () => `evt-${emitted.length + 1}`,
+    progressIntervalMs: 1000,
+    agentRefreshDebounceMs: 10_000,
+    log: () => undefined,
+  });
+  bridge.start();
+  ok(await waitFor(() => emitted.some(f => f.type === 'agent.status'), 1000), '首次刷新发出 agent.status 快照');
+  eq(
+    emitted.filter(f => f.type === 'agent.status').map(f => (f.payload as Record<string, unknown>).status),
+    ['online', 'needs_login'],
+    'agent.status 映射就绪 / 需登录'
+  );
+  const beforeApproval = emitted.length;
+  permissionMetaMod.recordPendingPermissionMeta({
+    requestId: 'req-no-approver', agentId: 'agent-a', toolName: 'Bash', sessionId: 's1',
+    at: clock, inputSummary: '读取 C:\\Users\\me\\secret.txt',
+  });
+  eq(emitted.length, beforeApproval, '没有任何审批权限远程端时不外发 approval.requested');
+  hasApprover = true;
+  permissionMetaMod.recordPendingPermissionMeta({
+    requestId: 'req-bridge-1', agentId: 'agent-a', toolName: 'Bash', sessionId: 's1',
+    at: clock, inputSummary: '读取 C:\\Users\\me\\secret.txt',
+  });
+  const approvalFrame = emitted.find(f => f.type === 'approval.requested');
+  ok(Boolean(approvalFrame), '有审批权限远程端时发出 approval.requested');
+  eq(
+    Object.keys((approvalFrame?.payload ?? {}) as Record<string, unknown>).sort(),
+    ['agentId', 'inputSummary', 'requestId', 'sessionId', 'toolName'],
+    'approval.requested 只含精简字段'
+  );
+  const approvalSummary = String((approvalFrame?.payload as Record<string, unknown> | undefined)?.inputSummary ?? '');
+  ok(approvalSummary.includes('[路径]') && !approvalSummary.includes('secret.txt'), 'approval.requested 输入摘要脱敏本地路径');
+
+  runHubMod.runHub.create('run-bridge-1');
+  runHubMod.publishRunEvent({ seq: 1, runId: 'run-bridge-1', type: 'run_start', sessionId: 's1', messageId: 'm1', agentId: 'agent-a' } as never);
+  const startedFrame = emitted.find(f => f.type === 'run.started');
+  eq(startedFrame?.payload, { runId: 'run-bridge-1', sessionId: 's1', agentId: 'agent-a', startedAt: clock }, 'run.started 只含精简元信息');
+  clock += 200;
+  runHubMod.publishRunEvent({ seq: 2, runId: 'run-bridge-1', type: 'block_delta', blockId: 'b1', channel: 'text', delta: '第一步\n读取 C:\\Users\\me\\secret.txt 完毕' } as never);
+  const progressFrames = () => emitted.filter(f => f.type === 'run.progress');
+  eq(progressFrames().length, 1, 'run.progress 首次发出');
+  const firstProgress = String((progressFrames()[0]?.payload as Record<string, unknown>).progress);
+  ok(firstProgress.includes('[路径]') && !firstProgress.includes('secret.txt') && firstProgress.length <= 200,
+    'run.progress 只留一行、路径脱敏且 ≤200 字', firstProgress);
+  clock += 100;
+  runHubMod.publishRunEvent({ seq: 3, runId: 'run-bridge-1', type: 'block_delta', blockId: 'b1', channel: 'text', delta: '节流窗口内的另一行' } as never);
+  eq(progressFrames().length, 1, 'run.progress 在节流窗口内不重复发');
+  clock += 2000;
+  runHubMod.publishRunEvent({ seq: 4, runId: 'run-bridge-1', type: 'block_delta', blockId: 'b1', channel: 'text', delta: '第二步' } as never);
+  eq(progressFrames().length, 2, '超过节流窗口后再发 run.progress');
+  runHubMod.publishRunEvent({ seq: 5, runId: 'run-bridge-1', type: 'run_end', status: 'ok', durationMs: 300 } as never);
+  const finishedFrame = emitted.find(f => f.type === 'run.finished');
+  eq((finishedFrame?.payload as Record<string, unknown> | undefined)?.status, 'ok', 'run.finished 带最终状态');
+  eq((finishedFrame?.payload as Record<string, unknown> | undefined)?.durationMs, 300, 'run.finished 带耗时');
+  ok(emitted.every(f => f.kind === 'event' && f.v === 1 && f.enc === null && typeof f.id === 'string'),
+    '所有事件帧 kind=event / v=1 / enc=null / id 唯一');
+  ok(!JSON.stringify(emitted).includes('第一步\\n读取'), '事件帧不转发 SSE 原帧');
+  bridge.stop();
+
   // ── 3. 本地联调：真中继 + 真服务 ─────────────────────────────────────────
-  console.log('\n[3] 本地联调：真中继 + RemoteRelayService（配对 / 命令往返 / 权限 / 吊销 / 开关）');
+  console.log('\n[3] 本地联调：真中继 + RemoteRelayService（配对 / 命令往返 / 事件 / 多中继并行 / 权限 / 吊销 / 开关）');
 
   const relay = await createRelayServer({
     port: 0,
@@ -511,6 +601,21 @@ async function main(): Promise<void> {
       });
       return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
     }
+    if (u.pathname === '/api/group-chat' && method === 'POST') {
+      const b = (body ?? {}) as Record<string, unknown>;
+      const sid = typeof b.sessionId === 'string' ? b.sessionId : 'sess-group-1';
+      const members = Array.isArray(b.agentIds) ? (b.agentIds as string[]) : [];
+      const stream = new ReadableStream({
+        start(controller) {
+          const enc = new TextEncoder();
+          controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'group_init', sessionId: sid, orchestration: b.orchestration, members })}\n\n`));
+          controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'run_start', runId: 'run-group-1', sessionId: sid, messageId: 'mg1', agentId: members[0] ?? 'agent-a' })}\n\n`));
+          controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'block_delta', blockId: 'bg1', channel: 'text', delta: '不该被读到的后续群聊帧' })}\n\n`));
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }
     return json(404, { error: `unhandled ${method} ${u.pathname}` });
   };
   const fakeFetch = (async (input: unknown, init?: RequestInit) => {
@@ -540,6 +645,9 @@ async function main(): Promise<void> {
     { seq: 5, runId: 'run-1', type: 'run_end', status: 'ok', durationMs: 1200 },
   ];
   const stoppedRunIds: string[] = [];
+  const approvalLedger = new Map<string, string>();
+  const pendingApprovals = new Set(['req-allow-1', 'req-deny-1', 'req-no-approve']);
+  const approvalDecisions: Array<{ requestId: string; decision: string }> = [];
 
   const svc = new serviceMod.RemoteRelayService({
     store: new storeMod.RemoteRelayStore({ file: path.join(DATA_ROOT, 'service.json') }),
@@ -551,6 +659,14 @@ async function main(): Promise<void> {
       return runId === 'run-active-1';
     },
     isWorkspaceAllowed: serviceMod.defaultWorkspaceAllowed,
+    respondPermission: (requestId: string, decision: { behavior: string }) => {
+      if (!pendingApprovals.has(requestId) || approvalLedger.has(requestId)) return null;
+      approvalLedger.set(requestId, decision.behavior);
+      approvalDecisions.push({ requestId, decision: decision.behavior });
+      return 'agent-a';
+    },
+    permissionRequestStatus: (requestId: string) =>
+      requestId === 'req-interrupted' ? 'interrupted' : (approvalLedger.get(requestId) ?? null),
     log: () => undefined,
   });
   svc.setPort(1);
@@ -692,9 +808,13 @@ async function main(): Promise<void> {
   eq(clientAView?.online, true, '刚配对/活跃的远程端在线');
   eq(clientAView?.revokedAt, null, '未吊销');
 
-  const sendCommand = async (ticket: string, frame: { id?: string; type: string; payload?: Record<string, unknown> }) => {
+  const sendCommandTo = async (
+    baseUrl: string,
+    ticket: string,
+    frame: { id?: string; type: string; payload?: Record<string, unknown> }
+  ) => {
     const id = frame.id ?? crypto.randomUUID();
-    const res = await fetch(`${relayUrl}/command`, {
+    const res = await fetch(`${baseUrl}/command`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ticket}` },
       body: JSON.stringify({ v: 1, id, kind: 'command', type: frame.type, ts: Date.now(), enc: null, payload: frame.payload ?? {} }),
@@ -702,6 +822,8 @@ async function main(): Promise<void> {
     const body = (await res.json()) as { payload?: Record<string, unknown> } & Record<string, unknown>;
     return { status: res.status, id, payload: body.payload ?? body, raw: body };
   };
+  const sendCommand = (ticket: string, frame: { id?: string; type: string; payload?: Record<string, unknown> }) =>
+    sendCommandTo(relayUrl, ticket, frame);
 
   // ping
   const pingRes = await sendCommand(ticketA, { type: 'ping' });
@@ -802,11 +924,32 @@ async function main(): Promise<void> {
   const cwdCreate = localCalls.slice(callsBeforeCwd).find(c => c.path === '/api/sessions' && c.method === 'POST');
   eq((cwdCreate?.body as Record<string, unknown>)?.cwd, allowedDir, '已授权 cwd 透传给建会话请求');
 
-  // 批次 3 命令显式 unsupported
-  const groupRes = await sendCommand(ticketA, { type: 'group.send', payload: { groupId: 'g1', message: 'hi' } });
-  eq(groupRes.payload.ok, false, 'group.send 批次 2 返回 ok=false');
-  eq(groupRes.payload.error, 'unsupported', 'group.send 批次 2 返回 unsupported');
-  ok(String(groupRes.payload.message).includes('批次 3'), 'group.send 说明将在批次 3 提供');
+  // 批次 3：group.send（POST /api/group-chat，异步返回 sessionId + runId）
+  const callsBeforeGroup = localCalls.length;
+  const groupRes = await sendCommand(ticketA, {
+    type: 'group.send',
+    payload: { memberIds: ['agent-a', 'agent-busy', 'agent-a'], message: '群聊派活正文', mode: 'broadcast' },
+  });
+  eq(groupRes.status, 200, 'group.send HTTP 200');
+  eq(groupRes.payload.ok, true, 'group.send 响应 ok=true');
+  eq(groupRes.payload.sessionId, 'sess-group-1', 'group.send 返回 group_init 的 sessionId');
+  eq(groupRes.payload.runId, 'run-group-1', 'group.send 返回首条 run_start 的 runId');
+  eq(groupRes.payload.mode, 'broadcast', 'group.send 回显编排模式');
+  eq(groupRes.payload.title, '远程 · 测试 Muse', 'group.send 新群标题带远程前缀');
+  eq(groupRes.payload.async, true, 'group.send 为异步模型');
+  const groupCall = localCalls.slice(callsBeforeGroup).find(c => c.path === '/api/group-chat' && c.method === 'POST');
+  eq((groupCall?.body as Record<string, unknown>)?.agentIds, ['agent-a', 'agent-busy'], 'group.send 成员去重后透传 agentIds');
+  eq((groupCall?.body as Record<string, unknown>)?.orchestration, 'broadcast', 'group.send 透传编排模式');
+  eq((groupCall?.body as Record<string, unknown>)?.title, '远程 · 测试 Muse', 'group.send 透传标题');
+  const groupBadMode = await sendCommand(ticketA, { type: 'group.send', payload: { memberIds: ['agent-a'], message: 'hi', mode: 'nope' } });
+  eq(groupBadMode.payload.error, 'invalid_payload', 'group.send 非法模式回 invalid_payload');
+  const groupNoMembers = await sendCommand(ticketA, { type: 'group.send', payload: { message: 'hi' } });
+  eq(groupNoMembers.payload.error, 'invalid_payload', 'group.send 空成员回 invalid_payload');
+  const groupBadCwd = await sendCommand(ticketA, {
+    type: 'group.send',
+    payload: { memberIds: ['agent-a'], message: 'hi', cwd: otherDir },
+  });
+  eq(groupBadCwd.payload.error, 'invalid_payload', 'group.send 未授权 cwd 回 invalid_payload');
 
   // 重复 id 幂等（中继缓存 + OPC 本地 processed 缓存）
   const dupId = 'dup-ping-1';
@@ -868,7 +1011,7 @@ async function main(): Promise<void> {
   eq(localDenied.ok, false, 'OPC 本地二次权限校验拦截越权命令');
   eq(localDenied.error, 'forbidden_command', '本地拦截错误码 forbidden_command');
 
-  // 远程端 C（3D 办公室）：approve 权限 → approval.respond 在批次 2 回 unsupported
+  // 远程端 C（3D 办公室）：approve 权限 → approval.respond（批次 3，与 A228 共用出口）
   svc.setPairPermissions({ read: true, dispatch: false, approve: true });
   const codeC = await svc.createPairCode();
   ok(codeC.ok, '审批权限下生成第三个配对码');
@@ -882,15 +1025,134 @@ async function main(): Promise<void> {
   eq(pairC.status, 200, '远程端 C 配对成功');
   eq(pairCBody.permissions, { read: true, dispatch: false, approve: true }, '远程端 C 权限 = read+approve');
   const ticketC = String(((await (await fetch(`${relayUrl}/session`, { method: 'POST', headers: { Authorization: `Bearer ${String(pairCBody.accessToken)}` } })).json()) as { ticket?: string }).ticket);
-  const approvalRes = await sendCommand(ticketC, {
-    type: 'approval.respond',
-    payload: { requestId: 'req-1', decision: 'allow' },
-  });
-  eq(approvalRes.payload.ok, false, 'approval.respond 批次 2 返回 ok=false');
-  eq(approvalRes.payload.error, 'unsupported', 'approval.respond 批次 2 返回 unsupported');
-  ok(String(approvalRes.payload.message).includes('批次 3'), 'approval.respond 说明将在批次 3 提供');
   ok(await waitFor(() => svc.snapshot().clients.length >= 3, 2000), '三个远程端都进入本地名单');
   eq(svc.snapshot().clients.find(c => c.clientId === String(pairCBody.clientId))?.type, 'office', '本地名单记录办公室类型');
+
+  const approvalAllow = await sendCommand(ticketC, {
+    type: 'approval.respond',
+    payload: { requestId: 'req-allow-1', decision: 'allow' },
+  });
+  eq(approvalAllow.status, 200, 'approval.respond HTTP 200');
+  eq(approvalAllow.payload.ok, true, 'approval.respond allow 成功');
+  eq(approvalAllow.payload.requestId, 'req-allow-1', 'approval.respond 回显 requestId');
+  eq(approvalAllow.payload.decision, 'allow', 'approval.respond 回显决策 allow');
+  eq(approvalAllow.payload.agentId, 'agent-a', 'approval.respond 回显审批所属 agentId');
+  eq(approvalDecisions, [{ requestId: 'req-allow-1', decision: 'allow' }], '审批答复走同一出口（respondPermissionAnywhere）');
+  const approvalDeny = await sendCommand(ticketC, {
+    type: 'approval.respond',
+    payload: { requestId: 'req-deny-1', allow: false },
+  });
+  eq(approvalDeny.payload.ok, true, 'approval.respond allow=false 等价 deny');
+  eq(approvalDeny.payload.decision, 'deny', 'approval.respond allow=false 回显 deny');
+  eq(approvalLedger.get('req-deny-1'), 'deny', 'deny 决策落入审批台账');
+  const approvalDup = await sendCommand(ticketC, {
+    type: 'approval.respond',
+    payload: { requestId: 'req-allow-1', decision: 'deny' },
+  });
+  eq(approvalDup.payload.ok, false, '重复审批答复失败');
+  eq(approvalDup.payload.error, 'already_processed', '重复审批答复回 already_processed（先到先得）');
+  eq(approvalDecisions.length, 2, '重复答复不二次调用审批出口');
+  const approvalInterrupted = await sendCommand(ticketC, {
+    type: 'approval.respond',
+    payload: { requestId: 'req-interrupted', decision: 'allow' },
+  });
+  eq(approvalInterrupted.payload.error, 'already_processed', '重启失效的审批回 already_processed');
+  ok(String(approvalInterrupted.payload.message).includes('重启'), '重启失效审批的文案说明需重新发起任务');
+  const approvalNotFound = await sendCommand(ticketC, {
+    type: 'approval.respond',
+    payload: { requestId: 'req-unknown', decision: 'allow' },
+  });
+  eq(approvalNotFound.payload.error, 'not_found', '不存在的审批请求回 not_found');
+  const approvalBadDecision = await sendCommand(ticketC, {
+    type: 'approval.respond',
+    payload: { requestId: 'req-allow-1', decision: 'maybe' },
+  });
+  eq(approvalBadDecision.payload.error, 'invalid_payload', '非法 decision 回 invalid_payload');
+  const approvalNoRequestId = await sendCommand(ticketC, { type: 'approval.respond', payload: {} });
+  eq(approvalNoRequestId.payload.error, 'invalid_payload', '缺 requestId 回 invalid_payload');
+  const approvalNoPerm = await sendCommand(ticketA, {
+    type: 'approval.respond',
+    payload: { requestId: 'req-no-approve', decision: 'allow' },
+  });
+  eq(approvalNoPerm.status, 403, '无 approve 权限的远程端审批被中继拦截（403）');
+  eq(approvalNoPerm.payload.error, 'forbidden_command', '中继拒绝码 forbidden_command');
+  const localApprovalDenied = await svcAny.handleCommand({
+    v: 1,
+    id: 'local-approval-denied-1',
+    kind: 'command',
+    type: 'approval.respond',
+    ts: Date.now(),
+    enc: null,
+    payload: { requestId: 'req-no-approve', decision: 'allow' },
+    from: { clientId: clientAId, name: '测试 Muse', type: 'muse', permissions: { read: true, dispatch: true, approve: false } },
+  });
+  eq(localApprovalDenied.ok, false, 'OPC 本地二次权限校验拦截越权审批');
+  eq(localApprovalDenied.error, 'forbidden_command', '本地越权审批错误码 forbidden_command');
+
+  // 事件帧经真中继 /events 送达并按权限过滤（不转发 SSE 原帧）
+  const fetchEvents = async (ticket: string, after: number, waitMs = 0) => {
+    const res = await fetch(`${relayUrl}/events?after=${after}&wait=${waitMs}`, {
+      headers: { Authorization: `Bearer ${ticket}` },
+    });
+    const body = (await res.json()) as {
+      events?: Array<{ seq: number; frame: Record<string, unknown> }>;
+      nextSeq?: number;
+    };
+    return { status: res.status, body };
+  };
+  const eventStart = await fetchEvents(ticketC, 0);
+  eq(eventStart.status, 200, '审批端可拉取 /events');
+  const afterSeq = eventStart.body.nextSeq ?? 0;
+  // 触发 agent 状态变化（agent-c 从 needs_login → busy），经真中继送达
+  runHubMod.runHub.create('run-status-e2e-1');
+  runHubMod.publishRunEvent({ seq: 1, runId: 'run-status-e2e-1', type: 'run_start', sessionId: 'sess-1', messageId: 'ms1', agentId: 'agent-c' } as never);
+  const statusChanged = await waitFor(async () => {
+    const snap = await fetchEvents(ticketB, 0);
+    return snap.body.events?.some(e => e.frame.type === 'agent.status' && (e.frame.payload as Record<string, unknown>)?.agentId === 'agent-c' && (e.frame.payload as Record<string, unknown>)?.status === 'busy');
+  }, 5000, 'agent.status 变化送达');
+  ok(statusChanged, 'agent.status 变化经真中继送达远程端');
+  runHubMod.publishRunEvent({ seq: 2, runId: 'run-status-e2e-1', type: 'run_end', status: 'ok' } as never);
+  runHubMod.runHub.create('run-e2e-1');
+  runHubMod.publishRunEvent({ seq: 1, runId: 'run-e2e-1', type: 'run_start', sessionId: 'sess-1', messageId: 'm1', agentId: 'agent-a' } as never);
+  runHubMod.publishRunEvent({ seq: 2, runId: 'run-e2e-1', type: 'block_delta', blockId: 'be1', channel: 'text', delta: '进度：读取 C:\\Users\\me\\secret.txt 完成' } as never);
+  runHubMod.publishRunEvent({ seq: 3, runId: 'run-e2e-1', type: 'run_end', status: 'ok', durationMs: 88 } as never);
+  permissionMetaMod.recordPendingPermissionMeta({
+    requestId: 'req-e2e-1', agentId: 'agent-a', toolName: 'Bash', sessionId: 'sess-1',
+    at: Date.now(), inputSummary: '读取 C:\\Users\\me\\secret.txt',
+  });
+  const delivered = await waitFor(async () => {
+    const snap = await fetchEvents(ticketC, afterSeq);
+    const types = new Set((snap.body.events ?? []).map(e => e.frame.type));
+    return ['run.started', 'run.progress', 'run.finished', 'approval.requested'].every(t => types.has(t));
+  }, 5000, '事件帧经中继送达');
+  ok(delivered, 'run.* / approval.requested 四类事件帧经真中继送达审批端');
+  const eventSnapC = await fetchEvents(ticketC, afterSeq);
+  const framesC = (eventSnapC.body.events ?? []).map(e => e.frame);
+  const eventOf = (type: string) => framesC.find(f => f.type === type);
+  ok(framesC.every(f => f.kind === 'event' && f.v === 1 && f.enc === null && f.relayId === relayId && f.deviceId === activeRelay!.deviceId),
+    '事件帧带 kind=event / v=1 / enc=null / relayId / deviceId');
+  const startedPayload = framesC.find(f => f.type === 'run.started' && (f.payload as Record<string, unknown>)?.runId === 'run-e2e-1')?.payload as Record<string, unknown> | undefined;
+  eq(Object.keys(startedPayload ?? {}).sort(), ['agentId', 'runId', 'sessionId', 'startedAt'], 'run.started 只含精简元信息');
+  eq(startedPayload?.runId, 'run-e2e-1', 'run.started 带 runId');
+  eq(startedPayload?.agentId, 'agent-a', 'run.started 带 agentId');
+  const progressPayload = eventOf('run.progress')?.payload as Record<string, unknown> | undefined;
+  ok(typeof progressPayload?.progress === 'string' && progressPayload.progress.includes('[路径]') && !String(progressPayload.progress).includes('secret.txt'),
+    'run.progress 进度经中继送达且路径脱敏', JSON.stringify(progressPayload));
+  eq((eventOf('run.finished')?.payload as Record<string, unknown> | undefined)?.status, 'ok', 'run.finished 状态经中继送达');
+  eq(Object.keys((eventOf('approval.requested')?.payload ?? {}) as Record<string, unknown>).sort(),
+    ['agentId', 'inputSummary', 'requestId', 'sessionId', 'toolName'], 'approval.requested 只含精简字段');
+  ok(!JSON.stringify(framesC).includes('secret.txt') && !JSON.stringify(framesC).includes('\n'),
+    '经中继的事件帧不含本地路径或 SSE 原帧换行正文');
+  ok(typeof progressPayload?.progress === 'string' && !progressPayload.progress.includes('\n') && progressPayload.progress.length <= 200,
+    'run.progress 只取最后一行且 ≤200 字');
+  const eventSnapA = await fetchEvents(ticketA, afterSeq);
+  const eventSnapB = await fetchEvents(ticketB, afterSeq);
+  ok(!(eventSnapA.body.events ?? []).some(e => e.frame.type === 'approval.requested'),
+    '无 approve 权限的远程端 A 收不到 approval.requested');
+  ok(!(eventSnapB.body.events ?? []).some(e => e.frame.type === 'approval.requested'),
+    '只读远程端 B 收不到 approval.requested');
+  ok((eventSnapB.body.events ?? []).some(e => e.frame.type === 'run.started'),
+    '只读远程端 B 仍能收到 run.started');
 
   // 审计：命令与摘要，不含消息正文 / 令牌
   const snapAudit = svc.snapshot();
@@ -952,6 +1214,99 @@ async function main(): Promise<void> {
   ok(rejected, '未登记设备连接被中继拒绝并进入错误/重连状态');
   ok(String(svc2.snapshot().detail).includes('登记'), '未登记设备的错误原因提示去登记公钥', `detail=${svc2.snapshot().detail}`);
   svc2.stop();
+
+  // ── 3b. 多中继并行：两条真中继同时在线 / 逐条启停 / 总开关 / 独立配对与吊销 ──
+  console.log('\n[3b] 多中继并行：两条真中继同时在线 / 逐条启停 / 总开关 / 独立配对与吊销');
+  const relayB = await createRelayServer({
+    port: 0,
+    host: '127.0.0.1',
+    adminToken: 'gate-admin-token-second-0987654321',
+    dataDir: path.join(DATA_ROOT, 'relay-second'),
+    log: () => undefined,
+  });
+  const createdSecond = svc.createRelay({ name: '第二条真中继', url: relayB.url, enabled: false });
+  ok(createdSecond.ok, '创建第二条真中继配置');
+  if (!createdSecond.ok) throw new Error(createdSecond.error);
+  const secondRelayId = createdSecond.relayId;
+  const secondProfile = svc.getStore().getRelay(secondRelayId);
+  ok(Boolean(secondProfile) && secondProfile!.deviceId !== activeRelay!.deviceId, '两条中继各自持有独立设备身份');
+  const regB = await fetch(`${relayB.url}/devices`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer gate-admin-token-second-0987654321' },
+    body: JSON.stringify({ deviceId: secondProfile!.deviceId, publicKey: secondProfile!.publicKey, name: 'OPC 第二测试机' }),
+  });
+  eq(regB.status, 200, '第二条中继登记独立设备公钥成功');
+  ok(svc.updateRelay(secondRelayId, { enabled: true }).ok, '启用第二条中继');
+  const bothConnected = await waitFor(() =>
+    Boolean(relay.hub.getOpc(activeRelay!.deviceId)) && Boolean(relayB.hub.getOpc(secondProfile!.deviceId)) &&
+    svc.snapshot().relays.filter(r => r.status === 'connected').length === 2, 6000, '双中继同时在线');
+  ok(bothConnected, '两条真中继同时在线（多中继并行）',
+    `relays=${JSON.stringify(svc.snapshot().relays.map(r => [r.name, r.status]))}`);
+  const snapTwo = svc.snapshot();
+  eq(snapTwo.relays.length, 2, '快照 relays 包含两条中继');
+  eq(snapTwo.relays.filter(r => r.status === 'connected').length, 2, '两条中继状态均为 connected');
+  eq(snapTwo.status, 'connected', '聚合状态为 connected');
+  ok(String(snapTwo.detail).includes('2/2'), '聚合文案显示 2/2 已连接');
+  ok(snapTwo.relays.every(r => r.registerCommand.includes(r.deviceId)) &&
+    snapTwo.relays[0].registerCommand !== snapTwo.relays[1].registerCommand,
+    '每条中继给出各自的登记命令');
+
+  // 分别生成配对码：各自绑定到目标中继
+  svc.setPairPermissions({ read: true, dispatch: true, approve: true });
+  const pairCodeMain = await svc.createPairCode(relayId);
+  const pairCodeSecond = await svc.createPairCode(secondRelayId);
+  ok(pairCodeMain.ok && pairCodeSecond.ok, '两条中继各自生成配对码');
+  if (!pairCodeMain.ok || !pairCodeSecond.ok) throw new Error('配对码生成失败');
+  eq(pairCodeMain.relayId, relayId, '配对码绑定主中继');
+  eq(pairCodeSecond.relayId, secondRelayId, '配对码绑定第二条中继');
+  eq(svc.snapshot().pairCode?.relayId, secondRelayId, '快照待用配对码指向最近生成的目标中继');
+  const pairSecond = await fetch(`${relayB.url}/pair`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: pairCodeSecond.code, clientName: '第二中继手机', clientType: 'muse' }),
+  });
+  const pairSecondBody = (await pairSecond.json()) as Record<string, unknown>;
+  eq(pairSecond.status, 200, '远程端在第二中继配对成功');
+  eq(pairSecondBody.deviceId, secondProfile!.deviceId, '第二中继把远程端绑定到第二条设备');
+  const ticketSecond = String(((await (await fetch(`${relayB.url}/session`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${String(pairSecondBody.accessToken)}` },
+  })).json()) as { ticket?: string }).ticket);
+  ok(await waitFor(() => svc.snapshot().clients.some(c => c.clientId === String(pairSecondBody.clientId) && c.relayId === secondRelayId), 3000),
+    'pair.created 事件把远程端归入第二条中继');
+  const pingSecond = await sendCommandTo(relayB.url, ticketSecond, { type: 'ping' });
+  eq(pingSecond.status, 200, '第二条中继的命令往返成功');
+  eq(pingSecond.payload.ok, true, '第二条中继 ping ok=true');
+  ok(await waitFor(() => svc.snapshot().relays.every(r => r.status === 'connected'), 3000), '两条中继仍同时在线');
+
+  // 单条启停：关第二条不影响第一条
+  ok(svc.updateRelay(secondRelayId, { enabled: false }).ok, '仅关闭第二条中继');
+  ok(await waitFor(() => !relayB.hub.getOpc(secondProfile!.deviceId) && Boolean(relay.hub.getOpc(activeRelay!.deviceId)), 3000),
+    '第二条断开而第一条仍在线');
+  eq(svc.snapshot().enabled, true, '总开关仍为 true（第一条在线）');
+  eq(svc.snapshot().relays.find(r => r.id === secondRelayId)?.status, 'disabled', '第二条状态 disabled');
+  eq(svc.snapshot().relays.find(r => r.id === relayId)?.status, 'connected', '第一条状态 connected');
+
+  // 总开关一次断开 / 重连全部
+  ok(svc.setAllEnabled(false).ok, '总开关关闭全部中继');
+  ok(await waitFor(() => !relay.hub.getOpc(activeRelay!.deviceId) && !relayB.hub.getOpc(secondProfile!.deviceId), 3000),
+    '总开关关闭后两条中继都断开');
+  eq(svc.snapshot().enabled, false, '总开关关闭后快照 enabled=false');
+  eq(svc.snapshot().status, 'disabled', '总开关关闭后聚合状态 disabled');
+  ok(svc.setAllEnabled(true).ok, '总开关重新打开全部中继');
+  ok(await waitFor(() => svc.snapshot().relays.filter(r => r.status === 'connected').length === 2, 6000),
+    '总开关重新打开后两条中继都重连成功');
+
+  // 逐条吊销只影响对应中继的远程端
+  const revokeSecond = await svc.revokeClient(String(pairSecondBody.clientId));
+  ok(revokeSecond.ok, '吊销第二条中继的远程端', JSON.stringify(revokeSecond));
+  eq((await sendCommandTo(relayB.url, ticketSecond, { type: 'ping' })).status, 401, '第二条中继旧票据立即失效');
+  eq((await sendCommand(ticketC, { type: 'ping' })).status, 200, '第一条中继的远程端 C 不受影响');
+
+  ok(svc.deleteRelay(secondRelayId).ok, '删除第二条中继配置');
+  eq(svc.snapshot().relays.length, 1, '删除后仅剩第一条中继');
+  eq(svc.snapshot().status, 'connected', '第一条中继仍在线');
+  await relayB.close();
 
   // 关闭中继后：状态进入重连，错误人话；stop 后不再连接
   svc.stop();

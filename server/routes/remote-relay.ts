@@ -162,14 +162,42 @@ export function registerRemoteRelayRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/remote-relay/pair-code', async (_req: Request, res: Response) => {
+  app.put('/api/remote-relay/enabled', (req: Request, res: Response) => {
     try {
-      const r = await svc().createPairCode();
+      const body = bodyOf(req);
+      if (typeof body.enabled !== 'boolean') {
+        res.status(400).json({ error: 'enabled 只能是布尔值' });
+        return;
+      }
+      const r = svc().setAllEnabled(body.enabled);
+      if (!r.ok) {
+        res.status(400).json({ error: r.error });
+        return;
+      }
+      res.json({ ok: true, state: svc().snapshot() });
+    } catch (error) {
+      console.error('[RemoteRelay] set all enabled error:', (error as Error)?.message);
+      res.status(500).json({ error: '切换远程访问总开关失败' });
+    }
+  });
+
+  app.post('/api/remote-relay/pair-code', async (req: Request, res: Response) => {
+    try {
+      const body = bodyOf(req);
+      const relayId = typeof body.relayId === 'string' && body.relayId.trim() ? body.relayId.trim() : undefined;
+      const r = await svc().createPairCode(relayId);
       if (!r.ok) {
         res.status(409).json({ error: r.error });
         return;
       }
-      res.json({ ok: true, code: r.code, expiresAt: r.expiresAt, permissions: r.permissions });
+      res.json({
+        ok: true,
+        code: r.code,
+        expiresAt: r.expiresAt,
+        permissions: r.permissions,
+        relayId: r.relayId,
+        relayName: r.relayName,
+      });
     } catch (error) {
       console.error('[RemoteRelay] pair code error:', (error as Error)?.message);
       res.status(500).json({ error: '生成配对码失败' });

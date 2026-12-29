@@ -61,9 +61,17 @@ const pending = new Map<string, PendingPermissionMeta>();
  * 没注册 = 纯记录，行为与 A228 之前完全一致。
  */
 let observer: ((meta: PendingPermissionMeta) => void) | null = null;
+/** 附加观察者（远程中继事件推送）：与主 observer 并存，互不顶替 */
+const listeners = new Set<(meta: PendingPermissionMeta) => void>();
 
 export function setPendingPermissionObserver(fn: ((meta: PendingPermissionMeta) => void) | null): void {
   observer = fn;
+}
+
+/** 注册一个不顶替 A228 通知钩子的待授权观察者，返回退订函数 */
+export function addPendingPermissionListener(fn: (meta: PendingPermissionMeta) => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
 }
 
 /**
@@ -82,6 +90,13 @@ export function recordPendingPermissionMeta(meta: PendingPermissionMeta): void {
     observer?.(pending.get(meta.requestId)!);
   } catch {
     /* 观察者（通知）失败不影响权限链本身 */
+  }
+  for (const fn of [...listeners]) {
+    try {
+      fn(pending.get(meta.requestId)!);
+    } catch {
+      /* 同上：旁路观察者失败不影响权限链 */
+    }
   }
 }
 

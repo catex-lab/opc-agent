@@ -89,7 +89,7 @@ export class RelayHub {
    * OPC 上报一条事件 → 分配 seq、入环、唤醒等待者、推给 /client 连接。
    * 返回带 seq 的记录；非法事件类型返回 null（由调用方回错）。
    */
-  publishEvent(deviceId, { type, payload, id, ts }) {
+  publishEvent(deviceId, { type, payload, id, ts, relayId }) {
     if (!PROTOCOL.events.includes(type)) return null;
     const ring = this.#ensureRing(deviceId);
     ring.seq += 1;
@@ -101,6 +101,9 @@ export class RelayHub {
       ts: ts ?? this.now(),
       enc: null,
       payload: payload ?? {},
+      // §14.2 多中继归属：让 3D 办公室区分事件来自哪条中继 / 哪台 OPC 设备
+      ...(typeof relayId === 'string' && relayId ? { relayId } : {}),
+      deviceId,
     };
     const record = { seq: ring.seq, frame };
     ring.events.push(record);

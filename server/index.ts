@@ -379,7 +379,10 @@ function isDangerousWritePath(pathname: string): boolean {
     // 与 agent-credentials 同属「改写凭据 / 拉起进程」这一档。
     pathname.startsWith('/sdk-accounts/') ||
     pathname === '/workbuddy/clean-channel-endpoint' ||
-    /^\/agents\/[^/]+\/logout$/.test(pathname)
+    /^\/agents\/[^/]+\/logout$/.test(pathname) ||
+    // 远程中继管理写路由：改中继配置/权限/配对码/吊销都会影响远程指挥权，
+    // 无 token 的开发态下必须 fail-closed（只读 GET /remote-relay/state 不受影响）。
+    pathname.startsWith('/remote-relay/')
   );
 }
 app.use('/api', (req, res, next) => {

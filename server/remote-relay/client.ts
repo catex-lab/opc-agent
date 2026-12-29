@@ -213,6 +213,15 @@ export class RelayClient {
     });
   }
 
+  /**
+   * 向中继推送一条事件帧（方案 §5.3）。
+   * 未认证/已断开时静默丢弃，绝不缓存或重发——远程端离线时只保留最近状态快照。
+   */
+  sendEvent(frame: RelayFrame): boolean {
+    if (!this.isConnected()) return false;
+    return this.sendFrame(frame);
+  }
+
   private connect(): void {
     if (this.stopped) return;
     this.clearTimers();

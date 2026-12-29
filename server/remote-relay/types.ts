@@ -6,7 +6,7 @@
  */
 import type { RelayPermissions } from '../../shared/remote-relay.js';
 
-/** 一条中继配置（方案 §14.2：一期就按多中继设计，UI 单选激活） */
+/** 一条中继配置（方案 §14.2：多中继并行在线；主中继仅决定登记提示与默认配对目标） */
 export interface RelayProfile {
   id: string;
   name: string;
@@ -107,8 +107,17 @@ export interface RemoteRelaySnapshot {
     name: string;
     url: string;
     enabled: boolean;
+    /** 主中继（登记提示 / 默认配对目标），不代表其它中继离线 */
     active: boolean;
+    status: RelayConnectionState;
+    detail?: string;
+    relayVersion?: string;
+    protocolVersion?: number;
+    nextRetryAt?: number;
+    keyProtection: 'encrypted' | 'plaintext' | 'none';
     deviceId: string;
+    /** 该中继专属的设备登记命令（逐条中继各自登记公钥） */
+    registerCommand: string;
     createdAt: number;
   }>;
   activeRelayId: string | null;
@@ -124,7 +133,13 @@ export interface RemoteRelaySnapshot {
     revokedAt: number | null;
   }>;
   pairPermissions: RelayPermissions;
-  pairCode: { code: string; expiresAt: number; permissions: RelayPermissions } | null;
+  pairCode: {
+    code: string;
+    expiresAt: number;
+    permissions: RelayPermissions;
+    relayId?: string;
+    relayName?: string;
+  } | null;
   audit: AuditEntry[];
   /** 设备私钥保护方式：系统凭据加密 / 明文降级 / 无可用配置 */
   keyProtection: 'encrypted' | 'plaintext' | 'none';

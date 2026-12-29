@@ -1,11 +1,12 @@
 /**
- * OPC 远程中继客户端服务（批次 2）：把「连接 + 命令执行 + 配对/吊销 + 审计」
- * 收在一个进程内单例里，供本地管理 API 与启动块共用。
+ * OPC 远程中继客户端服务（批次 2 + 批次 3 / 多中继并行）。
  *
- * 生命周期（方案 §8.1）：
- *   - 启动时若激活的中继配置为开启 → 自动连接；未开启 / 未配置 → 零连接零监听；
- *   - 关闭开关 → 立即断开并停止重连；
- *   - 不开启任何监听端口（只有出站 WSS）。
+ * 生命周期（方案 §8.1 / §14.2）：
+ *   - 启动时所有 `enabled=true` 的中继各自建立出站 WSS 长连接（互不顶替）；
+ *     主中继 `activeRelayId` 只决定登记提示与默认配对目标；
+ *   - 关闭开关 → 断开全部连接并停止重连；未配置 / 未开启 → 零连接零监听；
+ *   - 不开启任何监听端口（只有出站 WSS）；
+ *   - 订阅 RunHub 与审批收口点，把精简事件帧推给所有已连接中继。
  */
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -25,6 +26,7 @@ import type { RunEvent } from '../../shared/blocks.js';
 import { OPC_LOCAL_TOKEN_ENV } from '../../shared/harness-protocol.js';
 import { RelayClient, type RelayClientOptions, type WebSocketLike } from './client.js';
 import { RemoteCommandExecutor } from './commands.js';
+import { RemoteRelayEventBridge } from './events.js';
 import { buildRegisterCommand, generatePairCode, pairCodeHash, validateRelayUrl } from './pairing.js';
 import { RemoteRelayStore } from './store.js';
 import type {
@@ -33,6 +35,7 @@ import type {
   RelayConnectionState,
   RemoteRelaySnapshot,
   RemoteClientRecord,
+  RelayProfile,
 } from './types.js';
 
 const PAIR_REQUEST_TIMEOUT_MS = 10_000;
@@ -49,10 +52,21 @@ export interface RemoteRelayServiceOptions {
   replayRun?: (runId: string, after: number) => RunEvent[] | null;
   stopRun?: (runId: string) => boolean;
   isWorkspaceAllowed?: (cwd: string) => { ok: true } | { ok: false; error: string };
+  /** 审批答复出口（默认与 A228 共用 engine.respondPermissionAnywhere） */
+  respondPermission?: (requestId: string, decision: import('../../shared/permissions.js').PermissionDecision) => string | null;
+  /** 审批台账状态（区分「已处理」与「不存在」） */
+  permissionRequestStatus?: (requestId: string) => string | null;
   /** 测试注入：替换全局 WebSocket */
   WebSocketImpl?: new (url: string) => WebSocketLike;
   createRelayClient?: (opts: RelayClientOptions) => RelayClient;
   log?: (...args: unknown[]) => void;
+}
+
+interface RelayInstance {
+  relayId: string;
+  url: string;
+  deviceId: string;
+  client: RelayClient;
 }
 
 /** 默认的 cwd 授权判定：必须是用户已有项目（工作区）目录，且真实存在 */
@@ -83,8 +97,9 @@ export class RemoteRelayService {
   private readonly now: () => number;
   private readonly executor: RemoteCommandExecutor;
   private readonly fetchImpl: typeof fetch;
-  private client: RelayClient | null = null;
-  private clientStatus: RelayClientStatus = { state: 'stopped' };
+  private readonly instances = new Map<string, RelayInstance>();
+  private readonly statuses = new Map<string, RelayClientStatus>();
+  private events: RemoteRelayEventBridge | null = null;
   private pairCode: PendingPairCode | null = null;
   private port: number | null = null;
   private processed = new Map<string, Record<string, unknown>>();
@@ -104,24 +119,27 @@ export class RemoteRelayService {
       replayRun: options.replayRun ?? ((runId, after) => runHub.replay(runId, after)),
       stopRun: options.stopRun ?? (runId => runHub.stop(runId)),
       isWorkspaceAllowed: options.isWorkspaceAllowed ?? defaultWorkspaceAllowed,
+      ...(options.respondPermission ? { respondPermission: options.respondPermission } : {}),
+      ...(options.permissionRequestStatus ? { permissionRequestStatus: options.permissionRequestStatus } : {}),
     });
   }
 
   /** 服务端 listen 成功后回填真实端口（打包态 PORT=0，必须用实际端口） */
   setPort(port: number): void {
     this.port = port;
-    this.maybeStart();
+    this.reconcile();
   }
 
   start(): void {
-    this.maybeStart();
+    this.reconcile();
   }
 
-  /** 关闭：断开连接并停止重连；不清配置（下次启动按配置恢复） */
+  /** 关闭：断开全部连接、停事件订阅与重连；不清配置（下次启动按配置恢复） */
   stop(): void {
-    this.disconnectClient();
+    this.detachEvents();
+    for (const id of [...this.instances.keys()]) this.disconnectOne(id);
+    this.statuses.clear();
     this.pairCode = null;
-    this.clientStatus = { state: 'stopped' };
   }
 
   getStore(): RemoteRelayStore {
@@ -132,64 +150,111 @@ export class RemoteRelayService {
     (this.opts.log ?? ((...a: unknown[]) => console.log('[RemoteRelay]', ...a)))(...args);
   }
 
-  private disconnectClient(): void {
-    const c = this.client;
-    this.client = null;
-    this.clientStatus = { state: 'stopped' };
-    if (c) {
+  private disconnectOne(relayId: string): void {
+    const inst = this.instances.get(relayId);
+    this.instances.delete(relayId);
+    this.statuses.set(relayId, { state: 'stopped' });
+    if (inst) {
       try {
-        c.stop();
+        inst.client.stop();
       } catch {
         /* ignore */
       }
     }
   }
 
-  private maybeStart(): void {
-    if (this.client) return;
-    const active = this.store.getActiveRelay();
-    if (!active || !active.enabled) return;
-    if (this.port == null) {
-      this.clientStatus = { state: 'connecting', detail: '等待本地服务就绪' };
-      return;
-    }
-    const key = this.store.readPrivateKey(active);
-    if (!key.ok) {
-      const detail =
-        key.reason === 'no-key'
-          ? '设备私钥已加密，但当前环境缺少系统凭据主密钥，无法解密连接'
-          : key.reason === 'missing'
-            ? '缺少设备私钥，请删除该中继配置后重新添加'
-            : '设备私钥解密失败，请删除该中继配置后重新添加';
-      this.clientStatus = { state: 'error', detail, errorCode: 'internal_error' };
-      return;
-    }
-    const clientOpts: RelayClientOptions = {
-      url: active.url,
-      deviceId: active.deviceId,
-      publicKey: active.publicKey,
-      privateKeyB64: key.privateKeyB64,
-      ...(this.opts.WebSocketImpl ? { WebSocketImpl: this.opts.WebSocketImpl } : {}),
+  private attachEvents(): void {
+    if (this.events) return;
+    this.events = new RemoteRelayEventBridge({
+      publish: frame => this.publishEvent(frame),
+      hasApprover: () => this.store.listClients().some(c => c.revokedAt === null && c.permissions.approve),
+      baseUrl: () => `http://127.0.0.1:${this.port ?? 0}`,
+      token: () => process.env[OPC_LOCAL_TOKEN_ENV] ?? '',
+      fetchImpl: this.fetchImpl,
       now: this.now,
-      onStatus: status => {
-        this.clientStatus = status;
-      },
-      onEvent: frame => this.handleEvent(frame),
-      onCommand: frame => this.handleCommand(frame),
       log: (...args: unknown[]) => this.log(...args),
-    };
-    const client = this.opts.createRelayClient
-      ? this.opts.createRelayClient(clientOpts)
-      : new RelayClient(clientOpts);
-    this.client = client;
-    this.clientStatus = { state: 'connecting', attempt: 1 };
-    client.start();
+    });
+    this.events.start();
   }
 
-  private restart(): void {
-    this.disconnectClient();
-    this.pairCode = null;
-    this.maybeStart();
+  private detachEvents(): void {
+    this.events?.stop();
+    this.events = null;
+  }
+
+  /**
+   * 把配置对齐到连接：所有 enabled 的中继各自持有独立 RelayClient；
+   * URL / 设备身份变更时重建该条连接，禁用或删除时断开回收。
+   */
+  private reconcile(): void {
+    if (this.port == null) {
+      for (const relay of this.store.listRelays()) {
+        if (relay.enabled) {
+          this.statuses.set(relay.id, { state: 'connecting', detail: '等待本地服务就绪' });
+        }
+      }
+      return;
+    }
+    this.attachEvents();
+    const relays = this.store.listRelays();
+    const wanted = new Set(relays.filter(r => r.enabled).map(r => r.id));
+    for (const id of [...this.instances.keys()]) {
+      if (!wanted.has(id)) this.disconnectOne(id);
+    }
+    for (const relay of relays) {
+      if (!relay.enabled) {
+        this.disconnectOne(relay.id);
+        continue;
+      }
+      const existing = this.instances.get(relay.id);
+      if (existing && existing.url === relay.url && existing.deviceId === relay.deviceId) continue;
+      if (existing) this.disconnectOne(relay.id);
+      const key = this.store.readPrivateKey(relay);
+      if (!key.ok) {
+        const detail =
+          key.reason === 'no-key'
+            ? '设备私钥已加密，但当前环境缺少系统凭据主密钥，无法解密连接'
+            : key.reason === 'missing'
+              ? '缺少设备私钥，请删除该中继配置后重新添加'
+              : '设备私钥解密失败，请删除该中继配置后重新添加';
+        this.statuses.set(relay.id, { state: 'error', detail, errorCode: 'internal_error' });
+        continue;
+      }
+      const clientOpts: RelayClientOptions = {
+        url: relay.url,
+        deviceId: relay.deviceId,
+        publicKey: relay.publicKey,
+        privateKeyB64: key.privateKeyB64,
+        ...(this.opts.WebSocketImpl ? { WebSocketImpl: this.opts.WebSocketImpl } : {}),
+        now: this.now,
+        onStatus: status => this.statuses.set(relay.id, status),
+        onEvent: frame => this.handleEvent(frame, relay.id),
+        onCommand: frame => this.handleCommand(frame, relay.id),
+        log: (...args: unknown[]) => this.log(`[${relay.name}]`, ...args),
+      };
+      const client = this.opts.createRelayClient
+        ? this.opts.createRelayClient(clientOpts)
+        : new RelayClient(clientOpts);
+      this.instances.set(relay.id, { relayId: relay.id, url: relay.url, deviceId: relay.deviceId, client });
+      this.statuses.set(relay.id, { state: 'connecting', attempt: 1 });
+      client.start();
+    }
+  }
+
+  /** 推送一条事件帧到所有已连接且权限匹配的中继（§5.3 / §14.2） */
+  private publishEvent(frame: RelayFrame): void {
+    for (const relay of this.store.listRelays()) {
+      if (!relay.enabled) continue;
+      const inst = this.instances.get(relay.id);
+      if (!inst || !inst.client.isConnected()) continue;
+      if (frame.type === 'approval.requested') {
+        const hasApprover = this.store
+          .listClients(relay.id)
+          .some(c => c.revokedAt === null && c.permissions.approve);
+        if (!hasApprover) continue;
+      }
+      inst.client.sendEvent({ ...frame, relayId: relay.id, deviceId: relay.deviceId });
+    }
   }
 
   // ── 配置管理 ──────────────────────────────────────────────────────────────
@@ -198,7 +263,7 @@ export class RemoteRelayService {
     | { ok: false; error: string } {
     const r = this.store.createRelay(input);
     if (!r.ok) return r;
-    if (this.store.getActiveRelay()?.id === r.relay.id) this.restart();
+    this.reconcile();
     return { ok: true, relayId: r.relay.id };
   }
 
@@ -207,24 +272,39 @@ export class RemoteRelayService {
     | { ok: false; error: string; notFound?: boolean } {
     const r = this.store.updateRelay(id, patch);
     if (!r.ok) return r;
-    if (this.store.getActiveRelay()?.id === id) {
-      const touchesConnection = patch.url !== undefined || patch.enabled !== undefined;
-      if (touchesConnection) this.restart();
-    }
+    if (patch.url !== undefined || patch.enabled !== undefined) this.reconcile();
     return { ok: true };
   }
 
   deleteRelay(id: string): { ok: boolean } {
-    const wasActive = this.store.getActiveRelay()?.id === id;
     const ok = this.store.deleteRelay(id);
-    if (ok && wasActive) this.restart();
+    if (ok) {
+      this.disconnectOne(id);
+      this.statuses.delete(id);
+      this.reconcile();
+    }
     return { ok };
   }
 
   activateRelay(id: string): { ok: boolean } {
-    const ok = this.store.setActiveRelay(id);
-    if (ok) this.restart();
-    return { ok };
+    const active = this.store.setActiveRelay(id);
+    if (active) this.reconcile();
+    return { ok: active };
+  }
+
+  /** 总开关：一次打开 / 关闭全部中继（逐条启停仍可单独用 updateRelay） */
+  setAllEnabled(enabled: boolean): { ok: true } | { ok: false; error: string } {
+    const relays = this.store.listRelays();
+    if (relays.length === 0) return { ok: false, error: '尚未配置中继，请先添加一条中继地址' };
+    const changed: string[] = [];
+    for (const relay of relays) {
+      if (relay.enabled === enabled) continue;
+      const r = this.store.updateRelay(relay.id, { enabled });
+      if (!r.ok) return { ok: false, error: r.error };
+      changed.push(relay.id);
+    }
+    if (changed.length > 0) this.reconcile();
+    return { ok: true };
   }
 
   setPairPermissions(input: unknown): { ok: true; permissions: RelayPermissions } | { ok: false; error: string } {
@@ -284,21 +364,24 @@ export class RemoteRelayService {
   }
 
   // ── 配对码 / 吊销 ─────────────────────────────────────────────────────────
-  private activeConnectedRelay() {
-    const relay = this.store.getActiveRelay();
-    if (!relay) return { ok: false as const, error: '尚未配置中继' };
-    if (!relay.enabled) return { ok: false as const, error: '远程访问已关闭，请先打开总开关' };
-    if (!this.client || !this.client.isConnected()) {
-      return { ok: false as const, error: '中继未连接，无法完成操作，请稍后重试' };
+  private connectedRelay(relayId?: string): { ok: true; relay: RelayProfile; inst: RelayInstance } | { ok: false; error: string } {
+    const relay = relayId
+      ? this.store.getRelay(relayId)
+      : (this.store.getActiveRelay() ?? this.store.listRelays().find(r => r.enabled) ?? null);
+    if (!relay) return { ok: false, error: '尚未配置中继' };
+    if (!relay.enabled) return { ok: false, error: '该中继已关闭，请先打开开关' };
+    const inst = this.instances.get(relay.id);
+    if (!inst || !inst.client.isConnected()) {
+      return { ok: false, error: '中继未连接，无法完成操作，请稍后重试' };
     }
-    return { ok: true as const, relay };
+    return { ok: true, relay, inst };
   }
 
-  async createPairCode(): Promise<
-    | { ok: true; code: string; expiresAt: number; permissions: RelayPermissions }
+  async createPairCode(relayId?: string): Promise<
+    | { ok: true; code: string; expiresAt: number; permissions: RelayPermissions; relayId: string; relayName: string }
     | { ok: false; error: string }
   > {
-    const conn = this.activeConnectedRelay();
+    const conn = this.connectedRelay(relayId);
     if (!conn.ok) return { ok: false, error: conn.error };
     const permissions = normalizeRelayPermissions(this.store.getPairPermissions());
     if (!permissions.read && !permissions.dispatch && !permissions.approve) {
@@ -316,7 +399,7 @@ export class RemoteRelayService {
       enc: null,
       payload: { codeHash: pairCodeHash(code), expiresAt, permissions },
     };
-    const res = await this.client!.request(frame, PAIR_REQUEST_TIMEOUT_MS);
+    const res = await conn.inst.client.request(frame, PAIR_REQUEST_TIMEOUT_MS);
     if (!res) return { ok: false, error: '中继没有回应配对请求，请检查连接后重试' };
     const payload = res.payload as { ok?: boolean; error?: string; message?: string; expiresAt?: number };
     if (payload.ok !== true) {
@@ -328,7 +411,14 @@ export class RemoteRelayService {
       expiresAt: typeof payload.expiresAt === 'number' ? payload.expiresAt : expiresAt,
       permissions,
     };
-    return { ok: true, code, expiresAt: this.pairCode.expiresAt, permissions };
+    return {
+      ok: true,
+      code,
+      expiresAt: this.pairCode.expiresAt,
+      permissions,
+      relayId: conn.relay.id,
+      relayName: conn.relay.name,
+    };
   }
 
   async revokeClient(clientId: string): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -336,7 +426,7 @@ export class RemoteRelayService {
     if (!id) return { ok: false, error: 'clientId 不能为空' };
     const record = this.store.getClient(id);
     if (!record) return { ok: false, error: '远程端不存在' };
-    const conn = this.activeConnectedRelay();
+    const conn = this.connectedRelay(record.relayId);
     if (!conn.ok) return { ok: false, error: `${conn.error}（离线时无法同步吊销，请稍后重试）` };
     const frame: RelayFrame = {
       v: REMOTE_RELAY_PROTOCOL.version,
@@ -347,15 +437,11 @@ export class RemoteRelayService {
       enc: null,
       payload: { clientId: id },
     };
-    const res = await this.client!.request(frame, CONTROL_REQUEST_TIMEOUT_MS);
+    const res = await conn.inst.client.request(frame, CONTROL_REQUEST_TIMEOUT_MS);
     if (!res) return { ok: false, error: '中继没有回应吊销请求，请稍后重试' };
     const payload = res.payload as { ok?: boolean; error?: string; message?: string };
-    if (payload.ok === true) {
-      this.store.revokeClientLocal(id, this.now());
-      return { ok: true };
-    }
-    if (payload.error === 'not_found') {
-      // 中继侧已没有这条记录（可能已吊销/清理）——本地同样标记吊销
+    if (payload.ok === true || payload.error === 'not_found') {
+      // not_found：中继侧已没有这条记录（可能已吊销/清理）——本地同样标记吊销
       this.store.revokeClientLocal(id, this.now());
       return { ok: true };
     }
@@ -371,9 +457,10 @@ export class RemoteRelayService {
     }
   }
 
-  private async handleCommand(frame: RelayFrame): Promise<Record<string, unknown>> {
+  private async handleCommand(frame: RelayFrame, relayId?: string): Promise<Record<string, unknown>> {
     const from = frame.from;
-    const key = `${from?.clientId ?? ''}:${frame.id}`;
+    const effectiveRelayId = relayId ?? this.store.getActiveRelay()?.id ?? '';
+    const key = `${effectiveRelayId}:${from?.clientId ?? ''}:${frame.id}`;
     const cached = this.processed.get(key);
     if (cached) return cached;
     const running = this.inflight.get(key);
@@ -381,14 +468,13 @@ export class RemoteRelayService {
 
     const task = (async (): Promise<Record<string, unknown>> => {
       const now = this.now();
-      const relayId = this.store.getActiveRelay()?.id ?? '';
       let record: RemoteClientRecord | null = from?.clientId ? this.store.getClient(from.clientId) : null;
       if (from?.clientId) {
         if (!record) {
           // 没收到 pair.created（例如 OPC 当时离线）：用中继附带的元数据补登记
           record = this.store.upsertClient({
             clientId: from.clientId,
-            relayId,
+            relayId: effectiveRelayId,
             name: from.name,
             type: from.type,
             permissions: from.permissions,
@@ -475,22 +561,22 @@ export class RemoteRelayService {
     }
   }
 
-  private handleEvent(frame: RelayFrame): void {
+  private handleEvent(frame: RelayFrame, relayId?: string): void {
     const p = frame.payload as Record<string, unknown>;
-    const relayId = this.store.getActiveRelay()?.id ?? '';
+    const effectiveRelayId = relayId ?? this.store.getActiveRelay()?.id ?? '';
     if (frame.type === 'pair.created') {
       const clientId = typeof p.clientId === 'string' ? p.clientId : '';
       if (!clientId) return;
       this.store.upsertClient({
         clientId,
-        relayId,
+        relayId: effectiveRelayId,
         name: typeof p.name === 'string' ? p.name : undefined,
         type: typeof p.type === 'string' ? p.type : undefined,
         permissions: p.permissions,
         at: typeof p.at === 'number' ? p.at : this.now(),
       });
       // 新远程端已配对：清掉当前待用配对码（一次性）
-      this.pairCode = null;
+      if (this.pairCode?.relayId === effectiveRelayId) this.pairCode = null;
       return;
     }
     if (frame.type === 'client.revoked') {
@@ -501,39 +587,64 @@ export class RemoteRelayService {
   }
 
   // ── 状态快照 ──────────────────────────────────────────────────────────────
+  private connectionStateOf(relay: RelayProfile): RelayConnectionState {
+    if (!relay.enabled) return 'disabled';
+    const s = this.statuses.get(relay.id);
+    if (!s) return 'connecting';
+    if (s.state === 'connected') return 'connected';
+    if (s.state === 'connecting') return 'connecting';
+    if (s.state === 'reconnecting') return 'reconnecting';
+    if (s.state === 'error') return 'error';
+    return 'connecting';
+  }
+
+  private detailOf(relay: RelayProfile): string {
+    const s = this.statuses.get(relay.id);
+    if (!relay.enabled) return '该中继已关闭';
+    if (s?.state === 'connected') return s.relayVersion ? `已连接中继 v${s.relayVersion}` : '已连接';
+    if (s?.state === 'connecting' || s?.state === 'reconnecting' || s?.state === 'error') {
+      return s.detail || '正在连接中继…';
+    }
+    return '等待本地服务就绪';
+  }
+
+  private aggregate(relays: RelayProfile[]): { status: RelayConnectionState; detail: string } {
+    if (relays.length === 0) {
+      return { status: 'unconfigured', detail: '尚未配置中继：填写你自己的中继地址后保存' };
+    }
+    const enabled = relays.filter(r => r.enabled);
+    if (enabled.length === 0) {
+      return { status: 'disabled', detail: '远程访问已关闭，不产生任何连接' };
+    }
+    const states = enabled.map(r => this.connectionStateOf(r));
+    const connected = states.filter(s => s === 'connected').length;
+    const status: RelayConnectionState =
+      connected > 0
+        ? 'connected'
+        : states.includes('connecting')
+          ? 'connecting'
+          : states.includes('reconnecting')
+            ? 'reconnecting'
+            : 'error';
+    if (enabled.length === 1) {
+      return { status, detail: this.detailOf(enabled[0]) };
+    }
+    if (status === 'connected' && connected < enabled.length) {
+      const errs = enabled.filter(r => this.connectionStateOf(r) === 'error').map(r => `${r.name}：${this.detailOf(r)}`);
+      return {
+        status,
+        detail: `${connected}/${enabled.length} 个中继已连接${errs.length ? `；${errs.join('；')}` : ''}`,
+      };
+    }
+    return { status, detail: `${connected}/${enabled.length} 个中继已连接；${this.detailOf(enabled[0])}` };
+  }
+
   snapshot(): RemoteRelaySnapshot {
     const now = this.now();
     const active = this.store.getActiveRelay();
-    const configured = Boolean(active);
-    const enabled = active?.enabled === true;
-    let status: RelayConnectionState;
-    let detail = '';
-    if (!active) {
-      status = 'unconfigured';
-      detail = '尚未配置中继：填写你自己的中继地址后保存';
-    } else if (!active.enabled) {
-      status = 'disabled';
-      detail = '远程访问已关闭，不产生任何连接';
-    } else {
-      const s = this.clientStatus;
-      if (s.state === 'connected') {
-        status = 'connected';
-        detail = s.relayVersion ? `已连接中继 v${s.relayVersion}` : '已连接';
-      } else if (s.state === 'connecting') {
-        status = 'connecting';
-        detail = s.detail || '正在连接中继…';
-      } else if (s.state === 'reconnecting') {
-        status = 'reconnecting';
-        detail = s.detail || '连接已断开，正在重连';
-      } else if (s.state === 'error') {
-        status = 'error';
-        detail = s.detail || '连接出错';
-      } else {
-        status = 'connecting';
-        detail = '等待本地服务就绪';
-      }
-    }
-    const clients = this.store.listClients(active?.id).map(c => ({
+    const relays = this.store.listRelays();
+    const aggregated = this.aggregate(relays);
+    const clients = this.store.listClients().map(c => ({
       clientId: c.clientId,
       relayId: c.relayId,
       name: c.name,
@@ -550,13 +661,28 @@ export class RemoteRelayService {
             code: this.pairCode.code,
             expiresAt: this.pairCode.expiresAt,
             permissions: { ...this.pairCode.permissions },
+            ...(this.pairCode.relayId ? { relayId: this.pairCode.relayId } : {}),
+            ...(this.pairCode.relayId
+              ? { relayName: this.store.getRelay(this.pairCode.relayId)?.name }
+              : {}),
           }
         : null;
+    const primaryStatus = active ? this.statuses.get(active.id) : undefined;
+    const connectedStatus = [...this.statuses.values()].find(s => s.state === 'connected');
+    const versionStatus = connectedStatus ?? primaryStatus;
+    // 私钥保护如实取最差一档：任一条明文降级就标 plaintext
+    const keyProtection: 'encrypted' | 'plaintext' | 'none' = relays.some(
+      r => this.store.keyProtectionOf(r) === 'plaintext'
+    )
+      ? 'plaintext'
+      : relays.some(r => this.store.keyProtectionOf(r) === 'encrypted')
+        ? 'encrypted'
+        : 'none';
     return {
-      enabled,
-      configured,
-      status,
-      detail,
+      enabled: relays.some(r => r.enabled),
+      configured: relays.length > 0,
+      status: aggregated.status,
+      detail: aggregated.detail,
       relay: active
         ? {
             id: active.id,
@@ -569,13 +695,30 @@ export class RemoteRelayService {
             updatedAt: active.updatedAt,
           }
         : null,
-      relays: this.store.listRelays().map(r => ({
+      relays: relays.map(r => ({
         id: r.id,
         name: r.name,
         url: r.url,
         enabled: r.enabled,
         active: r.id === active?.id,
+        status: this.connectionStateOf(r),
+        detail: this.detailOf(r),
+        ...(this.statuses.get(r.id)?.relayVersion
+          ? { relayVersion: this.statuses.get(r.id)!.relayVersion }
+          : {}),
+        ...(typeof this.statuses.get(r.id)?.protocolVersion === 'number'
+          ? { protocolVersion: this.statuses.get(r.id)!.protocolVersion }
+          : {}),
+        ...(typeof this.statuses.get(r.id)?.nextRetryAt === 'number'
+          ? { nextRetryAt: this.statuses.get(r.id)!.nextRetryAt }
+          : {}),
+        keyProtection: this.store.keyProtectionOf(r),
         deviceId: r.deviceId,
+        registerCommand: buildRegisterCommand({
+          relayUrl: r.url,
+          deviceId: r.deviceId,
+          publicKey: r.publicKey,
+        }),
         createdAt: r.createdAt,
       })),
       activeRelayId: active?.id ?? null,
@@ -583,13 +726,13 @@ export class RemoteRelayService {
       pairPermissions: this.store.getPairPermissions(),
       pairCode,
       audit: this.store.getAudit(),
-      keyProtection: this.store.keyProtectionOf(active),
+      keyProtection,
       encryptionReady: isCredentialEncryptionReady(),
-      ...(this.clientStatus.relayVersion ? { relayVersion: this.clientStatus.relayVersion } : {}),
-      ...(typeof this.clientStatus.protocolVersion === 'number'
-        ? { protocolVersion: this.clientStatus.protocolVersion }
+      ...(versionStatus?.relayVersion ? { relayVersion: versionStatus.relayVersion } : {}),
+      ...(typeof versionStatus?.protocolVersion === 'number'
+        ? { protocolVersion: versionStatus.protocolVersion }
         : {}),
-      ...(typeof this.clientStatus.nextRetryAt === 'number' ? { nextRetryAt: this.clientStatus.nextRetryAt } : {}),
+      ...(typeof versionStatus?.nextRetryAt === 'number' ? { nextRetryAt: versionStatus.nextRetryAt } : {}),
       registerHint: active
         ? {
             deviceId: active.deviceId,

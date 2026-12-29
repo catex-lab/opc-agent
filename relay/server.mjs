@@ -530,7 +530,13 @@ export async function createRelayServer(options = {}) {
         conn.send(makeErrorResponseFrame({ replyTo: frame.id, type: frame.type, error: 'unsupported', message: `OPC 不能发送事件类型 ${frame.type}` }));
         return;
       }
-      hub.publishEvent(deviceId, { type: frame.type, payload: frame.payload, id: frame.id, ts: frame.ts });
+      hub.publishEvent(deviceId, {
+        type: frame.type,
+        payload: frame.payload,
+        id: frame.id,
+        ts: frame.ts,
+        relayId: frame.relayId,
+      });
       return;
     }
     if (frame.kind === 'command') {

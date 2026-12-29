@@ -101,6 +101,7 @@ export function RemoteRelaySettings() {
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [pairRelayId, setPairRelayId] = useState('');
   const [now, setNow] = useState(() => Date.now());
 
   // 配对码倒计时：只在这一秒的刷新里重渲染，不依赖轮询
@@ -194,14 +195,27 @@ export function RemoteRelaySettings() {
   };
 
   const handleToggleEnabled = async (next: boolean) => {
-    if (!state.relay) {
+    if (!state.configured) {
       MessagePlugin.warning(t('settings.remoteRelay.switchNoRelay'));
       return;
     }
     await runAction(
       'toggle-enabled',
       () =>
-        api.patch(`/api/remote-relay/relays/${encodeURIComponent(state.relay!.id)}`, {
+        api.put('/api/remote-relay/enabled', {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        }),
+      t(next ? 'settings.remoteRelay.enabledOn' : 'settings.remoteRelay.enabledOff')
+    );
+  };
+
+  /** 单条中继启停：多条已启用的中继并行在线（方案 §14.2） */
+  const handleToggleRelay = async (relayId: string, next: boolean) => {
+    await runAction(
+      `toggle-relay-${relayId}`,
+      () =>
+        api.patch(`/api/remote-relay/relays/${encodeURIComponent(relayId)}`, {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ enabled: next }),
         }),
@@ -244,14 +258,17 @@ export function RemoteRelaySettings() {
     }
   };
 
-  const handleGenerateCode = async () => {
+  const handleGenerateCode = async (relayId = '') => {
     if (!state.pairPermissions.read && !state.pairPermissions.dispatch && !state.pairPermissions.approve) {
       MessagePlugin.warning(t('settings.remoteRelay.pairNeedPerm'));
       return;
     }
     setBusy('pair-code');
     try {
-      const res = await api.post('/api/remote-relay/pair-code', {});
+      const res = await api.post('/api/remote-relay/pair-code', {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(relayId ? { relayId } : {}),
+      });
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       if (!res.ok || data.ok !== true) {
         const msg = typeof data.error === 'string' && data.error ? data.error : t('settings.remoteRelay.pairFailed');
@@ -313,7 +330,9 @@ export function RemoteRelaySettings() {
         ? t('settings.remoteRelay.keyPlaintext')
         : t('settings.remoteRelay.keyNone');
 
-  const canGenerateCode = state.status === 'connected' && state.enabled;
+  const connectedRelays = state.relays.filter(r => r.enabled && r.status === 'connected');
+  const canGenerateCode = state.enabled && connectedRelays.length > 0;
+  const pairTargetId = connectedRelays.some(r => r.id === pairRelayId) ? pairRelayId : '';
 
   return (
     <section data-remote-relay-settings>
@@ -405,57 +424,100 @@ export function RemoteRelaySettings() {
             )}
           </div>
 
-          {/* 已保存的中继（一期单选激活） */}
+          {/* 已保存的中继（多条并行在线，逐条启停） */}
           <div data-remote-relays>
             {state.relays.length === 0 ? (
               <p className="tc-hint">{t('settings.remoteRelay.relaysEmpty')}</p>
             ) : (
-              <div className="flex flex-col gap-1">
-                {state.relays.map(relay => (
-                  <div
-                    key={relay.id}
-                    className={`${CARD} flex items-center gap-2`}
-                    style={CARD_STYLE}
-                    data-remote-relay-row={relay.id}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-body" style={{ color: 'var(--td-text-color-primary)' }}>
-                          {relay.name}
-                        </span>
-                        {relay.active && (
-                          <span className="tc-chip is-active" data-remote-relay-active>
-                            {t('settings.remoteRelay.activeBadge')}
-                          </span>
+              <>
+                <p className="tc-hint mb-1">{t('settings.remoteRelay.multiRelayHint')}</p>
+                <div className="flex flex-col gap-1">
+                  {state.relays.map(relay => {
+                    const rMeta = STATUS_META[relay.status] ?? STATUS_META.unconfigured;
+                    return (
+                      <div
+                        key={relay.id}
+                        className={`${CARD} flex flex-col gap-2`}
+                        style={CARD_STYLE}
+                        data-remote-relay-row={relay.id}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: rMeta.color }}
+                            data-remote-relay-dot={relay.id}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate text-body" style={{ color: 'var(--td-text-color-primary)' }}>
+                                {relay.name}
+                              </span>
+                              {relay.active && (
+                                <span className="tc-chip is-active" data-remote-relay-active>
+                                  {t('settings.remoteRelay.activeBadge')}
+                                </span>
+                              )}
+                              {relay.keyProtection === 'plaintext' && (
+                                <span className="tc-chip">{t('settings.remoteRelay.relayKeyPlaintext')}</span>
+                              )}
+                            </div>
+                            <div
+                              className="truncate font-mono text-caption"
+                              style={{ color: 'var(--td-text-color-secondary)' }}
+                            >
+                              {relay.url}
+                            </div>
+                            <div className="tc-hint">
+                              {t(rMeta.key)}
+                              {relay.detail ? ` · ${relay.detail}` : ''}
+                            </div>
+                          </div>
+                          <Switch
+                            value={relay.enabled}
+                            disabled={busy !== null}
+                            onChange={v => void handleToggleRelay(relay.id, v === true)}
+                            aria-label={t('settings.remoteRelay.relayToggle')}
+                            data-remote-relay-toggle={relay.id}
+                          />
+                          {!relay.active && (
+                            <TcButton
+                              onClick={() => void handleActivate(relay.id)}
+                              disabled={busy !== null}
+                              data-remote-activate={relay.id}
+                            >
+                              {t('settings.remoteRelay.activate')}
+                            </TcButton>
+                          )}
+                          <Popconfirm
+                            content={t('settings.remoteRelay.deleteConfirm')}
+                            onConfirm={() => void handleDeleteRelay(relay.id)}
+                          >
+                            <TcButton intent="danger" disabled={busy !== null} data-remote-delete={relay.id}>
+                              {t('settings.remoteRelay.delete')}
+                            </TcButton>
+                          </Popconfirm>
+                        </div>
+                        {relay.registerCommand && (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="truncate font-mono text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
+                              {t('settings.remoteRelay.deviceId')}: {relay.deviceId}
+                            </span>
+                            <TcButton
+                              intent="text"
+                              onClick={() => void handleCopy(relay.registerCommand, `register-${relay.id}`)}
+                              data-remote-relay-copy-register={relay.id}
+                            >
+                              {copied === `register-${relay.id}`
+                                ? t('settings.remoteRelay.copied')
+                                : t('settings.remoteRelay.relayCopyRegister')}
+                            </TcButton>
+                          </div>
                         )}
                       </div>
-                      <div
-                        className="truncate font-mono text-caption"
-                        style={{ color: 'var(--td-text-color-secondary)' }}
-                      >
-                        {relay.url}
-                      </div>
-                    </div>
-                    {!relay.active && (
-                      <TcButton
-                        onClick={() => void handleActivate(relay.id)}
-                        disabled={busy !== null}
-                        data-remote-activate={relay.id}
-                      >
-                        {t('settings.remoteRelay.activate')}
-                      </TcButton>
-                    )}
-                    <Popconfirm
-                      content={t('settings.remoteRelay.deleteConfirm')}
-                      onConfirm={() => void handleDeleteRelay(relay.id)}
-                    >
-                      <TcButton intent="danger" disabled={busy !== null} data-remote-delete={relay.id}>
-                        {t('settings.remoteRelay.delete')}
-                      </TcButton>
-                    </Popconfirm>
-                  </div>
-                ))}
-              </div>
+                    );
+                  })}
+                </div>
+              </>
             )}
           </div>
 
@@ -534,10 +596,29 @@ export function RemoteRelaySettings() {
             </p>
           )}
 
+          {connectedRelays.length > 1 && (
+            <div className="mt-3 flex items-center gap-2">
+              <label className="text-caption" style={{ color: 'var(--td-text-color-secondary)' }}>
+                {t('settings.remoteRelay.pairRelayLabel')}
+              </label>
+              <select
+                value={pairTargetId}
+                onChange={e => setPairRelayId(e.target.value)}
+                className="tc-input h-8 px-2 text-body"
+                data-remote-pair-relay
+              >
+                <option value="">{connectedRelays[0]?.name}{connectedRelays.length > 1 ? ` +${connectedRelays.length - 1}` : ''}</option>
+                {connectedRelays.map(r => (
+                  <option key={r.id} value={r.id}>{r.name}（{r.url}）</option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <TcButton
               intent="primary"
-              onClick={() => void handleGenerateCode()}
+              onClick={() => void handleGenerateCode(pairTargetId)}
               disabled={busy !== null || !canGenerateCode}
               data-remote-pair-code-btn
             >
@@ -578,6 +659,7 @@ export function RemoteRelaySettings() {
           </p>
           {pairCode && (
             <p className="tc-hint mt-1" data-remote-pair-code-label>
+              {pairCode.relayName ? `${t('settings.remoteRelay.pairCodeFor', { name: pairCode.relayName })} · ` : ''}
               {t('settings.remoteRelay.pairCodeLabel')}
             </p>
           )}
