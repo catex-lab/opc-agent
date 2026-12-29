@@ -10,11 +10,16 @@
  *   1. `package.json` / `package-lock.json`（顶层与 packages[""]）三处同版；
  *   2. `src/config.ts` 不再硬编码版本号，改由 `vite.config.ts` 从 package.json
  *      构建期注入 `__APP_VERSION__`（单一事实源）；
- *   3. `CHANGELOG.md` 首节版本号与 package.json 一致；
- *   4. `release-notes/v<version>.md` 存在且不是占位；
- *   5. `release/` 下若有安装包，文件名版本号必须与 package.json 一致；
- *   6. 本地 tag 不得出现比 package.json 更新的版本（缺当前版本 tag 只告警，
+ *   3. `release/` 下若有安装包，文件名版本号必须与 package.json 一致；
+ *   4. 本地 tag 不得出现比 package.json 更新的版本（缺当前版本 tag 只告警，
  *      因为发版前本来就没打；加 `--strict-tag` 可升级为失败）。
+ *
+ * ## 为什么不再校验 CHANGELOG.md / release-notes/v<version>.md
+ *
+ * 12-21 协作红线规定「任何文档不得提交/推送 GitHub」（内部机密）。这两份文件
+ * 按红线只留在开发机本地，CI 的 checkout 里根本没有它们；把它们的存在性写成
+ * 硬断言会让每次发版都必须把私有文档推上 GitHub，与红线冲突。因此这里只做
+ * 本地信息提示，不作为门禁；发布说明由 CI 从提交历史生成（存在时仍优先读取）。
  *
  * 运行：node scripts/verify-release-consistency.mjs [--strict-tag]
  */
@@ -131,20 +136,16 @@ ok(
   '缺 define 注入或未读 package.json.version'
 );
 
+// 本地私有文档（不推 GitHub）：只提示，不判红，避免发版与 12-21 红线冲突。
 const changelogVersion = firstChangelogVersion(read('CHANGELOG.md'));
-ok(
-  changelogVersion === version,
-  `CHANGELOG.md 首节版本与 package.json 一致（${changelogVersion ?? '缺失'}）`,
-  `实际首节 ${changelogVersion ?? '缺失'}，期望 ${version}`
+console.log(
+  `  · 本地 CHANGELOG.md 首节：${changelogVersion ?? '缺失'}（私有文档，不参与门禁）`
 );
-
 const notePath = `release-notes/v${version}.md`;
 const noteExists = fs.existsSync(path.join(ROOT, notePath));
-ok(noteExists, `release-notes/v${version}.md 存在`, `缺少 ${notePath}`);
-if (noteExists) {
-  const noteBody = read(notePath).trim();
-  ok(noteBody.length > 200, `release-notes/v${version}.md 不是占位（${noteBody.length} 字符）`);
-}
+console.log(
+  `  · 本地 ${notePath}：${noteExists ? `存在（${read(notePath).trim().length} 字符）` : '不存在（发布说明将从提交历史生成）'}`
+);
 
 // release/ 产物：CI 没打包时目录不存在，跳过不判红；有包时必须与版本号一致
 const releaseDir = path.join(ROOT, 'release');

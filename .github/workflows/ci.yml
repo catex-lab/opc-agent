@@ -62,7 +62,7 @@ jobs:
         # 不需要本机 Agent 凭据，也不与 verify:ui 的本机端到端链重复。
         run: npm run test:unit
 
-      - name: 发布一致性（版本号 / CHANGELOG / 发布说明）
+      - name: 发布一致性（版本号 / 构建注入 / 安装包）
         run: npm run verify:release-consistency
 
       - name: run-hub 离线回归

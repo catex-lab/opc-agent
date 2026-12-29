@@ -160,11 +160,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # 发布说明必须是「人写的文本」，不能退化成一行提交标题：
-      #   1) 优先 release-notes/<tag>.md（这个文件就是 GitHub Release 的正文）
-      #   2) 其次从仓库内 CHANGELOG.md 抽该版本段落
-      #   3) 两者都没有时打 annotation 警告、用提交标题兜底；若标题本身只是
-      #      「版本升到 x.y.z」这类无信息文本，或正文不足两行，直接失败。
+      # 发布说明不许退化成一行纯版本号提交标题，但**不要求仓库里必须有文档文件**：
+      # 12-21 协作红线规定任何文档不得推 GitHub，CHANGELOG.md / release-notes/ 只留本地。
+      #   1) 若仓库里存在 release-notes/<tag>.md（历史版本或显式豁免），优先使用；
+      #   2) 否则若仓库内 CHANGELOG.md 有该版本段落，使用它；
+      #   3) 否则从上一个 Release tag 到 HEAD 收集提交标题生成说明（不依赖仓库文档）。
       - name: 生成发布说明
         shell: pwsh
         run: |
@@ -200,19 +200,22 @@ jobs:
           }
 
           if (-not $notes) {
-            $subject = (git log -1 --pretty=format:'%s')
-            Write-Host "::warning::没有 release-notes/$tag.md，CHANGELOG.md 里也没有 $($env:VERSION) 段落，退回提交标题：$subject"
-            if ($subject -match '^(版本升到|release:)\s*v?\d+\.\d+\.\d+$') {
-              Write-Error "发布说明缺失：提交标题只有版本号。请补 release-notes/$tag.md 或 CHANGELOG.md 的 $($env:VERSION) 段落"
+            $prevTag = @(git tag --sort=-v:refname | Where-Object { $_ -ne $tag } | Select-Object -First 1)
+            $range = if ($prevTag.Count -gt 0) { "$($prevTag[0])..HEAD" } else { 'HEAD' }
+            $subjects = @(git log --pretty=format:'- %s' $range) |
+              Where-Object { $_ -notmatch '^(?:- )?(?:版本升到|release:)\s*v?\d+\.\d+\.\d+$' }
+            if ($subjects.Count -ge 2) {
+              $notes = ($subjects -join "`n").Trim()
+              $source = "git log $range"
+            } else {
+              Write-Error "发布说明无法生成：$range 之间有效提交不足 2 条（且仓库内无 release-notes/$tag.md 或 CHANGELOG.md 对应段落）"
               exit 1
             }
-            $notes = "（发布说明缺失，以下仅为提交标题；请补 CHANGELOG.md 或 release-notes/$tag.md）`n`n- $subject"
-            $source = 'git log subject (fallback)'
           }
 
           $realLines = @($notes -split "`n" | Where-Object { $_.Trim() -ne '' })
           if ($realLines.Count -lt 2) {
-            Write-Error "发布说明过短（不足两行），请补 release-notes/$tag.md 或 CHANGELOG.md 的 $($env:VERSION) 段落"
+            Write-Error "发布说明过短（不足两行），请检查提交标题"
             exit 1
           }
 
