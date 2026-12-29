@@ -1,0 +1,31 @@
+# 裸 VPS 部署：中继只监听回环，由同机 Caddy/Nginx 终止 HTTPS 后反代。
+# 安装：
+#   sudo useradd --system --home /var/lib/opc-relay --shell /usr/sbin/nologin opc-relay
+#   sudo mkdir -p /opt/opc-relay /var/lib/opc-relay
+#   sudo cp -r relay/* /opt/opc-relay/ && cd /opt/opc-relay && sudo npm install --omit=dev
+#   echo 'RELAY_ADMIN_TOKEN=<你的管理令牌>' | sudo tee /etc/opc-relay.env && sudo chmod 600 /etc/opc-relay.env
+#   sudo cp relay/deploy/opc-relay.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now opc-relay
+[Unit]
+Description=OPC Relay (self-hosted)
+After=network.target
+
+[Service]
+Type=simple
+User=opc-relay
+Group=opc-relay
+WorkingDirectory=/opt/opc-relay
+Environment=NODE_ENV=production
+Environment=PORT=8787
+Environment=RELAY_HOST=127.0.0.1
+Environment=RELAY_DATA_DIR=/var/lib/opc-relay
+EnvironmentFile=/etc/opc-relay.env
+ExecStart=/usr/bin/node /opt/opc-relay/server.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/opc-relay
+
+[Install]
+WantedBy=multi-user.target

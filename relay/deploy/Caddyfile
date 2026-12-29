@@ -1,0 +1,6 @@
+# Caddy 反代：自动申请并续期 HTTPS 证书，WebSocket（/opc、/client）自动透传。
+# 域名由环境变量 RELAY_DOMAIN 提供（docker compose 里传入）。
+{$RELAY_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy relay:8787
+}

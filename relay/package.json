@@ -1,0 +1,18 @@
+{
+  "name": "opc-relay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OPC 远程中继：用户自带服务器上的配对、转发、限流与离线队列（只转发，不存文件/Key）",
+  "type": "module",
+  "main": "server.mjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "dependencies": {
+    "ws": "^8.22.0"
+  }
+}

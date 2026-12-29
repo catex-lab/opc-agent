@@ -1,0 +1,42 @@
+# 一键起中继 + Caddy 自动 HTTPS（Let's Encrypt）。
+# 用法（在 relay/deploy 目录）：
+#   1. 把 example.com 解析到这台服务器
+#   2. 写 .env：RELAY_DOMAIN=relay.example.com 与 RELAY_ADMIN_TOKEN=<你的管理令牌>
+#   3. docker compose --env-file .env up -d
+# OPC 设置页里填的中继地址就是 https://relay.example.com
+services:
+  relay:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: "8787"
+      RELAY_HOST: "0.0.0.0"
+      RELAY_DATA_DIR: "/data"
+      RELAY_ADMIN_TOKEN: "${RELAY_ADMIN_TOKEN:?请设置 RELAY_ADMIN_TOKEN}"
+      RELAY_MAX_QUEUE: "${RELAY_MAX_QUEUE:-100}"
+    volumes:
+      - relay-data:/data
+    expose:
+      - "8787"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - relay
+    environment:
+      RELAY_DOMAIN: "${RELAY_DOMAIN:?请设置 RELAY_DOMAIN}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  relay-data:
+  caddy-data:
+  caddy-config:
