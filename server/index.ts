@@ -149,7 +149,10 @@ import { makeProvenance, type Provenance } from "../shared/provenance.js";
 // A115/A135：用户资料与界面偏好的 HTTP 读写已迁 server/routes/*；
 // 这里只保留 index.html 内联用的 prefsAsInlineScript（A135 首帧同步读取）。
 import { loadPrefs, prefsAsInlineScript } from "./preferences.js";
-import { toStartupProbePolicy } from "../shared/startup-probe.js";
+import {
+  STARTUP_MODEL_CATALOG_REFRESH_DEFAULT,
+  toStartupProbePolicy,
+} from "../shared/startup-probe.js";
 // i18n pilot：把系统 locale 一并注入 index.html，前端据此解析默认界面语言。
 // 计算放在服务端的原因见 server/system-locale.ts 顶部注释。
 import { systemLocaleTag } from "./system-locale.js";
@@ -1170,7 +1173,14 @@ try {
 //     `opencode/glm-5.3-flash-free` 不在静态白名单里，会被静默换成默认模型；
 //  2) 后台预热一次（CLI 枚举约 2 秒），让第一次打开模型菜单不必等。
 setCatalogModelLookup(isCatalogModel);
-ensureCatalogLoaded();
+// 启动自动刷新（默认开）：清掉内存 + 磁盘 24h 缓存，invalidateCatalog 内部会
+// 后台重跑 CLI 枚举，不 await、不阻塞 listen、不弹 toast；WorkBuddy SDK 清单
+// 本就不落盘，首次 GET /api/models 会现取。ACP 现场发现刻意不并进来（握手 20s+）。
+if ((loadPrefs().startupModelCatalogRefresh ?? STARTUP_MODEL_CATALOG_REFRESH_DEFAULT) !== false) {
+  invalidateAllModelCaches('启动自动刷新模型清单');
+} else {
+  ensureCatalogLoaded();
+}
 
 server = app.listen(PORT, HOST, () => {
   // 回调在 listen 成功后才触发，此时模块级 server 必已赋值；TS 闭包内不追值，

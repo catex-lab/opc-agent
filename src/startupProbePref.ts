@@ -10,6 +10,7 @@ import {
   isStartupProbeAgentId,
   isStartupProbeMode,
   MAX_STARTUP_PROBE_AGENTS,
+  STARTUP_MODEL_CATALOG_REFRESH_DEFAULT,
   STARTUP_PROBE_DEFAULT_ENABLED,
   STARTUP_PROBE_DEFAULT_MODE,
   type StartupProbeMode,
@@ -17,6 +18,7 @@ import {
 import { bootPref, pushPrefs } from './prefs';
 
 const KEY_ENABLED = 'opc.startupProbeEnabled';
+const KEY_MODEL_CATALOG_REFRESH = 'opc.startupModelCatalogRefresh';
 const KEY_MODE = 'opc.startupProbeMode';
 const KEY_IDS = 'opc.startupProbeAgentIds';
 
@@ -51,6 +53,21 @@ function readEnabled(): boolean {
   if (saved === '1') return true;
   if (saved === '0') return false;
   return STARTUP_PROBE_DEFAULT_ENABLED;
+}
+
+/** 启动自动刷新 CLI 模型目录：注入 > localStorage 镜像 > 默认 true */
+export function readStartupModelCatalogRefresh(): boolean {
+  const injected = bootPref('startupModelCatalogRefresh');
+  if (typeof injected === 'boolean') return injected;
+  const saved = localGet(KEY_MODEL_CATALOG_REFRESH);
+  if (saved === '1') return true;
+  if (saved === '0') return false;
+  return STARTUP_MODEL_CATALOG_REFRESH_DEFAULT;
+}
+
+export function saveStartupModelCatalogRefresh(enabled: boolean): void {
+  localSet(KEY_MODEL_CATALOG_REFRESH, enabled ? '1' : '0');
+  pushPrefs({ startupModelCatalogRefresh: enabled });
 }
 
 function readMode(): StartupProbeMode {

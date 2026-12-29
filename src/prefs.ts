@@ -68,6 +68,8 @@ export interface Prefs {
   mcpExitEnabled?: boolean;
   /** 每次启动是否自动探测 Agent。缺键 = true（保持原行为） */
   startupProbeEnabled?: boolean;
+  /** 每次启动是否强制刷新 CLI 模型目录。缺键 = true */
+  startupModelCatalogRefresh?: boolean;
   /** 启动探测范围。缺键 = all */
   startupProbeMode?: StartupProbeMode;
   /** selected 模式下要探测的 Agent id 名单 */

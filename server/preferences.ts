@@ -103,6 +103,11 @@ export interface Prefs {
    * 探测都不读这个开关，关掉自动探测后仍能手动把名册刷新出来。
    */
   startupProbeEnabled?: boolean;
+  /**
+   * 每次启动是否清掉 24h 磁盘目录缓存并后台重跑 CLI 模型枚举。
+   * 缺键 = true；只管启动这一次，设置页手动「刷新模型清单」始终可用。
+   */
+  startupModelCatalogRefresh?: boolean;
   /** 启动探测范围。缺键 = all，与加这个功能之前逐字节一致 */
   startupProbeMode?: StartupProbeMode;
   /**
@@ -219,6 +224,9 @@ export function normalizePrefs(input: unknown): Prefs {
   if (typeof o.startupProbeEnabled === 'boolean') {
     out.startupProbeEnabled = o.startupProbeEnabled;
   }
+  if (typeof o.startupModelCatalogRefresh === 'boolean') {
+    out.startupModelCatalogRefresh = o.startupModelCatalogRefresh;
+  }
   if (isStartupProbeMode(o.startupProbeMode)) out.startupProbeMode = o.startupProbeMode;
   const startupIds = o.startupProbeAgentIds;
   if (
@@ -306,6 +314,13 @@ export function validatePrefsPatch(input: unknown): PrefsValidation {
         else if (typeof v === 'boolean') patch.startupProbeEnabled = v;
         else {
           return { ok: false, error: `startupProbeEnabled 只能是布尔值，收到 ${JSON.stringify(v)}` };
+        }
+        break;
+      case 'startupModelCatalogRefresh':
+        if (v === null) patch.startupModelCatalogRefresh = null;
+        else if (typeof v === 'boolean') patch.startupModelCatalogRefresh = v;
+        else {
+          return { ok: false, error: `startupModelCatalogRefresh 只能是布尔值，收到 ${JSON.stringify(v)}` };
         }
         break;
       case 'startupProbeMode':

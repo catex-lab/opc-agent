@@ -41,6 +41,8 @@ import {
 import { parseCredits, mapSdkModels } from '../server/agents/sdk-models.js';
 import { OPENCODE_CATALOG_SNAPSHOT } from '../server/agents/opencodeCatalogSnapshot.js';
 import { resolveModelForAgent, setCatalogModelLookup } from '../server/model-routing.js';
+import { validatePrefsPatch } from '../server/preferences.js';
+import { STARTUP_MODEL_CATALOG_REFRESH_DEFAULT } from '../shared/startup-probe.js';
 import { findDef, RETIRED_AGENT_IDS, agentAcceptsModel } from '../server/agents/definitions.js';
 import {
   classifyProbe,
@@ -1494,6 +1496,78 @@ function honestEmptySummary(catalogSrc: string): boolean {
   for (const key of ['enumFailed', 'refreshedWithIssues']) {
     ok(read('src/i18n/zh.ts').includes(`'settings.models.${key}':`), `i18n：中文缺 settings.models.${key}`);
     ok(read('src/i18n/en.ts').includes(`'settings.models.${key}':`), `i18n：英文缺 settings.models.${key}`);
+  }
+}
+
+// ── 启动自动刷新模型清单 ─────────────────────────────────────────
+{
+  eq(STARTUP_MODEL_CATALOG_REFRESH_DEFAULT, true, '启动刷新：默认开启（缺键 = 每次启动真刷新）');
+  const prefsValidationOff = validatePrefsPatch({ startupModelCatalogRefresh: false });
+  ok(
+    prefsValidationOff.ok && prefsValidationOff.patch.startupModelCatalogRefresh === false,
+    '启动刷新：偏好接受显式 false'
+  );
+  const prefsValidationBad = validatePrefsPatch({ startupModelCatalogRefresh: 'false' });
+  ok(!prefsValidationBad.ok, '启动刷新：偏好拒绝非布尔值（不静默纠正）');
+
+  const prefsSrc = stripComments(read('server/preferences.ts'));
+  ok(
+    prefsSrc.includes('startupModelCatalogRefresh?: boolean;') &&
+      prefsSrc.includes("case 'startupModelCatalogRefresh':"),
+    '启动刷新：服务端偏好类型与严格校验入口齐全'
+  );
+  ok(
+    /typeof o\.startupModelCatalogRefresh === 'boolean'/.test(prefsSrc),
+    '启动刷新：磁盘偏好必须读回来（否则重启后开关失效）'
+  );
+
+  const indexSrc = read('server/index.ts');
+  const bootStart = indexSrc.indexOf('setCatalogModelLookup(isCatalogModel);');
+  const bootEnd = indexSrc.indexOf('server = app.listen(');
+  ok(bootStart >= 0 && bootEnd > bootStart, '启动刷新：定位到 index.ts 目录预热块');
+  const bootSrc = indexSrc.slice(bootStart, bootEnd);
+  ok(
+    bootSrc.includes('startupModelCatalogRefresh') &&
+      /if\s*\(.*invalidateAllModelCaches\(/.test(bootSrc.replace(/\n/g, ' ')),
+    '启动刷新：开启时必须走统一失效入口（清 24h 磁盘缓存并后台重枚举，不绕过半失效）'
+  );
+  ok(
+    bootSrc.includes('ensureCatalogLoaded()'),
+    '启动刷新：关闭时仍保留原预热（首次打开模型菜单不必等）'
+  );
+  ok(
+    !/await\s+loadCatalog\(|probeAcpModels\(/.test(bootSrc),
+    '启动刷新：不得 await 枚举或探测 ACP（非阻塞，不拖启动）'
+  );
+
+  const catalogSrc = stripComments(read('server/agents/modelCatalog.ts'));
+  const invalidateBody = topLevelFunctionBody(catalogSrc, /export function invalidateCatalog\(/);
+  ok(
+    invalidateBody.includes('state = null;') &&
+      invalidateBody.includes('fs.rmSync(CACHE_PATH') &&
+      invalidateBody.includes('ensureCatalogLoaded()'),
+    '启动刷新：失效入口必须同时清内存、清磁盘并触发后台重枚举'
+  );
+
+  const frontPrefs = read('src/prefs.ts');
+  const startupPref = read('src/startupProbePref.ts');
+  const settings = read('src/components/SettingsPage.tsx');
+  ok(
+    frontPrefs.includes('startupModelCatalogRefresh?: boolean;') &&
+      startupPref.includes("bootPref('startupModelCatalogRefresh')") &&
+      startupPref.includes('pushPrefs({ startupModelCatalogRefresh: enabled })'),
+    '启动刷新：前端注入 > 镜像 > 服务端三层读写口齐全'
+  );
+  ok(
+    settings.includes('data-startup-model-catalog-refresh-switch') &&
+      settings.includes('saveStartupModelCatalogRefresh(next)'),
+    '启动刷新：设置页必须有可点的开关且真的写偏好'
+  );
+  const zh = read('src/i18n/zh.ts');
+  const en = read('src/i18n/en.ts');
+  for (const key of ['modelRefreshLabel', 'modelRefreshHint', 'modelRefreshSwitch']) {
+    ok(zh.includes(`'settings.startupProbe.${key}':`), `启动刷新：中文缺 settings.startupProbe.${key}`);
+    ok(en.includes(`'settings.startupProbe.${key}':`), `启动刷新：英文缺 settings.startupProbe.${key}`);
   }
 }
 

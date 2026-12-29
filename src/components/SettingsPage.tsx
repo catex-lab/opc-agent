@@ -32,7 +32,9 @@ import { type LinkOpenMode, readLinkOpenMode, saveLinkOpenMode } from '../answer
 import { readCdpEnabled, saveCdpEnabled } from '../cdpPref';
 import { readMcpExitEnabled, saveMcpExitEnabled } from '../mcpExitPref';
 import {
+  readStartupModelCatalogRefresh,
   readStartupProbePref,
+  saveStartupModelCatalogRefresh,
   saveStartupProbePref,
   type StartupProbePref,
 } from '../startupProbePref';
@@ -2023,6 +2025,7 @@ interface StartupProbeAgentOption {
 function StartupProbeSetting() {
   const { t } = useTranslation();
   const [prefs, setPrefs] = useState<StartupProbePref>(readStartupProbePref);
+  const [catalogRefresh, setCatalogRefresh] = useState<boolean>(readStartupModelCatalogRefresh);
   const [agents, setAgents] = useState<StartupProbeAgentOption[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -2127,6 +2130,31 @@ function StartupProbeSetting() {
             value={prefs.enabled}
             onChange={v => apply({ enabled: !!v })}
             aria-label={t('settings.startupProbe.switch')}
+          />
+        </span>
+      </div>
+
+      <div className="opc-enum-setting__row mt-4" data-startup-model-catalog-refresh-row>
+        <div className="opc-enum-setting__text">
+          <div className="opc-enum-setting__title">
+            <label
+              className="opc-enum-setting__label"
+              id="opc-startup-model-catalog-refresh-label"
+            >
+              {t('settings.startupProbe.modelRefreshLabel')}
+            </label>
+          </div>
+          <p className="tc-hint mt-1">{t('settings.startupProbe.modelRefreshHint')}</p>
+        </div>
+        <span data-startup-model-catalog-refresh-switch>
+          <Switch
+            value={catalogRefresh}
+            onChange={v => {
+              const next = !!v;
+              setCatalogRefresh(next);
+              saveStartupModelCatalogRefresh(next);
+            }}
+            aria-label={t('settings.startupProbe.modelRefreshSwitch')}
           />
         </span>
       </div>

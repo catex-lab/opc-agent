@@ -12,6 +12,8 @@ export function isStartupProbeMode(value: unknown): value is StartupProbeMode {
 
 export const STARTUP_PROBE_DEFAULT_ENABLED = true;
 export const STARTUP_PROBE_DEFAULT_MODE: StartupProbeMode = 'all';
+/** 每次进程启动自动刷新 CLI 模型目录（缺键 = 开，与「每次启动都是最新清单」一致） */
+export const STARTUP_MODEL_CATALOG_REFRESH_DEFAULT = true;
 
 /** 名单上限：防止手改 preferences.json 时塞进一个几万项的数组拖慢启动 */
 export const MAX_STARTUP_PROBE_AGENTS = 64;
