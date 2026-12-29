@@ -361,6 +361,13 @@ for (const locale of ['zh', 'en']) {
   // ── 第三批 A 类：internetEnv（带 placeholder + clearable）────────
   await page.goto(base + '/settings?section=login', { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(900);
+  // 12-29：WorkBuddy 登录卡瘦身，手动环境变量收进 <details data-wb-advanced>；
+  // 真鼠标点开折叠区后再点「配置环境变量」，否则该按钮不可见。
+  const advSummary = page.locator('[data-wb-advanced] summary').first();
+  if (await advSummary.count()) {
+    await advSummary.click();
+    await page.waitForTimeout(200);
+  }
   const cfgBtn = page.locator('button').filter({ hasText: locale === 'zh' ? '配置环境变量' : 'Set environment variables' }).first();
   ok(await cfgBtn.count() === 1, `[${locale}] 环境变量配置按钮存在`);
   if (await cfgBtn.count() === 1) {

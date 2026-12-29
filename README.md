@@ -13,8 +13,6 @@
 [![Website](https://img.shields.io/badge/website-opcagent.download-purple)](https://opcagent.download)
 [![Website](https://img.shields.io/badge/website-opcagent.dev-blueviolet)](https://opcagent.dev)
 
-> **暂用名说明**：`OPC` 是本项目当前的工作名，**不是正式名称**。正式名称确定后会统一更换，届时仓库中的产品名、包名与文案会一并更新。
-
 本机多 Agent 团队协作桌面应用 —— 把本机安装的各类 Agent 添加为好友，可以单聊，也可以拉群分派任务。
 
 ![单聊界面](docs/screenshots/02-chat.png)
