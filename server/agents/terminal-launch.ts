@@ -41,6 +41,11 @@ const INTERACTIVE_LAUNCH_TABLE: Record<
   'qoder-cn': { command: 'qoderclicn', resumeArgs: t => ['--resume', t] },
 };
 
+function pickCliBin(bin?: string | string[]): string | undefined {
+  if (Array.isArray(bin)) return bin[0];
+  return typeof bin === 'string' && bin ? bin : undefined;
+}
+
 /**
  * 为指定会话生成终端交互式启动参数。
  * 纯函数，方便单测。
@@ -60,18 +65,19 @@ export function buildTerminalLaunchSpec(
     return {
       agentId: id,
       title,
-      command: def.cli?.bin || entry.command,
+      command: pickCliBin(def.cli?.bin) || entry.command,
       args,
       cwd: ctx.cwd,
       resumed: Boolean(token),
     };
   }
   // 其它 CLI 条目（含自定义 CLI）：兜底直接用 cli.bin 全新启动，不瞎猜 resume 参数
-  if (def.descriptor.kind === 'cli' && def.cli?.bin) {
+  const fallbackBin = pickCliBin(def.cli?.bin);
+  if (def.descriptor.kind === 'cli' && fallbackBin) {
     return {
       agentId: id,
       title,
-      command: def.cli.bin,
+      command: fallbackBin,
       args: [],
       cwd: ctx.cwd,
       resumed: false,
