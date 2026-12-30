@@ -123,6 +123,7 @@ import { registerImageRoutes } from "./routes/image.js";
 import { registerVerifyRoutes } from "./routes/verify.js";
 import { registerScheduleRoutes } from "./routes/schedules.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
+import { registerGitRoutes } from "./routes/git.js";
 import { registerAcpSessionRoutes } from "./routes/acp-sessions.js";
 import { registerAgentSubagentRoutes } from "./routes/agent-subagents.js";
 import { registerCustomAgentRoutes } from "./routes/custom-agents.js";
@@ -944,6 +945,7 @@ registerModelChannelRoutes(app);
 // F0-02②：12 条会话/目录/文件面板/CDP 路由已原样迁 server/routes/sessions.ts
 //（行为零改动，parseJsonColumn 与 FS_STATUS 随迁）。注册顺序与拆分前一致。
 registerSessionRoutes(app);
+registerGitRoutes(app);
 
 // ============= ACP 会话管理（B4）=============
 // 分支 / Agent 侧会话列表 / 接回。单独分区的原因见该文件头：这四条都会

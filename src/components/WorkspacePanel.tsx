@@ -5,6 +5,7 @@ import {
   ExternalLink,
   File as FileIcon,
   Folder,
+  GitBranch,
   Globe,
   PanelRight,
   RefreshCw,
@@ -16,6 +17,7 @@ import { loadUrl } from '../browserPanel';
 import { takePendingWorkspaceUrl, WORKSPACE_OPEN_URL_EVENT } from '../answer/linkRouter';
 import { WorkspaceResizer } from './WorkspaceResizer';
 import { WorkspaceTerminal } from './WorkspaceTerminal';
+import { WorkspaceChanges } from './WorkspaceChanges';
 import { api } from '../api';
 
 /**
@@ -238,10 +240,10 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
    * 记住上次停在哪个标签：用户常常是「开着浏览器标签干活，中途去文件树
    * 看一眼路径」，回来不该又回到文件标签 —— 那一下跳转比多一次点击更烦。
    */
-  const [tab, setTab] = useState<'files' | 'browser' | 'terminal'>(() => {
+  const [tab, setTab] = useState<'files' | 'changes' | 'browser' | 'terminal'>(() => {
     try {
       const saved = localStorage.getItem(TAB_KEY);
-      return saved === 'browser' || saved === 'terminal' ? saved : 'files';
+      return saved === 'changes' || saved === 'browser' || saved === 'terminal' ? saved : 'files';
     } catch {
       return 'files';
     }
@@ -530,6 +532,21 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
         <button
           type="button"
           role="tab"
+          aria-selected={tab === 'changes'}
+          onClick={() => setTab('changes')}
+          className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-caption transition-colors"
+          style={{
+            backgroundColor: tab === 'changes' ? 'var(--tc-hover-chrome)' : 'transparent',
+            color:
+              tab === 'changes' ? 'var(--td-text-color-primary)' : 'var(--td-text-color-secondary)',
+          }}
+        >
+          <GitBranch size={13} />
+          改动
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={tab === 'browser'}
           onClick={() => setTab('browser')}
           className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-caption transition-colors"
@@ -563,7 +580,9 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
         </button>
       </div>
 
-      {tab === 'browser' ? (
+      {tab === 'changes' ? (
+        <WorkspaceChanges sessionId={sessionId} cwd={cwd} />
+      ) : tab === 'browser' ? (
         <WorkspaceBrowser />
       ) : tab === 'terminal' ? (
         <WorkspaceTerminal cwd={cwd} />
