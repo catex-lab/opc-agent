@@ -18,6 +18,22 @@
  * 「只在桌面端可用」。**不摆一个输了命令没反应的输入框**。
  */
 
+export type TerminalTabKind = 'shell' | 'agent';
+
+export type OscAgentStatus =
+  | { state: 'working'; childCount?: number }
+  | { state: 'blocked'; kind: 'permission' | 'question' | 'auth' | 'unknown'; detail?: string }
+  | { state: 'idle' };
+
+export interface TerminalStartOptions {
+  tabId: string;
+  cwd: string;
+  kind?: TerminalTabKind;
+  title?: string;
+  command?: string;
+  args?: string[];
+}
+
 export interface TerminalState {
   running: boolean;
   cwd: string | null;
@@ -29,6 +45,10 @@ export interface TerminalState {
   cols: number;
   /** 当前行数 */
   rows: number;
+  tabId?: string;
+  kind?: TerminalTabKind;
+  title?: string;
+  agentStatus?: OscAgentStatus | null;
 }
 
 export interface TerminalStartResult {
@@ -45,6 +65,14 @@ interface OpcBridge {
   terminalOutput?(): Promise<string>;
   onTerminalData?(cb: (chunk: string) => void): () => void;
   onTerminalState?(cb: (state: TerminalState) => void): () => void;
+  terminalStartTab?(opts: TerminalStartOptions): Promise<{ ok: boolean; state?: TerminalState; error?: string }>;
+  terminalInputTab?(tabId: string, data: string): void;
+  terminalResizeTab?(tabId: string, cols: number, rows: number): Promise<TerminalState | null>;
+  terminalKillTab?(tabId: string): Promise<void>;
+  terminalList?(): Promise<TerminalState[]>;
+  terminalOutputTab?(tabId: string): Promise<string>;
+  onTerminalTabData?(cb: (tabId: string, chunk: string) => void): () => void;
+  onTerminalTabState?(cb: (state: TerminalState) => void): () => void;
 }
 
 function bridge(): OpcBridge | undefined {
@@ -137,6 +165,84 @@ export function subscribeTerminalData(cb: (chunk: string) => void): () => void {
 /** 订阅状态变化（跑着没有 / 退出码 / 是不是 PTY）。 */
 export function subscribeTerminalState(cb: (state: TerminalState) => void): () => void {
   const fn = bridge()?.onTerminalState;
+  if (!fn) return () => {};
+  try {
+    return fn(cb) ?? (() => {});
+  } catch {
+    return () => {};
+  }
+}
+
+/* ── 多标签 PTY 终端助手（Chat ↔ PTY 互通，2026-12-30）──────────────────── */
+
+export async function startTerminalTab(
+  opts: TerminalStartOptions
+): Promise<{ ok: boolean; state?: TerminalState; error?: string }> {
+  const fn = bridge()?.terminalStartTab;
+  if (!fn) return { ok: false, error: '当前环境不支持终端' };
+  try {
+    return (await fn(opts)) ?? { ok: false, error: '启动失败' };
+  } catch {
+    return { ok: false, error: '启动失败' };
+  }
+}
+
+export function sendTabKeys(tabId: string, data: string): void {
+  try {
+    bridge()?.terminalInputTab?.(tabId, data);
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function resizeTerminalTab(tabId: string, cols: number, rows: number): Promise<void> {
+  try {
+    await bridge()?.terminalResizeTab?.(tabId, cols, rows);
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function killTerminalTab(tabId: string): Promise<void> {
+  try {
+    await bridge()?.terminalKillTab?.(tabId);
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function listTerminalTabs(): Promise<TerminalState[]> {
+  const fn = bridge()?.terminalList;
+  if (!fn) return [];
+  try {
+    return (await fn()) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function getTerminalOutputTab(tabId: string): Promise<string> {
+  const fn = bridge()?.terminalOutputTab;
+  if (!fn) return '';
+  try {
+    return (await fn(tabId)) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function subscribeTerminalTabData(cb: (tabId: string, chunk: string) => void): () => void {
+  const fn = bridge()?.onTerminalTabData;
+  if (!fn) return () => {};
+  try {
+    return fn(cb) ?? (() => {});
+  } catch {
+    return () => {};
+  }
+}
+
+export function subscribeTerminalTabState(cb: (state: TerminalState) => void): () => void {
+  const fn = bridge()?.onTerminalTabState;
   if (!fn) return () => {};
   try {
     return fn(cb) ?? (() => {});

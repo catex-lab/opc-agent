@@ -345,6 +345,45 @@ contextBridge.exposeInMainWorld('opc', {
     return () => ipcRenderer.removeListener('opc:terminal-state', handler);
   },
 
+  // ── 多标签 PTY 终端（Chat ↔ PTY 互通，2026-12-30）───────────────────────
+  terminalStartTab(opts) {
+    return ipcRenderer.invoke('opc:terminal-start-tab', opts);
+  },
+
+  terminalInputTab(tabId, data) {
+    ipcRenderer.send('opc:terminal-input-tab', { tabId, data });
+  },
+
+  terminalResizeTab(tabId, cols, rows) {
+    return ipcRenderer.invoke('opc:terminal-resize-tab', { tabId, cols, rows });
+  },
+
+  terminalKillTab(tabId) {
+    return ipcRenderer.invoke('opc:terminal-kill-tab', tabId);
+  },
+
+  terminalList() {
+    return ipcRenderer.invoke('opc:terminal-list');
+  },
+
+  terminalOutputTab(tabId) {
+    return ipcRenderer.invoke('opc:terminal-output-tab', tabId);
+  },
+
+  onTerminalTabData(cb) {
+    const handler = (_e, payload) => {
+      if (payload && typeof payload.tabId === 'string') cb(payload.tabId, payload.chunk);
+    };
+    ipcRenderer.on('opc:terminal-tab-data', handler);
+    return () => ipcRenderer.removeListener('opc:terminal-tab-data', handler);
+  },
+
+  onTerminalTabState(cb) {
+    const handler = (_e, state) => cb(state);
+    ipcRenderer.on('opc:terminal-tab-state', handler);
+    return () => ipcRenderer.removeListener('opc:terminal-tab-state', handler);
+  },
+
   windowControl: {
     /** @param {'minimize'|'maximize'|'close'} action */
     send(action) {

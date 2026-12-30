@@ -39,8 +39,10 @@ import {
   getSessionWorktreeStatus,
   isGitWorkTree,
   mergeSessionWorktree,
+  resolveSessionEffectiveCwd,
   WorktreeError,
 } from '../worktree.js';
+import { buildTerminalLaunchSpec } from '../agents/terminal-launch.js';
 // M2：预算判据（纯函数）。路由与闸门共用同一份，避免两套实现漂移。
 import { parseOrchestrationBudget } from '../../shared/orchestration-budget.js';
 import { normalizeAdditionalDirectories } from '../../shared/acp-session-admin.js';
@@ -1477,5 +1479,31 @@ export function registerSessionRoutes(app: Express): void {
       worktree_status: null,
     });
     return res.json({ ok: true });
+  });
+
+  // ── Chat ↔ PTY 终端互通 API（2026-12-30）──────────────────────────────────
+
+  app.get("/api/sessions/:id/terminal-launch", (req, res) => {
+    const session = db.getSession(req.params.id);
+    if (!session) return res.status(404).json({ error: "会话不存在" });
+    if (runHub.activeRuns().some(r => r.sessionId === session.id)) {
+      return res.status(409).json({
+        error: "当前会话正在回复中，请先停止后再在终端续接，避免同时写入同一会话",
+      });
+    }
+    const { cwd: effectiveCwd } = resolveSessionEffectiveCwd(session);
+    if (!effectiveCwd) {
+      return res.status(400).json({ error: "当前会话未绑定工作目录" });
+    }
+    const agentId = session.agent_id || '';
+    const def = findDef(agentId);
+    if (!def) {
+      return res.status(404).json({ error: `未知的 Agent：${agentId || '(空)'}` });
+    }
+    const spec = buildTerminalLaunchSpec(def, {
+      cwd: effectiveCwd,
+      resumeToken: session.sdk_session_id ?? null,
+    });
+    return res.json(spec);
   });
 }

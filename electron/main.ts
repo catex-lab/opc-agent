@@ -31,7 +31,12 @@ import { updater } from './updater/index.js';
 import { browserPanel, normalizeBrowserUrl, runBrowserSmoke } from './browser-view.js';
 // 会话独立窗口：与主窗口平级的一等窗口，注册在国际化/主题/IPC 白名单里。
 import { chatWindows } from './chat-windows.js';
-import { terminal, type TerminalState } from './terminal.js';
+import {
+  terminal,
+  terminalManager,
+  type TerminalStartOptions,
+  type TerminalState,
+} from './terminal.js';
 import { harnessManager } from './harness-manager.js';
 import { getOrCreateCredentialKey, type CredentialKeyResult } from './credential-key.js';
 import { dataDirPath } from '../server/paths.js';
@@ -858,6 +863,80 @@ function registerIpc() {
   terminal.onData(pushTerminalData);
   terminal.onState(pushTerminalState);
 
+  // ── 多标签 PTY 终端（Chat ↔ PTY 互通，2026-12-30）───────────────────────
+  ipcMain.handle('opc:terminal-start-tab', (_e, rawOpts: unknown) => {
+    if (rejectUntrustedIpc(_e, 'opc:terminal-start-tab')) {
+      return { ok: false, error: '来源校验失败' };
+    }
+    if (!rawOpts || typeof rawOpts !== 'object') {
+      return { ok: false, error: '参数不合法' };
+    }
+    const opts = rawOpts as Partial<TerminalStartOptions>;
+    if (typeof opts.tabId !== 'string' || !opts.tabId) {
+      return { ok: false, error: '缺少终端标签 ID' };
+    }
+    if (typeof opts.cwd !== 'string' || !isAbsolute(opts.cwd)) {
+      return { ok: false, error: '工作目录必须是绝对路径' };
+    }
+    if (isDangerousTerminalDir(opts.cwd)) {
+      return { ok: false, error: '不允许在系统目录或用户根目录启动终端' };
+    }
+    return terminalManager.start({
+      tabId: opts.tabId,
+      cwd: opts.cwd,
+      kind: opts.kind === 'agent' ? 'agent' : 'shell',
+      title: typeof opts.title === 'string' ? opts.title : undefined,
+      command: typeof opts.command === 'string' ? opts.command : undefined,
+      args: Array.isArray(opts.args) ? opts.args.filter((a): a is string => typeof a === 'string') : undefined,
+    });
+  });
+
+  ipcMain.on('opc:terminal-input-tab', (_e, payload: unknown) => {
+    if (rejectUntrustedIpc(_e, 'opc:terminal-input-tab')) return;
+    if (!payload || typeof payload !== 'object') return;
+    const { tabId, data } = payload as { tabId?: unknown; data?: unknown };
+    if (typeof tabId === 'string' && typeof data === 'string') {
+      terminalManager.write(tabId, data);
+    }
+  });
+
+  ipcMain.handle('opc:terminal-resize-tab', (_e, payload: unknown) => {
+    if (rejectUntrustedIpc(_e, 'opc:terminal-resize-tab')) return null;
+    if (!payload || typeof payload !== 'object') return null;
+    const { tabId, cols, rows } = payload as { tabId?: unknown; cols?: unknown; rows?: unknown };
+    if (typeof tabId !== 'string' || typeof cols !== 'number' || typeof rows !== 'number') return null;
+    return terminalManager.resize(tabId, cols, rows);
+  });
+
+  ipcMain.handle('opc:terminal-kill-tab', (_e, tabId: unknown) => {
+    if (rejectUntrustedIpc(_e, 'opc:terminal-kill-tab')) return null;
+    if (typeof tabId !== 'string') return null;
+    terminalManager.kill(tabId);
+    return { ok: true };
+  });
+
+  ipcMain.handle('opc:terminal-list', (_e) => {
+    if (rejectUntrustedIpc(_e, 'opc:terminal-list')) return [];
+    return terminalManager.listStates();
+  });
+
+  ipcMain.handle('opc:terminal-output-tab', (_e, tabId: unknown) => {
+    if (rejectUntrustedIpc(_e, 'opc:terminal-output-tab')) return '';
+    if (typeof tabId !== 'string') return '';
+    return terminalManager.getOutput(tabId);
+  });
+
+  terminalManager.onData((tabId, chunk) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('opc:terminal-tab-data', { tabId, chunk });
+    }
+  });
+  terminalManager.onState((s) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('opc:terminal-tab-state', s);
+    }
+  });
+
   /**
    * A132：权限申请的前台召回 —— **只提醒，不批准**。
    *
@@ -1139,7 +1218,7 @@ async function createWindow() {
     // P4：shell 是一个能执行任意命令的活对象，不能比最后一个窗口活得久。
     // 独立聊天窗还在时用得到终端/浏览器面板，所以这里只在没有弹窗时收口；
     // 有弹窗时由 before-quit 负责最终清理（应用显式退出）。
-    if (chatWindows.size === 0) terminal.kill();
+    if (chatWindows.size === 0) terminalManager.killAll();
     mainWindow = null;
   });
 
@@ -1458,7 +1537,7 @@ app.on('before-quit', () => {
   // P4：同理，终端里的 shell 也不能变成孤儿进程。用户可能正跑着
   // `npm run build`，直接走人会留下一个占着目录的 cmd.exe。
   try {
-    terminal.kill();
+    terminalManager.killAll();
   } catch (err) {
     console.error('[Main] 清理终端失败:', (err as Error).message);
   }

@@ -53,6 +53,67 @@ const OUTPUT_TAIL_BYTES = 64 * 1024;
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
 
+export type TerminalTabKind = 'shell' | 'agent';
+
+export type OscAgentStatus =
+  | { state: 'working'; childCount?: number }
+  | { state: 'blocked'; kind: 'permission' | 'question' | 'auth' | 'unknown'; detail?: string }
+  | { state: 'idle' };
+
+export interface TerminalStartOptions {
+  tabId: string;
+  cwd: string;
+  kind?: TerminalTabKind;
+  title?: string;
+  /** kind === 'agent' 时由后端 /api/sessions/:id/terminal-launch 生成 */
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+}
+
+/**
+ * 纯函数：从 PTY 数据流中提取 OSC 7501 状态序列（不修改原始流）。
+ * 支持格式：`ESC ] 7501 ; <json-or-kv> (BEL | ESC \)`
+ */
+export function parseOsc7501(chunk: string): OscAgentStatus | null {
+  if (!chunk || !chunk.includes('7501;')) return null;
+  const re = /\x1b\]7501;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
+  let last: OscAgentStatus | null = null;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(chunk)) !== null) {
+    const payload = (m[1] || '').trim();
+    if (!payload) continue;
+    if (payload.startsWith('{')) {
+      try {
+        const obj = JSON.parse(payload) as Record<string, unknown>;
+        const state = obj.state;
+        if (state === 'idle') {
+          last = { state: 'idle' };
+        } else if (state === 'working') {
+          const childCount = typeof obj.children === 'number' && Number.isFinite(obj.children) ? obj.children : undefined;
+          last = { state: 'working', ...(childCount !== undefined ? { childCount } : {}) };
+        } else if (state === 'blocked') {
+          const rawKind = obj.kind;
+          const kind = rawKind === 'permission' || rawKind === 'question' || rawKind === 'auth' ? rawKind : 'unknown';
+          const detail = typeof obj.detail === 'string' && obj.detail ? obj.detail : undefined;
+          last = { state: 'blocked', kind, ...(detail ? { detail } : {}) };
+        }
+      } catch {
+        /* 损坏的 JSON 序列忽略，不拖垮终端流 */
+      }
+      continue;
+    }
+    if (payload === 'idle') last = { state: 'idle' };
+    else if (payload === 'working') last = { state: 'working' };
+    else if (payload.startsWith('blocked:')) {
+      const k = payload.slice('blocked:'.length).trim();
+      const kind = k === 'permission' || k === 'question' || k === 'auth' ? k : 'unknown';
+      last = { state: 'blocked', kind };
+    }
+  }
+  return last;
+}
+
 export interface TerminalState {
   running: boolean;
   cwd: string | null;
@@ -70,6 +131,12 @@ export interface TerminalState {
   cols: number;
   /** 当前行数 */
   rows: number;
+  /** 多标签字段（向后兼容：单实例调用时可选） */
+  tabId?: string;
+  kind?: TerminalTabKind;
+  title?: string;
+  /** 从 PTY 输出流解析出的 OSC 7501 状态（未解析到时为 null） */
+  agentStatus?: OscAgentStatus | null;
 }
 
 const IDLE: TerminalState = {
@@ -178,7 +245,10 @@ export class TerminalSession {
    * @returns 失败时返回一句人话 —— 调用方（前端）要能显示「为什么没起来」，
    *          而不是看到一个点了没反应的按钮。
    */
-  start(cwd: string): { ok: true } | { ok: false; error: string } {
+  start(
+    cwd: string,
+    launch?: { command?: string; args?: string[]; kind?: TerminalTabKind; title?: string; tabId?: string; env?: Record<string, string> }
+  ): { ok: true } | { ok: false; error: string } {
     if (typeof cwd !== 'string' || !cwd) {
       return { ok: false, error: '没有指定工作目录' };
     }
@@ -202,16 +272,21 @@ export class TerminalSession {
     const gen = ++this.generation;
 
     const pty = loadPty();
-    if (pty) return this.startPty(pty, cwd, gen);
+    if (pty) return this.startPty(pty, cwd, gen, launch);
     return this.startPipe(cwd, gen);
   }
 
   private startPty(
     pty: NodePty,
     cwd: string,
-    gen: number
+    gen: number,
+    launch?: { command?: string; args?: string[]; kind?: TerminalTabKind; title?: string; tabId?: string; env?: Record<string, string> }
   ): { ok: true } | { ok: false; error: string } {
-    const { command, args } = pickShell();
+    const fallbackShell = pickShell();
+    const command = launch?.command || fallbackShell.command;
+    const args = launch?.command ? (launch.args ?? []) : fallbackShell.args;
+    const kind: TerminalTabKind = launch?.kind ?? 'shell';
+    const title = launch?.title || (kind === 'agent' ? command : 'Shell');
     let proc: import('node-pty').IPty;
     try {
       proc = pty.spawn(command, args, {
@@ -220,11 +295,14 @@ export class TerminalSession {
         cols: DEFAULT_COLS,
         rows: DEFAULT_ROWS,
         cwd,
-        env: { ...agentChildEnv(), PROMPT: '$S' },
+        env: { ...agentChildEnv(), ...(launch?.env ?? {}), PROMPT: '$S' },
         // Windows 10+ 上 ConPTY 是默认；显式写出来，换平台时不靠隐式判断
         useConpty: process.platform === 'win32' ? true : undefined,
       });
     } catch (e) {
+      if (kind === 'agent') {
+        return { ok: false, error: `启动终端 Agent 失败：${(e as Error).message}` };
+      }
       // PTY 起不来（比如 ConPTY 被安全软件拦）就退管道版，别让标签点不动
       console.warn(`[Terminal] PTY 启动失败，降级为管道版：${(e as Error).message}`);
       return this.startPipe(cwd, gen);
@@ -241,6 +319,10 @@ export class TerminalSession {
       pty: true,
       cols: proc.cols || DEFAULT_COLS,
       rows: proc.rows || DEFAULT_ROWS,
+      ...(launch?.tabId ? { tabId: launch.tabId } : {}),
+      kind,
+      title,
+      agentStatus: null,
     };
     this.pushState();
 
@@ -250,6 +332,11 @@ export class TerminalSession {
       // 类型上 data 是 string（没设 encoding，默认 utf8）；运行时仍可能是
       // Buffer（升级 node-pty 或改了 encoding 时），所以不直接信类型。
       const text = typeof data === 'string' ? data : String(data);
+      const osc = parseOsc7501(text);
+      if (osc) {
+        this.state = { ...this.state, agentStatus: osc };
+        this.pushState();
+      }
       this.tail = (this.tail + text).slice(-OUTPUT_TAIL_BYTES);
       for (const cb of this.dataListeners) cb(text);
     });
@@ -434,4 +521,106 @@ export class TerminalSession {
   }
 }
 
-export const terminal = new TerminalSession();
+export const MAX_TERMINAL_TABS = 8;
+
+/**
+ * 多标签 PTY 管理器（2026-12-30）。
+ * 保留 `terminal` 默认单例向后兼容所有老调用点。
+ */
+export class TerminalManager {
+  private readonly sessions = new Map<string, TerminalSession>();
+  private readonly dataListeners = new Set<(tabId: string, chunk: string) => void>();
+  private readonly stateListeners = new Set<(state: TerminalState) => void>();
+
+  getOrCreate(tabId: string): TerminalSession {
+    let s = this.sessions.get(tabId);
+    if (s) return s;
+    s = new TerminalSession();
+    s.onData(chunk => {
+      for (const cb of this.dataListeners) cb(tabId, chunk);
+    });
+    s.onState(st => {
+      const tagged: TerminalState = { ...st, tabId };
+      for (const cb of this.stateListeners) cb(tagged);
+    });
+    this.sessions.set(tabId, s);
+    return s;
+  }
+
+  start(
+    opts: TerminalStartOptions
+  ): { ok: true; state: TerminalState } | { ok: false; error: string } {
+    if (!opts.tabId || typeof opts.tabId !== 'string') {
+      return { ok: false, error: '缺少终端标签 ID' };
+    }
+    if (!this.sessions.has(opts.tabId) && this.sessions.size >= MAX_TERMINAL_TABS) {
+      return { ok: false, error: `最多同时打开 ${MAX_TERMINAL_TABS} 个终端标签` };
+    }
+    const s = this.getOrCreate(opts.tabId);
+    const r = s.start(opts.cwd, {
+      command: opts.command,
+      args: opts.args,
+      kind: opts.kind,
+      title: opts.title,
+      tabId: opts.tabId,
+      env: opts.env,
+    });
+    if (!r.ok) return r;
+    return { ok: true, state: { ...s.getState(), tabId: opts.tabId } };
+  }
+
+  write(tabId: string, data: string): void {
+    this.sessions.get(tabId)?.write(data);
+  }
+
+  resize(tabId: string, cols: number, rows: number): TerminalState | null {
+    const s = this.sessions.get(tabId);
+    if (!s) return null;
+    s.resize(cols, rows);
+    return { ...s.getState(), tabId };
+  }
+
+  kill(tabId: string): void {
+    const s = this.sessions.get(tabId);
+    if (!s) return;
+    s.kill();
+    if (tabId !== 'default') this.sessions.delete(tabId);
+  }
+
+  killAll(): void {
+    for (const [id, s] of this.sessions.entries()) {
+      s.kill();
+      if (id !== 'default') this.sessions.delete(id);
+    }
+  }
+
+  getState(tabId: string): TerminalState | null {
+    const s = this.sessions.get(tabId);
+    return s ? { ...s.getState(), tabId } : null;
+  }
+
+  listStates(): TerminalState[] {
+    const out: TerminalState[] = [];
+    for (const [tabId, s] of this.sessions.entries()) {
+      out.push({ ...s.getState(), tabId });
+    }
+    return out;
+  }
+
+  getOutput(tabId: string): string {
+    return this.sessions.get(tabId)?.getOutput() ?? '';
+  }
+
+  onData(cb: (tabId: string, chunk: string) => void): () => void {
+    this.dataListeners.add(cb);
+    return () => this.dataListeners.delete(cb);
+  }
+
+  onState(cb: (state: TerminalState) => void): () => void {
+    this.stateListeners.add(cb);
+    return () => this.stateListeners.delete(cb);
+  }
+}
+
+export const terminalManager = new TerminalManager();
+export const terminal = terminalManager.getOrCreate('default');
