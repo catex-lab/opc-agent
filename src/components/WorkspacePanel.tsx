@@ -204,6 +204,8 @@ interface WorkspacePanelProps {
   sessionId: string;
   /** 会话绑定的工作目录；null / undefined = 未绑定，面板给出指引而不是退回进程目录 */
   cwd?: string | null;
+  /** 本地空壳会话（尚未落库）：跳过 /api/fs/list 和 /api/sessions/:id/git/* 请求，避免 404「会话不存在」 */
+  isLocal?: boolean;
   onClose: () => void;
   /**
    * C2：窄窗抽屉模式。
@@ -231,7 +233,7 @@ function formatSize(bytes: number | undefined): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: WorkspacePanelProps) {
+export function WorkspacePanel({ sessionId, cwd, isLocal = false, onClose, drawer = false }: WorkspacePanelProps) {
   /** 相对 cwd 的路径，'' = 根目录 */
   const [rel, setRel] = useState('');
   /**
@@ -317,7 +319,7 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
 
   const load = useCallback(
     async (target: string) => {
-      if (!cwd) {
+      if (!cwd || isLocal) {
         setData(null);
         setError(null);
         return;
@@ -344,7 +346,7 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
         if (seq === requestSeq.current) setLoading(false);
       }
     },
-    [cwd, sessionId]
+    [cwd, sessionId, isLocal]
   );
 
   useEffect(() => {
@@ -526,7 +528,7 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
           同高同线（PanelHeader compact 的 52px），往里加一排会把两栏的
           分隔线错开。 */}
       <div
-        className="flex h-9 shrink-0 items-center gap-1 px-2"
+        className="flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto px-1.5"
         style={{ borderBottom: '1px solid var(--tc-hairline)' }}
         role="tablist"
         aria-label="工作区标签"
@@ -536,14 +538,14 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
           role="tab"
           aria-selected={tab === 'files'}
           onClick={() => setTab('files')}
-          className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-caption transition-colors"
+          className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-caption transition-colors"
           style={{
             backgroundColor: tab === 'files' ? 'var(--tc-hover-chrome)' : 'transparent',
             color:
               tab === 'files' ? 'var(--td-text-color-primary)' : 'var(--td-text-color-secondary)',
           }}
         >
-          <Folder size={13} />
+          <Folder size={13} className="shrink-0" />
           文件
         </button>
         <button
@@ -551,14 +553,14 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
           role="tab"
           aria-selected={tab === 'changes'}
           onClick={() => setTab('changes')}
-          className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-caption transition-colors"
+          className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-caption transition-colors"
           style={{
             backgroundColor: tab === 'changes' ? 'var(--tc-hover-chrome)' : 'transparent',
             color:
               tab === 'changes' ? 'var(--td-text-color-primary)' : 'var(--td-text-color-secondary)',
           }}
         >
-          <GitBranch size={13} />
+          <GitBranch size={13} className="shrink-0" />
           改动
         </button>
         <button
@@ -566,14 +568,14 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
           role="tab"
           aria-selected={tab === 'browser'}
           onClick={() => setTab('browser')}
-          className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-caption transition-colors"
+          className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-caption transition-colors"
           style={{
             backgroundColor: tab === 'browser' ? 'var(--tc-hover-chrome)' : 'transparent',
             color:
               tab === 'browser' ? 'var(--td-text-color-primary)' : 'var(--td-text-color-secondary)',
           }}
         >
-          <Globe size={13} />
+          <Globe size={13} className="shrink-0" />
           浏览器
         </button>
         {/*
@@ -585,24 +587,48 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
           role="tab"
           aria-selected={tab === 'terminal'}
           onClick={() => setTab('terminal')}
-          className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-caption transition-colors"
+          className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-caption transition-colors"
           style={{
             backgroundColor: tab === 'terminal' ? 'var(--tc-hover-chrome)' : 'transparent',
             color:
               tab === 'terminal' ? 'var(--td-text-color-primary)' : 'var(--td-text-color-secondary)',
           }}
         >
-          <TerminalSquare size={13} />
+          <TerminalSquare size={13} className="shrink-0" />
           终端
         </button>
       </div>
 
       {tab === 'changes' ? (
-        <WorkspaceChanges sessionId={sessionId} cwd={cwd} />
+        isLocal ? (
+          <div
+            className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center"
+            style={{ color: 'var(--td-text-color-secondary)' }}
+          >
+            <GitBranch size={22} style={{ color: 'var(--td-text-color-placeholder)' }} />
+            <p className="text-body">发送首条消息后可查看改动</p>
+            <p className="text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+              新会话尚未创建，暂时没有可查询的 Git 状态
+            </p>
+          </div>
+        ) : (
+          <WorkspaceChanges sessionId={sessionId} cwd={cwd} />
+        )
       ) : tab === 'browser' ? (
         <WorkspaceBrowser />
       ) : tab === 'terminal' ? (
         <WorkspaceTerminal cwd={cwd} requestedTabId={requestedTerminalTabId} />
+      ) : isLocal ? (
+        <div
+          className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center"
+          style={{ color: 'var(--td-text-color-secondary)' }}
+        >
+          <Folder size={22} style={{ color: 'var(--td-text-color-placeholder)' }} />
+          <p className="text-body">发送首条消息后即可浏览工作区</p>
+          <p className="text-caption" style={{ color: 'var(--td-text-color-placeholder)' }}>
+            新会话尚未创建，暂时无法读取工作目录
+          </p>
+        </div>
       ) : !cwd ? (
         <div
           className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center"

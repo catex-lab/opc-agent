@@ -700,10 +700,13 @@ function AppContent({
                   >
                     {/* 左栏。它跟 URL 同源；拖会话到这里会替换左栏并清掉右栏同名标签。 */}
                     <div
-                      className="tc-chat-primary tc-split-drop flex min-h-0 min-w-0 flex-col"
+                      className="tc-chat-primary tc-split-drop flex min-h-0 min-w-0 flex-row"
                       data-split-drop="primary"
                       data-drop-active={dragOverPane === 'primary' ? '1' : undefined}
-                      style={{ flex: layout.split ? '0 0 var(--tc-primary-width, 52%)' : '1 1 0%' }}
+                      style={{
+                        flex: layout.split ? '0 0 var(--tc-primary-width, 52%)' : '1 1 0%',
+                        gap: 'var(--tc-column-gap)',
+                      }}
                       onDragOver={e => onStageDragOver('primary', e)}
                       onDragLeave={() => setDragOverPane(null)}
                       onDrop={e => onStageDrop('primary', e)}
@@ -916,6 +919,7 @@ function AppContent({
                       <WorkspacePanel
                         sessionId={currentSession.id}
                         cwd={currentSession.cwd}
+                        isLocal={currentSession.isLocal}
                         drawer={drawerWorkspace}
                         onClose={toggleWorkspace}
                       />
