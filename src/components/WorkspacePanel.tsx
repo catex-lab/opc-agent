@@ -18,6 +18,7 @@ import { takePendingWorkspaceUrl, WORKSPACE_OPEN_URL_EVENT } from '../answer/lin
 import { WorkspaceResizer } from './WorkspaceResizer';
 import { WorkspaceTerminal } from './WorkspaceTerminal';
 import { WorkspaceChanges } from './WorkspaceChanges';
+import { WORKSPACE_OPEN_TAB_EVENT, type WorkspaceOpenTabDetail } from './ChatWorktreeActions';
 import { api } from '../api';
 
 /**
@@ -279,6 +280,22 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
     window.addEventListener(WORKSPACE_OPEN_URL_EVENT, consume);
     consume();
     return () => window.removeEventListener(WORKSPACE_OPEN_URL_EVENT, consume);
+  }, []);
+
+  // 响应 ChatWorktreeActions 的标签跳转请求（查看改动 / 在终端续接）
+  const [requestedTerminalTabId, setRequestedTerminalTabId] = useState<string | null>(null);
+  useEffect(() => {
+    const onOpenTab = (e: Event) => {
+      const detail = (e as CustomEvent<WorkspaceOpenTabDetail>).detail;
+      if (!detail?.tab) return;
+      setTab(detail.tab);
+      setPreview(null);
+      if (detail.tab === 'terminal' && detail.tabId) {
+        setRequestedTerminalTabId(detail.tabId);
+      }
+    };
+    window.addEventListener(WORKSPACE_OPEN_TAB_EVENT, onOpenTab);
+    return () => window.removeEventListener(WORKSPACE_OPEN_TAB_EVENT, onOpenTab);
   }, []);
 
   // 换会话就回到根目录：把上一个项目的路径带到新会话里，只会得到
@@ -585,7 +602,7 @@ export function WorkspacePanel({ sessionId, cwd, onClose, drawer = false }: Work
       ) : tab === 'browser' ? (
         <WorkspaceBrowser />
       ) : tab === 'terminal' ? (
-        <WorkspaceTerminal cwd={cwd} />
+        <WorkspaceTerminal cwd={cwd} requestedTabId={requestedTerminalTabId} />
       ) : !cwd ? (
         <div
           className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center"

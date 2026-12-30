@@ -11,6 +11,7 @@ import { AcpSessionPanel } from './AcpSessionPanel';
 import { AgentSubagentsPanel } from './AgentSubagentsPanel';
 import { agentSupportsSubagentCatalog } from '../../shared/agent-subagents';
 import { WorkspaceBadge } from './WorkspaceBadge';
+import { ChatWorktreeActions } from './ChatWorktreeActions';
 import { KbScopeChip } from './kb/KbScopeChip';
 import { MENU_ITEM_CLASS } from './menuItem';
 import { agentStatusViewOf, type RegisteredAgent } from '../types';
@@ -306,6 +307,15 @@ export function ChatHeader({
           {/* A63：工作区徽标。最左 —— 它表达的是「当前在哪儿干活」，
               是随时要看的状态；删除是低频操作，继续躲在 ⋯ 里。 */}
           {onCwdChange && <WorkspaceBadge cwd={cwd} onChange={onCwdChange} />}
+          {/* 单聊 Worktree 徽标 + 操作菜单 + 「在终端续接」（2026-12-30） */}
+          {!isNewChatShell && sessionId && cwd && (
+            <ChatWorktreeActions
+              sessionId={sessionId}
+              cwd={cwd}
+              workspaceOpen={workspaceOpen}
+              onToggleWorkspace={onToggleWorkspace}
+            />
+          )}
           {/* C4 补口：打检查点。与工作区徽标相邻 —— 它做的事（git 快照）
               就发生在徽标指的那个目录里；图标 + 文字与工作区开关同规格，
               窄宽下的退化交给 kb-ui.css 的容器查询。 */}

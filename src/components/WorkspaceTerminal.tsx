@@ -1,19 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Eraser, Power, TerminalSquare } from 'lucide-react';
+import { Eraser, Plus, Power, TerminalSquare, X } from 'lucide-react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import {
   getTerminalOutput,
+  getTerminalOutputTab,
   getTerminalState,
   hasTerminal,
   killTerminal,
+  killTerminalTab,
+  listTerminalTabs,
   resizeTerminal,
+  resizeTerminalTab,
   sendKeys,
   sendLine,
+  sendTabKeys,
   startTerminal,
+  startTerminalTab,
   subscribeTerminalData,
   subscribeTerminalState,
+  subscribeTerminalTabData,
+  subscribeTerminalTabState,
   type TerminalState,
 } from '../terminalPanel';
 
@@ -87,10 +95,16 @@ function readTerminalTheme(): {
 interface WorkspaceTerminalProps {
   /** 会话绑定的工作目录。null = 未绑定，面板给指引而不是乱起一个 shell */
   cwd?: string | null;
+  /** 外部请求激活的标签 ID（如 ChatHeader「在终端续接」启动的 agent-* 标签） */
+  requestedTabId?: string | null;
 }
 
-export function WorkspaceTerminal({ cwd }: WorkspaceTerminalProps) {
+export function WorkspaceTerminal({ cwd, requestedTabId }: WorkspaceTerminalProps) {
   const available = hasTerminal();
+  const [tabs, setTabs] = useState<TerminalState[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string>('default');
+  const activeTabIdRef = useRef<string>('default');
+  activeTabIdRef.current = activeTabId;
   const [state, setState] = useState<TerminalState>(IDLE);
   const [output, setOutput] = useState('');
   const [line, setLine] = useState('');
@@ -184,7 +198,11 @@ export function WorkspaceTerminal({ cwd }: WorkspaceTerminalProps) {
     }
     termRef.current = term;
 
-    const sub = term.onData(data => sendKeys(data));
+    const sub = term.onData(data => {
+      const id = activeTabIdRef.current;
+      if (id !== 'default') sendTabKeys(id, data);
+      else sendKeys(data);
+    });
 
     // 历史先写，再补就绪前的缓冲，然后才认增量 —— 顺序不能反
     void getTerminalOutput().then(history => {
@@ -204,7 +222,9 @@ export function WorkspaceTerminal({ cwd }: WorkspaceTerminalProps) {
       } catch {
         return;
       }
-      void resizeTerminal(term.cols, term.rows);
+      const id = activeTabIdRef.current;
+      if (id !== 'default') void resizeTerminalTab(id, term.cols, term.rows);
+      else void resizeTerminal(term.cols, term.rows);
     });
     ro.observe(host);
 
@@ -262,8 +282,147 @@ export function WorkspaceTerminal({ cwd }: WorkspaceTerminalProps) {
     );
   }
 
+  // 同步多标签列表与 OSC 7501 状态
+  useEffect(() => {
+    if (!available) return;
+    void listTerminalTabs().then(list => setTabs(list));
+    return subscribeTerminalTabState(next => {
+      const id = next.tabId || 'default';
+      setTabs(prev => {
+        const idx = prev.findIndex(t => (t.tabId || 'default') === id);
+        if (idx === -1) return [...prev, next];
+        const copy = prev.slice();
+        copy[idx] = next;
+        return copy;
+      });
+    });
+  }, [available]);
+
+  useEffect(() => {
+    if (requestedTabId) setActiveTabId(requestedTabId);
+  }, [requestedTabId]);
+
+  const activeIsCustomTab = activeTabId !== 'default';
+
+  const handleNewShellTab = async () => {
+    if (!cwd) return;
+    const id = `shell-${Date.now().toString(36)}`;
+    const res = await startTerminalTab({ tabId: id, cwd, kind: 'shell', title: 'Shell' });
+    if (res.ok) setActiveTabId(id);
+    else setError(res.error ?? '启动新终端标签失败');
+  };
+
+  const handleCloseTab = async (tabId: string) => {
+    await killTerminalTab(tabId);
+    setTabs(prev => prev.filter(t => (t.tabId || 'default') !== tabId));
+    if (activeTabId === tabId) setActiveTabId('default');
+  };
+
+  // 自定义多标签输出接管（default 标签仍走原有兼容逻辑）
+  useEffect(() => {
+    if (!activeIsCustomTab) return;
+    const offData = subscribeTerminalTabData((tabId, chunk) => {
+      if (tabId !== activeTabId) return;
+      if (termRef.current) termRef.current.write(chunk);
+      else setOutput(prev => prev + chunk);
+    });
+    void getTerminalOutputTab(activeTabId).then(hist => {
+      if (termRef.current) {
+        termRef.current.clear();
+        if (hist) termRef.current.write(hist);
+      } else {
+        setOutput(hist);
+      }
+    });
+    return () => {
+      offData();
+    };
+  }, [activeIsCustomTab, activeTabId]);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {/* 多标签切换栏（2026-12-30）：展示 default + 新建 shell + agent-* 续接标签与 OSC 7501 状态灯 */}
+      <div
+        className="flex h-7 shrink-0 items-center gap-1 overflow-x-auto px-2 text-[11px]"
+        style={{ borderBottom: '1px solid var(--tc-hairline)' }}
+        data-terminal-tabs
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTabId('default')}
+          className="flex h-5 shrink-0 items-center gap-1 rounded px-2 transition-colors"
+          style={{
+            backgroundColor: activeTabId === 'default' ? 'var(--tc-hover-chrome)' : 'transparent',
+            color:
+              activeTabId === 'default'
+                ? 'var(--td-text-color-primary)'
+                : 'var(--td-text-color-secondary)',
+          }}
+        >
+          Shell
+        </button>
+        {tabs
+          .filter(t => t.tabId && t.tabId !== 'default')
+          .map(t => {
+            const id = t.tabId!;
+            const isActive = activeTabId === id;
+            const osc = t.agentStatus;
+            const dotColor =
+              osc?.state === 'blocked'
+                ? 'var(--td-warning-color)'
+                : osc?.state === 'working'
+                  ? 'var(--td-brand-color)'
+                  : t.running
+                    ? 'var(--tc-status-dot-ok)'
+                    : 'var(--td-text-color-placeholder)';
+            const oscTip =
+              osc?.state === 'blocked'
+                ? `等待处理：${osc.kind}`
+                : osc?.state === 'working'
+                  ? '运行中'
+                  : t.running
+                    ? '空闲'
+                    : '已退出';
+            return (
+              <div
+                key={id}
+                onClick={() => setActiveTabId(id)}
+                className="flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 transition-colors"
+                style={{
+                  backgroundColor: isActive ? 'var(--tc-hover-chrome)' : 'transparent',
+                  color: isActive ? 'var(--td-text-color-primary)' : 'var(--td-text-color-secondary)',
+                }}
+                title={`${t.title || id} · ${oscTip}`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: dotColor }} />
+                <span className="max-w-[110px] truncate">{t.title || (t.kind === 'agent' ? 'Agent' : 'Shell')}</span>
+                <button
+                  type="button"
+                  aria-label="关闭终端标签"
+                  onClick={e => {
+                    e.stopPropagation();
+                    void handleCloseTab(id);
+                  }}
+                  className="rounded p-0.5 hover:opacity-70"
+                >
+                  <X size={10} />
+                </button>
+              </div>
+            );
+          })}
+        {cwd && (
+          <button
+            type="button"
+            title="新建 Shell 标签"
+            onClick={() => void handleNewShellTab()}
+            className="ml-auto flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-[var(--tc-hover-chrome)]"
+            style={{ color: 'var(--td-text-color-secondary)' }}
+          >
+            <Plus size={12} />
+          </button>
+        )}
+      </div>
+
       {/* 状态行：跑着没有、用的什么 shell、哪个通道 */}
       <div
         className="flex h-7 shrink-0 items-center gap-1.5 px-2.5 text-caption"
@@ -319,7 +478,10 @@ export function WorkspaceTerminal({ cwd }: WorkspaceTerminalProps) {
         {state.running && (
           <button
             type="button"
-            onClick={() => void killTerminal()}
+            onClick={() => {
+              if (activeIsCustomTab) void killTerminalTab(activeTabId);
+              else void killTerminal();
+            }}
             data-tip="结束 shell"
             aria-label="结束 shell"
             className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--tc-hover-chrome)]"
