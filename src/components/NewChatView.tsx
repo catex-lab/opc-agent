@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { Input, Select, Tooltip } from 'tdesign-react';
-import { Briefcase, HelpCircle, Wrench, Code, PenLine, Image as ImageIcon, type LucideIcon, ChevronDown, FolderOpen } from 'lucide-react';
+import { Briefcase, HelpCircle, Wrench, Code, PenLine, Image as ImageIcon, GitBranch, type LucideIcon, ChevronDown, FolderOpen } from 'lucide-react';
 import { APP_CONFIG } from '../config';
 import { Model, Agent, PermissionMode } from '../types';
 import { ScenarioTemplate, enforcementGap } from '../scenarios';
@@ -37,6 +37,8 @@ interface NewChatViewProps {
   selectedModel: string;
   newChatAgentId: string;
   newChatCwd: string;
+  /** 隔离工作树开关（默认勾选）：Git 目录在独立 worktree 里修改，非 Git 目录自动跳过 */
+  newChatWorktree?: boolean;
   /** A62：新对话的思考强度档位（`''` = 用 CLI 默认） */
   newChatReasoning?: string;
   newChatPermissionMode: PermissionMode;
@@ -47,6 +49,8 @@ interface NewChatViewProps {
   onSelectModel: (modelId: string) => void;
   onSelectAgent: (agentId: string) => void;
   onSetCwd: (cwd: string) => void;
+  /** 改「隔离工作树」开关（新对话默认勾选） */
+  onSetWorktree?: (enabled: boolean) => void;
   /** A62：改新对话的思考强度档位 */
   onSetReasoning?: (value: string) => void;
   onSetPermissionMode: (mode: PermissionMode) => void;
@@ -60,11 +64,13 @@ export function NewChatView({
   selectedModel,
   newChatAgentId,
   newChatCwd,
+  newChatWorktree = true,
   newChatReasoning = '',
   scenarios,
   selectedScenarioId,
   onSelectAgent,
   onSetCwd,
+  onSetWorktree,
   onSetReasoning,
   onSetPermissionMode,
   onSelectScenario,
@@ -286,6 +292,29 @@ export function NewChatView({
             {selectedScenario?.needsCwd
               ? t('chat.new.cwdRequiredHint')
               : t('chat.new.cwdHint')}
+          </p>
+        </div>
+
+        {/* 隔离工作树（2026-12-30）：默认勾选。目录是 Git 仓库时在独立 worktree 里干活，
+            主仓不被直接改动；非 Git 目录由后端自动跳过；取消勾选则直接改主仓目录。 */}
+        <div className="mb-6" data-newchat-worktree-wrap>
+          <label
+            className="inline-flex cursor-pointer items-center gap-1.5 text-body-lg font-medium"
+            style={{ color: 'var(--td-text-color-primary)' }}
+          >
+            <input
+              type="checkbox"
+              checked={newChatWorktree}
+              onChange={e => onSetWorktree?.(e.target.checked)}
+              data-newchat-worktree
+              className="h-4 w-4 shrink-0"
+              style={{ accentColor: 'var(--td-brand-color)' }}
+            />
+            <GitBranch size={14} style={{ color: 'var(--td-text-color-secondary)' }} />
+            <span>{t('chat.new.worktree')}</span>
+          </label>
+          <p className="text-secondary mt-1.5" style={{ color: 'var(--td-text-color-placeholder)' }}>
+            {t('chat.new.worktreeHint')}
           </p>
         </div>
 

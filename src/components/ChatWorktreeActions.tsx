@@ -223,7 +223,7 @@ export function ChatWorktreeActions({
             onClick={() => setMenuOpen(o => !o)}
             data-worktree-badge
             title={`隔离工作树：${wt.branch || ''}${wt.status === 'conflict' ? '（有冲突）' : ''}`}
-            className="flex h-6 items-center gap-1 rounded px-1.5 text-[11px] transition-colors hover:bg-[var(--tc-hover-chrome)] disabled:opacity-50"
+            className="flex h-6 items-center gap-1 rounded px-1.5 text-caption transition-colors hover:bg-[var(--tc-hover-chrome)] disabled:opacity-50"
             style={{
               backgroundColor: 'var(--tc-hover-chrome)',
               color:
@@ -241,7 +241,7 @@ export function ChatWorktreeActions({
             <div
               className="absolute right-0 top-7 z-40 min-w-[180px] rounded-lg p-1 shadow-lg"
               style={{
-                backgroundColor: 'var(--tc-surface-elevated, var(--tc-surface-content))',
+                backgroundColor: 'var(--tc-surface-raised)',
                 border: '1px solid var(--tc-hairline)',
               }}
             >
@@ -302,7 +302,7 @@ export function ChatWorktreeActions({
       )}
 
       {notice && (
-        <span className="shrink-0 text-[11px]" style={{ color: 'var(--td-success-color)' }}>
+        <span className="shrink-0 text-caption" style={{ color: 'var(--td-success-color)' }}>
           {notice}
         </span>
       )}

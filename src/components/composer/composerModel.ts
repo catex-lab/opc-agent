@@ -49,6 +49,24 @@ export interface ComposerQuote {
   source?: string;
 }
 
+/**
+ * 跨组件「把一段原文作为引用回填到输入框」的事件名（2026-12-30）。
+ *
+ * 首个来源是工作区 Diff 的行级批注：WorkspacePanel 挂在 App 层，不在 ChatPage
+ * 的组件树里，拿不到 ChatPage 的 `quote` state，所以沿用本仓已有的
+ * window CustomEvent 约定（同 `opc:workspace-open-tab`）把原文与出处交给
+ * ChatPage，由它塞进同一张引用卡 —— 不另造第二套输入区引用机制。
+ */
+export const COMPOSER_QUOTE_EVENT = 'opc:composer-quote';
+
+export interface ComposerQuoteEventDetail {
+  /** 引用原文（发送时拼成 `> ` 引用块） */
+  text: string;
+  /** 出处摘要，如「src/foo.ts:12」 */
+  source?: string;
+  messageId?: string;
+}
+
 export function kindOf(file: File): AttachmentKind {
   const type = file.type || '';
   if (type.startsWith('image/')) return 'image';

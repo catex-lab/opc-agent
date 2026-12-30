@@ -875,6 +875,8 @@ export const zh = {
   'chat.new.cwdHint': '指定 Agent 的工作目录，用于文件操作等',
   'chat.new.cwdPlaceholder': '例如：/Users/username/projects/my-app',
   'chat.new.cwdRequiredHint': '该场景会读写文件 / 执行命令，请指定它可作业的目录',
+  'chat.new.worktree': '隔离工作树',
+  'chat.new.worktreeHint': 'Git 目录在独立分支与目录中修改，主仓不受影响；非 Git 目录自动跳过',
   'chat.new.optional': '(可选)',
   'chat.new.permissionCapabilities': '权限能力（逐项核实）',
   'chat.new.pickDir': '选择目录',

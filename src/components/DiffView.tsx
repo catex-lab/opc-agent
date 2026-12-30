@@ -23,13 +23,19 @@
  *   diff 的通行做法，一眼看出这行在原文件里存不存在
  */
 
-import type { DiffHunk } from '../../shared/trace';
+import { MessageSquarePlus } from 'lucide-react';
+import type { DiffHunk, DiffLine } from '../../shared/trace';
 
 export interface DiffViewProps {
   hunks: readonly DiffHunk[];
+  /**
+   * 行级批注（可选，2026-12-30）：传入后每条有内容的行悬停可点「批注」，
+   * 回调拿到该行与位置；不传时保持纯只读渲染（轨迹里的 diff 就不传）。
+   */
+  onAnnotateLine?: (line: DiffLine, info: { hunkIndex: number; lineIndex: number }) => void;
 }
 
-export function DiffView({ hunks }: DiffViewProps) {
+export function DiffView({ hunks, onAnnotateLine }: DiffViewProps) {
   if (!hunks.length) return null;
 
   // 全部是 create（write 类工具）：必须如实说明「旧内容不可知」，
@@ -58,6 +64,19 @@ export function DiffView({ hunks }: DiffViewProps) {
                 {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ''}
               </span>
               <span className="tc-diffline-text">{line.text || '\u00a0'}</span>
+              {onAnnotateLine && line.text.trim() ? (
+                <button
+                  type="button"
+                  className="tc-diffline-annotate"
+                  data-diff-annotate
+                  data-annotate-line={line.newLine ?? line.oldLine ?? ''}
+                  title="批注此行（带入输入框）"
+                  aria-label="批注此行"
+                  onClick={() => onAnnotateLine(line, { hunkIndex: hi, lineIndex: li })}
+                >
+                  <MessageSquarePlus size={12} />
+                </button>
+              ) : null}
             </div>
           ))}
           {hunk.hidden ? (

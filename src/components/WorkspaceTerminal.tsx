@@ -343,7 +343,7 @@ export function WorkspaceTerminal({ cwd, requestedTabId }: WorkspaceTerminalProp
     <div className="flex min-h-0 flex-1 flex-col">
       {/* 多标签切换栏（2026-12-30）：展示 default + 新建 shell + agent-* 续接标签与 OSC 7501 状态灯 */}
       <div
-        className="flex h-7 shrink-0 items-center gap-1 overflow-x-auto px-2 text-[11px]"
+        className="flex h-7 shrink-0 items-center gap-1 overflow-x-auto px-2 text-caption"
         style={{ borderBottom: '1px solid var(--tc-hairline)' }}
         data-terminal-tabs
       >

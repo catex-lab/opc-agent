@@ -6,7 +6,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { GitBranch, RefreshCw, RotateCcw, Check } from 'lucide-react';
 import { DiffView } from './DiffView';
 import { api } from '../api';
-import type { DiffHunk } from '../../shared/trace';
+import { COMPOSER_QUOTE_EVENT } from './composer/composerModel';
+import type { DiffHunk, DiffLine } from '../../shared/trace';
 
 type GitFileStatus = 'M' | 'A' | 'D' | 'R' | 'C' | 'U' | '??';
 
@@ -163,6 +164,23 @@ export function WorkspaceChanges({ sessionId, cwd }: WorkspaceChangesProps) {
     }
   };
 
+  /**
+   * 行级批注（2026-12-30）：把「文件:行号」与该行原文作为引用卡回填到输入框，
+   * 正文留给用户写批注；发送时由 buildMessage 拼成 `[引用 · 文件:行号]`。
+   */
+  const handleAnnotateLine = useCallback(
+    (line: DiffLine) => {
+      if (!diff?.path || !line.text.trim()) return;
+      const lineNo = line.newLine ?? line.oldLine;
+      const source = lineNo ? `${diff.path}:${lineNo}` : diff.path;
+      window.dispatchEvent(
+        new CustomEvent(COMPOSER_QUOTE_EVENT, { detail: { text: line.text, source } })
+      );
+      setNotice(`已带入输入框：${source}，可直接写批注`);
+    },
+    [diff?.path]
+  );
+
   const handleCommit = async () => {
     const msg = commitMsg.trim();
     if (!msg) return;
@@ -222,7 +240,7 @@ export function WorkspaceChanges({ sessionId, cwd }: WorkspaceChangesProps) {
             {status?.branch || '—'}
           </span>
           {status?.isWorktree && (
-            <span className="rounded px-1 py-0.5 text-[10px]" style={{ backgroundColor: 'var(--tc-hover-chrome)' }}>
+            <span className="rounded px-1 py-0.5 text-caption" style={{ backgroundColor: 'var(--tc-hover-chrome)' }}>
               隔离
             </span>
           )}
@@ -233,7 +251,7 @@ export function WorkspaceChanges({ sessionId, cwd }: WorkspaceChangesProps) {
             <button
               type="button"
               onClick={() => setMode(m => (m === 'vs-base' ? 'working' : 'vs-base'))}
-              className="rounded px-1.5 py-0.5 text-[11px]"
+              className="rounded px-1.5 py-0.5 text-caption"
               style={{
                 backgroundColor: mode === 'vs-base' ? 'var(--tc-hover-chrome)' : 'transparent',
                 color: mode === 'vs-base' ? 'var(--td-text-color-primary)' : 'var(--td-text-color-secondary)',
@@ -255,12 +273,12 @@ export function WorkspaceChanges({ sessionId, cwd }: WorkspaceChangesProps) {
       </div>
 
       {error && (
-        <div className="shrink-0 px-2.5 py-1 text-[11px]" style={{ color: 'var(--td-error-color)' }}>
+        <div className="shrink-0 px-2.5 py-1 text-caption" style={{ color: 'var(--td-error-color)' }}>
           {error}
         </div>
       )}
       {notice && (
-        <div className="shrink-0 px-2.5 py-1 text-[11px]" style={{ color: 'var(--td-success-color)' }}>
+        <div className="shrink-0 px-2.5 py-1 text-caption" style={{ color: 'var(--td-success-color)' }}>
           {notice}
         </div>
       )}
@@ -299,14 +317,14 @@ export function WorkspaceChanges({ sessionId, cwd }: WorkspaceChangesProps) {
                 >
                   {file.staged && <Check size={10} />}
                 </button>
-                <span className="w-4 shrink-0 text-center font-mono text-[10px]" style={{ color: STATUS_COLOR[file.status] }}>
+                <span className="w-4 shrink-0 text-center font-mono text-caption" style={{ color: STATUS_COLOR[file.status] }}>
                   {file.status}
                 </span>
                 <span className="min-w-0 flex-1 truncate">{file.path}</span>
-                <span className="shrink-0 font-mono text-[10px]" style={{ color: 'var(--td-success-color)' }}>
+                <span className="shrink-0 font-mono text-caption" style={{ color: 'var(--td-success-color)' }}>
                   +{file.additions}
                 </span>
-                <span className="shrink-0 font-mono text-[10px]" style={{ color: 'var(--td-error-color)' }}>
+                <span className="shrink-0 font-mono text-caption" style={{ color: 'var(--td-error-color)' }}>
                   -{file.deletions}
                 </span>
                 <button
@@ -339,11 +357,11 @@ export function WorkspaceChanges({ sessionId, cwd }: WorkspaceChangesProps) {
         ) : diff && diff.hunks.length > 0 ? (
           <>
             {diff.truncated && (
-              <div className="mb-1 text-[11px]" style={{ color: 'var(--td-warning-color)' }}>
+              <div className="mb-1 text-caption" style={{ color: 'var(--td-warning-color)' }}>
                 Diff 超过上限，已截断显示
               </div>
             )}
-            <DiffView hunks={diff.hunks} />
+            <DiffView hunks={diff.hunks} onAnnotateLine={handleAnnotateLine} />
           </>
         ) : selected ? (
           <div className="py-4 text-center" style={{ color: 'var(--td-text-color-placeholder)' }}>
@@ -379,7 +397,7 @@ export function WorkspaceChanges({ sessionId, cwd }: WorkspaceChangesProps) {
           className="rounded px-2 py-1 text-caption font-medium disabled:opacity-50"
           style={{
             backgroundColor: 'var(--td-brand-color)',
-            color: '#fff',
+            color: 'var(--tc-on-brand)',
           }}
         >
           {committing ? '提交中…' : '提交到本地'}

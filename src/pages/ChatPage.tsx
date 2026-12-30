@@ -23,7 +23,11 @@ import { SCENARIOS, getScenario, enforcementGap, isModeGap, supportLimitation } 
 import { DEFAULT_IMAGE_MODEL, DEFAULT_IMAGE_SIZE } from '../imageOptions';
 import { ChatMessages } from '../components/ChatMessages';
 import { ChatComposer } from '../components/composer/ChatComposer';
-import type { ComposerQuote } from '../components/composer/composerModel';
+import {
+  COMPOSER_QUOTE_EVENT,
+  type ComposerQuote,
+  type ComposerQuoteEventDetail,
+} from '../components/composer/composerModel';
 import { GroupChatHeader } from '../components/GroupChatHeader';
 import { GroupStageStrip } from '../components/GroupStageStrip';
 import { GroupMemberPanel } from '../components/GroupMemberPanel';
@@ -203,6 +207,8 @@ interface NewChatOptions {
   /** 仅新建会话时使用；既有会话传 `{ imageSize }` 即可（见 useChat 的注释） */
   agentId?: string;
   cwd?: string;
+  /** 新建单聊是否隔离工作树：`false` = 明确不隔离；不传 = 后端按目录判定（Git 仓库才隔离） */
+  worktree?: boolean;
   /** A62：新会话的思考强度档位（`''` = 用 CLI 默认） */
   reasoningEffort?: string;
   permissionMode?: PermissionMode;
@@ -443,6 +449,12 @@ export function ChatPage({
   // 新对话页面状态
   const [newChatAgentId, setNewChatAgentId] = useState('default');
   const [newChatCwd, setNewChatCwd] = useState('');
+  /**
+   * 新对话的「隔离工作树」开关（2026-12-30）：默认勾选 —— 目录是 Git 仓库时
+   * 在独立 worktree 里干活，主仓不被直接改动；取消勾选则直接改主仓工作目录。
+   * 与 newChatCwd 一样只活在内存里，首条消息发出时随建会话请求带给后端。
+   */
+  const [newChatWorktree, setNewChatWorktree] = useState(true);
   /**
    * A62：新对话的思考强度档位。`''` = 用 CLI 自己的默认。
    *
@@ -795,11 +807,25 @@ export function ChatPage({
     /* B3：结构化附件只对「声明了 image 能力的端口」有意义，服务端会自己判能力；
        这里只负责把清单带出去。老服务端忽略这个字段，附件路径仍在 message 正文里。 */
     const withAttachments = attachmentRefs?.length ? { attachments: attachmentRefs } : {};
-    if (!currentSession) {
+    /* 新建对话页 = 没有会话，或当前会话是空会话（本地空壳 / 清空后的会话）。
+       后者是真实入口（A119：先建空壳会话才能进 NewChatView）—— 旧代码只判
+       `!currentSession`，导致新对话页选的目录 / 场景 / 思考强度 / 隔离开关
+       在真实流程里根本没随首条消息发出去。 */
+    const isNewChatSend =
+      !currentSession ||
+      (messagesLoaded && currentSession.messages.length === 0 && !isGroup);
+    if (isNewChatSend) {
       // 新对话
+      const agentForNew =
+        (currentSession && currentSession.messages.length === 0 ? currentSession.agentId : undefined) ??
+        newChatAgentId;
       onSendMessage(message, {
-        agentId: newChatAgentId,
+        agentId: agentForNew,
         cwd: newChatCwd,
+        /* 隔离工作树开关：勾选（默认）= 交给后端按目录判定（Git 仓库就隔离，
+           非 Git 目录自动跳过）；取消勾选 = 明确发 false 不隔离。
+           勾选时不发 worktree 键，避免把「非 Git 目录」变成 400 硬失败。 */
+        worktree: newChatWorktree ? undefined : false,
         // A62：新会话的档位。模型没有档位表时这里是 ''，等价于不设置
         reasoningEffort: newChatReasoning,
         permissionMode: permissionMode,
@@ -814,6 +840,7 @@ export function ChatPage({
         // 重置新对话选项
         setNewChatAgentId('default');
         setNewChatCwd('');
+        setNewChatWorktree(true);
         setNewChatReasoning('');
         setNewChatScenarioId(undefined);
         navigate(path);
@@ -839,11 +866,13 @@ export function ChatPage({
   }, [
     currentSession,
     isGroup,
+    messagesLoaded,
     imageMode,
     imageSize,
     imageModel,
     newChatAgentId,
     newChatCwd,
+    newChatWorktree,
     newChatReasoning,
     newChatScenarioId,
     permissionMode,
@@ -891,6 +920,19 @@ export function ChatPage({
   );
   // 引用属于当前会话，切走不能把它带到下一条会话里
   useEffect(() => setQuote(null), [currentSessionId]);
+  /**
+   * 工作区 Diff 行级批注（2026-12-30）：WorkspacePanel 不在 ChatPage 组件树里，
+   * 经 window 事件把「文件:行号 + 该行原文」交给这里，复用同一张引用卡。
+   */
+  useEffect(() => {
+    const onQuoteEvent = (e: Event) => {
+      const detail = (e as CustomEvent<ComposerQuoteEventDetail>).detail;
+      if (!detail?.text) return;
+      handleQuote(detail.text, { messageId: detail.messageId, source: detail.source });
+    };
+    window.addEventListener(COMPOSER_QUOTE_EVENT, onQuoteEvent);
+    return () => window.removeEventListener(COMPOSER_QUOTE_EVENT, onQuoteEvent);
+  }, [handleQuote]);
 
   /**
    * 编辑用户消息（A49）：把这条消息的内容**填回输入框**，并把焦点送进去。
@@ -1326,6 +1368,7 @@ export function ChatPage({
                 selectedModel={selectedModel}
                 newChatAgentId={effectiveNewChatAgentId}
                 newChatCwd={newChatCwd}
+                newChatWorktree={newChatWorktree}
                 newChatReasoning={newChatReasoning}
                 newChatPermissionMode={permissionMode}
                 scenarios={SCENARIOS}
@@ -1333,6 +1376,7 @@ export function ChatPage({
                 onSelectModel={onModelChange}
                 onSelectAgent={handleSelectNewChatAgent}
                 onSetCwd={setNewChatCwd}
+                onSetWorktree={setNewChatWorktree}
                 // A62：新对话也能先定档位。模型没有档位表时 NewChatView
                 // 内部不渲染这颗下拉，这里传了也不会显示
                 onSetReasoning={setNewChatReasoning}

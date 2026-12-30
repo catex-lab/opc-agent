@@ -4927,6 +4927,31 @@ html[data-opc-glass='1'] [data-composer-send] {
 .tc-diffline.is-del .tc-diffline-sign {
   color: var(--td-error-color);
 }
+/* 行级批注（2026-12-30）：悬停才显形，不抢 diff 正文；点一下把该行带入输入框 */
+.tc-diffline-annotate {
+  flex: 0 0 auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 6px;
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--td-text-color-placeholder);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+.tc-diffline:hover .tc-diffline-annotate,
+.tc-diffline-annotate:focus-visible {
+  opacity: 1;
+}
+.tc-diffline-annotate:hover {
+  color: var(--td-brand-color);
+  background: var(--tc-hover-chrome);
+}
 .tc-diffhunk-more {
   padding: 4px 10px;
   font-size: inherit;

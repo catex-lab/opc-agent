@@ -100,6 +100,13 @@ interface NewChatOptions {
   agentId?: string;
   cwd?: string;
   /**
+   * 新建单聊时是否开启 Git Worktree 隔离（2026-12-30）。
+   *
+   * `false` = 用户在新对话页取消了「隔离工作树」，明确不隔离；
+   * `true` / 不传 = 交给后端按目录判定（Git 仓库默认隔离，非 Git 目录自动跳过）。
+   */
+  worktree?: boolean;
+  /**
    * A62：思考强度档位。
    *
    * `''` = 用 CLI 自己的默认（显式表达「不设」），
@@ -480,6 +487,29 @@ export function useChat(options: UseChatOptions) {
     let currentSystemPrompt = currentSession?.systemPrompt;
     let currentScenarioId = currentSession?.scenarioId;
     
+    /* 新建会话 = 没有会话，或当前是新建对话页的空壳/空会话（未落库的本地空壳、
+       清空后的空会话）。此时新对话页上的选择（Agent / 目录 / 场景 / 档位 /
+       隔离开关）要随首条消息带走 —— 空壳会话已存在 sessionId，旧判据只看
+       `!sessionId` 会把这些选项全部丢掉。 */
+    const isDraftSession =
+      !sessionId ||
+      !!currentSession?.isLocal ||
+      (!!currentSession && (currentSession.messages?.length ?? 0) === 0);
+    const creatingNewSession = isDraftSession && !!newChatOptions;
+
+    // 空壳/空会话已有 sessionId，不会走下面「造本地会话」的分支，这里把
+    // 新对话页的选项并进本轮生效值（未传的字段保持会话原值，不覆盖）。
+    if (creatingNewSession && newChatOptions) {
+      if (newChatOptions.cwd) currentCwd = newChatOptions.cwd;
+      if (newChatOptions.agentId) currentAgentId = newChatOptions.agentId;
+      if (newChatOptions.reasoningEffort !== undefined) {
+        currentReasoning = newChatOptions.reasoningEffort ?? undefined;
+      }
+      if (newChatOptions.permissionMode) currentPermissionMode = newChatOptions.permissionMode;
+      if (newChatOptions.systemPrompt !== undefined) currentSystemPrompt = newChatOptions.systemPrompt;
+      if (newChatOptions.scenarioId) currentScenarioId = newChatOptions.scenarioId;
+    }
+
     // 如果没有当前会话，使用新对话页面的选项创建新会话
     if (!sessionId && newChatOptions) {
       const requestedAgentId = newChatOptions.agentId || 'workbuddy';
@@ -711,6 +741,8 @@ export function useChat(options: UseChatOptions) {
             : {}),
           // B8：派发入口（老服务端忽略；新服务端据此加人设与归因）
           ...(newChatOptions?.subagent ? { subagent: newChatOptions.subagent } : {}),
+          // 新对话页的「隔离工作树」开关：只在明确取消（false）时下发，老服务端忽略
+          ...(creatingNewSession && newChatOptions?.worktree === false ? { worktree: false } : {}),
           cwd: currentCwd,
           // A62：档位值。模型没有档位表时前端不发这个键，
           // 后端收到 undefined 就不碰会话里已有的值。

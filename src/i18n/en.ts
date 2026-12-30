@@ -879,6 +879,8 @@ export const en: Record<MessageKey, string> = {
   'chat.new.cwdHint': 'Set the agent’s working directory for file operations and the like',
   'chat.new.cwdPlaceholder': 'e.g. /Users/username/projects/my-app',
   'chat.new.cwdRequiredHint': 'This scenario reads/writes files and runs commands; set a directory it may work in',
+  'chat.new.worktree': 'Isolated worktree',
+  'chat.new.worktreeHint': 'Separate branch for Git folders; non-Git folders skip it',
   'chat.new.optional': '(optional)',
   'chat.new.permissionCapabilities': 'Permission capabilities (verified individually)',
   'chat.new.pickDir': 'Choose a directory',
