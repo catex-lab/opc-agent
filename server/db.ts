@@ -652,6 +652,13 @@ ensureColumn('sessions', 'permission_mode', 'permission_mode TEXT');
  */
 ensureColumn('sessions', 'sdk_thread_permission', 'sdk_thread_permission TEXT');
 ensureColumn('sessions', 'sdk_account_id', 'sdk_account_id TEXT');
+// 单聊 Worktree 隔离（2026-12-30）：sessions.cwd 保持原始主仓路径，
+// 运行时 effectiveCwd = worktree_enabled && worktree_dir ? worktree_dir : cwd。
+ensureColumn('sessions', 'worktree_enabled', 'worktree_enabled INTEGER NOT NULL DEFAULT 0');
+ensureColumn('sessions', 'worktree_dir', 'worktree_dir TEXT');
+ensureColumn('sessions', 'worktree_branch', 'worktree_branch TEXT');
+ensureColumn('sessions', 'worktree_base_sha', 'worktree_base_sha TEXT');
+ensureColumn('sessions', 'worktree_status', 'worktree_status TEXT');
 /**
  * B4：额外工作目录（JSON 数组字符串，绝对路径）。
  *
@@ -973,6 +980,16 @@ export interface DbSession {
   group_avatar?: string | null;
   /** 群自定义头像 URL（/api/avatars/<file>）；NULL / 空串 = 没上传 */
   group_avatar_image?: string | null;
+  /** 单聊 Worktree 隔离：1 = 启用（Git 仓库新建单聊默认 1），0 = 关闭 */
+  worktree_enabled?: number | null;
+  /** 单聊 Worktree 检出目录绝对路径（sessions.cwd 保持原始主仓路径） */
+  worktree_dir?: string | null;
+  /** 单聊 Worktree 分支名（opc/session-<shortId>） */
+  worktree_branch?: string | null;
+  /** 创建单聊 Worktree 时的主仓 HEAD commit SHA（Diff 基准） */
+  worktree_base_sha?: string | null;
+  /** 单聊 Worktree 状态：'active' | 'merged' | 'conflict' | 'detached' */
+  worktree_status?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -2070,9 +2087,10 @@ export function createSession(session: DbSession): DbSession {
       cwd, reasoning_effort, scenario_id, system_prompt, permission_mode, pinned, project_id,
       group_worktree, auto_merge, group_env_hydrate,
       group_avatar, group_avatar_image, extra_dirs,
+      worktree_enabled, worktree_dir, worktree_branch, worktree_base_sha, worktree_status,
       created_at, updated_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     bind(session.id),
@@ -2101,6 +2119,11 @@ export function createSession(session: DbSession): DbSession {
     bind(session.group_avatar_image ?? null),
     // B4：额外工作目录随会话一起落库。空数组存 null（「没有额外根」只有一种表示）
     bind(session.extra_dirs && session.extra_dirs !== '[]' ? session.extra_dirs : null),
+    bind(session.worktree_enabled ?? 0),
+    bind(session.worktree_dir ?? null),
+    bind(session.worktree_branch ?? null),
+    bind(session.worktree_base_sha ?? null),
+    bind(session.worktree_status ?? null),
     bind(session.created_at),
     bind(session.updated_at)
   );
@@ -2136,6 +2159,11 @@ export function updateSession(
       | 'group_avatar'
       | 'group_avatar_image'
       | 'extra_dirs'
+      | 'worktree_enabled'
+      | 'worktree_dir'
+      | 'worktree_branch'
+      | 'worktree_base_sha'
+      | 'worktree_status'
     >
   >
 ): boolean {
@@ -2248,6 +2276,26 @@ export function updateSession(
   if (updates.extra_dirs !== undefined) {
     fields.push('extra_dirs = ?');
     values.push(updates.extra_dirs);
+  }
+  if (updates.worktree_enabled !== undefined) {
+    fields.push('worktree_enabled = ?');
+    values.push(updates.worktree_enabled);
+  }
+  if (updates.worktree_dir !== undefined) {
+    fields.push('worktree_dir = ?');
+    values.push(updates.worktree_dir);
+  }
+  if (updates.worktree_branch !== undefined) {
+    fields.push('worktree_branch = ?');
+    values.push(updates.worktree_branch);
+  }
+  if (updates.worktree_base_sha !== undefined) {
+    fields.push('worktree_base_sha = ?');
+    values.push(updates.worktree_base_sha);
+  }
+  if (updates.worktree_status !== undefined) {
+    fields.push('worktree_status = ?');
+    values.push(updates.worktree_status);
   }
 
   if (fields.length === 0) return false;

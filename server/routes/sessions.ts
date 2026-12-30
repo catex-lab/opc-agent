@@ -33,7 +33,14 @@ import { dismissedCount, dismiss, restoreAllDismissed } from '../dismissed-dirs.
 import { dataDirPath } from '../paths.js';
 import { FS_ERROR_TEXT, listDir, readFileInside, type FsErrorCode } from '../fs.js';
 import { nullableBoolToSql, parseNullableBool } from '../group-preferences.js';
-import { isGitWorkTree } from '../worktree.js';
+import {
+  discardSessionWorktree,
+  ensureSessionWorktree,
+  getSessionWorktreeStatus,
+  isGitWorkTree,
+  mergeSessionWorktree,
+  WorktreeError,
+} from '../worktree.js';
 // M2：预算判据（纯函数）。路由与闸门共用同一份，避免两套实现漂移。
 import { parseOrchestrationBudget } from '../../shared/orchestration-budget.js';
 import { normalizeAdditionalDirectories } from '../../shared/acp-session-admin.js';
@@ -1347,5 +1354,128 @@ export function registerSessionRoutes(app: Express): void {
       console.error("[Trash] Restore Error:", error);
       res.status(500).json({ error: "恢复失败" });
     }
+  });
+
+  // ── 单聊 Worktree 隔离 API（2026-12-30）──────────────────────────────────
+
+  app.get("/api/sessions/:id/worktree", async (req, res) => {
+    const session = db.getSession(req.params.id);
+    if (!session) return res.status(404).json({ error: "会话不存在" });
+    const isRepo = session.cwd ? await isGitWorkTree(session.cwd) : false;
+    if (!session.worktree_enabled || !session.worktree_dir || !session.worktree_branch) {
+      return res.json({
+        enabled: false,
+        isRepo,
+        status: session.worktree_status ?? null,
+      });
+    }
+    const status = await getSessionWorktreeStatus({
+      repoRoot: session.cwd || session.worktree_dir,
+      dir: session.worktree_dir,
+      branch: session.worktree_branch,
+      baseSha: session.worktree_base_sha || '',
+    });
+    return res.json({
+      enabled: true,
+      isRepo,
+      dir: session.worktree_dir,
+      branch: session.worktree_branch,
+      baseSha: session.worktree_base_sha ?? null,
+      status: status.exists ? status.status : (session.worktree_status ?? 'detached'),
+      exists: status.exists,
+      changedFiles: status.changedFiles,
+      aheadCommits: status.aheadCommits,
+    });
+  });
+
+  app.post("/api/sessions/:id/worktree/enable", async (req, res) => {
+    const session = db.getSession(req.params.id);
+    if (!session) return res.status(404).json({ error: "会话不存在" });
+    if (!session.cwd) return res.status(400).json({ error: "会话未绑定工作目录" });
+    if (runHub.activeRuns().some(r => r.sessionId === session.id)) {
+      return res.status(409).json({ error: "当前会话正在回复中，请先停止后再开启隔离工作树" });
+    }
+    try {
+      const wt = await ensureSessionWorktree(session.id, session.cwd);
+      db.updateSession(session.id, {
+        worktree_enabled: 1,
+        worktree_dir: wt.dir,
+        worktree_branch: wt.branch,
+        worktree_base_sha: wt.baseSha,
+        worktree_status: wt.status,
+      });
+      return res.json({ ok: true, worktree: wt });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return res.status(err instanceof WorktreeError ? 400 : 500).json({ error: msg });
+    }
+  });
+
+  app.post("/api/sessions/:id/worktree/merge", async (req, res) => {
+    const session = db.getSession(req.params.id);
+    if (!session) return res.status(404).json({ error: "会话不存在" });
+    if (!session.worktree_enabled || !session.worktree_dir || !session.worktree_branch || !session.cwd) {
+      return res.status(400).json({ error: "该会话未开启隔离工作树" });
+    }
+    if (runHub.activeRuns().some(r => r.sessionId === session.id)) {
+      return res.status(409).json({ error: "当前会话正在回复中，请先停止后再汇合" });
+    }
+    const message = typeof req.body?.message === 'string' ? req.body.message : undefined;
+    const outcome = await mergeSessionWorktree(
+      {
+        sessionId: session.id,
+        repoRoot: session.cwd,
+        dir: session.worktree_dir,
+        branch: session.worktree_branch,
+        baseSha: session.worktree_base_sha || '',
+        status: (session.worktree_status as 'active' | 'merged' | 'conflict' | 'detached') || 'active',
+      },
+      message
+    );
+    if (outcome.kind === 'merged' || outcome.kind === 'clean') {
+      db.updateSession(session.id, {
+        worktree_enabled: 0,
+        worktree_dir: null,
+        worktree_branch: null,
+        worktree_base_sha: null,
+        worktree_status: 'merged',
+      });
+    } else if (outcome.kind === 'conflict') {
+      db.updateSession(session.id, { worktree_status: 'conflict' });
+    }
+    return res.status(outcome.kind === 'failed' ? 500 : outcome.kind === 'conflict' ? 409 : 200).json(outcome);
+  });
+
+  app.post("/api/sessions/:id/worktree/discard", async (req, res) => {
+    const session = db.getSession(req.params.id);
+    if (!session) return res.status(404).json({ error: "会话不存在" });
+    if (!session.worktree_dir || !session.worktree_branch || !session.cwd) {
+      return res.status(400).json({ error: "该会话没有可丢弃的隔离工作树" });
+    }
+    if (runHub.activeRuns().some(r => r.sessionId === session.id)) {
+      return res.status(409).json({ error: "当前会话正在回复中，请先停止后再丢弃" });
+    }
+    const force = req.body?.force === true;
+    const result = await discardSessionWorktree(
+      {
+        repoRoot: session.cwd,
+        dir: session.worktree_dir,
+        branch: session.worktree_branch,
+        baseSha: session.worktree_base_sha || '',
+      },
+      { force }
+    );
+    if (!result.ok) {
+      const code = result.reason === 'DIRTY' ? 409 : result.reason === 'NOT_FOUND' ? 404 : 400;
+      return res.status(code).json(result);
+    }
+    db.updateSession(session.id, {
+      worktree_enabled: 0,
+      worktree_dir: null,
+      worktree_branch: null,
+      worktree_base_sha: null,
+      worktree_status: null,
+    });
+    return res.json({ ok: true });
   });
 }

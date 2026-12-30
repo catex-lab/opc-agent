@@ -569,3 +569,265 @@ export async function cleanupWorktrees(batch: WorktreeBatch, keep: Set<string> =
     }
   }
 }
+
+/* ── 单聊 Worktree 隔离原语（2026-12-30）────────────────────────────────── */
+
+const SESSION_WORKTREE_BRANCH_PREFIX = 'opc/session-';
+
+export interface SessionWorktreeInfo {
+  sessionId: string;
+  /** git rev-parse --show-toplevel 解析出的主仓根 */
+  repoRoot: string;
+  /** data/worktrees/sessions/<sessionId> */
+  dir: string;
+  /** opc/session-<shortId> */
+  branch: string;
+  /** 创建时的主仓 HEAD commit SHA（用于 diff 基准） */
+  baseSha: string;
+  status: 'active' | 'merged' | 'conflict' | 'detached';
+  changedFiles?: number;
+}
+
+export class WorktreeError extends Error {
+  constructor(
+    public readonly code: 'NOT_GIT_REPO' | 'NO_HEAD' | 'ADD_FAILED' | 'INVALID_BRANCH',
+    message: string
+  ) {
+    super(message);
+    this.name = 'WorktreeError';
+  }
+}
+
+function sessionWorktreeRootOf(sessionId: string): string {
+  const safeId = sessionId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  return path.join(dataDirPath, 'worktrees', 'sessions', safeId);
+}
+
+function sessionBranchOf(sessionId: string): string {
+  const short = sessionId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || randomUUID().slice(0, 8);
+  return `${SESSION_WORKTREE_BRANCH_PREFIX}${short}`;
+}
+
+/**
+ * 1. 确保单聊会话拥有独立 worktree（幂等）。
+ *    - 若目录已存在且 isGitWorkTree(dir) 为真，直接复用；
+ *    - 非 git 仓库直接抛出 WorktreeError('NOT_GIT_REPO')，绝不静默退回主仓；
+ *    - 复用 hydrateWorktree（链接 node_modules、写 info/exclude、默认不复制 .env*）。
+ */
+export async function ensureSessionWorktree(
+  sessionId: string,
+  repoCwd: string,
+  opts: { copyEnv?: boolean } = {}
+): Promise<SessionWorktreeInfo> {
+  if (!(await isGitWorkTree(repoCwd))) {
+    throw new WorktreeError('NOT_GIT_REPO', `当前目录不是 Git 仓库，无法开启隔离工作树：${repoCwd}`);
+  }
+  const top = await git(['rev-parse', '--show-toplevel'], repoCwd);
+  if (!top.ok || !top.stdout.trim()) {
+    throw new WorktreeError('NOT_GIT_REPO', `无法解析 Git 仓库根目录：${repoCwd}`);
+  }
+  const repoRoot = path.resolve(top.stdout.trim());
+
+  const head = await git(['rev-parse', 'HEAD'], repoRoot);
+  if (!head.ok || !head.stdout.trim()) {
+    throw new WorktreeError('NO_HEAD', 'Git 仓库尚无任何提交，请先执行一次 git commit 后再开启隔离工作树');
+  }
+  const baseSha = head.stdout.trim();
+  const dir = sessionWorktreeRootOf(sessionId);
+  const branch = sessionBranchOf(sessionId);
+
+  // 幂等复用：目录已存在且是合法 worktree
+  if ((await pathExists(dir)) && (await isGitWorkTree(dir))) {
+    const curBranch = await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir);
+    const activeBranch = curBranch.ok && curBranch.stdout.trim() && curBranch.stdout.trim() !== 'HEAD'
+      ? curBranch.stdout.trim()
+      : branch;
+    return { sessionId, repoRoot, dir, branch: activeBranch, baseSha, status: 'active' };
+  }
+
+  await fsPromises.mkdir(path.dirname(dir), { recursive: true });
+  const branchExists = await git(['rev-parse', '-q', '--verify', `refs/heads/${branch}`], repoRoot);
+  const addArgs = branchExists.ok
+    ? ['worktree', 'add', dir, branch]
+    : ['worktree', 'add', '-b', branch, dir, 'HEAD'];
+  const r = await git(addArgs, repoRoot);
+  if (!r.ok) {
+    throw new WorktreeError('ADD_FAILED', (r.stderr || r.stdout || 'worktree add 失败').trim());
+  }
+  await hydrateWorktree(repoRoot, dir, { copyEnv: opts.copyEnv === true });
+  return { sessionId, repoRoot, dir, branch, baseSha, status: 'active' };
+}
+
+/**
+ * 2. 查询单聊 worktree 实时状态（含未提交与相对 baseSha 的改动文件列表）。
+ */
+export async function getSessionWorktreeStatus(
+  info: Pick<SessionWorktreeInfo, 'repoRoot' | 'dir' | 'branch' | 'baseSha'>
+): Promise<{
+  exists: boolean;
+  changedFiles: string[];
+  aheadCommits: number;
+  status: 'active' | 'conflict' | 'detached';
+}> {
+  if (!(await pathExists(info.dir)) || !(await isGitWorkTree(info.dir))) {
+    return { exists: false, changedFiles: [], aheadCommits: 0, status: 'detached' };
+  }
+  const filesSet = new Set<string>();
+  const st = await git(['status', '--porcelain', '--', ...HYDRATE_EXCLUDES], info.dir);
+  if (st.ok && st.stdout.trim()) {
+    for (const line of st.stdout.split('\n')) {
+      const trimmed = line.slice(3).trim();
+      if (trimmed) filesSet.add(trimmed);
+    }
+  }
+  let aheadCommits = 0;
+  if (info.baseSha) {
+    const rev = await git(['rev-list', '--count', `${info.baseSha}..HEAD`], info.dir);
+    if (rev.ok) aheadCommits = Number(rev.stdout.trim()) || 0;
+    if (aheadCommits > 0) {
+      const diff = await git(['diff', '--name-only', `${info.baseSha}..HEAD`], info.dir);
+      if (diff.ok && diff.stdout.trim()) {
+        for (const f of diff.stdout.split('\n')) {
+          const trimmed = f.trim();
+          if (trimmed) filesSet.add(trimmed);
+        }
+      }
+    }
+  }
+  const mergeHead = await git(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], info.repoRoot);
+  const status: 'active' | 'conflict' | 'detached' = mergeHead.ok ? 'conflict' : 'active';
+  return { exists: true, changedFiles: Array.from(filesSet), aheadCommits, status };
+}
+
+/**
+ * 3. 将单聊 worktree 汇合回主仓。
+ *    - 若有未提交改动：先 add -A + commit（兜底身份 + --no-verify + commit.gpgsign=false）；
+ *    - 若既无未提交改动也无 ahead 提交：直接清理 worktree + `git branch -d` 删除临时分支，返回 clean；
+ *    - 主仓执行 `git merge --no-ff --autostash <branch>`；
+ *    - 干净合并成功：自动 `git worktree remove` 并 **`git branch -d`**（小写 -d 二次保证已合并）
+ *      删除临时分支 `opc/session-*`；
+ *    - 冲突时检查 MERGE_HEAD → `git merge --abort`，**保留** worktree 与分支现场，绝不丢数据；
+ *    - 绝不 push，绝不自动 rebase，绝不强删未合并分支。
+ */
+export async function mergeSessionWorktree(
+  info: SessionWorktreeInfo,
+  commitMessage?: string
+): Promise<MergeOutcome & { cleanedUp?: boolean }> {
+  if (!info.branch.startsWith(SESSION_WORKTREE_BRANCH_PREFIX)) {
+    return { kind: 'failed', reason: `拒绝操作非会话隔离分支：${info.branch}` };
+  }
+  const exists = await pathExists(info.dir);
+  if (!exists || !(await isGitWorkTree(info.dir))) {
+    return { kind: 'failed', reason: `隔离工作树目录不存在或已损坏：${info.dir}` };
+  }
+
+  const st = await git(['status', '--porcelain', '--', ...HYDRATE_EXCLUDES], info.dir);
+  if (!st.ok) {
+    return { kind: 'failed', reason: (st.stderr || '读取 worktree 状态失败').trim() };
+  }
+  const hasDirty = Boolean(st.stdout.trim());
+
+  const identityArgs: string[] = [];
+  const who = await git(['config', 'user.name'], info.repoRoot);
+  if (!who.ok || !who.stdout.trim()) identityArgs.push('-c', 'user.name=OPC Agent');
+  const mail = await git(['config', 'user.email'], info.repoRoot);
+  if (!mail.ok || !mail.stdout.trim()) identityArgs.push('-c', 'user.email=opc@localhost');
+
+  if (hasDirty) {
+    const add = await git(['add', '-A', '--', ...HYDRATE_EXCLUDES], info.dir);
+    if (!add.ok) {
+      return { kind: 'failed', reason: `暂存改动失败：${(add.stderr || add.stdout || '未知原因').trim()}` };
+    }
+    const msg = commitMessage?.trim() || `会话汇合：${info.branch}`;
+    const commit = await git(
+      [...identityArgs, '-c', 'commit.gpgsign=false', 'commit', '--no-verify', '-m', msg],
+      info.dir
+    );
+    if (!commit.ok) {
+      return { kind: 'failed', reason: (commit.stderr || '提交改动失败').trim() };
+    }
+    const left = await git(['status', '--porcelain', '--', ...HYDRATE_EXCLUDES], info.dir);
+    if (!left.ok || left.stdout.trim()) {
+      return { kind: 'failed', reason: '提交后检出仍有未提交改动，已中止汇合' };
+    }
+  }
+
+  // 检查分支相对于当前主仓 HEAD 是否有新提交
+  const ahead = await git(['rev-list', '--count', `HEAD..${info.branch}`], info.repoRoot);
+  const aheadCount = ahead.ok ? Number(ahead.stdout.trim()) || 0 : 0;
+  if (aheadCount === 0) {
+    const rmWt = await git(['worktree', 'remove', '--force', info.dir], info.repoRoot);
+    const rmBr = await git(['branch', '-d', info.branch], info.repoRoot);
+    return { kind: 'clean', files: 0, cleanedUp: rmWt.ok && rmBr.ok };
+  }
+
+  const mergeMsg = commitMessage?.trim() || `会话汇合：${info.branch}`;
+  const merge = await git(
+    [...identityArgs, '-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--autostash', info.branch, '-m', mergeMsg],
+    info.repoRoot
+  );
+  if (!merge.ok) {
+    const mergeHead = await git(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], info.repoRoot);
+    if (mergeHead.ok) {
+      const unmerged = await git(['diff', '--name-only', '--diff-filter=U'], info.repoRoot);
+      const files = unmerged.ok
+        ? unmerged.stdout.split('\n').map(l => l.trim()).filter(Boolean)
+        : [];
+      await git(['merge', '--abort'], info.repoRoot);
+      return { kind: 'conflict', files, branch: info.branch, dir: info.dir };
+    }
+    return { kind: 'failed', reason: (merge.stderr || merge.stdout || '合并失败').trim() };
+  }
+
+  const diffFiles = await git(['diff', '--name-only', 'HEAD^1', 'HEAD'], info.repoRoot);
+  const count = diffFiles.ok ? diffFiles.stdout.split('\n').filter(Boolean).length : 0;
+
+  // 主流做法：干净合并后自动移除 worktree 并用小写 -d 删除已合并的临时分支
+  const rmWt = await git(['worktree', 'remove', '--force', info.dir], info.repoRoot);
+  const rmBr = await git(['branch', '-d', info.branch], info.repoRoot);
+  return { kind: 'merged', files: count, cleanedUp: rmWt.ok && rmBr.ok };
+}
+
+/**
+ * 4. 丢弃/移除单聊 worktree。
+ *    - force=false 时若存在未提交或相对 baseSha 的未汇合改动则拒绝；
+ *    - force=true 时移除目录并执行 git branch -D（仅限 opc/session-* 前缀分支）。
+ */
+export async function discardSessionWorktree(
+  info: Pick<SessionWorktreeInfo, 'repoRoot' | 'dir' | 'branch' | 'baseSha'>,
+  opts: { force?: boolean } = {}
+): Promise<
+  | { ok: true }
+  | { ok: false; reason: 'DIRTY' | 'NOT_FOUND' | 'INVALID_BRANCH'; changedFiles?: string[] }
+> {
+  if (!info.branch.startsWith(SESSION_WORKTREE_BRANCH_PREFIX)) {
+    return { ok: false, reason: 'INVALID_BRANCH' };
+  }
+  const st = await getSessionWorktreeStatus(info);
+  if (!st.exists && !(await git(['rev-parse', '-q', '--verify', `refs/heads/${info.branch}`], info.repoRoot)).ok) {
+    return { ok: false, reason: 'NOT_FOUND' };
+  }
+  if (!opts.force && (st.changedFiles.length > 0 || st.aheadCommits > 0)) {
+    return { ok: false, reason: 'DIRTY', changedFiles: st.changedFiles };
+  }
+  if (await pathExists(info.dir)) {
+    await git(['worktree', 'remove', '--force', info.dir], info.repoRoot);
+  }
+  await git(['branch', '-D', info.branch], info.repoRoot);
+  return { ok: true };
+}
+
+/**
+ * 5. 解析会话的有效工作目录（给 direct.ts / git-diff.ts / terminal-launch.ts 共用）。
+ */
+export function resolveSessionEffectiveCwd(session: {
+  cwd: string | null;
+  worktree_enabled?: number | boolean | null;
+  worktree_dir?: string | null;
+}): { cwd: string | null; isWorktree: boolean } {
+  const enabled = Boolean(session.worktree_enabled);
+  if (enabled && session.worktree_dir) {
+    return { cwd: session.worktree_dir, isWorktree: true };
+  }
+  return { cwd: session.cwd || null, isWorktree: false };
+}

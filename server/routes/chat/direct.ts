@@ -28,6 +28,12 @@ import { runProfileOf } from "../../agents/capability.js";
 import { maybeReprobeOnAuthError } from "../../agents/auth-recovery.js";
 import { validateDirectory } from "../../workspaceDir.js";
 import { projectIdForCwd } from "../../project-ownership.js";
+import {
+  ensureSessionWorktree,
+  isGitWorkTree,
+  resolveSessionEffectiveCwd,
+  WorktreeError,
+} from "../../worktree.js";
 import { getActiveSdkAccountId, supportsSdkAccounts } from "../../sdk-accounts.js";
 import { redactSecret } from "../../log-redact.js";
 import { assembleHistory, HISTORY_TOKEN_BUDGET, historySummary } from "../../history.js";
@@ -61,6 +67,7 @@ app.post("/api/chat", async (req, res) => {
     model,
     systemPrompt,
     cwd,
+    worktree,
     permissionMode,
     agentId = 'workbuddy',
     // P4：场景模板 id（可选）
@@ -164,9 +171,49 @@ app.post("/api/chat", async (req, res) => {
   );
 
   if (!session) {
+    // 显式要求开启隔离时，非 Git 仓库直接 400（不静默降级）。
+    if (worktree === true && typeof cwd === 'string' && cwd && !(await isGitWorkTree(cwd))) {
+      return res.status(400).json({ error: `当前目录不是 Git 仓库，无法开启隔离工作树：${cwd}` });
+    }
+
+    const newSessionId = sessionId || uuidv4();
+    let wtFields: {
+      worktree_enabled: number;
+      worktree_dir: string | null;
+      worktree_branch: string | null;
+      worktree_base_sha: string | null;
+      worktree_status: string | null;
+    } = {
+      worktree_enabled: 0,
+      worktree_dir: null,
+      worktree_branch: null,
+      worktree_base_sha: null,
+      worktree_status: null,
+    };
+    // 已拍板策略：新建单聊且目录为 Git 仓库时默认开启隔离（worktree !== false）。
+    if (worktree !== false && typeof cwd === 'string' && cwd && (await isGitWorkTree(cwd))) {
+      try {
+        const wt = await ensureSessionWorktree(newSessionId, cwd);
+        wtFields = {
+          worktree_enabled: 1,
+          worktree_dir: wt.dir,
+          worktree_branch: wt.branch,
+          worktree_base_sha: wt.baseSha,
+          worktree_status: wt.status,
+        };
+      } catch (err) {
+        if (worktree === true) {
+          const msg = err instanceof Error ? err.message : String(err);
+          return res.status(err instanceof WorktreeError ? 400 : 500).json({ error: msg });
+        }
+        // 默认开启模式下若遇无 HEAD 等边界情况，记录告警并诚实保持关闭
+        console.warn('[Chat] 自动创建单聊 worktree 跳过：', err instanceof Error ? err.message : err);
+      }
+    }
+
     console.log(`[Chat] 创建新会话`);
     session = db.createSession({
-      id: sessionId || uuidv4(),
+      id: newSessionId,
       title: message.slice(0, 30) + (message.length > 30 ? '...' : ''),
       // '' 表示「由 Agent 自行决定」—— model 列是 NOT NULL，
       // 而用平台默认值占位会把别的 Agent 的模型名谎报成它的模型
@@ -192,6 +239,7 @@ app.post("/api/chat", async (req, res) => {
       // cwd 为空时不建项目（纯问答不属于任何项目）；目录不存在已由本路由
       // 上方的 validateDirectory(cwd) === 'not-found' 挡成 400，不会走到这里。
       project_id: projectIdForCwd(cwd),
+      ...wtFields,
       created_at: now,
       updated_at: now,
     });
@@ -310,7 +358,7 @@ app.post("/api/chat", async (req, res) => {
       const lastAssistant = [...historyRows].reverse().find(r => r.role === 'assistant');
       const fromModel = lastAssistant?.model || session.model || '';
       const modelChanged = !!fromModel && !!selectedModel && fromModel !== selectedModel;
-      const effectiveCwd = cwd || session.cwd || process.cwd();
+      const effectiveCwd = resolveSessionEffectiveCwd(session).cwd || cwd || process.cwd();
       // 归属目录只有 opencode 读得到；别的 CLI 拿不到就如实不提示，不瞎猜。
       const tokenCwd = agentId === 'opencode' ? opencodeSessionDirectory(resumeToken) : null;
       const cwdMismatch =
@@ -681,7 +729,7 @@ app.post("/api/chat", async (req, res) => {
   const allowedTools = allowedToolsFor(scenarioId, session.scenario_id);
   const openForPort = {
     sessionId: session.id,
-    cwd: cwd || session.cwd || process.cwd(),
+    cwd: resolveSessionEffectiveCwd(session).cwd || cwd || process.cwd(),
     model: selectedModel,
     reasoningEffort: (session.reasoning_effort ?? undefined) || undefined,
     permissionMode: effectivePermissionMode,
