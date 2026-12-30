@@ -280,10 +280,15 @@ export function WorkspaceBrowser() {
 
         <button
           type="button"
+          disabled={!nav.url || nav.url === 'about:blank'}
           onClick={() => void openDevTools()}
-          data-tip="打开开发者工具（分离窗口）"
+          data-tip={
+            !nav.url || nav.url === 'about:blank'
+              ? '请先加载网页再打开开发者工具'
+              : '打开开发者工具（分离窗口）'
+          }
           aria-label="打开开发者工具"
-          className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--tc-hover-chrome)]"
+          className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--tc-hover-chrome)] disabled:cursor-not-allowed disabled:opacity-40"
           style={{ color: 'var(--td-text-color-secondary)' }}
         >
           <Bug size={13} />

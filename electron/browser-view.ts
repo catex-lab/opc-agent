@@ -239,7 +239,11 @@ export class BrowserPanel {
 
   /** DevTools 用分离窗口：right 模式会和右侧面板抢同一块位置。 */
   openDevTools(): void {
-    this.view?.webContents.openDevTools({ mode: 'detach' });
+    const wc = this.view?.webContents;
+    if (!wc || wc.isDestroyed()) return;
+    const url = wc.getURL();
+    if (!url || url === 'about:blank') return;
+    wc.openDevTools({ mode: 'detach' });
   }
 
   getState(): BrowserNavState {
@@ -273,6 +277,13 @@ export class BrowserPanel {
       }
     } catch {
       /* 窗口已经没了：摘下会抛，那时视图也跟着没了，不用管 */
+    }
+    try {
+      if (!view.webContents.isDestroyed() && view.webContents.isDevToolsOpened()) {
+        view.webContents.closeDevTools();
+      }
+    } catch {
+      /* DevTools 可能已随窗口关闭 */
     }
     try {
       view.webContents.close();
