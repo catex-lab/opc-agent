@@ -27,6 +27,10 @@ on:
         description: '发布渠道（stable / beta）'
         required: false
         default: 'stable'
+      notes_en:
+        description: '英文发布说明（可选；留空则从 notes 分栏 / 提交标题 [EN: ...] 提取，仍无则输出诚实英文占位并告警）'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -165,12 +169,20 @@ jobs:
       #   1) 若仓库里存在 release-notes/<tag>.md（历史版本或显式豁免），优先使用；
       #   2) 否则若仓库内 CHANGELOG.md 有该版本段落，使用它；
       #   3) 否则从上一个 Release tag 到 HEAD 收集提交标题生成说明（不依赖仓库文档）。
-      - name: 生成发布说明
+      # 双语发布说明（2026-12-30）：一次生成 release-notes.md，同时供 gh release 与
+      # update:build 使用 —— Release 正文与签名后的 latest.json.notes 天然一致，都是中英两段。
+      # 英文来源优先级：workflow_dispatch notes_en → release-notes/v<tag>.en.md →
+      # 中文 notes 内 <!-- OPC-I18N:EN --> / ## English 分栏 → 提交标题 [EN: ...]。
+      # 都没有时输出诚实英文占位并 ::warning::，绝不伪造翻译。
+      - name: 生成中英双语发布说明
         shell: pwsh
+        env:
+          NOTES_EN: ${{ github.event.inputs.notes_en }}
         run: |
           $tag = "v$env:VERSION"
           $notes = $null
           $source = $null
+          $subjects = @()
 
           $candidate = "release-notes/$tag.md"
           if (Test-Path $candidate) {
@@ -219,19 +231,33 @@ jobs:
             exit 1
           }
 
-          # release-notes/<tag>.md 常带一级标题（如 `# OPC Agent v1.0.4`），
-          # 而下面还会加 `OPC Agent v<version>` 前缀，去掉重复的那一行。
-          $noteLines = $notes -split "`n"
-          if ($noteLines.Count -gt 1 -and $noteLines[0] -match '^#\s' -and $noteLines[0] -match [regex]::Escape($env:VERSION)) {
-            $notes = (($noteLines[1..($noteLines.Count - 1)]) -join "`n").Trim()
+          Write-Host "中文发布说明来源：$source"
+
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          $zhFile = Join-Path $env:RUNNER_TEMP 'opc-release-notes-zh.md'
+          [System.IO.File]::WriteAllText($zhFile, $notes, $utf8NoBom)
+
+          $enFile = $null
+          if (-not [string]::IsNullOrWhiteSpace($env:NOTES_EN)) {
+            $enFile = Join-Path $env:RUNNER_TEMP 'opc-release-notes-en.md'
+            [System.IO.File]::WriteAllText($enFile, $env:NOTES_EN.Trim(), $utf8NoBom)
+            Write-Host '英文发布说明来源：workflow_dispatch notes_en'
+          } elseif (Test-Path "release-notes/$tag.en.md") {
+            $enFile = "release-notes/$tag.en.md"
+            Write-Host "英文发布说明来源：$enFile"
           }
 
-          Write-Host "发布说明来源：$source"
-          $body = "OPC Agent v$($env:VERSION)`n`n" + $notes
-          $body | Out-File -FilePath release-notes.md -Encoding utf8
-          Write-Host '::group::发布说明'
-          Get-Content release-notes.md
-          Write-Host '::endgroup::'
+          $commitsFile = $null
+          if ($subjects.Count -gt 0) {
+            $commitsFile = Join-Path $env:RUNNER_TEMP 'opc-release-commits.txt'
+            [System.IO.File]::WriteAllLines($commitsFile, $subjects, $utf8NoBom)
+          }
+
+          $genArgs = @('scripts/build-release-notes.mjs', '--version', $env:VERSION, '--zh-file', $zhFile, '--out', 'release-notes.md')
+          if ($enFile) { $genArgs += @('--en-file', $enFile) }
+          if ($commitsFile) { $genArgs += @('--commits-file', $commitsFile) }
+          node @genArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # 输出 release/update/{latest.json, app-<version>.asar, OPC-Agent-<version>-windows-x64.zip}
       - name: 生成并签名更新清单

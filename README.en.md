@@ -152,6 +152,16 @@ are registered per `scripts/gate-registry.json` with reasons for staying off-cha
 (new scripts must not skip registration). Coverage: concurrency, themes, density, deep links, the stop chain and
 other regression-prone spots. Script and segment counts live in `package.json`.
 
+### Bilingual release notes
+
+At release time, `.github/workflows/release-update.yml` calls `scripts/build-release-notes.mjs` to produce a single
+two-section `release-notes.md` (Chinese + English), used for both the GitHub Release body and the signed
+`latest.json.notes`. English text is taken from the first available source: the `notes_en` input on
+`workflow_dispatch` → `release-notes/v<version>.en.md` → a `<!-- OPC-I18N:EN -->` (or `## English`) section inside
+the Chinese notes → a `[EN: ...]` suffix on commit subjects. If none is provided, the English section states that
+translations are unavailable rather than inventing them. Check the contract locally with
+`npm run verify:release-notes-i18n`.
+
 ## Data & privacy
 
 Runtime data lives entirely in `data/`, **never committed** (blocked by `.gitignore`):

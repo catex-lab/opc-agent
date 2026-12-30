@@ -150,6 +150,14 @@ npm run verify:package # 打包产物逐字节核对
 逐条登记链外原因，由 `verify:gate-registry` 守着「新增脚本不许漏挂」。覆盖并发、主题、密度、
 深链、停止链路等易回归点。脚本条数与段数以 `package.json` 为准。
 
+### 双语发布说明
+
+发版时 `.github/workflows/release-update.yml` 调用 `scripts/build-release-notes.mjs` 生成一份
+中英双段的 `release-notes.md`，同时用于 GitHub Release 正文与签名后的 `latest.json.notes`。
+英文来源按优先级取：`workflow_dispatch` 的 `notes_en` → `release-notes/v<version>.en.md` →
+中文说明里用 `<!-- OPC-I18N:EN -->`（或 `## English`）分栏 → 提交标题尾缀 `[EN: ...]`。
+若都未提供，英文段会如实提示缺译而不伪造翻译。本地可用 `npm run verify:release-notes-i18n` 校验这条契约。
+
 ## 数据与隐私
 
 运行时数据全部落在 `data/` 目录，**不进版本库**（`.gitignore` 已挡）：
