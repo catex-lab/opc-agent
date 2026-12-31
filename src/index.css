@@ -3289,13 +3289,232 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   pointer-events: none;
 }
 
-.opc-composer-quote {
-  border: 1px solid var(--td-component-stroke);
-  background: var(--td-bg-color-secondarycontainer);
+/* 上下文区（2026-12-31）：引用卡与「粘贴长文卡」同处输入卡内顶部，与正文分离 */
+.opc-ctx {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
 }
 
-.opc-composer-snippet {
-  border: 1px solid var(--td-component-stroke);
+.opc-quote-card {
+  position: relative;
+  border: 1px solid var(--tc-edge);
+  border-radius: var(--tc-radius-card);
+  background: var(--tc-surface-raised);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  transition: border-color var(--duration-base) var(--ease-standard),
+    background-color var(--duration-base) var(--ease-standard);
+}
+.opc-quote-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: var(--space-2);
+  bottom: var(--space-2);
+  width: 2px;
+  border-radius: 2px;
+  background: var(--td-brand-color);
+  opacity: .55;
+}
+.opc-quote-card.is-active {
+  border-color: var(--tc-edge-strong);
+  background: color-mix(in srgb, var(--td-brand-color) 7%, var(--tc-surface-raised));
+}
+.opc-quote-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.opc-quote-ic {
+  color: var(--td-text-color-secondary);
+  flex: none;
+}
+.opc-quote-cap {
+  font-size: var(--text-caption);
+  color: var(--td-text-color-secondary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.opc-quote-locate {
+  margin-left: auto;
+  font-size: var(--text-caption);
+  color: var(--td-text-color-placeholder);
+  white-space: nowrap;
+  flex: none;
+}
+.opc-quote-x {
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  flex: none;
+  border: 0;
+  border-radius: var(--td-radius-small);
+  background: transparent;
+  color: var(--td-text-color-placeholder);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.opc-quote-locate + .opc-quote-x { margin-left: 0; }
+.opc-quote-x:hover {
+  background: var(--tc-hover-chrome);
+  color: var(--td-text-color-primary);
+}
+.opc-quote-text {
+  margin-top: 2px;
+  font-size: var(--text-body);
+  line-height: 1.62;
+  color: var(--td-text-color-primary);
+  opacity: .88;
+  overflow-wrap: anywhere;
+}
+.opc-quote-text.is-clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.opc-quote-text.is-open {
+  max-height: 168px;
+  overflow-y: auto;
+}
+.opc-quote-card.is-locatable .opc-quote-text {
+  cursor: pointer;
+}
+.opc-quote-more {
+  margin-top: 4px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font-size: var(--text-caption);
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+}
+.opc-quote-more:hover { color: var(--td-text-color-primary); }
+/* 悬停浮层看全文：原生 data-tip 不能换行/滚动，长引用改用富文本浮层 */
+.opc-quote-pop {
+  display: none;
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  width: min(300px, 90%);
+  max-height: 240px;
+  overflow-y: auto;
+  z-index: 30;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--tc-edge);
+  border-radius: var(--tc-radius-card);
+  background: var(--tc-surface-raised);
+  box-shadow: var(--shadow-popup);
+  font-size: var(--text-caption);
+  line-height: 1.68;
+  color: var(--td-text-color-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.opc-quote-card:hover .opc-quote-pop,
+.opc-quote-card:focus-within .opc-quote-pop {
+  display: block;
+}
+
+/* 粘贴长文卡：卡片化显示字数/行数 + 两行摘要，不再混进附件 chip 行 */
+.opc-ctx-snippets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.opc-snippet-card {
+  border: 1px solid var(--tc-edge);
+  border-radius: var(--tc-radius-card);
+  background: var(--tc-surface-raised);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+}
+.opc-snippet-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.opc-snippet-ic {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: var(--td-radius-small);
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-secondary);
+  display: grid;
+  place-items: center;
+}
+.opc-snippet-title {
+  font-size: var(--text-secondary);
+  font-weight: 500;
+  color: var(--td-text-color-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.opc-snippet-meta {
+  font-size: var(--text-caption);
+  color: var(--td-text-color-secondary);
+}
+.opc-snippet-x {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border: 0;
+  border-radius: var(--td-radius-small);
+  background: transparent;
+  color: var(--td-text-color-placeholder);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.opc-snippet-x:hover {
+  background: var(--tc-hover-chrome);
+  color: var(--td-text-color-primary);
+}
+.opc-snippet-text {
+  margin-top: 6px;
+  font-size: var(--text-secondary);
+  line-height: 1.6;
+  color: var(--td-text-color-secondary);
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.opc-snippet-acts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+.opc-snippet-act {
+  height: 22px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--td-radius-small);
+  background: transparent;
+  font-size: var(--text-caption);
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+}
+.opc-snippet-act:hover {
+  background: var(--tc-hover-chrome);
+  color: var(--td-text-color-primary);
+}
+
+/* 点击引用卡后，原文持续高亮（再点 / 发送 / 切会话清除） */
+.tc-quote-hit {
+  background-color: color-mix(in srgb, var(--td-brand-color) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--td-brand-color) 18%, transparent);
+  border-radius: var(--tc-radius-card);
+  transition: background-color var(--duration-base) var(--ease-standard),
+    box-shadow var(--duration-base) var(--ease-standard);
 }
 
 /* 底部工具栏：与原 footer-prefix 同一排布，但选择器落在自己的节点上。

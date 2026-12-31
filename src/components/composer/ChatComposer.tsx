@@ -25,6 +25,7 @@ import { ComposerContextMenu } from './ComposerContextMenu';
 import { ComposerFooter, type ComposerFooterHandle } from './ComposerFooter';
 import { ComposerAttachments } from './ComposerAttachments';
 import { ComposerQuoteBar } from './ComposerQuoteBar';
+import { ComposerSnippets } from './ComposerSnippets';
 import {
   MAX_ATTACHMENTS,
   PREVIEW_TEXT_BYTES,
@@ -73,6 +74,8 @@ export interface ChatComposerProps {
   /** Phase 2：消息选区引用卡（来源 + 原文），发送时拼进正文 */
   quote?: ComposerQuote | null;
   onQuoteClear?: () => void;
+  /** 2026-12-31：点击引文定位原文（active=false 表示取消定位） */
+  onQuoteLocate?: (messageId: string, active: boolean) => void;
   /** Phase 3：Enter / Ctrl(Cmd)+Enter 发送；缺键 = Enter */
   sendShortcut?: 'enter' | 'mod-enter';
   /** Phase 3：当前会话最近的 user 指令，空输入框按 ↑ 回填最近一条 */
@@ -125,6 +128,7 @@ export function ChatComposer({
   onAddModel,
   quote,
   onQuoteClear,
+  onQuoteLocate,
   sendShortcut,
   historyCommands,
   onCommand,
@@ -551,8 +555,6 @@ export function ChatComposer({
           </div>
         )}
 
-        {quote && <ComposerQuoteBar quote={quote} onClear={() => onQuoteClear?.()} />}
-
         {queued && queued.length > 0 && (
           <div
             data-composer-queue
@@ -610,25 +612,47 @@ export function ChatComposer({
           </div>
         )}
 
-        <ComposerAttachments
-          attachments={attachments}
-          onRemove={path =>
-            setAttachments(prev => {
-              revokePreview(prev.find(a => a.path === path));
-              return prev.filter(a => a.path !== path);
-            })
-          }
-          onClear={() =>
-            setAttachments(prev => {
-              for (const a of prev) revokePreview(a);
-              return [];
-            })
-          }
-          onExpandSnippet={expandSnippet}
-          onPreviewImage={url => setPreviewing(url ?? null)}
-        />
-
         <div data-composer-card className="opc-composer-card">
+          {(quote || attachments.some(a => a.kind === 'snippet')) && (
+            <div className="opc-ctx" data-composer-context>
+              {quote && (
+                <ComposerQuoteBar
+                  quote={quote}
+                  onClear={() => onQuoteClear?.()}
+                  onLocate={onQuoteLocate}
+                />
+              )}
+              <ComposerSnippets
+                snippets={attachments.filter(a => a.kind === 'snippet')}
+                onRemove={path =>
+                  setAttachments(prev => {
+                    revokePreview(prev.find(a => a.path === path));
+                    return prev.filter(a => a.path !== path);
+                  })
+                }
+                onExpand={expandSnippet}
+              />
+            </div>
+          )}
+
+          <ComposerAttachments
+            attachments={attachments}
+            onRemove={path =>
+              setAttachments(prev => {
+                revokePreview(prev.find(a => a.path === path));
+                return prev.filter(a => a.path !== path);
+              })
+            }
+            onClear={() =>
+              setAttachments(prev => {
+                for (const a of prev) revokePreview(a);
+                return [];
+              })
+            }
+            onExpandSnippet={expandSnippet}
+            onPreviewImage={url => setPreviewing(url ?? null)}
+          />
+
           <ComposerTextarea
             value={inputValue}
             placeholder={

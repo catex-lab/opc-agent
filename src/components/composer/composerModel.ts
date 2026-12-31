@@ -13,6 +13,17 @@ export const MAX_ATTACHMENTS = 10;
 export const SNIPPET_MAX_CHARS = 1500;
 export const SNIPPET_MAX_LINES = 30;
 
+/**
+ * 引用折叠阈值（2026-12-31）：超过任一线，引文条折成两行并给「展开全文 · N 字」。
+ * 与 `isLongPaste` 互不干扰：粘贴长文是「变成长文卡」，引用是「先折两行」。
+ */
+export const QUOTE_PREVIEW_LINES = 2;
+export const QUOTE_PREVIEW_CHARS = 120;
+
+export function isLongQuote(text: string): boolean {
+  return text.length > QUOTE_PREVIEW_CHARS || text.split('\n').length > QUOTE_PREVIEW_LINES;
+}
+
 /** 非图片附件预览最多读 200KB；超出如实标注截断，不假装是全文 */
 export const PREVIEW_TEXT_BYTES = 200 * 1024;
 

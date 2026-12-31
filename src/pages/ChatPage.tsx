@@ -887,6 +887,12 @@ export function ChatPage({
    * 现在只留一张带出处的卡，正文区归用户；发送时才拼回消息上下文。
    */
   const [quote, setQuote] = useState<ComposerQuote | null>(null);
+  /** 2026-12-31：当前被定位高亮的原文节点，引用清除 / 发送 / 切会话时清掉 */
+  const quoteHitRef = useRef<HTMLElement | null>(null);
+  const clearQuoteHit = useCallback(() => {
+    quoteHitRef.current?.classList.remove('tc-quote-hit');
+    quoteHitRef.current = null;
+  }, []);
   /** Phase 3：发送快捷键。设置页改动后发自定义事件，本会话立即生效 */
   const [sendShortcut, setSendShortcut] = useState<'enter' | 'mod-enter'>(
     () => bootPref('sendShortcut') ?? 'enter'
@@ -911,15 +917,34 @@ export function ChatPage({
     (text: string, meta?: { messageId?: string; source?: string }) => {
       const t = text.trim();
       if (!t) return;
+      clearQuoteHit();
       setQuote({ text: t, messageId: meta?.messageId, source: meta?.source });
       requestAnimationFrame(() => {
         document.querySelector<HTMLTextAreaElement>('[data-composer-input]')?.focus();
       });
     },
-    []
+    [clearQuoteHit]
+  );
+  /** 点击引用卡 → 滚到原文并持续高亮；active=false 时取消高亮（Antigravity 三态） */
+  const handleQuoteLocate = useCallback(
+    (messageId: string, active: boolean) => {
+      clearQuoteHit();
+      if (!active) return;
+      const el = document.querySelector<HTMLElement>(
+        `[data-message-id="${CSS.escape(messageId)}"]`
+      );
+      if (!el) return;
+      el.classList.add('tc-quote-hit');
+      quoteHitRef.current = el;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    },
+    [clearQuoteHit]
   );
   // 引用属于当前会话，切走不能把它带到下一条会话里
-  useEffect(() => setQuote(null), [currentSessionId]);
+  useEffect(() => {
+    setQuote(null);
+    clearQuoteHit();
+  }, [currentSessionId, clearQuoteHit]);
   /**
    * 工作区 Diff 行级批注（2026-12-30）：WorkspacePanel 不在 ChatPage 组件树里，
    * 经 window 事件把「文件:行号 + 该行原文」交给这里，复用同一张引用卡。
@@ -1578,9 +1603,13 @@ export function ChatPage({
             onImageModelChange={setImageModel}
             // A73：模型浮层底部的「添加模型」—— 去设置页刷新模型清单
             onAddModel={() => navigate('/settings?section=models')}
-            // Phase 2：结构化引用卡（来源 + 一键取消）
+            // Phase 2：结构化引用卡（来源 + 一键取消）；2026-12-31 支持点击定位原文
             quote={quote}
-            onQuoteClear={() => setQuote(null)}
+            onQuoteClear={() => {
+              setQuote(null);
+              clearQuoteHit();
+            }}
+            onQuoteLocate={handleQuoteLocate}
             // Phase 3：发送快捷键与 ↑ 历史指令
             sendShortcut={sendShortcut}
             historyCommands={historyCommands}
