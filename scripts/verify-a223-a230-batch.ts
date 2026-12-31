@@ -87,9 +87,12 @@ const MUTATIONS: Record<string, { file: string; apply: (src: string) => string; 
     expect: 'A228 一次性 token 契约',
   },
   // 坏形态③：worktree 冲突不再 abort（把用户主区留在半合并状态）
+  // 单聊 batch 冲突与群聊汇合各有一处 `merge --abort`，探针必须把两处都剥掉；
+  // 只删前者会被后者的 /merge',\s*'--abort/ 契约兜住 → 探针无效（实测 2026-12-31）。
   'no-merge-abort': {
     file: 'server/worktree.ts',
-    apply: src => src.replace("await git(['merge', '--abort'], batch.baseDir);", '/* probe: abort removed */'),
+    apply: src =>
+      src.replace(/^\s*await git\(\['merge', '--abort'\], [^\n]*\);\s*$/gm, '/* probe: abort removed */'),
     expect: 'A225 冲突中止契约',
   },
   // 坏形态④：转交摘要读出不清空（每轮重复注入）
