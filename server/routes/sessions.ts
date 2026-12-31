@@ -393,6 +393,8 @@ export function registerSessionRoutes(app: Express): void {
         blocks: parseJsonColumn(msg.blocks),
         // 真引用（2026-12-31）：结构化 QuoteRef；老消息为 NULL
         quote: parseJsonColumn(msg.quote),
+        // 结构化附件清单（2026-12-31）：MessageAttachment[]；老消息为 NULL
+        attachments: parseJsonColumn(msg.attachments),
       }));
 
       // A98：顺带返回所属项目。前端据此在会话头部显示「当前项目」，

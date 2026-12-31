@@ -22,6 +22,7 @@ import { runPipeline, type PipelineConfig } from "../../pipeline.js";
 import { orchConfigFromDb } from "../sessions.js";
 import { createOrReuseWorktrees, cleanupWorktrees, isGitWorkTree, mergeWorktree, worktreeChangedFiles } from "../../worktree.js";
 import { parseAttachmentRefs } from "../../attachments.js";
+import { parseMessageAttachments } from "../../../shared/messageAttachments.js";
 import { createGroupTask, getOrCreateWorkspaceForCwd, setGroupTaskWorktreeEnabled, updateGroupTaskStatus, updateGroupWorkspaceSlot } from "../../db.js";
 
 /** 单轮里同时跑的棒数上限（A244）。串行模式不受影响。 */
@@ -102,6 +103,8 @@ app.post("/api/group-chat", async (req, res) => {
   /* B8：群聊附件。解析放在最前面 —— 后面建 runner 时要把它带进每一棒，
      晚解析就得再穿一次参数。 */
   const groupAttachments = parseAttachmentRefs(rawGroupAttachments);
+  // 结构化附件清单（2026-12-31）：与单聊同一份契约，落库供气泡还原胶囊/缩略图
+  const groupStructuredAttachments = parseMessageAttachments(rawGroupAttachments);
 
   if (!message) {
     return res.status(400).json({ error: "消息不能为空" });
@@ -280,6 +283,10 @@ app.post("/api/group-chat", async (req, res) => {
         author_agent_id: null,
         created_at: now,
         tool_calls: null,
+        attachments:
+          groupStructuredAttachments && groupStructuredAttachments.length > 0
+            ? JSON.stringify(groupStructuredAttachments)
+            : null,
       });
     } catch (dbError: any) {
       console.error(`[GroupChat] 保存用户消息失败:`, dbError);

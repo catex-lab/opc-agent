@@ -38,6 +38,8 @@ export function SentAttachmentChips({ attachments }: { attachments: Attachment[]
         const isSnippet = a.kind === 'snippet';
         const chars = a.text?.length ?? 0;
         const lines = a.text ? a.text.split('\n').length : 0;
+        // 图片附件已上传到内容寻址图片库 → 显示真实缩略图；否则退回图标
+        const thumbUrl = a.kind === 'image' && a.servedFile ? `/api/images/${a.servedFile}` : null;
         return (
           <button
             key={a.path}
@@ -47,9 +49,15 @@ export function SentAttachmentChips({ attachments }: { attachments: Attachment[]
             className="tc-msg-chip"
             onClick={() => setPreviewing(a)}
           >
-            <span className="tc-msg-chip-ic" aria-hidden="true">
-              <Icon size={12} />
-            </span>
+            {thumbUrl ? (
+              <span className="tc-msg-chip-thumb" aria-hidden="true">
+                <img src={thumbUrl} alt="" />
+              </span>
+            ) : (
+              <span className="tc-msg-chip-ic" aria-hidden="true">
+                <Icon size={12} />
+              </span>
+            )}
             <span className="tc-msg-chip-label">{a.name}</span>
             {isSnippet ? (
               <span className="tc-msg-chip-meta">{t('chat.quote.snippetChars', { n: chars })}</span>

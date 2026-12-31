@@ -809,7 +809,7 @@ export function ChatPage({
   // 处理发送消息
   const handleSend = useCallback((
     message: string,
-    attachmentRefs?: Array<{ name?: string; path: string; mime?: string }>,
+    attachmentRefs?: import('../components/composer/composerModel').ComposerAttachmentRef[],
     quoteForSend?: ComposerQuote | null
   ) => {
     /* B3：结构化附件只对「声明了 image 能力的端口」有意义，服务端会自己判能力；

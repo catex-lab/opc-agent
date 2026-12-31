@@ -350,6 +350,12 @@ export interface Message {
    * 正文 `content` 保持干净；只有发给模型时才拼 `[引用]` 框架。
    */
   quote?: import('../shared/quote').QuoteRef;
+  /**
+   * 结构化附件清单（2026-12-31）：落库在 `messages.attachments`。
+   * 图片项带 `file`（内容寻址图片库文件名）时，气泡显示 `/api/images/<file>` 缩略图；
+   * 老消息该字段为 undefined，渲染层退回从正文 `[附件]` 段解析（无缩略图）。
+   */
+  attachments?: import('../shared/messageAttachments').MessageAttachment[];
 }
 
 export interface Session {

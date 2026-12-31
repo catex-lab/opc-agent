@@ -33,6 +33,7 @@ import {
   type TimingSummary,
 } from '../utils/runTiming';
 import { api } from '../api';
+import { parseMessageAttachments } from '../../shared/messageAttachments';
 // 知识库面板的检索范围存在 localStorage（按会话）。发消息时带上，
 // 服务端首轮自动注入据此决定是否引用历史：选「本会话」就不注入。
 import { readSavedKbScope } from '../components/kb/KnowledgeBasePanel';
@@ -131,7 +132,7 @@ interface NewChatOptions {
    * 这里额外给一份结构化描述，让**声明了 image 能力**的端口能把图片按原生
    * 图片块发出去，而不是只给 Agent 一行路径。
    */
-  attachments?: Array<{ name?: string; path: string; mime?: string }>;
+  attachments?: import('../components/composer/composerModel').ComposerAttachmentRef[];
   /**
    * B8：以某个子代理的身份跑这一轮（派发入口）。
    *
@@ -579,6 +580,11 @@ export function useChat(options: UseChatOptions) {
       timestamp: new Date(),
       // 真引用：乐观气泡也带结构化引用，刷新后由 messages.quote 还原同一形态
       ...(newChatOptions?.quote ? { quote: newChatOptions.quote } : {}),
+      // 结构化附件（2026-12-31）：乐观气泡也带清单，图片项已含上传后的 file → 立刻有缩略图
+      ...(() => {
+        const atts = parseMessageAttachments(newChatOptions?.attachments ?? null);
+        return atts && atts.length > 0 ? { attachments: atts } : {};
+      })(),
     };
 
     const assistantMessage: Message = {

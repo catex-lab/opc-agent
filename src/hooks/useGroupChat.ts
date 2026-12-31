@@ -14,6 +14,7 @@ import {
   type RunEvent,
 } from '../../shared/blocks';
 import { api } from '../api';
+import { parseMessageAttachments } from '../../shared/messageAttachments';
 // 与单聊同口径：把知识库面板选的范围带给服务端，首轮注入据此决定是否引用历史。
 import { readSavedKbScope } from '../components/kb/KnowledgeBasePanel';
 import { httpErrorText } from '../lib/http-error';
@@ -379,7 +380,7 @@ export function useGroupChat(options: UseGroupChatOptions) {
   const sendGroupMessage = useCallback(
     async (
       messageContent: string,
-      attachments?: Array<{ name?: string; path: string; mime?: string }>
+      attachments?: import('../components/composer/composerModel').ComposerAttachmentRef[]
     ) => {
       if (!messageContent.trim() || isLoading) return;
       if (!currentSessionId || agentIds.length === 0) return;
@@ -389,6 +390,11 @@ export function useGroupChat(options: UseGroupChatOptions) {
         role: 'user',
         content: messageContent,
         timestamp: new Date(),
+        // 结构化附件（2026-12-31）：乐观气泡立刻有胶囊/缩略图
+        ...(() => {
+          const atts = parseMessageAttachments(attachments ?? null);
+          return atts && atts.length > 0 ? { attachments: atts } : {};
+        })(),
       });
 
       setIsLoading(true);
@@ -480,7 +486,7 @@ export function useGroupChat(options: UseGroupChatOptions) {
   const runWorkflowScript = useCallback(
     async (
       source: string,
-      attachments?: Array<{ name?: string; path: string; mime?: string }>
+      attachments?: import('../components/composer/composerModel').ComposerAttachmentRef[]
     ) => {
       if (!source.trim() || isLoading) return;
       if (!currentSessionId || agentIds.length === 0) return;

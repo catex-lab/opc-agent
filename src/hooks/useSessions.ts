@@ -5,6 +5,7 @@ import { httpErrorText } from '../lib/http-error';
 import { hydrateGroupAvatars } from '../sessionFlags';
 import { sessionAdditionalDirectories } from '../../shared/acp-session-admin';
 import { parseQuoteColumn } from '../../shared/quote';
+import { parseMessageAttachments } from '../../shared/messageAttachments';
 
 const STORAGE_KEYS = {
   sessionModels: 'sessionModels',
@@ -59,6 +60,8 @@ function mapServerMessage(m: any): Message {
     subagentName: typeof m.subagent_name === 'string' && m.subagent_name ? m.subagent_name : undefined,
     // 真引用：结构化 QuoteRef；老消息该列为 NULL → undefined
     quote: parseQuoteColumn(m.quote) ?? undefined,
+    // 结构化附件清单（2026-12-31）：老消息该列为 NULL → undefined（退回正文解析）
+    attachments: parseMessageAttachments(m.attachments) ?? undefined,
   };
 }
 

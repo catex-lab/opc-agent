@@ -43,6 +43,10 @@ export interface Attachment {
   kind: AttachmentKind;
   /** 图片缩略 / 点击预览用的 blob URL，随附件移除/清空/发送撤销 */
   previewUrl?: string;
+  /** 原始 File（图片发送前上传到内容寻址图片库用；随附件清场一起丢弃） */
+  sourceFile?: File;
+  /** 已上传到内容寻址图片库的文件名（`<hash>.<ext>`，气泡缩略图/预览用） */
+  servedFile?: string;
   /** 非图片文件（文本/代码/md）从 File 读出的预览正文，最多 200KB */
   textPreview?: string;
   /** 预览正文是否因超过 200KB 被截断 */
@@ -109,21 +113,40 @@ export function snippetName(text: string, index: number): string {
   return `${short} · ${index}`;
 }
 
+/** 给服务端的结构化附件描述（B3 + 2026-12-31 结构化落库） */
+export interface ComposerAttachmentRef {
+  name?: string;
+  path: string;
+  mime?: string;
+  /** 2026-12-31：落库后气泡按 kind 还原胶囊形态（缺省服务端按 file 处理） */
+  kind?: 'image' | 'video' | 'file' | 'folder';
+  size?: number;
+  /** 2026-12-31：图片已上传到内容寻址图片库时的文件名（`<hash>.<ext>`） */
+  file?: string;
+}
+
 /**
  * B3：给服务端的结构化附件清单。
  *
  * 与 `buildMessage` 是**两条并行**的通道，不是替代关系：正文里仍然保留
  * `[附件]\n- path`（老服务端/不支持图片的通道照旧按路径读），这份清单只给
- * 声明了 image 能力的端口用来内联原生图片块。
+ * 声明了 image 能力的端口用来内联原生图片块；2026-12-31 起服务端还把它
+ * 连同 kind/size/file 一起落进 `messages.attachments`，刷新后气泡才有缩略图。
  *
  * snippet 不是文件（正文已经拼进消息），folder 也不当图片发 —— 都跳过。
  */
 export function attachmentRefsOf(
   list: readonly Attachment[]
-): Array<{ name?: string; path: string; mime?: string }> {
+): ComposerAttachmentRef[] {
   return list
     .filter(a => a.kind !== 'snippet' && typeof a.path === 'string' && a.path.trim().length > 0)
-    .map(a => ({ name: a.name, path: a.path }));
+    .map(a => ({
+      name: a.name,
+      path: a.path,
+      ...(a.kind !== 'snippet' ? { kind: a.kind } : {}),
+      ...(a.size > 0 ? { size: a.size } : {}),
+      ...(a.sourceFile?.type ? { mime: a.sourceFile.type } : {}),
+    }));
 }
 
 /**

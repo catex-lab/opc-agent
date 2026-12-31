@@ -13,7 +13,7 @@
 import type { Express } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import * as db from '../db.js';
-import { cacheImage, imageFilePath } from '../image-store.js';
+import { cacheImage, imageFilePath, storeImageBytes } from '../image-store.js';
 import { startSseHeartbeat } from '../sse-heartbeat.js';
 import {
   getImageProvider,
@@ -58,6 +58,32 @@ export function registerImageRoutes(app: Express): void {
     res.sendFile(filePath, { headers: { "Cache-Control": "public, max-age=31536000, immutable" } }, err => {
       if (err && !res.headersSent) res.status(404).json({ error: "图片不存在" });
     });
+  });
+
+  /**
+   * 用户发送的图片附件 → 内容寻址图片库（2026-12-31）。
+   *
+   * 发送前由输入区把图片字节 POST 上来（`express.raw`，见 server/index.ts 的
+   * 提前挂载），落成 `data/images/<hash>.<ext>` 并返回文件名；随后 /api/chat
+   * 的结构化附件清单带上这个 `file`，刷新后气泡才能显示缩略图。
+   *
+   * 只收图片 mime（白名单在 storeImageBytes）；非图片 / 空 body / 超限都明确
+   * 报错，不静默写盘。幂等：同一张图重复上传命中原文件直接返回。
+   */
+  app.post("/api/attachments/image", async (req, res) => {
+    const mime = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    const body = req.body;
+    if (!Buffer.isBuffer(body) || body.byteLength === 0) {
+      return res.status(400).json({ error: "空的图片内容", code: "invalid_attachment_image" });
+    }
+    if (!mime.startsWith("image/")) {
+      return res.status(415).json({ error: "只接收图片类型", code: "invalid_attachment_image" });
+    }
+    const stored = await storeImageBytes(body, mime, db.imagesDir);
+    if (!stored) {
+      return res.status(415).json({ error: "不支持的图片类型或超过大小上限", code: "invalid_attachment_image" });
+    }
+    return res.json({ file: stored.file, url: `/api/images/${stored.file}`, bytes: stored.bytes });
   });
 
   /**

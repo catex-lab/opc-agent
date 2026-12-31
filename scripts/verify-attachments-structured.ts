@@ -42,6 +42,13 @@ import {
   toFileUri,
 } from '../server/attachments.js';
 import { runWorkflow } from '../server/workflow.js';
+import {
+  MAX_ATTACHMENT_NAME_CHARS,
+  MAX_MESSAGE_ATTACHMENTS,
+  isSafeServedImageFile,
+  parseMessageAttachments,
+  toMessageAttachment,
+} from '../shared/messageAttachments.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -283,6 +290,92 @@ console.log('\n[6] 附件路径边界：任意路径 / 凭据文件不得被读�
   ok(chat.includes('partitionAttachmentsByRoots') && chat.includes('defaultAttachmentRoots'), '6-8 单聊入口走路径边界');
   const turn = stripComments('server/turn-runner.ts');
   ok(turn.includes('partitionAttachmentsByRoots') && turn.includes('defaultAttachmentRoots'), '6-9 群聊/工作流入口走路径边界');
+}
+
+console.log('\n[7] 消息级结构化附件契约（2026-12-31：气泡缩略图落库）');
+{
+  // 手写期望值（不调用被测函数生成）
+  const valid = toMessageAttachment({
+    kind: 'image',
+    name: ' shot.png ',
+    path: 'C:/x/shot.png',
+    size: 123.6,
+    mime: ' image/png ',
+    file: 'a1b2c3d4e5f6a7b8.png',
+  });
+  eq(valid?.kind, 'image', '7-1 合法图片附件保留 kind');
+  eq(valid?.name, 'shot.png', '7-2 name 去空白');
+  eq(valid?.path, 'C:/x/shot.png', '7-3 path 保留');
+  eq(valid?.size, 124, '7-4 size 取整');
+  eq(valid?.mime, 'image/png', '7-5 mime 去空白');
+  eq(valid?.file, 'a1b2c3d4e5f6a7b8.png', '7-6 合法内容寻址 file 保留');
+
+  eq(toMessageAttachment(null), null, '7-7 null → null');
+  eq(toMessageAttachment([{ path: 'C:/x/a.png' }]), null, '7-8 数组 → null');
+  eq(toMessageAttachment({ name: 'no-path' }), null, '7-9 缺 path → null');
+  eq(toMessageAttachment({ path: '   ' }), null, '7-10 空 path → null');
+  eq(toMessageAttachment({ path: 'x'.repeat(3000) }), null, '7-11 超长 path → null');
+
+  const fallback = toMessageAttachment({ path: 'C:/x/dir/report.pdf' });
+  eq(fallback?.kind, 'file', '7-12 kind 缺省按 file（不静默当图片）');
+  eq(fallback?.name, 'report.pdf', '7-13 name 缺省取 basename');
+  ok(fallback?.file === undefined, '7-14 非图片不带 file');
+
+  const longName = toMessageAttachment({ path: 'C:/x/a.txt', name: 'n'.repeat(999) });
+  eq(longName?.name.length, MAX_ATTACHMENT_NAME_CHARS, '7-15 超长 name 截断');
+
+  const badFile = toMessageAttachment({ path: 'C:/x/a.png', file: '../../etc/passwd' });
+  ok(badFile?.file === undefined, '7-16 非法 file（穿越）被丢弃，不写进清单');
+  const badExt = toMessageAttachment({ path: 'C:/x/a.png', file: 'a1b2c3d4e5f6a7b8.svg' });
+  ok(badExt?.file === undefined, '7-17 非白名单扩展名被丢弃');
+  ok(isSafeServedImageFile('0123456789abcdef.jpg') && !isSafeServedImageFile('../a.png') &&
+    !isSafeServedImageFile('short.png'), '7-18 文件名白名单只放行 hash.ext');
+
+  // 数据库列解析
+  const fromJson = parseMessageAttachments(JSON.stringify([{ path: 'C:/x/a.png', kind: 'image', file: '0123456789abcdef.png' }, { bad: 1 }]));
+  eq(fromJson?.length, 1, '7-19 JSON 列解析跳过坏条目');
+  eq(fromJson?.[0]?.file, '0123456789abcdef.png', '7-20 JSON 列保留 file');
+  eq(parseMessageAttachments('not-json'), null, '7-21 坏 JSON → null（老消息/坏值不炸）');
+  eq(parseMessageAttachments('{"a":1}'), null, '7-22 非数组 JSON → null');
+  eq(parseMessageAttachments('[]')?.length, 0, '7-23 空数组 → []');
+  eq(parseMessageAttachments(null), null, '7-24 NULL 列 → null');
+  const capped = parseMessageAttachments(
+    Array.from({ length: MAX_MESSAGE_ATTACHMENTS + 3 }, (_, i) => ({ path: `C:/x/${i}.png` }))
+  );
+  eq(capped?.length, MAX_MESSAGE_ATTACHMENTS, `7-25 上限 ${MAX_MESSAGE_ATTACHMENTS} 条`);
+
+  // 静态契约：路由落库 + 服务端供图
+  const chatSrc = readChatRouteSources().replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  ok(
+    chatSrc.includes('parseMessageAttachments(rawAttachments)') &&
+      /attachments:\s*structuredAttachments[\s\S]{0,120}JSON\.stringify\(structuredAttachments\)/.test(chatSrc),
+    '7-26 单聊把结构化附件清单落进 messages.attachments'
+  );
+  ok(
+    chatSrc.includes('parseMessageAttachments(rawGroupAttachments)') &&
+      /attachments:\s*groupStructuredAttachments[\s\S]{0,120}JSON\.stringify\(groupStructuredAttachments\)/.test(chatSrc),
+    '7-27 群聊同样落库结构化附件'
+  );
+  const sessionsSrc = stripComments('server/routes/sessions.ts');
+  ok(sessionsSrc.includes('attachments: parseJsonColumn(msg.attachments)'), '7-28 会话消息接口输出解析后的 attachments');
+  const dbSrc = stripComments('server/db.ts');
+  ok(dbSrc.includes("ensureColumn('messages', 'attachments', 'attachments TEXT')"), '7-29 messages.attachments 列有迁移');
+  ok(
+    /INSERT INTO messages \([^)]*attachments\)/.test(dbSrc),
+    '7-30 createMessage/createMessages 的 INSERT 带 attachments 列'
+  );
+  const imageSrc = stripComments('server/routes/image.ts');
+  ok(imageSrc.includes('app.post("/api/attachments/image"') && imageSrc.includes('storeImageBytes('),
+    '7-31 图片上传端点存在且写入内容寻址图片库');
+  // 注意：不能对 index.ts 用 stripComments —— 文件里有含 `/*` 的字符串字面量，
+  // 去注释正则会把后面的代码整段吃掉（本闸门首跑就因此假红）。直接读原文找挂载顺序。
+  const indexRaw = fs.readFileSync(path.join(ROOT, 'server/index.ts'), 'utf8');
+  const rawAt = indexRaw.indexOf('app.use("/api/attachments/image", express.raw(');
+  const jsonAt = indexRaw.indexOf('app.use(express.json());');
+  ok(rawAt >= 0 && jsonAt > rawAt, '7-32 express.raw 必须挂在全局 express.json 之前',
+    `raw@${rawAt} json@${jsonAt}`);
+  ok(imageSrc.includes('Buffer.isBuffer(body)') && imageSrc.includes('mime.startsWith("image/")'),
+    '7-33 上传端点校验 Buffer 与图片 mime（非图片明确报错）');
 }
 
 console.log(`\n[RESULT] ${pass} passed, ${failures.length} failed`);

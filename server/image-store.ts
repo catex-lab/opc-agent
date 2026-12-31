@@ -106,3 +106,41 @@ export async function cacheImage(
     return null;
   }
 }
+
+/**
+ * 把内存里的图片字节写入内容寻址图片库（2026-12-31：用户发送的图片附件）。
+ *
+ * 与 `cacheImage` 同一套命名（sha256 前 32 位 + 扩展名）与写入方式（先写临时
+ * 文件再 rename），所以天然满足 `isSafeImageFile` 白名单、同一张图重复上传
+ * 只落一份、`/api/images/:file` 可以长缓存。
+ *
+ * 只收白名单内的 mime（png / jpeg / webp / gif）；其他类型返回 null，由调用方
+ * 明确拒绝 —— 不把任意二进制塞进图片库。
+ */
+export async function storeImageBytes(
+  buf: Buffer,
+  mime: string,
+  dir: string
+): Promise<CachedImage | null> {
+  try {
+    const ext = EXT_BY_MIME[mime.split(';')[0].trim().toLowerCase()];
+    if (!ext) return null;
+    if (buf.byteLength === 0 || buf.byteLength > MAX_BYTES) return null;
+    const hash = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 32);
+    const file = `${hash}.${ext}`;
+    const target = imageFilePath(dir, file);
+    await fs.mkdir(dir, { recursive: true });
+    try {
+      await fs.access(target);
+      return { file, bytes: buf.byteLength };
+    } catch {
+      // 不存在，继续写
+    }
+    const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
+    await fs.writeFile(tmp, buf);
+    await fs.rename(tmp, target);
+    return { file, bytes: buf.byteLength };
+  } catch {
+    return null;
+  }
+}

@@ -274,6 +274,12 @@ installCrashGuard();
 // 全局那一个已经先 413 了；body-parser 用 `req._body` 标记「已解析」，
 // 所以这条提前挂上后，下面的全局解析器会自动跳过已解析的请求。
 app.use("/api/avatars", express.json({ limit: "4mb" }));
+// 图片附件上传（2026-12-31）：请求体是图片原始字节（`Content-Type: image/*`），
+// 不是 JSON。同样必须抢在全局 `express.json()` 之前挂上 —— 否则全局解析器
+// 会按 JSON 去解析二进制并直接 400；body-parser 的 `req._body` 标记让后面的
+// 全局解析器自动跳过。12mb 略高于 storeImageBytes 的 10MB 上限，让「太大」
+// 由路由给出 415 明确报错，而不是在解析层 413。
+app.use("/api/attachments/image", express.raw({ type: "image/*", limit: "12mb" }));
 app.use(express.json());
 
 // ── 审计修复：Host / Origin 校验（无论是否启用 token 都生效）──────────────

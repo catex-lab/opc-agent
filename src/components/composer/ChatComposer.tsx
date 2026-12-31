@@ -36,8 +36,10 @@ import {
   kindOf,
   snippetName,
   type Attachment,
+  type ComposerAttachmentRef,
   type ComposerQuote,
 } from './composerModel';
+import { uploadAttachmentImages } from '../../lib/uploadAttachments';
 import { useComposerShortcuts } from './useComposerShortcuts';
 
 export interface ChatComposerProps {
@@ -57,7 +59,7 @@ export interface ChatComposerProps {
    */
   onSend: (
     message: string,
-    attachments?: Array<{ name?: string; path: string; mime?: string }>,
+    attachments?: ComposerAttachmentRef[],
     quote?: ComposerQuote | null
   ) => void;
   onStop: () => void;
@@ -152,6 +154,8 @@ export function ChatComposer({
   const [dragOver, setDragOver] = useState(false);
   const dragDepth = useRef(0);
   const snippetSeq = useRef(0);
+  /** 图片上传在途时的发送互斥：避免连按回车把同一批附件传两遍、发两条 */
+  const sendingRef = useRef(false);
   const footerRef = useRef<ComposerFooterHandle>(null);
 
   /** 超限只提示一次，不静默截断 —— 静默截断是 Phase 1 之前的旧病 */
@@ -235,6 +239,8 @@ export function ChatComposer({
             size: file.size,
             kind,
             previewUrl: kind === 'image' ? URL.createObjectURL(file) : undefined,
+            // 图片发送前要上传字节换内容寻址文件名（气泡缩略图刷新后还在）
+            sourceFile: kind === 'image' ? file : undefined,
           });
           // 文本/代码类读一段进内存供预览；读不到就保持「用系统程序打开」降级，
           // 不拿一个空壳弹窗假装预览成功。
@@ -296,6 +302,7 @@ export function ChatComposer({
           size: file.size,
           kind: 'image',
           previewUrl: URL.createObjectURL(file),
+          sourceFile: file,
         });
       }
       if (picked.length === 0) return;
@@ -401,6 +408,8 @@ export function ChatComposer({
   const disabled = modelRequired && !selectedModel;
 
   const handleSend = useCallback(() => {
+    // 上一批图片还在上传时忽略重复触发（上传本地很快，不需要禁用按钮）
+    if (sendingRef.current) return;
     const text = inputValue.trim();
     if ((!text && attachments.length === 0) || disabled) return;
     // 真引用：正文保持干净，quote 单独作为结构化字段随请求发送，
@@ -426,8 +435,30 @@ export function ChatComposer({
       clear();
       return;
     }
-    onSend(message, attachmentRefsOf(attachments), quote);
-    clear();
+    const refsBase = attachmentRefsOf(attachments);
+    // 没有要上传的图片 → 走同步路径，与旧行为逐字一致（不引入异步延迟）
+    const hasImageToUpload = attachments.some(a => a.kind === 'image' && a.sourceFile);
+    if (!hasImageToUpload) {
+      onSend(message, refsBase, quote);
+      clear();
+      return;
+    }
+    // 2026-12-31：先把图片字节传进内容寻址图片库，再把 `file` 带进结构化清单；
+    // 上传失败只降级为无缩略图（不带 file），不阻断发送。
+    sendingRef.current = true;
+    void (async () => {
+      try {
+        const uploaded = await uploadAttachmentImages(attachments);
+        const refs: ComposerAttachmentRef[] = refsBase.map(r => {
+          const file = uploaded.get(r.path);
+          return file ? { ...r, file } : r;
+        });
+        onSend(message, refs, quote);
+        clear();
+      } finally {
+        sendingRef.current = false;
+      }
+    })();
   }, [attachments, disabled, inputValue, isLoading, onChange, onQueue, onQuoteClear, onSend, quote, revokePreview]);
 
   const recall = useCallback(

@@ -20,6 +20,7 @@ import { createPort } from "../../engine/port-factory.js";
 import { loadAnswerLanguage } from "../../answer-language.js";
 import { startPortRun, type PortRunHandle } from "../../engine/port-run.js";
 import { parseModelRouteValue } from "../../../shared/model-route.js";
+import { parseMessageAttachments } from "../../../shared/messageAttachments.js";
 import { sessionAdditionalDirectories } from "../../../shared/acp-session-admin.js";
 import { listCustomSubagents } from "../../subagent-defs.js";
 import { RunProjector } from "../../agents/projector.js";
@@ -111,6 +112,10 @@ app.post("/api/chat", async (req, res) => {
     quote: rawQuote,
   } = req.body;
   const attachments: AttachmentRef[] = parseAttachmentRefs(rawAttachments);
+  // 结构化附件清单（2026-12-31）：给渲染层还原胶囊/缩略图用，与 `attachments`
+  // 同源同过滤，但保留 kind/size/file（图片已上传到内容寻址图片库时的文件名）。
+  // 落库列与正文 `[附件]` 段并存；老消息该列为 NULL，前端退回解析正文。
+  const structuredAttachments = parseMessageAttachments(rawAttachments);
   /**
    * B8：派发入口。没带这个字段 = 普通对话，行为一字不变。
    * 带了但不合法（名字形状错 / 这个 Agent 没接子代理能力 / 目录里没有这个名字）
@@ -574,6 +579,10 @@ app.post("/api/chat", async (req, res) => {
         created_at: now,
         tool_calls: null,
         quote: quote ? JSON.stringify(quote) : null,
+        attachments:
+          structuredAttachments && structuredAttachments.length > 0
+            ? JSON.stringify(structuredAttachments)
+            : null,
       });
     } else if (replaceMessageId) {
       // 被顶掉的旧回复要真的删掉：只把新回复加在它后面，库里就会留下

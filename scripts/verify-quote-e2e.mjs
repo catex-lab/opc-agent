@@ -9,6 +9,8 @@
  *   [2] 正常发送带结构化 quote → 正文干净、messages.quote 真落库
  *   [3] 只有发给模型时才拼 [引用 · 来源] 框架
  *   [4] 重载页面后用户气泡渲染引用头，点击定位并持续高亮原文
+ *   [3] 图片附件：上传内容寻址图片库 → messages.attachments 落库 → 重载后气泡缩略图
+ *       （`<img src="/api/images/<hash>.png">` 真解码，正文不含 [附件] 段）
  *
  * 运行：node scripts/verify-quote-e2e.mjs（需先 npm run build）
  */
@@ -335,6 +337,94 @@ try {
     await page.waitForTimeout(150);
     ok(await page.locator(`[data-message-id="${assistantId}"].tc-quote-hit`).count() === 1,
       '点击气泡引用头可定位并持续高亮原文');
+
+    // ── [3] 图片附件：上传 → 结构化落库 → 重载后气泡缩略图 ──────────
+    console.log('\n[3] 图片附件缩略图：上传 → 落库 → 重载还原');
+    // 1×1 透明 PNG（手写字节，不依赖任何本地图片文件）
+    const pngBytes = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    const uploadRes = await fetch(`${base}/api/attachments/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/png' },
+      body: pngBytes,
+    });
+    const uploadBody = await j(uploadRes);
+    ok(uploadRes.status === 200 && /^[a-f0-9]{16,64}\.png$/.test(String(uploadBody.file ?? '')),
+      '图片上传返回内容寻址文件名', `${uploadRes.status} ${JSON.stringify(uploadBody)}`);
+    const servedRes = await fetch(`${base}/api/images/${uploadBody.file}`);
+    const servedBuf = Buffer.from(await servedRes.arrayBuffer());
+    ok(servedRes.status === 200 && servedBuf.equals(pngBytes),
+      'GET /api/images/<file> 原样返回图片字节（服务端供图）',
+      `${servedRes.status} ${servedBuf.length}B`);
+    const notImage = await fetch(`${base}/api/attachments/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: 'not an image',
+    });
+    ok(notImage.status === 400 || notImage.status === 415,
+      '非图片 Content-Type 被拒（400/415，不静默写盘）', String(notImage.status));
+    const emptyImg = await fetch(`${base}/api/attachments/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/png' },
+      body: Buffer.alloc(0),
+    });
+    ok(emptyImg.status === 400, '空图片内容返回 400', String(emptyImg.status));
+
+    const pngPath = path.join(TMP, 'shot-e2e.png');
+    fs.writeFileSync(pngPath, pngBytes);
+    const beforeImgSend = (await j(await fetch(`${base}/api/sessions/${sid}`))).messages?.length ?? 0;
+    await page.locator('[data-attach-input="file"]').setInputFiles(pngPath);
+    await page.waitForSelector('[data-attachment-kind="image"]', { timeout: 5000 });
+    await page.locator('[data-composer-input]').fill('看这张图');
+    await page.locator('[data-composer-send]').click();
+    const imgRows = await waitForMessages(base, sid, rows =>
+      rows.length >= beforeImgSend + 2 &&
+      rows.some(r => r.role === 'user' && Array.isArray(r.attachments) && r.attachments.some(a => a.file)) &&
+      rows[rows.length - 1]?.role === 'assistant');
+    const imgUser = imgRows.find(
+      r => r.role === 'user' && Array.isArray(r.attachments) && r.attachments.some(a => a.file)
+    );
+    ok(!!imgUser, '带图片的用户消息已落库并可由 API 读回', imgUser?.id ?? '未找到');
+    const imgAtt = imgUser?.attachments?.find(a => a.file);
+    ok(imgAtt?.kind === 'image' && imgAtt?.name === 'shot-e2e.png' && imgAtt?.file === uploadBody.file,
+      '结构化附件带 kind/name/file，且 file 与上传的内容寻址名一致（同字节同哈希）',
+      JSON.stringify(imgAtt ?? {}));
+    ok(String(imgUser?.content ?? '').includes('[附件]') && String(imgUser?.content ?? '').includes('看这张图'),
+      '正文仍保留 [附件] 段（落库协议不变）', String(imgUser?.content ?? '').slice(0, 120));
+
+    const db2 = new DatabaseSync(path.join(DATA, 'chat.db'));
+    const row2 = db2.prepare('SELECT content, attachments FROM messages WHERE id = ?').get(imgUser?.id ?? '');
+    db2.close();
+    let dbAtt = null;
+    try { dbAtt = row2?.attachments ? JSON.parse(row2.attachments) : null; } catch { /* ignore */ }
+    ok(Array.isArray(dbAtt) && dbAtt[0]?.file === uploadBody.file,
+      'SQLite messages.attachments 列真的存了结构化附件',
+      String(row2?.attachments ?? '').slice(0, 160));
+
+    await page.reload();
+    await page.waitForSelector('[data-msg-attachment-kind="image"]', { timeout: 15000 });
+    const imgChip = page.locator('[data-msg-attachment-kind="image"]').last();
+    const thumb = imgChip.locator('img');
+    ok((await thumb.count()) === 1, '重载后图片附件胶囊里有缩略图 img');
+    const thumbSrc = await thumb.getAttribute('src');
+    ok(thumbSrc === `/api/images/${uploadBody.file}`,
+      '缩略图指向服务端内容寻址图（刷新后不依赖本机临时文件）', String(thumbSrc));
+    await page.waitForFunction(
+      () => {
+        const imgs = Array.from(document.querySelectorAll('[data-msg-attachment-kind="image"] img'));
+        const el = imgs[imgs.length - 1];
+        return !!el && el.complete && el.naturalWidth > 0;
+      },
+      null,
+      { timeout: 8000 }
+    ).catch(() => {});
+    const decoded = await thumb.evaluate(el => el.complete && el.naturalWidth > 0);
+    ok(decoded, '缩略图真的解码成功（naturalWidth > 0）');
+    const lastBubbleText = (await page.locator('.tc-bubble-user').last().textContent()) ?? '';
+    ok(lastBubbleText.includes('看这张图') && !lastBubbleText.includes('[附件]'),
+      '气泡正文不含 [附件] 段（已还原成胶囊）', lastBubbleText.slice(0, 120));
 
     ok(errors.length === 0, '没有 console.error / pageerror', errors.slice(0, 3).join(' | ') || '0');
     await ctx.close();

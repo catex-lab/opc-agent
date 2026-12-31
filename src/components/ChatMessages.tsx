@@ -1414,7 +1414,7 @@ const MessageRow = memo(function MessageRow({
   const msgAgent = resolveAgent(message.agentId);
   // 发送后气泡里的上下文胶囊（2026-12-31）：把 buildMessage 拼在正文尾部的
   // [片段] / [附件] 摘成胶囊，正文只留用户自己写的字；落库协议不变。
-  const sentCtx = message.role === 'user' ? parseSentContext(message.content) : null;
+  const sentCtx = message.role === 'user' ? parseSentContext(message.content, message.attachments) : null;
   // 这条消息是不是生图产物（新数据走 blocks，老数据走 contentBlocks / images）
   const msgIsImage = !!(
     (message.images && message.images.length > 0) ||
