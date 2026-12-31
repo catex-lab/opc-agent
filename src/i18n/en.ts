@@ -837,7 +837,7 @@ export const en: Record<MessageKey, string> = {
   'chat.jumpToLatest': 'Back to latest',
   'chat.kb.group': 'Group',
   'chat.kb.none': 'No relevant past chats found',
-  'chat.kb.refs': 'Referenced {n} past chats',
+  'chat.kb.from': 'From past chats',
   'chat.kb.single': 'Direct',
   'chat.kb.untitled': 'Untitled chat',
   'chat.mentionHint': 'Mode is “Specified”: only @-mentioned members speak; with no @ nobody replies',

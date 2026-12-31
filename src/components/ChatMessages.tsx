@@ -1,7 +1,8 @@
 import { Fragment, memo, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import { Loading, MessagePlugin } from 'tdesign-react';
-import { Brain, Copy, GitBranch, PencilLine, Quote, RefreshCw, Share2, TextSelect, Image as ImageIcon } from 'lucide-react';
+import { Brain, Copy, Database, GitBranch, PencilLine, Quote, RefreshCw, Share2, TextSelect, Image as ImageIcon } from 'lucide-react';
 import { Message, Model, CliConfiguredModel, RegisteredAgent, Block, ThinkingBlock } from '../types';
 import { describeModelForDisplay, type ModelDisplayView } from '../utils/modelDisplay';
 import { runActivity, textOfBlocks, type CapabilityBlock, type KbCitationRef } from '../../shared/blocks';
@@ -1877,6 +1878,8 @@ export function ChatMessages({
   onCheckpointRollback,
 }: ChatMessagesProps) {
   const { t } = useTranslation();
+  /** 知识库引用 chip 点击 → 跳来源会话（/chat/:id#msg-<messageId>，见 ChatPage hash 锚点） */
+  const navigate = useNavigate();
   /** 消息区根节点：选区工具条用它判断「选区是不是在这片消息里」 */
   const rootRef = useRef<HTMLDivElement>(null);
   /**
@@ -2532,45 +2535,56 @@ export function ChatMessages({
   };
 
   /**
-   * A175：首轮知识库注入提示。
+   * A175：首轮知识库注入提示（2026-12-31 重设计为方案 B：来源 chips）。
    *
-   * 刻意做成一行可展开的弱化文字，而不是新卡片：
-   *   - 有引用 →「引用了 N 条历史会话」，点开看 citationId / 来源会话 / 片段；
-   *   - 零命中 →「本次未检索到相关历史会话」；
+   *   - 有引用 → 一行内联元数据：「来自历史会话」+ 每条来源一颗编号 chip
+   *     （编号角标 + 会话标题截断），点击跳来源会话（`/chat/:id#msg-<id>`，
+   *     ChatPage 的 hash 锚点会滚到对应消息）；
+   *   - 零命中 → 只剩一行弱文字，不给胶囊底色；
    *   - 没注入（kbRefs === undefined）→ 整行不渲染。
+   *
+   * 此前是通栏 <details>（占满 720 消息列 + 原生三角 marker），视觉重量与
+   * 正文同级，像表单控件；chips 形态收起时不占整行、信息密度也更接近
+   * ChatGPT「已检索 N 个来源」的主流形态。
    */
-  const renderKbRefs = (refs: KbCitationRef[]) => (
-    <details
-      className="mt-3 rounded-lg px-3 py-2 text-caption"
-      data-kb-refs
-      data-kb-count={refs.length}
-      style={{
-        backgroundColor: 'var(--td-bg-color-container-hover)',
-        color: 'var(--td-text-color-secondary)',
-      }}
-    >
-      <summary className="cursor-pointer select-none">
-        {refs.length > 0 ? t('chat.kb.refs', { n: refs.length }) : t('chat.kb.none')}
-      </summary>
-      {refs.length > 0 ? (
-        <div className="mt-1.5 flex flex-col gap-1.5">
-          {refs.map(ref => (
-            <div key={ref.citationId} className="rounded-md px-2 py-1.5" data-kb-citation={ref.citationId}>
-              <div className="flex flex-wrap items-baseline gap-x-2">
-                <span className="font-medium" style={{ color: 'var(--td-text-color-primary)' }}>
-                  {ref.sessionTitle || t('chat.kb.untitled')}
-                </span>
-                <span>{ref.sourceType === 'group' ? t('chat.kb.group') : t('chat.kb.single')}</span>
-                <span>{String(ref.timeEnd ?? '').slice(0, 16).replace('T', ' ')}</span>
-                <span className="font-mono opacity-70">{ref.citationId.slice(0, 8)}</span>
-              </div>
-              {ref.snippet ? <div className="mt-0.5 leading-relaxed">{ref.snippet}</div> : null}
-            </div>
-          ))}
+  const renderKbRefs = (refs: KbCitationRef[]) => {
+    if (refs.length === 0) {
+      return (
+        <div className="tc-kb-empty" data-kb-refs data-kb-count={0}>
+          <Database size={13} aria-hidden="true" />
+          {t('chat.kb.none')}
         </div>
-      ) : null}
-    </details>
-  );
+      );
+    }
+    return (
+      <div className="tc-kb-chips-row" data-kb-refs data-kb-count={refs.length}>
+        <span className="tc-kb-chips-label">
+          <Database size={13} aria-hidden="true" />
+          {t('chat.kb.from')}
+        </span>
+        {refs.map((ref, i) => {
+          const title = ref.sessionTitle || t('chat.kb.untitled');
+          const kindLabel = ref.sourceType === 'group' ? t('chat.kb.group') : t('chat.kb.single');
+          const firstMsgId = ref.messageIds?.[0];
+          return (
+            <button
+              key={ref.citationId}
+              type="button"
+              className="tc-kb-src-chip"
+              data-kb-citation={ref.citationId}
+              title={`${title} · ${kindLabel}`}
+              onClick={() =>
+                navigate(firstMsgId ? `/chat/${ref.sessionId}#msg-${firstMsgId}` : `/chat/${ref.sessionId}`)
+              }
+            >
+              <span className="tc-kb-chip-num">{i + 1}</span>
+              <span className="tc-kb-chip-title">{title}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
   /**
    * A3：把正文渲染函数变成**引用稳定**的回调。
    *

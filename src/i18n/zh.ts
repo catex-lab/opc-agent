@@ -833,7 +833,7 @@ export const zh = {
   'chat.jumpToLatest': '回到最新',
   'chat.kb.group': '群聊',
   'chat.kb.none': '本次未检索到相关历史会话',
-  'chat.kb.refs': '引用了 {n} 条历史会话',
+  'chat.kb.from': '来自历史会话',
   'chat.kb.single': '单聊',
   'chat.kb.untitled': '未命名会话',
   'chat.mentionHint': '当前为「指定」模式：只有被 @ 到的成员会发言，不 @ 则无人应答',

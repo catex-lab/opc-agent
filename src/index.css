@@ -3590,6 +3590,79 @@ button.tc-msg-chip:hover {
   color: var(--td-text-color-placeholder);
 }
 
+/* 知识库引用条（2026-12-31 方案 B：来源 chips）：一行内联元数据，不占整行宽。
+   「来自历史会话」弱标签 + 每条来源一颗编号 chip；点击跳来源会话。 */
+.tc-kb-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-3);
+  max-width: 100%;
+  min-width: 0;
+}
+.tc-kb-chips-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--td-text-color-placeholder);
+  font-size: var(--text-secondary);
+  line-height: 1;
+}
+.tc-kb-src-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 26px;
+  max-width: 188px;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  border: 1px solid var(--td-component-border);
+  border-radius: 999px;
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+  font-family: inherit;
+  font-size: var(--text-secondary);
+  font-weight: 400;
+  line-height: 1;
+  text-align: left;
+  transition: background-color var(--duration-base) var(--ease-standard),
+    border-color var(--duration-base) var(--ease-standard);
+}
+.tc-kb-src-chip:hover {
+  background: var(--td-bg-color-container-hover);
+  border-color: color-mix(in srgb, var(--td-brand-color) 30%, transparent);
+}
+.tc-kb-src-chip:active { transform: scale(.97); }
+.tc-kb-chip-num {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--td-brand-color) 12%, transparent);
+  color: var(--td-brand-color);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+.tc-kb-chip-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 零命中：一行弱文字，不给胶囊底色 */
+.tc-kb-empty {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-3);
+  color: var(--td-text-color-placeholder);
+  font-size: var(--text-secondary);
+  line-height: 1;
+}
+
 /* 引用定位高亮（2026-12-31 三级降级）：L1 命中句 / L2 段落 / L3 气泡正文。
    颜色全部走 --td-brand-color 的 color-mix，深色主题同一套透明度。
    shadow DOM 内的同款规则由 src/lib/quoteLocate.ts 的 SHADOW_CSS 注入（需保持同值）。 */
