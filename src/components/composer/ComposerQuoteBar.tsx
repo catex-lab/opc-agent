@@ -7,7 +7,7 @@
  *
  * 形态对齐 WorkBuddy 的输入区引用胶囊（2026-12-31）：
  *   · 单行胶囊（图标 + 原文截断 + 悬停 ×），不再占整块卡片；
- *   · 悬停 / 聚焦浮出白底全文卡（出处 + 全文 + 定位提示）；
+ *   · 悬停 / 聚焦浮出白底全文卡（出处 + 全文，不放定位提示文案）；
  *   · 带 messageId 的引用可点击定位原文，激活态常驻到再次点击 / 发送。
  */
 import { useEffect, useState } from 'react';
@@ -19,7 +19,7 @@ interface ComposerQuoteBarProps {
   quote: ComposerQuote;
   onClear: () => void;
   /** 点击引文定位原文；active=false 表示取消定位（再点一次） */
-  onLocate?: (messageId: string, active: boolean) => void;
+  onLocate?: (messageId: string, text: string, active: boolean) => void;
 }
 
 export function ComposerQuoteBar({ quote, onClear, onLocate }: ComposerQuoteBarProps) {
@@ -36,7 +36,7 @@ export function ComposerQuoteBar({ quote, onClear, onLocate }: ComposerQuoteBarP
     if (!canLocate) return;
     const next = !active;
     setActive(next);
-    onLocate(quote.messageId as string, next);
+    onLocate(quote.messageId as string, quote.text, next);
   };
 
   return (
@@ -81,11 +81,6 @@ export function ComposerQuoteBar({ quote, onClear, onLocate }: ComposerQuoteBarP
           {t('chat.input.quoteFrom', { source: quote.source || t('chat.input.quoteUnknown') })}
         </span>
         <span className="opc-chip-pop-text">{quote.text}</span>
-        {canLocate && (
-          <span className="opc-chip-pop-note" data-quote-locate-hint>
-            {active ? t('chat.quote.activeHint') : t('chat.quote.locate')}
-          </span>
-        )}
       </span>
     </span>
   );

@@ -81,7 +81,7 @@ export interface ChatComposerProps {
   quote?: ComposerQuote | null;
   onQuoteClear?: () => void;
   /** 2026-12-31：点击引文定位原文（active=false 表示取消定位） */
-  onQuoteLocate?: (messageId: string, active: boolean) => void;
+  onQuoteLocate?: (messageId: string, text: string, active: boolean) => void;
   /** Phase 3：Enter / Ctrl(Cmd)+Enter 发送；缺键 = Enter */
   sendShortcut?: 'enter' | 'mod-enter';
   /** Phase 3：当前会话最近的 user 指令，空输入框按 ↑ 回填最近一条 */

@@ -933,9 +933,9 @@ export function ChatPage({
     },
     [clearQuoteHit]
   );
-  /** 点击引用卡 → 滚到原文并持续高亮；active=false 时取消高亮（Antigravity 三态） */
-  const handleQuoteLocate = useCallback((messageId: string, active: boolean) => {
-    if (active) locateQuoteMessage(messageId);
+  /** 点击引用卡 → 滚到原文并精确高亮被引句（三级降级）；active=false 时取消高亮 */
+  const handleQuoteLocate = useCallback((messageId: string, text: string, active: boolean) => {
+    if (active) locateQuoteMessage(messageId, text);
     else clearQuoteHighlight();
   }, []);
   // 引用属于当前会话，切走不能把它带到下一条会话里

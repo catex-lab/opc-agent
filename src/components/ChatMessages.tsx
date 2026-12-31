@@ -1634,7 +1634,9 @@ const MessageRow = memo(function MessageRow({
                     data-msg-quote-message-id={message.quote.messageId ?? ''}
                     className="tc-msg-chip tc-msg-quote"
                     onClick={() => {
-                      if (message.quote?.messageId) locateQuoteMessage(message.quote.messageId);
+                      if (message.quote?.messageId) {
+                        locateQuoteMessage(message.quote.messageId, message.quote.text);
+                      }
                     }}
                   >
                     <span className="tc-msg-chip-ic" aria-hidden="true">
@@ -1648,9 +1650,6 @@ const MessageRow = memo(function MessageRow({
                         })}
                       </span>
                       <span className="tc-msg-chip-pop-text">{message.quote.text}</span>
-                      {message.quote.messageId && (
-                        <span className="tc-msg-chip-pop-note">{t('chat.quote.locate')}</span>
-                      )}
                     </span>
                   </button>
                 )}

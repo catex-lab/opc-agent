@@ -334,9 +334,16 @@ try {
     ok(bubbleText.includes(QUOTE_SOURCE) && bubbleText.includes(QUOTE_TEXT),
       '重载后气泡显示引用出处与原文');
     await bubbleQuote.click();
-    await page.waitForTimeout(150);
-    ok(await page.locator(`[data-message-id="${assistantId}"].tc-quote-hit`).count() === 1,
-      '点击气泡引用头可定位并持续高亮原文');
+    await page.waitForTimeout(250);
+    ok((await page.locator(`[data-message-id="${assistantId}"]`).getAttribute('data-quote-locate-tier')) === 'exact',
+      '点击气泡引用头可精确命中原文（L1）');
+    const hitMarks = page.locator(`[data-message-id="${assistantId}"] mark.tc-quote-mark`);
+    ok(await hitMarks.count() >= 1, '命中句被高亮为 mark.tc-quote-mark');
+    const hitText = ((await hitMarks.allTextContents()).join('')).replace(/\s+/g, ' ').trim();
+    ok(hitText === QUOTE_TEXT, '高亮范围就是被引原句，不是整条消息', hitText);
+    ok(await page.locator(`[data-message-id="${assistantId}"] [data-msg-header] mark.tc-quote-mark`).count() === 0,
+      '消息头部未被高亮');
+    ok(await page.locator('.tc-quote-hit').count() === 0, '旧的整条容器描边高亮类已退役');
 
     // ── [3] 图片附件：上传 → 结构化落库 → 重载后气泡缩略图 ──────────
     console.log('\n[3] 图片附件缩略图：上传 → 落库 → 重载还原');

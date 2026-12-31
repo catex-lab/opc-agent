@@ -811,8 +811,6 @@ export const zh = {
   'chat.input.quoteUser': '你的消息',
   'chat.quote.expand': '展开全文 · {n} 字',
   'chat.quote.collapse': '收起',
-  'chat.quote.locate': '点击定位原文',
-  'chat.quote.activeHint': '已定位原文 · 再点取消',
   'chat.quote.contextLabel': '上下文',
   'chat.quote.snippetMeta': '粘贴的长文 · {n} 字 · {m} 行',
   'chat.quote.snippetChars': '{n} 字',

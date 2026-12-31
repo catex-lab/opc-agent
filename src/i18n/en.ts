@@ -815,8 +815,6 @@ export const en: Record<MessageKey, string> = {
   'chat.input.quoteUser': 'Your message',
   'chat.quote.expand': 'Show all · {n} chars',
   'chat.quote.collapse': 'Collapse',
-  'chat.quote.locate': 'Click to locate source',
-  'chat.quote.activeHint': 'Source highlighted · click to clear',
   'chat.quote.contextLabel': 'Context',
   'chat.quote.snippetMeta': 'Pasted text · {n} chars · {m} lines',
   'chat.quote.snippetChars': '{n} chars',

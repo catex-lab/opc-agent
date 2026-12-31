@@ -73,6 +73,23 @@ const MESSAGES_S1 = [
     created_at: new Date(now).toISOString(),
     blocks: [{ id: 'b1', type: 'text', text: '改好了。', state: 'done' }],
   },
+  {
+    id: 'm3',
+    session_id: 's1',
+    role: 'assistant',
+    content: '这是一段很长的说明文字，用来验证段落级降级高亮不会整条染色。',
+    model: 'claude-sonnet-4-5',
+    author_agent_id: 'workbuddy',
+    created_at: new Date(now + 1000).toISOString(),
+    blocks: [
+      {
+        id: 'b3',
+        type: 'text',
+        text: '这是一段很长的说明文字，用来验证段落级降级高亮不会整条染色。',
+        state: 'done',
+      },
+    ],
+  },
 ];
 const GIT_STATUS = {
   isRepo: true,
@@ -235,23 +252,86 @@ console.log('\n[1] 引用卡：上下文区、折叠/展开、悬停浮层、点
   ok(Number(clearAfter) > 0.95, '悬停后 × 显形（可移除）', clearAfter);
   const popText = (await page.locator('[data-quote-pop]').textContent()) ?? '';
   ok(popText.includes('引用原文第 8 行'), '浮层给的是全文，不是摘要');
+  ok(await page.locator('[data-quote-locate-hint]').count() === 0, '引用浮层没有定位提示节点');
+  ok(!/已定位原文|点击定位原文/.test(popText), '引用浮层没有定位提示文案', popText.slice(0, 80));
 
-  // 点击定位原文 → 持续高亮；再点取消
+  // 点击定位：引用的长文在 m2 正文里找不到 → L3 只染气泡正文（不再整条描边）
   await page.locator('[data-quote-text]').click();
-  await page.waitForTimeout(120);
-  const hitOn = await page.locator('[data-message-id="m2"].tc-quote-hit').count();
-  ok(hitOn === 1, '点引用后原文持续高亮（tc-quote-hit）');
+  await page.waitForTimeout(150);
+  ok((await page.locator('[data-message-id="m2"]').getAttribute('data-quote-locate-tier')) === 'message',
+    '找不到原文时降级 L3（气泡正文）');
+  ok(await page.locator('[data-message-id="m2"] .tc-bubble-assistant.tc-quote-msg').count() === 1,
+    'L3 只染气泡正文容器（tc-quote-msg）');
+  ok(await page.locator('[data-message-id="m2"] [data-msg-header] .tc-quote-msg').count() === 0,
+    'L3 不含消息头部');
+  ok(await page.locator('.tc-quote-mark, .tc-quote-block, .tc-quote-hit').count() === 0,
+    'L3 不画命中句 / 段落高亮，旧整条描边类已退役');
   ok((await bar.getAttribute('data-quote-active')) === 'true', '引用卡同步进入激活态');
   await page.locator('[data-quote-text]').click();
   await page.waitForTimeout(120);
-  ok(await page.locator('[data-message-id="m2"].tc-quote-hit').count() === 0, '再点取消原文高亮');
+  ok(await page.locator('.tc-quote-msg, .tc-quote-mark, .tc-quote-block').count() === 0, '再点取消原文高亮');
+  ok((await page.locator('[data-message-id="m2"]').getAttribute('data-quote-locate-tier')) === null,
+    '取消后复位 tier 标记');
   ok((await bar.getAttribute('data-quote-active')) === null, '引用卡退出激活态');
+
+  // L1 精确命中：引用 m2 正文里的原句 → 只亮这一句（穿透助手正文 shadow DOM）
+  await emitQuote(page, '改好了。', 'WorkBuddy · 助手回复', 'm2');
+  await page.waitForTimeout(150);
+  await page.locator('[data-quote-text]').click();
+  await page.waitForTimeout(200);
+  ok((await page.locator('[data-message-id="m2"]').getAttribute('data-quote-locate-tier')) === 'exact',
+    '引文能在正文找到时走 L1 精确命中');
+  const marks = page.locator('[data-message-id="m2"] mark.tc-quote-mark');
+  const markCount = await marks.count();
+  ok(markCount >= 1, '命中句被包成 mark.tc-quote-mark', String(markCount));
+  const markText = ((await marks.allTextContents()).join('')).replace(/\s+/g, ' ').trim();
+  ok(markText === '改好了。', '高亮范围就是被引的那一句，不是整条消息', markText);
+  const markStyle = await marks.first().evaluate(el => {
+    const cs = getComputedStyle(el);
+    return {
+      bg: cs.backgroundColor,
+      radius: cs.borderRadius,
+      inShadow: !!el.getRootNode()?.host,
+    };
+  });
+  ok(markStyle.bg !== 'rgba(0, 0, 0, 0)' && markStyle.radius === '4px',
+    '命中句有柔和底色与圆角（不是尖锐外框）', JSON.stringify(markStyle));
+  ok(markStyle.inShadow, '命中句在助手正文 shadow DOM 内也被样式化');
+  ok(await page.locator('[data-message-id="m2"] [data-msg-header] mark.tc-quote-mark').count() === 0,
+    '消息头部不被高亮');
+  ok(await page.locator('.tc-quote-hit').count() === 0, '旧的整条容器高亮类不再出现');
+  await page.locator('[data-quote-text]').click();
+  await page.waitForTimeout(150);
+  ok(await page.locator('.tc-quote-mark').count() === 0, '再点取消：命中句 mark 被解包清掉');
+
+  // L2 段落降级：引用与正文标点不同 → 精确失败，首词模糊命中段落（软底 + 左竖条）
+  await emitQuote(page, '这是一段很长的说明文字 用来验证段落级降级高亮', 'WorkBuddy · 助手回复', 'm3');
+  await page.waitForTimeout(150);
+  await page.locator('[data-quote-text]').click();
+  await page.waitForTimeout(200);
+  ok((await page.locator('[data-message-id="m3"]').getAttribute('data-quote-locate-tier')) === 'block',
+    '精确未命中但首词命中时降级 L2 段落');
+  ok(await page.locator('[data-message-id="m3"] .tc-quote-block').count() === 1, '段落被加 tc-quote-block');
+  ok(await page.locator('[data-message-id="m3"] mark.tc-quote-mark').count() === 0, 'L2 不包命中句 mark');
+  const blockStyle = await page.locator('[data-message-id="m3"] .tc-quote-block').evaluate(el => {
+    const cs = getComputedStyle(el);
+    return { bg: cs.backgroundColor, shadow: cs.boxShadow, radius: cs.borderRadius };
+  });
+  ok(
+    blockStyle.bg !== 'rgba(0, 0, 0, 0)' && blockStyle.shadow.includes('inset') && blockStyle.radius === '8px',
+    'L2 段落高亮为软底 + 左竖条 + 圆角',
+    JSON.stringify(blockStyle)
+  );
+  await page.locator('[data-quote-text]').click();
+  await page.waitForTimeout(120);
+  ok(await page.locator('.tc-quote-block').count() === 0, '再点取消段落高亮');
 
   // 定位后再点清除，高亮必须一起消失
   await page.locator('[data-quote-text]').click();
   await page.locator('[data-composer-quote-clear]').click();
   ok(await bar.count() === 0, '一键取消引用');
-  ok(await page.locator('.tc-quote-hit').count() === 0, '取消引用同时清掉原文高亮');
+  ok(await page.locator('.tc-quote-mark, .tc-quote-block, .tc-quote-msg').count() === 0,
+    '取消引用同时清掉原文高亮');
 
   // 发送仍拼 [引用]
   await emitQuote(page, '引用原文用于发送');
