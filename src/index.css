@@ -3289,257 +3289,288 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   pointer-events: none;
 }
 
-/* 上下文区（2026-12-31）：引用卡与「粘贴长文卡」同处输入卡内顶部，与正文分离 */
+/* 上下文胶囊（2026-12-31）：引用 / 长文 / 图片 / 文件统一成紧凑胶囊。
+   发送前在输入卡内、发送后在用户气泡内保持同一套形态：
+   图标（悬停换 ×）+ 单行截断正文（+ 小字元信息），悬停浮出白底全文卡。 */
 .opc-ctx {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-}
-
-.opc-quote-card {
-  position: relative;
-  border: 1px solid var(--tc-edge);
-  border-radius: var(--tc-radius-card);
-  background: var(--tc-surface-raised);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-  transition: border-color var(--duration-base) var(--ease-standard),
-    background-color var(--duration-base) var(--ease-standard);
-}
-.opc-quote-card::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: var(--space-2);
-  bottom: var(--space-2);
-  width: 2px;
-  border-radius: 2px;
-  background: var(--td-brand-color);
-  opacity: .55;
-}
-.opc-quote-card.is-active {
-  border-color: var(--tc-edge-strong);
-  background: color-mix(in srgb, var(--td-brand-color) 7%, var(--tc-surface-raised));
-}
-.opc-quote-head {
-  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
-  min-width: 0;
+  margin-bottom: var(--space-2);
 }
-.opc-quote-ic {
-  color: var(--td-text-color-secondary);
+.opc-ctx-snippets { display: contents; }
+.opc-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+.opc-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 26px;
+  max-width: 260px;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-primary);
+  font-size: var(--text-secondary);
+  font-weight: 500;
+  line-height: 1;
+  transition: background-color var(--duration-base) var(--ease-standard),
+    border-color var(--duration-base) var(--ease-standard);
+}
+.opc-chip:hover {
+  background: color-mix(in srgb, var(--td-text-color-primary) 7%, var(--td-bg-color-secondarycontainer));
+}
+.opc-chip.is-active {
+  border-color: color-mix(in srgb, var(--td-brand-color) 35%, transparent);
+  background: color-mix(in srgb, var(--td-brand-color) 10%, var(--td-bg-color-secondarycontainer));
+}
+.opc-chip.is-locatable { cursor: pointer; }
+.opc-chip-ic {
+  width: 16px;
+  height: 16px;
   flex: none;
-}
-.opc-quote-cap {
-  font-size: var(--text-caption);
+  display: grid;
+  place-items: center;
   color: var(--td-text-color-secondary);
+}
+.opc-chip.is-active .opc-chip-ic { color: var(--td-text-color-primary); }
+.opc-chip-thumb {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 5px;
+  overflow: hidden;
+  border: 1px solid var(--tc-edge);
+}
+.opc-chip-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.opc-chip-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.opc-quote-locate {
-  margin-left: auto;
-  font-size: var(--text-caption);
-  color: var(--td-text-color-placeholder);
-  white-space: nowrap;
-  flex: none;
-}
-.opc-quote-x {
-  width: 20px;
-  height: 20px;
-  margin-left: auto;
-  flex: none;
-  border: 0;
-  border-radius: var(--td-radius-small);
-  background: transparent;
-  color: var(--td-text-color-placeholder);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-}
-.opc-quote-locate + .opc-quote-x { margin-left: 0; }
-.opc-quote-x:hover {
-  background: var(--tc-hover-chrome);
-  color: var(--td-text-color-primary);
-}
-.opc-quote-text {
-  margin-top: 2px;
-  font-size: var(--text-body);
-  line-height: 1.62;
-  color: var(--td-text-color-primary);
-  opacity: .88;
-  overflow-wrap: anywhere;
-}
-.opc-quote-text.is-clamp {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.opc-quote-text.is-open {
-  max-height: 168px;
-  overflow-y: auto;
-}
-.opc-quote-card.is-locatable .opc-quote-text {
-  cursor: pointer;
-}
-.opc-quote-more {
-  margin-top: 4px;
+button.opc-chip-label {
   border: 0;
   padding: 0;
   background: transparent;
-  font-size: var(--text-caption);
-  color: var(--td-text-color-secondary);
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
-.opc-quote-more:hover { color: var(--td-text-color-primary); }
-/* 悬停浮层看全文：原生 data-tip 不能换行/滚动，长引用改用富文本浮层 */
-.opc-quote-pop {
+.opc-chip-meta {
+  flex: none;
+  font-size: var(--text-caption);
+  font-weight: 400;
+  color: var(--td-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.opc-chip-x {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--duration-base) var(--ease-standard);
+}
+.opc-chip:hover .opc-chip-x,
+.opc-chip:focus-within .opc-chip-x { opacity: 1; }
+.opc-chip-x:hover {
+  background: var(--tc-hover-chrome);
+  color: var(--td-text-color-primary);
+}
+.opc-chip:hover > .opc-chip-ic,
+.opc-chip:hover > .opc-chip-thumb { visibility: hidden; }
+/* 白底全文浮层：原生 data-tip 不能换行/滚动，长引用与长文改用富文本浮层 */
+.opc-chip-pop {
   display: none;
   position: absolute;
   left: 0;
-  bottom: calc(100% + 6px);
-  width: min(300px, 90%);
-  max-height: 240px;
-  overflow-y: auto;
+  bottom: calc(100% + 8px);
   z-index: 30;
+  width: max-content;
+  max-width: 340px;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--tc-edge);
   border-radius: var(--tc-radius-card);
   background: var(--tc-surface-raised);
   box-shadow: var(--shadow-popup);
-  font-size: var(--text-caption);
-  line-height: 1.68;
+  font-size: var(--text-secondary);
+  font-weight: 400;
+  line-height: 1.65;
   color: var(--td-text-color-primary);
-  white-space: pre-wrap;
+  white-space: normal;
   word-break: break-word;
+  text-align: left;
+  cursor: default;
+  /* 浮层不接鼠标：它盖在上方胶囊上，接事件会让鼠标移不过去（图片浮层实测拦截） */
+  pointer-events: none;
 }
-.opc-quote-card:hover .opc-quote-pop,
-.opc-quote-card:focus-within .opc-quote-pop {
-  display: block;
-}
-
-/* 粘贴长文卡：卡片化显示字数/行数 + 两行摘要，不再混进附件 chip 行 */
-.opc-ctx-snippets {
+.opc-chip:hover .opc-chip-pop,
+.opc-chip:focus-within .opc-chip-pop { display: block; }
+.opc-chip-pop-head {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--td-text-color-secondary);
 }
-.opc-snippet-card {
+.opc-chip-pop-text {
+  display: block;
+  white-space: pre-wrap;
+  max-height: 150px;
+  overflow-y: auto;
+}
+.opc-chip-pop-img {
+  display: block;
+  width: 200px;
+  height: 124px;
+  border-radius: var(--tc-radius-card);
+  overflow: hidden;
+  border: 1px solid var(--tc-edge);
+}
+.opc-chip-pop-img img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.opc-chip-pop-note {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-caption);
+  color: var(--td-text-color-placeholder);
+}
+.opc-chip-clear {
+  border: 0;
+  padding: 0 var(--space-1);
+  background: transparent;
+  font-size: var(--text-caption);
+  color: var(--td-text-color-placeholder);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.opc-chip-clear:hover { color: var(--td-text-color-primary); }
+
+/* 发送后气泡里的上下文胶囊（引用 / 附件 / 长文）：与输入区同一套形态，
+   改用气泡前景色（--tc-on-brand，勿写 --on-brand）。点引用跳回原文，点附件预览。 */
+.tc-msg-ctx {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
+}
+.tc-msg-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 26px;
+  max-width: 100%;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  border: 1px solid color-mix(in srgb, var(--tc-on-brand) 18%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tc-on-brand) 10%, transparent);
+  color: var(--tc-on-brand);
+  font-family: inherit;
+  font-size: var(--text-secondary);
+  font-weight: 500;
+  line-height: 1;
+  text-align: left;
+}
+button.tc-msg-chip { cursor: pointer; }
+button.tc-msg-chip:hover {
+  background: color-mix(in srgb, var(--tc-on-brand) 16%, transparent);
+}
+.tc-msg-chip-ic {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.tc-msg-chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tc-msg-chip-meta {
+  flex: none;
+  font-size: var(--text-caption);
+  font-weight: 400;
+  opacity: .78;
+  font-variant-numeric: tabular-nums;
+}
+.tc-msg-chip-pop {
+  display: none;
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 30;
+  width: max-content;
+  max-width: 340px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--tc-edge);
   border-radius: var(--tc-radius-card);
   background: var(--tc-surface-raised);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-}
-.opc-snippet-head {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-.opc-snippet-ic {
-  width: 26px;
-  height: 26px;
-  flex: none;
-  border-radius: var(--td-radius-small);
-  background: var(--td-bg-color-secondarycontainer);
-  color: var(--td-text-color-secondary);
-  display: grid;
-  place-items: center;
-}
-.opc-snippet-title {
+  box-shadow: var(--shadow-popup);
+  color: var(--td-text-color-primary);
   font-size: var(--text-secondary);
+  font-weight: 400;
+  line-height: 1.65;
+  white-space: normal;
+  word-break: break-word;
+  cursor: default;
+  pointer-events: none;
+}
+.tc-msg-chip:hover .tc-msg-chip-pop,
+.tc-msg-chip:focus-visible .tc-msg-chip-pop { display: block; }
+.tc-msg-chip-pop-cap {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-caption);
   font-weight: 500;
-  color: var(--td-text-color-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.opc-snippet-meta {
-  font-size: var(--text-caption);
   color: var(--td-text-color-secondary);
 }
-.opc-snippet-x {
-  width: 20px;
-  height: 20px;
-  flex: none;
-  border: 0;
-  border-radius: var(--td-radius-small);
-  background: transparent;
-  color: var(--td-text-color-placeholder);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-}
-.opc-snippet-x:hover {
-  background: var(--tc-hover-chrome);
-  color: var(--td-text-color-primary);
-}
-.opc-snippet-text {
-  margin-top: 6px;
-  font-size: var(--text-secondary);
-  line-height: 1.6;
-  color: var(--td-text-color-secondary);
+.tc-msg-chip-pop-text {
+  display: block;
   white-space: pre-wrap;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  max-height: 150px;
+  overflow-y: auto;
 }
-.opc-snippet-acts {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
-}
-.opc-snippet-act {
-  height: 22px;
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--td-radius-small);
-  background: transparent;
-  font-size: var(--text-caption);
-  color: var(--td-text-color-secondary);
-  cursor: pointer;
-}
-.opc-snippet-act:hover {
-  background: var(--tc-hover-chrome);
-  color: var(--td-text-color-primary);
-}
-
-/* 发送后气泡里的真引用头（从 messages.quote 还原，点它跳回原文） */
-.tc-msg-quote {
+.tc-msg-chip-pop-note {
   display: block;
-  width: 100%;
-  text-align: left;
-  margin-bottom: var(--space-2);
-  padding: 2px 0 2px var(--space-2);
-  border: 0;
-  border-left: 2px solid color-mix(in srgb, var(--tc-on-brand) 20%, transparent);
-  background: transparent;
-  color: var(--tc-on-brand);
-  font-family: inherit;
-  cursor: pointer;
-}
-.tc-msg-quote:hover {
-  border-left-color: color-mix(in srgb, var(--tc-on-brand) 20%, transparent);
-  background: color-mix(in srgb, var(--tc-on-brand) 6%, transparent);
-}
-.tc-msg-quote-cap {
-  display: block;
+  margin-top: var(--space-1);
   font-size: var(--text-caption);
-  line-height: 1.5;
-  opacity: .74;
-}
-.tc-msg-quote-text {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  font-size: var(--text-body);
-  line-height: 1.6;
-  opacity: .88;
+  color: var(--td-text-color-placeholder);
 }
 
 /* 点击引用卡后，原文持续高亮（再点 / 发送 / 切会话清除） */

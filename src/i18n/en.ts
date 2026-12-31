@@ -819,6 +819,8 @@ export const en: Record<MessageKey, string> = {
   'chat.quote.activeHint': 'Source highlighted · click to clear',
   'chat.quote.contextLabel': 'Context',
   'chat.quote.snippetMeta': 'Pasted text · {n} chars · {m} lines',
+  'chat.quote.snippetChars': '{n} chars',
+  'chat.quote.snippetHint': 'Click to preview / insert into message',
   'chat.quote.previewFull': 'Preview',
   'chat.quote.expandToBody': 'Insert into message',
   'chat.quote.removeSnippet': 'Remove pasted text',

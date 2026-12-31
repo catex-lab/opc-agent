@@ -815,6 +815,8 @@ export const zh = {
   'chat.quote.activeHint': '已定位原文 · 再点取消',
   'chat.quote.contextLabel': '上下文',
   'chat.quote.snippetMeta': '粘贴的长文 · {n} 字 · {m} 行',
+  'chat.quote.snippetChars': '{n} 字',
+  'chat.quote.snippetHint': '点击查看全文 / 展开进正文',
   'chat.quote.previewFull': '预览全文',
   'chat.quote.expandToBody': '展开进正文',
   'chat.quote.removeSnippet': '移除长文',

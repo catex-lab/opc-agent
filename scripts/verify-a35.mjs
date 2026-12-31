@@ -358,11 +358,21 @@ console.log('\n[5b] 附件随消息发出（端到端）');
   const sent = await page.evaluate(() => {
     const bubbles = [...document.querySelectorAll('.tc-bubble-user')];
     const last = bubbles[bubbles.length - 1];
-    return last ? last.innerText : null;
+    if (!last) return null;
+    const chips = [...last.querySelectorAll('[data-msg-attachment]')].map(el => ({
+      kind: el.getAttribute('data-msg-attachment-kind'),
+      text: el.textContent ?? '',
+    }));
+    return { text: last.innerText, chips };
   });
-  ok(!!sent && sent.includes('看下这个附件'), '用户气泡带着正文发出', String(sent).slice(0, 40));
-  ok(!!sent && /\[附件\]/.test(sent), '消息里带上 [附件] 段');
-  ok(!!sent && sent.includes('a35-attach.txt'), '附件路径进了消息（Agent 可直接读）', String(sent).slice(-60));
+  ok(!!sent && sent.text.includes('看下这个附件'), '用户气泡带着正文发出', String(sent?.text).slice(0, 40));
+  // 2026-12-31 胶囊化：气泡里的 [附件] 段不再当正文显示，改为同款胶囊
+  ok(!!sent && !/\[附件\]/.test(sent.text), '气泡正文不再露出 [附件] 原始段', String(sent?.text).slice(0, 80));
+  ok(
+    !!sent && sent.chips.length === 1 && sent.chips[0].kind === 'file' && sent.chips[0].text.includes('a35-attach.txt'),
+    '附件以胶囊形式出现在气泡里（带名称）',
+    JSON.stringify(sent?.chips)
+  );
   ok(await page.locator('[data-attachments]').count() === 0, '发送后附件条自动清空');
   await ctx.close();
 }
@@ -447,10 +457,9 @@ console.log('\n[5d] Phase 2：超长文本粘贴折叠为片段卡');
   await page.waitForTimeout(250);
   const preview = await page.locator('[data-attachment-preview-text]').textContent();
   ok(!!preview && preview.includes('line-39'), '片段预览给的是全文，不是截断摘要');
-  await page.locator('[data-dialog-close]').first().click();
-  await page.waitForTimeout(200);
 
-  await page.locator('[data-attachment-kind="snippet"] [data-attachment-expand]').click();
+  // 2026-12-31 胶囊化：「展开进正文」从卡片挪进预览弹层
+  await page.locator('[data-attachment-expand]').click();
   await page.waitForTimeout(250);
   const expanded = await page.locator('[data-composer-input]').inputValue();
   ok(expanded.includes('line-39'), '「展开」把全文回填进正文');

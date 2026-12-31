@@ -1,12 +1,14 @@
 /**
- * 附件预览条（Phase 2；2026-12-31 拆分：片段卡挪去上下文区）。
+ * 附件胶囊行（Phase 2；2026-12-31 统一胶囊化）。
  *
- * 图片仍交给父层的 ImageViewer（闸门已钉住它）；这里只画文件 chip 与
- * 文件/片段的诚实预览：拿到文本就显示文本，拿不到就说明「用系统程序打开」，
- * 绝不拿着路径假装有内容。
+ * 图片 / 文件 / 文件夹与引用、长文统一成同一种紧凑胶囊：图标（图片用 18px
+ * 缩略图）+ 单行截断名称（+ 小字大小），悬停浮出白底预览卡（图片放大图 /
+ * 文件路径），悬停时左端图标位换成 ×。图片点击交给父层 ImageViewer（闸门已
+ * 钉住它）；文件/长文点击打开预览弹层：拿到文本就显示文本，拿不到就说明
+ * 「用系统程序打开」，绝不拿着路径假装有内容。
  *
- * 2026-12-31：`kind === 'snippet'`（粘贴的长文）不再混在附件行里，改由
- * `ComposerSnippets` 渲染成上下文区的长文卡；本组件只负责图片/文件/文件夹。
+ * 2026-12-31：`kind === 'snippet'`（粘贴的长文）由 `ComposerSnippets` 渲染
+ * 成上下文区的长文胶囊；本组件只负责图片/文件/文件夹。
  */
 import { useState } from 'react';
 import { Dialog } from 'tdesign-react';
@@ -26,7 +28,7 @@ interface ComposerAttachmentsProps {
   attachments: Attachment[];
   onRemove: (path: string) => void;
   onClear: () => void;
-  /** 保留：片段卡已挪走，这里只为兼容调用方签名 */
+  /** 保留：片段已挪走，这里只为兼容调用方签名 */
   onExpandSnippet?: (a: Attachment) => void;
   onPreviewImage: (url?: string) => void;
 }
@@ -42,9 +44,12 @@ function iconOf(kind: Attachment['kind']) {
 export function AttachmentPreviewDialog({
   attachment,
   onClose,
+  onExpand,
 }: {
   attachment: Attachment | null;
   onClose: () => void;
+  /** 片段专用：把全文展开回正文（在弹层里给入口，胶囊上不再常驻按钮） */
+  onExpand?: () => void;
 }) {
   const { t } = useTranslation();
   const previewText = attachment?.text ?? attachment?.textPreview;
@@ -95,6 +100,19 @@ export function AttachmentPreviewDialog({
             </button>
           </div>
         )}
+        {onExpand && (
+          <div className="mt-3 flex justify-end">
+            <button
+              type="button"
+              data-attachment-expand
+              onClick={onExpand}
+              className="rounded-lg px-3 py-1.5 text-caption hover:bg-[var(--tc-hover-chrome)]"
+              style={{ color: 'var(--td-brand-color)' }}
+            >
+              {t('chat.quote.expandToBody')}
+            </button>
+          </div>
+        )}
       </div>
     </Dialog>
   );
@@ -113,7 +131,7 @@ export function ComposerAttachments({
 
   return (
     <>
-      <div className="tcv2-glassrow mb-2 flex flex-wrap items-center gap-1.5 px-3 py-2" data-attachments>
+      <div className="opc-chip-row" data-attachments>
         {files.map(a => {
           if (a.kind === 'image' && a.previewUrl) {
             return (
@@ -122,28 +140,41 @@ export function ComposerAttachments({
                 data-tip={a.path}
                 data-attachment={a.path}
                 data-attachment-kind={a.kind}
-                className="group relative h-14 w-14 overflow-hidden rounded-lg border"
-                style={{ borderColor: 'var(--td-component-border)' }}
+                className="opc-chip opc-chip-img"
               >
+                <span className="opc-chip-thumb" aria-hidden="true">
+                  <img src={a.previewUrl} alt="" />
+                </span>
                 <button
                   type="button"
                   onClick={() => onPreviewImage(a.previewUrl)}
                   data-tip={t('chat.input.previewImage', { name: a.name })}
                   aria-label={t('chat.input.previewImage', { name: a.name })}
-                  className="h-full w-full"
+                  className="opc-chip-label"
                 >
-                  <img src={a.previewUrl} alt={a.name} className="h-full w-full object-cover" />
+                  {a.name}
                 </button>
                 <button
                   type="button"
                   onClick={() => onRemove(a.path)}
                   data-tip={t('chat.input.removeAttachment')}
                   aria-label={t('chat.input.removeAttachmentNamed', { name: a.name })}
-                  className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full transition-opacity hover:bg-[var(--tc-hover-chrome)] sm:opacity-0 sm:group-hover:opacity-100"
-                  style={{ backgroundColor: 'var(--td-bg-color-secondarycontainer)' }}
+                  className="opc-chip-x"
                 >
-                  <X size={10} />
+                  <X size={12} />
                 </button>
+                <span className="opc-chip-pop" role="tooltip">
+                  <span className="opc-chip-pop-head">
+                    <ImageIcon size={12} aria-hidden="true" />
+                    {a.name}
+                  </span>
+                  <span className="opc-chip-pop-img">
+                    <img src={a.previewUrl} alt={a.name} />
+                  </span>
+                  <span className="opc-chip-pop-note">
+                    {t('chat.input.previewImage', { name: a.name })}
+                  </span>
+                </span>
               </span>
             );
           }
@@ -155,42 +186,49 @@ export function ComposerAttachments({
               data-tip={a.path}
               data-attachment={a.path}
               data-attachment-kind={a.kind}
-              className="flex max-w-[260px] items-center gap-1.5 rounded-lg px-2 py-1 text-caption"
-              style={{
-                backgroundColor: 'var(--td-bg-color-secondarycontainer)',
-                color: 'var(--td-text-color-secondary)',
-              }}
+              className="opc-chip"
             >
-              <Icon size={12} className="shrink-0" />
+              <span className="opc-chip-ic" aria-hidden="true">
+                <Icon size={12} />
+              </span>
               <button
                 type="button"
                 data-attachment-preview
                 onClick={() => setPreviewing(a)}
                 data-tip={t('chat.input.filePreview', { name: a.name })}
-                className="min-w-0 truncate text-left hover:underline"
+                className="opc-chip-label"
               >
                 {a.name}
               </button>
               {a.size > 0 && (
-                <span className="shrink-0 tabular-nums opacity-60">{formatSize(a.size)}</span>
+                <span className="opc-chip-meta">{formatSize(a.size)}</span>
               )}
               <button
                 type="button"
                 onClick={() => onRemove(a.path)}
                 data-tip={t('chat.input.removeAttachment')}
                 aria-label={t('chat.input.removeAttachmentNamed', { name: a.name })}
-                className="ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full hover:bg-[var(--tc-hover-chrome)]"
+                className="opc-chip-x"
               >
-                <X size={10} />
+                <X size={12} />
               </button>
+              <span className="opc-chip-pop" role="tooltip">
+                <span className="opc-chip-pop-head">
+                  <Icon size={12} aria-hidden="true" />
+                  {a.name}
+                </span>
+                <span className="opc-chip-pop-text">{a.path}</span>
+                <span className="opc-chip-pop-note">
+                  {t('chat.input.filePreview', { name: a.name })}
+                </span>
+              </span>
             </span>
           );
         })}
         <button
           type="button"
           onClick={onClear}
-          className="text-caption underline-offset-2 hover:underline"
-          style={{ color: 'var(--td-text-color-placeholder)' }}
+          className="opc-chip-clear"
           data-attach-clear
         >
           {t('chat.input.clear')}

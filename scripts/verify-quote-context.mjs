@@ -2,11 +2,11 @@
  * 输入区上下文与 Antigravity 三态交互闸门（2026-12-31）。
  *
  * 覆盖：
- *   [1] 引用卡在 [data-composer-card] 内的上下文区；长引用折两行 + 展开/收起
- *       + 悬停全文浮层 + 点击定位原文持续高亮 + 再点取消 + 发送走结构化 quote 字段
- *   [2] 超长粘贴变「长文卡」，同处上下文区（不再混进附件 chip 行），
- *       带字数/行数、预览全文、展开进正文
- *   [3] 引用 + 长文卡 + 附件 + 正文共存时 DOM 层级与发送拼装顺序不变
+ *   [1] 引用胶囊在 [data-composer-card] 内的上下文区；单行截断 + 紧凑高度 +
+ *       悬停显 × 与全文浮层 + 点击定位原文持续高亮 + 再点取消 + 发送走结构化 quote 字段
+ *   [2] 超长粘贴变「长文胶囊」，同处上下文区（不再混进附件 chip 行），
+ *       单行紧凑、悬停全文浮层、点击预览弹层、弹层里「展开进正文」
+ *   [3] 引用 + 长文 + 附件 + 正文共存时 DOM 层级与发送拼装顺序不变
  *
  * 全离线：静态服务器托管 dist/ + Playwright 拦 /api/** 喂夹具。
  * 运行：node scripts/verify-quote-context.mjs（需先 npm run build）
@@ -195,26 +195,46 @@ console.log('\n[1] 引用卡：上下文区、折叠/展开、悬停浮层、点
 
   const bar = page.locator('[data-composer-quote]');
   const quoteText = (await bar.textContent()) ?? '';
-  ok(quoteText.includes('WorkBuddy'), '引用卡带来源');
-  ok(!!(await page.locator('[data-quote-text].is-clamp').count()), '长引用默认折两行');
-  const expandBtn = page.locator('[data-quote-expand]');
-  ok((await expandBtn.textContent()).includes('展开全文'), '给出「展开全文 · N 字」');
-  ok(await page.locator('[data-quote-pop]').count() === 1, '长引用带全文浮层节点');
+  ok(quoteText.includes('WorkBuddy'), '引用胶囊带来源（浮层头）');
+  // 胶囊化（2026-12-31）：单行截断 + 紧凑高度，不再占整块卡片
+  const chipGeom = await bar.evaluate(el => {
+    const label = el.querySelector('[data-quote-text]');
+    const cs = label ? getComputedStyle(label) : null;
+    const rect = el.getBoundingClientRect();
+    return {
+      whiteSpace: cs?.whiteSpace,
+      textOverflow: cs?.textOverflow,
+      truncated: !!label && label.scrollWidth > label.clientWidth,
+      height: Math.round(rect.height),
+      radius: getComputedStyle(el).borderRadius,
+    };
+  });
+  ok(
+    chipGeom.whiteSpace === 'nowrap' && chipGeom.textOverflow === 'ellipsis' && chipGeom.truncated,
+    '长引用在胶囊里单行截断（省略号）',
+    JSON.stringify(chipGeom)
+  );
+  ok(
+    chipGeom.height <= 32 && chipGeom.radius === '999px',
+    '引用是紧凑胶囊（≤32 高 / 全圆角）',
+    JSON.stringify(chipGeom)
+  );
+
+  const clearBefore = await page.locator('[data-composer-quote-clear]').evaluate(el => getComputedStyle(el).opacity);
+  ok(clearBefore === '0', '未悬停时 × 不显形（图标位是引用图标）', clearBefore);
+
+  ok(await page.locator('[data-quote-pop]').count() === 1, '引用胶囊带全文浮层节点');
   const popBefore = await page.locator('[data-quote-pop]').evaluate(el => getComputedStyle(el).display);
   ok(popBefore === 'none', '未悬停时浮层不遮挡');
 
   await bar.hover();
-  await page.waitForTimeout(120);
+  await page.waitForTimeout(350);
   const popAfter = await page.locator('[data-quote-pop]').evaluate(el => getComputedStyle(el).display);
   ok(popAfter === 'block', '悬停后显示全文浮层');
+  const clearAfter = await page.locator('[data-composer-quote-clear]').evaluate(el => getComputedStyle(el).opacity);
+  ok(Number(clearAfter) > 0.95, '悬停后 × 显形（可移除）', clearAfter);
   const popText = (await page.locator('[data-quote-pop]').textContent()) ?? '';
   ok(popText.includes('引用原文第 8 行'), '浮层给的是全文，不是摘要');
-
-  await expandBtn.click();
-  ok(await page.locator('[data-quote-text].is-clamp').count() === 0, '点「展开全文」解除折叠');
-  ok((await expandBtn.textContent()).includes('收起'), '展开后按钮变「收起」');
-  await expandBtn.click();
-  ok(await page.locator('[data-quote-text].is-clamp').count() === 1, '再点收回去');
 
   // 点击定位原文 → 持续高亮；再点取消
   await page.locator('[data-quote-text]').click();
@@ -267,15 +287,31 @@ console.log('\n[2] 超长粘贴 → 上下文区长文卡');
   const meta = (await page.locator('[data-snippet-meta]').textContent()) ?? '';
   ok(/字/.test(meta) && /行/.test(meta), '长文卡标出字数与行数', meta.trim().slice(0, 60));
 
+  // 长文胶囊（2026-12-31 胶囊化）：单行紧凑，点击开预览弹层，弹层里保留「展开进正文」
+  const snipGeom = await page.locator('[data-attachment-kind="snippet"]').evaluate(el => {
+    const label = el.querySelector('.opc-chip-label');
+    const cs = label ? getComputedStyle(label) : null;
+    return {
+      height: Math.round(el.getBoundingClientRect().height),
+      whiteSpace: cs?.whiteSpace,
+      textOverflow: cs?.textOverflow,
+    };
+  });
+  ok(
+    snipGeom.height <= 32 && snipGeom.whiteSpace === 'nowrap' && snipGeom.textOverflow === 'ellipsis',
+    '长文是单行紧凑胶囊',
+    JSON.stringify(snipGeom)
+  );
+
   await page.locator('[data-attachment-kind="snippet"] [data-attachment-preview]').click();
   await page.waitForTimeout(250);
   const preview = (await page.locator('[data-attachment-preview-text]').textContent()) ?? '';
-  ok(preview.includes('line-39'), '「预览全文」给的是全文');
-  await page.locator('[data-dialog-close]').first().click();
-  await page.waitForTimeout(200);
+  ok(preview.includes('line-39'), '预览弹层给的是全文');
+  ok(await page.locator('[data-attachment-expand]').count() === 1, '预览弹层里保留「展开进正文」入口');
 
-  await page.locator('[data-attachment-kind="snippet"] [data-attachment-expand]').click();
+  await page.locator('[data-attachment-expand]').click();
   await page.waitForTimeout(250);
+  ok(await page.locator('[data-attachment-preview-text]').count() === 0, '展开后预览弹层关闭');
   ok((await page.locator('[data-composer-input]').inputValue()).includes('line-39'), '「展开进正文」回填全文');
   ok(await page.locator('[data-attachment-kind="snippet"]').count() === 0, '展开后长文卡移除（发送不重复）');
   await page.screenshot({ path: join(OUT, 'quote-context-2.png') });

@@ -24,6 +24,8 @@ import { formatUsage, lastContextUsage } from '../utils/formatUsage';
 import { messageBlocks } from '../utils/messageBlocks';
 import { stripEmoji } from '../utils/plainText';
 import { locateQuoteMessage } from '../lib/quoteLocate';
+import { parseSentContext } from '../lib/sentContext';
+import { SentAttachmentChips } from './SentAttachmentChips';
 import { useTranslation } from '../i18n';
 import { useAgentLogin } from '../agentLogin';
 import { api } from '../api';
@@ -1410,6 +1412,9 @@ const MessageRow = memo(function MessageRow({
   if (message.note) return <>{renderNoteRow(message)}</>;
 
   const msgAgent = resolveAgent(message.agentId);
+  // 发送后气泡里的上下文胶囊（2026-12-31）：把 buildMessage 拼在正文尾部的
+  // [片段] / [附件] 摘成胶囊，正文只留用户自己写的字；落库协议不变。
+  const sentCtx = message.role === 'user' ? parseSentContext(message.content) : null;
   // 这条消息是不是生图产物（新数据走 blocks，老数据走 contentBlocks / images）
   const msgIsImage = !!(
     (message.images && message.images.length > 0) ||
@@ -1618,29 +1623,43 @@ const MessageRow = memo(function MessageRow({
             样式顺序，改一次打包可能就变一次。 */}
         {message.role === 'user' && (
           <div className="tc-bubble-user px-4 py-3 break-words">
-            {/* 真引用（2026-12-31）：从 messages.quote 还原，不是正文里的 `> ` 文本。
-                点引用头定位并持续高亮来源消息；无 messageId（如 Diff 行批注）只读。 */}
-            {message.quote?.text && (
-              <button
-                type="button"
-                data-msg-quote
-                data-msg-quote-message-id={message.quote.messageId ?? ''}
-                className="tc-msg-quote"
-                onClick={() => {
-                  if (message.quote?.messageId) locateQuoteMessage(message.quote.messageId);
-                }}
-              >
-                <span className="tc-msg-quote-cap">
-                  {t('chat.input.quoteFrom', {
-                    source: message.quote.source || t('chat.input.quoteUnknown'),
-                  })}
-                </span>
-                <span className="tc-msg-quote-text">{message.quote.text}</span>
-              </button>
+            {/* 上下文胶囊行（2026-12-31 统一胶囊化）：引用 + 从 [片段]/[附件] 解析出的
+                附件/长文同处气泡顶部一行；点引用定位并持续高亮来源消息，点附件预览。 */}
+            {(message.quote?.text || (sentCtx && sentCtx.attachments.length > 0)) && (
+              <div className="tc-msg-ctx" data-msg-context>
+                {message.quote?.text && (
+                  <button
+                    type="button"
+                    data-msg-quote
+                    data-msg-quote-message-id={message.quote.messageId ?? ''}
+                    className="tc-msg-chip tc-msg-quote"
+                    onClick={() => {
+                      if (message.quote?.messageId) locateQuoteMessage(message.quote.messageId);
+                    }}
+                  >
+                    <span className="tc-msg-chip-ic" aria-hidden="true">
+                      <Quote size={12} />
+                    </span>
+                    <span className="tc-msg-chip-label">{message.quote.text}</span>
+                    <span className="tc-msg-chip-pop" role="tooltip">
+                      <span className="tc-msg-chip-pop-cap">
+                        {t('chat.input.quoteFrom', {
+                          source: message.quote?.source || t('chat.input.quoteUnknown'),
+                        })}
+                      </span>
+                      <span className="tc-msg-chip-pop-text">{message.quote.text}</span>
+                      {message.quote.messageId && (
+                        <span className="tc-msg-chip-pop-note">{t('chat.quote.locate')}</span>
+                      )}
+                    </span>
+                  </button>
+                )}
+                {sentCtx && <SentAttachmentChips attachments={sentCtx.attachments} />}
+              </div>
             )}
             {/* 长消息三档呈现：≤6 行原样 / 7–20 行渐隐可展开 / >20 行转文本卡。
                 折叠只发生在显示层，message.content 原文一字不改地留在库和状态里。 */}
-            <UserMessageBody content={message.content} />
+            <UserMessageBody content={sentCtx ? sentCtx.body : message.content} />
           </div>
         )}
 
