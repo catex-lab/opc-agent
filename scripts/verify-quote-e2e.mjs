@@ -8,6 +8,8 @@
  *   [1] 非法 quote → 400 invalid_quote，不静默丢弃、不产生消息
  *   [2] 正常发送带结构化 quote → 正文干净、messages.quote 真落库
  *   [3] 只有发给模型时才拼 [引用 · 来源] 框架
+ *   [2b] 多次引用：两条引用同时发送 → quotes 数组落库、模型输入两个 [引用] 块、
+ *        重载后气泡两颗胶囊可分别精确回位
  *   [4] 重载页面后用户气泡渲染引用头，点击定位并持续高亮原文
  *   [3] 图片附件：上传内容寻址图片库 → messages.attachments 落库 → 重载后气泡缩略图
  *       （`<img src="/api/images/<hash>.png">` 真解码，正文不含 [附件] 段）
@@ -344,6 +346,96 @@ try {
     ok(await page.locator(`[data-message-id="${assistantId}"] [data-msg-header] mark.tc-quote-mark`).count() === 0,
       '消息头部未被高亮');
     ok(await page.locator('.tc-quote-hit').count() === 0, '旧的整条容器描边高亮类已退役');
+
+    // ── [2b] 多次引用：两条引用同时发送 → quotes 数组落库 + 模型输入两个 [引用] 块 ──
+    console.log('\n[2b] 多次引用：两条引用同时发送、落库与还原');
+    // 注意：上一段流程里的「重新生成」已经把当时那条 REPLY_SECOND 助手消息顶掉换新 id，
+    // 这里必须重新拉一次消息列表取**当前**那条 REPLY_SECOND 助手消息作为第二个引用来源。
+    const freshRows = await waitForMessages(base, sid, rows =>
+      rows.some(r => r.role === 'assistant' && String(r.content ?? '').includes(REPLY_SECOND)));
+    const secondAssistant = freshRows.find(
+      r => r.role === 'assistant' && String(r.content ?? '').includes(REPLY_SECOND)
+    );
+    ok(!!secondAssistant?.id, '第二条助手回复已落库（作为第二个引用来源）', secondAssistant?.id ?? '未找到');
+    await page.evaluate(detail =>
+      window.dispatchEvent(new CustomEvent('opc:composer-quote', { detail })),
+      { text: REPLY_FIRST, source: QUOTE_SOURCE, messageId: assistantId });
+    await page.evaluate(detail =>
+      window.dispatchEvent(new CustomEvent('opc:composer-quote', { detail })),
+      { text: REPLY_SECOND, source: QUOTE_SOURCE, messageId: secondAssistant?.id });
+    await page.waitForTimeout(250);
+    ok(await page.locator('[data-composer-quote]').count() === 2, '输入区保留两条引用胶囊（不互相覆盖）');
+    await page.locator('[data-composer-input]').fill('请对照这两段');
+    await page.locator('[data-composer-send]').click();
+    const multiRows = await waitForMessages(base, sid, rows =>
+      rows.some(r => r.role === 'user' && Array.isArray(r.quotes) && r.quotes.length === 2) &&
+      rows.some(r => r.role === 'assistant'));
+    const multiUser = multiRows.find(r => r.role === 'user' && Array.isArray(r.quotes) && r.quotes.length === 2);
+    ok(!!multiUser, '带两条引用的用户消息已落库并可由 API 读回', multiUser?.id ?? '未找到');
+    ok(multiUser?.content === '请对照这两段', '多条引用时落库正文同样干净');
+    ok(multiUser?.quotes?.[0]?.text === REPLY_FIRST && multiUser?.quotes?.[1]?.text === REPLY_SECOND,
+      'quotes 数组按添加顺序带两条原文', JSON.stringify(multiUser?.quotes));
+    ok(multiUser?.quote?.text === REPLY_FIRST, 'quote 字段保留首条兼容');
+
+    const multiChat = chatBodies[chatBodies.length - 1];
+    ok(Array.isArray(multiChat?.quotes) && multiChat.quotes.length === 2 &&
+      multiChat.quotes[0].text === REPLY_FIRST && multiChat.quotes[1].text === REPLY_SECOND,
+      '浏览器发出的 /api/chat 带 quotes 数组');
+    // 等这一轮的模型调用真的发生（waitForMessages 只保证 user 行落库，模型侧可能还在跑）
+    let multiModelCall = null;
+    {
+      const deadline = Date.now() + 25000;
+      while (Date.now() < deadline) {
+        multiModelCall = [...mock.seen]
+          .reverse()
+          .find(s => s.url.includes('/v1/chat/completions') && (s.body ?? '').includes('请对照这两段'));
+        if (multiModelCall) break;
+        await new Promise(r => setTimeout(r, 300));
+      }
+    }
+    ok(!!multiModelCall, '这一轮的模型调用带上了两条引用的输入');
+    const multiModelText = multiModelCall
+      ? JSON.stringify(JSON.parse(multiModelCall.body).messages ?? [])
+      : '';
+    const refBlockCount = (multiModelText.match(/\[引用 · /g) ?? []).length;
+    ok(refBlockCount >= 2 && multiModelText.includes('> ' + REPLY_FIRST) &&
+      multiModelText.includes('> ' + REPLY_SECOND) &&
+      multiModelText.indexOf('[引用') < multiModelText.indexOf('请对照这两段'),
+      '模型输入按顺序拼了两个 [引用] 块再接正文', `引用块数=${refBlockCount}`);
+
+    // 真 SQLite 列证据：quotes 权威列 + quote 兼容列
+    const dbMulti = new DatabaseSync(path.join(DATA, 'chat.db'));
+    const rowMulti = dbMulti.prepare('SELECT quote, quotes FROM messages WHERE id = ?').get(multiUser?.id ?? '');
+    dbMulti.close();
+    let dbQuotesArr = null;
+    try { dbQuotesArr = rowMulti?.quotes ? JSON.parse(rowMulti.quotes) : null; } catch { /* ignore */ }
+    let dbQuoteFirst = null;
+    try { dbQuoteFirst = rowMulti?.quote ? JSON.parse(rowMulti.quote) : null; } catch { /* ignore */ }
+    ok(Array.isArray(dbQuotesArr) && dbQuotesArr.length === 2 && dbQuotesArr[1]?.text === REPLY_SECOND,
+      'SQLite messages.quotes 列真的存了引用数组', String(rowMulti?.quotes ?? '').slice(0, 160));
+    ok(dbQuoteFirst?.text === REPLY_FIRST, 'SQLite messages.quote 兼容列同步首条');
+
+    // 等这一轮的助手回复也落库，再重载（否则重载后页面上还没有第二条助手消息可定位）
+    await waitForMessages(base, sid, rows => {
+      const idxUser = rows.findIndex(r => r.id === multiUser?.id);
+      return idxUser >= 0 && rows.slice(idxUser + 1).some(r => r.role === 'assistant');
+    });
+
+    // 重载后气泡还原两颗引用胶囊，点第二颗精确定位第二条原文
+    await page.reload();
+    await page.waitForSelector('[data-msg-quote]', { timeout: 15000 });
+    ok(await page.locator('[data-msg-quote]').count() === 3, '重载后历史气泡共 3 颗引用胶囊（1 + 2）');
+    const multiChips = page.locator(`[data-message-id="${multiUser?.id}"] [data-msg-quote]`);
+    ok(await multiChips.count() === 2, '这条用户气泡渲染两颗引用胶囊');
+    ok((await multiChips.nth(1).getAttribute('data-msg-quote-message-id')) === secondAssistant?.id,
+      '第二颗胶囊带第二条消息的 messageId');
+    await multiChips.nth(1).click();
+    await page.waitForTimeout(300);
+    ok((await page.locator(`[data-message-id="${secondAssistant?.id}"]`).getAttribute('data-quote-locate-tier')) === 'exact',
+      '点第二颗胶囊精确定位第二条原文（L1）');
+    const secondMarks = page.locator(`[data-message-id="${secondAssistant?.id}"] mark.tc-quote-mark`);
+    const secondMarkText = ((await secondMarks.allTextContents()).join('')).replace(/\s+/g, ' ').trim();
+    ok(secondMarkText === REPLY_SECOND, '高亮范围就是第二条被引原句', secondMarkText);
 
     // ── [3] 图片附件：上传 → 结构化落库 → 重载后气泡缩略图 ──────────
     console.log('\n[3] 图片附件缩略图：上传 → 落库 → 重载还原');

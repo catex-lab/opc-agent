@@ -3,7 +3,8 @@
  *
  * 覆盖：
  *   [1] 引用胶囊在 [data-composer-card] 内的上下文区；单行截断 + 紧凑高度 +
- *       悬停显 × 与全文浮层 + 点击定位原文持续高亮 + 再点取消 + 发送走结构化 quote 字段
+ *       悬停显 × 与全文浮层 + 点击定位原文持续高亮 + 再点取消 + 发送走结构化 quote 字段；
+ *       多次引用（2026-12-31）：按序追加多颗胶囊、去重、逐条移除、上限 10 条
  *   [2] 超长粘贴变「长文胶囊」，同处上下文区（不再混进附件 chip 行），
  *       单行紧凑、悬停全文浮层、点击预览弹层、弹层里「展开进正文」
  *   [3] 引用 + 长文 + 附件 + 正文共存时 DOM 层级与发送拼装顺序不变
@@ -194,6 +195,13 @@ const pasteLong = (page, text) =>
     return true;
   }, text);
 
+// 多次引用（2026-12-31）：引用按序追加成多颗胶囊，按下标点选
+const chipAt = (page, i) => page.locator('[data-composer-quote]').nth(i);
+const clickLocate = async (page, i) => {
+  await chipAt(page, i).locator('[data-quote-text]').click();
+  await page.waitForTimeout(150);
+};
+
 // ============= [1] 引用卡：上下文区 + 三态交互 =============
 console.log('\n[1] 引用卡：上下文区、折叠/展开、悬停浮层、点击定位');
 {
@@ -255,9 +263,8 @@ console.log('\n[1] 引用卡：上下文区、折叠/展开、悬停浮层、点
   ok(await page.locator('[data-quote-locate-hint]').count() === 0, '引用浮层没有定位提示节点');
   ok(!/已定位原文|点击定位原文/.test(popText), '引用浮层没有定位提示文案', popText.slice(0, 80));
 
-  // 点击定位：引用的长文在 m2 正文里找不到 → L3 只染气泡正文（不再整条描边）
-  await page.locator('[data-quote-text]').click();
-  await page.waitForTimeout(150);
+  // 点击定位（第一条）：引用的长文在 m2 正文里找不到 → L3 只染气泡正文（不再整条描边）
+  await clickLocate(page, 0);
   ok((await page.locator('[data-message-id="m2"]').getAttribute('data-quote-locate-tier')) === 'message',
     '找不到原文时降级 L3（气泡正文）');
   ok(await page.locator('[data-message-id="m2"] .tc-bubble-assistant.tc-quote-msg').count() === 1,
@@ -266,21 +273,29 @@ console.log('\n[1] 引用卡：上下文区、折叠/展开、悬停浮层、点
     'L3 不含消息头部');
   ok(await page.locator('.tc-quote-mark, .tc-quote-block, .tc-quote-hit').count() === 0,
     'L3 不画命中句 / 段落高亮，旧整条描边类已退役');
-  ok((await bar.getAttribute('data-quote-active')) === 'true', '引用卡同步进入激活态');
-  await page.locator('[data-quote-text]').click();
-  await page.waitForTimeout(120);
+  ok((await chipAt(page, 0).getAttribute('data-quote-active')) === 'true', '引用卡同步进入激活态');
+  await clickLocate(page, 0);
   ok(await page.locator('.tc-quote-msg, .tc-quote-mark, .tc-quote-block').count() === 0, '再点取消原文高亮');
   ok((await page.locator('[data-message-id="m2"]').getAttribute('data-quote-locate-tier')) === null,
     '取消后复位 tier 标记');
-  ok((await bar.getAttribute('data-quote-active')) === null, '引用卡退出激活态');
+  ok((await chipAt(page, 0).getAttribute('data-quote-active')) === null, '引用卡退出激活态');
 
-  // L1 精确命中：引用 m2 正文里的原句 → 只亮这一句（穿透助手正文 shadow DOM）
+  // 第二次引用追加成新胶囊（不覆盖第一条）；L1 精确命中：只亮被引的那一句
   await emitQuote(page, '改好了。', 'WorkBuddy · 助手回复', 'm2');
   await page.waitForTimeout(150);
-  await page.locator('[data-quote-text]').click();
-  await page.waitForTimeout(200);
+  ok(await page.locator('[data-composer-quote]').count() === 2, '第二次引用追加为新胶囊，不覆盖第一次');
+  const chipTexts = (await page.locator('[data-composer-quote] [data-quote-text]').allTextContents())
+    .map(s => s.trim());
+  ok(chipTexts[0].includes('引用原文第 1 行') && chipTexts[1] === '改好了。',
+    '两条引用按添加顺序排列', JSON.stringify(chipTexts));
+
+  await clickLocate(page, 1);
+  await page.waitForTimeout(100);
   ok((await page.locator('[data-message-id="m2"]').getAttribute('data-quote-locate-tier')) === 'exact',
     '引文能在正文找到时走 L1 精确命中');
+  ok((await chipAt(page, 0).getAttribute('data-quote-active')) === null &&
+    (await chipAt(page, 1).getAttribute('data-quote-active')) === 'true',
+    '切到另一颗胶囊时激活态随之切换（高亮是单例）');
   const marks = page.locator('[data-message-id="m2"] mark.tc-quote-mark');
   const markCount = await marks.count();
   ok(markCount >= 1, '命中句被包成 mark.tc-quote-mark', String(markCount));
@@ -300,15 +315,16 @@ console.log('\n[1] 引用卡：上下文区、折叠/展开、悬停浮层、点
   ok(await page.locator('[data-message-id="m2"] [data-msg-header] mark.tc-quote-mark').count() === 0,
     '消息头部不被高亮');
   ok(await page.locator('.tc-quote-hit').count() === 0, '旧的整条容器高亮类不再出现');
-  await page.locator('[data-quote-text]').click();
-  await page.waitForTimeout(150);
+  await clickLocate(page, 1);
   ok(await page.locator('.tc-quote-mark').count() === 0, '再点取消：命中句 mark 被解包清掉');
+  ok((await chipAt(page, 1).getAttribute('data-quote-active')) === null, '取消后胶囊退出激活态');
 
-  // L2 段落降级：引用与正文标点不同 → 精确失败，首词模糊命中段落（软底 + 左竖条）
+  // 第三次引用继续追加；L2 段落降级：引用与正文标点不同 → 精确失败，首词模糊命中段落
   await emitQuote(page, '这是一段很长的说明文字 用来验证段落级降级高亮', 'WorkBuddy · 助手回复', 'm3');
   await page.waitForTimeout(150);
-  await page.locator('[data-quote-text]').click();
-  await page.waitForTimeout(200);
+  ok(await page.locator('[data-composer-quote]').count() === 3, '第三次引用继续追加');
+  await clickLocate(page, 2);
+  await page.waitForTimeout(100);
   ok((await page.locator('[data-message-id="m3"]').getAttribute('data-quote-locate-tier')) === 'block',
     '精确未命中但首词命中时降级 L2 段落');
   ok(await page.locator('[data-message-id="m3"] .tc-quote-block').count() === 1, '段落被加 tc-quote-block');
@@ -322,26 +338,59 @@ console.log('\n[1] 引用卡：上下文区、折叠/展开、悬停浮层、点
     'L2 段落高亮为软底 + 左竖条 + 圆角',
     JSON.stringify(blockStyle)
   );
-  await page.locator('[data-quote-text]').click();
-  await page.waitForTimeout(120);
+  await clickLocate(page, 2);
   ok(await page.locator('.tc-quote-block').count() === 0, '再点取消段落高亮');
 
-  // 定位后再点清除，高亮必须一起消失
-  await page.locator('[data-quote-text]').click();
-  await page.locator('[data-composer-quote-clear]').click();
-  ok(await bar.count() === 0, '一键取消引用');
-  ok(await page.locator('.tc-quote-mark, .tc-quote-block, .tc-quote-msg').count() === 0,
-    '取消引用同时清掉原文高亮');
+  // 去重：同一条（messageId + 原文）再次引用不新增胶囊，并定位到已有那颗
+  await emitQuote(page, '改好了。', 'WorkBuddy · 助手回复', 'm2');
+  await page.waitForTimeout(250);
+  ok(await page.locator('[data-composer-quote]').count() === 3, '重复引用不新增胶囊（messageId + 原文去重）');
+  ok((await chipAt(page, 1).getAttribute('data-quote-active')) === 'true', '重复引用定位到已有胶囊（激活态）');
+  ok((await page.locator('[data-message-id="m2"]').getAttribute('data-quote-locate-tier')) === 'exact',
+    '重复引用同时精确定位原文');
 
-  // 发送仍拼 [引用]
+  // 逐条移除：× 移除中间一颗，其余顺序不变
+  await chipAt(page, 1).locator('[data-composer-quote-clear]').click();
+  await page.waitForTimeout(150);
+  ok(await page.locator('[data-composer-quote]').count() === 2, '× 移除中间一颗，其余保留');
+  const afterRemove = (await page.locator('[data-composer-quote] [data-quote-text]').allTextContents())
+    .map(s => s.trim());
+  ok(afterRemove[0].includes('引用原文第 1 行') && afterRemove[1].includes('这是一段很长的说明文字'),
+    '移除后剩余两条顺序不变', JSON.stringify(afterRemove));
+  ok(await page.locator('.tc-quote-mark, .tc-quote-block, .tc-quote-msg').count() === 0,
+    '移除引用清掉原文高亮');
+
+  // 上限 10 条：超出明确拒绝（提示 + 不静默丢）
+  for (let i = 0; i < 8; i += 1) {
+    await emitQuote(page, `上限占位引用第 ${i + 1} 段`, 'WorkBuddy · 助手回复', 'm3');
+  }
+  await page.waitForTimeout(150);
+  ok(await page.locator('[data-composer-quote]').count() === 10, '引用最多保留 10 条');
+  await emitQuote(page, '第 11 条不该被加进来', 'WorkBuddy · 助手回复', 'm3');
+  await page.waitForTimeout(250);
+  ok(await page.locator('[data-composer-quote]').count() === 10, '第 11 条被拒绝（超出上限不静默丢）');
+  ok(await page.locator('[class*="t-message"]').count() >= 1, '超限给了明确提示');
+
+  // 逐条移除可清空引用列表
+  while (await page.locator('[data-composer-quote]').count() > 0) {
+    await page.locator('[data-composer-quote-clear]').first().click();
+    await page.waitForTimeout(60);
+  }
+  ok(await page.locator('[data-composer-quote]').count() === 0, '逐条移除可清空引用列表');
+  ok(await page.locator('.tc-quote-mark, .tc-quote-block, .tc-quote-msg').count() === 0,
+    '清空引用同时清掉原文高亮');
+
+  // 发送：结构化 quotes 数组（多次引用），quote 保留首条兼容
   await emitQuote(page, '引用原文用于发送');
   await page.locator('[data-composer-input]').fill('请说明这段');
   await page.locator('[data-composer-send]').click();
   await page.waitForTimeout(400);
   let sent = null;
   try { sent = JSON.parse(String(lastChatBody ?? '{}')); } catch { sent = null; }
-  ok(sent?.quote?.source === 'WorkBuddy · 助手回复', '发送体带结构化 quote 出处');
+  ok(sent?.quote?.source === 'WorkBuddy · 助手回复', '发送体带结构化 quote 出处（兼容首条）');
   ok(sent?.quote?.text === '引用原文用于发送', '结构化 quote 带完整原文');
+  ok(Array.isArray(sent?.quotes) && sent.quotes.length === 1 && sent.quotes[0].text === '引用原文用于发送',
+    '发送体带结构化 quotes 数组（多次引用）');
   ok(sent?.message === '请说明这段', '落库正文保持干净，不含 [引用] 拼装文本');
   await page.screenshot({ path: join(OUT, 'quote-context-1.png') });
   await ctx.close();

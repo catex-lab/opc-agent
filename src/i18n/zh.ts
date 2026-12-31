@@ -812,6 +812,8 @@ export const zh = {
   'chat.quote.expand': '展开全文 · {n} 字',
   'chat.quote.collapse': '收起',
   'chat.quote.contextLabel': '上下文',
+  'chat.quote.max': '最多引用 {n} 段原文',
+  'chat.quote.duplicate': '这段原文已在引用列表里',
   'chat.quote.snippetMeta': '粘贴的长文 · {n} 字 · {m} 行',
   'chat.quote.snippetChars': '{n} 字',
   'chat.quote.snippetHint': '点击查看全文 / 展开进正文',

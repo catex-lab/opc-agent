@@ -154,14 +154,16 @@ export function attachmentRefsOf(
  *
  * 引用放最前面，Agent 先看到「这段话是接着哪条说的」；路径放最后，
  * 与旧版 `[附件]\n- <path>` 协议逐字兼容，不改变后端读附件的方式。
+ * 多次引用（2026-12-31）：每条各成一个 `[引用 · 来源]` 块，按添加顺序排列。
  */
 export function buildMessage(
   text: string,
   attachments: Attachment[],
-  quote?: ComposerQuote | null
+  quotes?: ComposerQuote[] | null
 ): string {
   const sections: string[] = [];
-  if (quote?.text) {
+  for (const quote of quotes ?? []) {
+    if (!quote?.text) continue;
     const quoted = quote.text
       .trim()
       .split('\n')

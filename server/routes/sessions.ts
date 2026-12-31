@@ -29,6 +29,7 @@ import { PERMISSION_MODE_LABEL } from '../../shared/scenarios.js';
 import { validateDirectory } from '../workspaceDir.js';
 import { AcpAdapter } from '../agents/adapters/acp.js';
 import { parseModelRouteValue } from '../../shared/model-route.js';
+import { parseQuoteColumn, parseQuotesColumn } from '../../shared/quote.js';
 import { dismissedCount, dismiss, restoreAllDismissed } from '../dismissed-dirs.js';
 import { dataDirPath } from '../paths.js';
 import { FS_ERROR_TEXT, listDir, readFileInside, type FsErrorCode } from '../fs.js';
@@ -391,8 +392,13 @@ export function registerSessionRoutes(app: Express): void {
         images: parseJsonColumn(msg.images),
         // 有序块序列（E2）。老消息为 NULL，前端会退回旧字段还原
         blocks: parseJsonColumn(msg.blocks),
-        // 真引用（2026-12-31）：结构化 QuoteRef；老消息为 NULL
-        quote: parseJsonColumn(msg.quote),
+        // 真引用（多次引用 2026-12-31）：quotes 为权威数组；quote 保留首条兼容旧前端。
+        // 老消息只有 quote 单条时归一成单元素数组，前端无需分叉。
+        quote: parseQuoteColumn(msg.quote),
+        quotes: parseQuotesColumn(msg.quotes) ?? (() => {
+          const legacy = parseQuoteColumn(msg.quote);
+          return legacy ? [legacy] : null;
+        })(),
         // 结构化附件清单（2026-12-31）：MessageAttachment[]；老消息为 NULL
         attachments: parseJsonColumn(msg.attachments),
       }));

@@ -3300,6 +3300,8 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   margin-bottom: var(--space-2);
 }
 .opc-ctx-snippets { display: contents; }
+/* 多次引用（2026-12-31）：一组引用胶囊直接参与 .opc-ctx 的换行排布 */
+.opc-quotes { display: contents; }
 .opc-chip-row {
   display: flex;
   flex-wrap: wrap;

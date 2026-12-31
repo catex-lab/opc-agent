@@ -761,6 +761,11 @@ ensureColumn('messages', 'subagent_name', 'subagent_name TEXT');
  */
 ensureColumn('messages', 'quote', 'quote TEXT');
 /**
+ * 多次引用（2026-12-31）：`QuoteRef[]` 的 JSON 数组，权威列。
+ * 写入时同步把首条写进旧 `quote` 列（老读者不坏）；读取优先本列，为空回退旧列。
+ */
+ensureColumn('messages', 'quotes', 'quotes TEXT');
+/**
  * 消息级结构化附件清单（2026-12-31）：`MessageAttachment[]` 的 JSON。
  * 图片附件发送前已上传到内容寻址图片库，这里记 `{ kind, name, path, size?, mime?, file? }`，
  * 刷新后气泡才能显示缩略图。老消息为 NULL = 没有结构化清单，前端退回解析正文。
@@ -1037,8 +1042,10 @@ export interface DbMessage {
    * 用户会以为主 Agent 自己说了那段话。落一列，历史消息也能标明身份。
    */
   subagent_name: string | null;
-  /** 真引用的 JSON 字符串（`QuoteRef`）；无引用为 NULL */
+  /** 真引用的 JSON 字符串（`QuoteRef`）；无引用为 NULL（旧单引用列，兼容保留） */
   quote: string | null;
+  /** 多次引用 JSON 数组（`QuoteRef[]`）；无引用为 NULL（权威列） */
+  quotes: string | null;
   /** 结构化附件清单 JSON（`MessageAttachment[]`）；老消息为 NULL */
   attachments: string | null;
 }
@@ -1060,7 +1067,7 @@ export interface DbMessage {
  */
 export type DbMessageInput = Omit<
   DbMessage,
-  'images' | 'duration_ms' | 'cost' | 'tokens' | 'blocks' | 'subagent_name' | 'kind' | 'quote' | 'attachments'
+  'images' | 'duration_ms' | 'cost' | 'tokens' | 'blocks' | 'subagent_name' | 'kind' | 'quote' | 'quotes' | 'attachments'
 > & {
   /** M3：不传 = 'chat'（老调用点与 assistant 行都不必改） */
   kind?: MessageKind;
@@ -1072,8 +1079,10 @@ export type DbMessageInput = Omit<
   blocks?: string | null;
   /** B8：子代理归因。不传 = NULL（主 Agent 自己的回复） */
   subagent_name?: string | null;
-  /** 真引用 JSON（`QuoteRef`）。不传 = NULL */
+  /** 真引用 JSON（`QuoteRef`）。不传 = NULL（旧单引用列，兼容保留） */
   quote?: string | null;
+  /** 多次引用 JSON（`QuoteRef[]`）。不传 = NULL（权威列） */
+  quotes?: string | null;
   /** 结构化附件清单 JSON（`MessageAttachment[]`）。不传 = NULL */
   attachments?: string | null;
 };
@@ -2606,6 +2615,7 @@ function redactMessageInput(message: DbMessageInput): DbMessageInput {
     ...(typeof message.blocks === 'string' ? { blocks: redactKnownSecrets(message.blocks) } : {}),
     ...(typeof message.tool_calls === 'string' ? { tool_calls: redactKnownSecrets(message.tool_calls) } : {}),
     ...(typeof message.quote === 'string' ? { quote: redactKnownSecrets(message.quote) } : {}),
+    ...(typeof message.quotes === 'string' ? { quotes: redactKnownSecrets(message.quotes) } : {}),
     ...(typeof message.attachments === 'string' ? { attachments: redactKnownSecrets(message.attachments) } : {}),
   };
 }
@@ -2614,8 +2624,8 @@ function redactMessageInput(message: DbMessageInput): DbMessageInput {
 export function createMessage(input: DbMessageInput): DbMessage {
   const message = redactMessageInput(input);
   const stmt = db.prepare(`
-    INSERT INTO messages (id, session_id, role, kind, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks, subagent_name, quote, attachments)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO messages (id, session_id, role, kind, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks, subagent_name, quote, quotes, attachments)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     bind(message.id),
@@ -2634,6 +2644,7 @@ export function createMessage(input: DbMessageInput): DbMessage {
     bind(message.blocks),
     bind(message.subagent_name),
     bind(message.quote),
+    bind(message.quotes),
     bind(message.attachments)
   );
 
@@ -2659,6 +2670,7 @@ export function createMessage(input: DbMessageInput): DbMessage {
     blocks: message.blocks ?? null,
     subagent_name: message.subagent_name ?? null,
     quote: message.quote ?? null,
+    quotes: message.quotes ?? null,
     attachments: message.attachments ?? null,
   };
 }
@@ -2726,8 +2738,8 @@ export function deleteMessage(id: string): boolean {
 // 批量创建消息（用于保存对话）
 export function createMessages(messages: DbMessageInput[]): void {
   const stmt = db.prepare(`
-    INSERT INTO messages (id, session_id, role, kind, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks, subagent_name, quote, attachments)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO messages (id, session_id, role, kind, content, model, author_agent_id, created_at, tool_calls, images, duration_ms, cost, tokens, blocks, subagent_name, quote, quotes, attachments)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   db.exec('BEGIN');
@@ -2751,6 +2763,7 @@ export function createMessages(messages: DbMessageInput[]): void {
         bind(msg.blocks),
         bind(msg.subagent_name),
         bind(msg.quote),
+        bind(msg.quotes),
         bind(msg.attachments)
       );
     }

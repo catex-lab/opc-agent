@@ -60,7 +60,7 @@ export interface ChatComposerProps {
   onSend: (
     message: string,
     attachments?: ComposerAttachmentRef[],
-    quote?: ComposerQuote | null
+    quotes?: ComposerQuote[]
   ) => void;
   onStop: () => void;
   onChange: (value: string) => void;
@@ -78,10 +78,13 @@ export interface ChatComposerProps {
   onImageModelChange?: (model: string) => void;
   onAddModel?: () => void;
   /** Phase 2：消息选区引用卡（来源 + 原文），发送时拼进正文 */
-  quote?: ComposerQuote | null;
+  /** 2026-12-31 多次引用：引用列表与逐条操作（activeIndex 由父层维护，高亮是单例） */
+  quotes?: ComposerQuote[];
+  activeQuoteIndex?: number | null;
   onQuoteClear?: () => void;
-  /** 2026-12-31：点击引文定位原文（active=false 表示取消定位） */
-  onQuoteLocate?: (messageId: string, text: string, active: boolean) => void;
+  onQuoteRemove?: (index: number) => void;
+  /** 点击某颗引文定位原文（active=false 表示取消定位） */
+  onQuoteLocate?: (index: number, active: boolean) => void;
   /** Phase 3：Enter / Ctrl(Cmd)+Enter 发送；缺键 = Enter */
   sendShortcut?: 'enter' | 'mod-enter';
   /** Phase 3：当前会话最近的 user 指令，空输入框按 ↑ 回填最近一条 */
@@ -132,8 +135,10 @@ export function ChatComposer({
   onImageSizeChange,
   onImageModelChange,
   onAddModel,
-  quote,
+  quotes = [],
+  activeQuoteIndex,
   onQuoteClear,
+  onQuoteRemove,
   onQuoteLocate,
   sendShortcut,
   historyCommands,
@@ -412,9 +417,9 @@ export function ChatComposer({
     if (sendingRef.current) return;
     const text = inputValue.trim();
     if ((!text && attachments.length === 0) || disabled) return;
-    // 真引用：正文保持干净，quote 单独作为结构化字段随请求发送，
-    // 由服务端落库到 messages.quote，只在构造模型输入时拼 [引用] 框架。
-    const message = buildMessage(text, attachments, null);
+    // 真引用（多次引用 2026-12-31）：正文保持干净，quotes 数组单独作为结构化字段
+    // 随请求发送，由服务端落库到 messages.quotes，只在构造模型输入时拼 [引用] 框架。
+    const message = buildMessage(text, attachments);
     // 发出去就清场：附件与引用卡都是「这一条消息的」，留到下一轮会重复拼进正文
     const clear = () => {
       setAttachments(prev => {
@@ -429,9 +434,9 @@ export function ChatComposer({
       // 正文得自己清：正常发送那条链由 useChat 收尾，排队不经过它，
       // 不清就会「已排队但字还在框里」，用户再按一次回车就排了两条。
       onChange('');
-      // 队列只存文本，没有结构化 quote 通道：带引用时沿用旧的 `[引用]` 文本拼装，
+      // 队列只存文本，没有结构化 quotes 通道：带引用时沿用旧的 `[引用]` 文本拼装，
       // 避免静默丢掉用户的引用（正常发送走结构化字段）。
-      onQueue(quote ? buildMessage(text, attachments, quote) : message);
+      onQueue(quotes.length ? buildMessage(text, attachments, quotes) : message);
       clear();
       return;
     }
@@ -439,7 +444,7 @@ export function ChatComposer({
     // 没有要上传的图片 → 走同步路径，与旧行为逐字一致（不引入异步延迟）
     const hasImageToUpload = attachments.some(a => a.kind === 'image' && a.sourceFile);
     if (!hasImageToUpload) {
-      onSend(message, refsBase, quote);
+      onSend(message, refsBase, quotes);
       clear();
       return;
     }
@@ -453,13 +458,13 @@ export function ChatComposer({
           const file = uploaded.get(r.path);
           return file ? { ...r, file } : r;
         });
-        onSend(message, refs, quote);
+        onSend(message, refs, quotes);
         clear();
       } finally {
         sendingRef.current = false;
       }
     })();
-  }, [attachments, disabled, inputValue, isLoading, onChange, onQueue, onQuoteClear, onSend, quote, revokePreview]);
+  }, [attachments, disabled, inputValue, isLoading, onChange, onQueue, onQuoteClear, onSend, quotes, revokePreview]);
 
   const recall = useCallback(
     (text: string) => {
@@ -652,12 +657,13 @@ export function ChatComposer({
         )}
 
         <div data-composer-card className="opc-composer-card">
-          {(quote || attachments.some(a => a.kind === 'snippet')) && (
+          {(quotes.length > 0 || attachments.some(a => a.kind === 'snippet')) && (
             <div className="opc-ctx" data-composer-context>
-              {quote && (
+              {quotes.length > 0 && (
                 <ComposerQuoteBar
-                  quote={quote}
-                  onClear={() => onQuoteClear?.()}
+                  quotes={quotes}
+                  activeIndex={activeQuoteIndex ?? null}
+                  onRemove={index => onQuoteRemove?.(index)}
                   onLocate={onQuoteLocate}
                 />
               )}

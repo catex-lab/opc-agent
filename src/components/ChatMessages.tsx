@@ -25,6 +25,7 @@ import { messageBlocks } from '../utils/messageBlocks';
 import { stripEmoji } from '../utils/plainText';
 import { locateQuoteMessage } from '../lib/quoteLocate';
 import { parseSentContext } from '../lib/sentContext';
+import type { QuoteRef } from '../../shared/quote';
 import { SentAttachmentChips } from './SentAttachmentChips';
 import { useTranslation } from '../i18n';
 import { useAgentLogin } from '../agentLogin';
@@ -1412,6 +1413,12 @@ const MessageRow = memo(function MessageRow({
   if (message.note) return <>{renderNoteRow(message)}</>;
 
   const msgAgent = resolveAgent(message.agentId);
+  // 多次引用（2026-12-31）：quotes 为权威数组；老消息只有单条 quote 时归一成单元素数组
+  const msgQuotes: QuoteRef[] = message.quotes?.length
+    ? message.quotes
+    : message.quote?.text
+      ? [message.quote]
+      : [];
   // 发送后气泡里的上下文胶囊（2026-12-31）：把 buildMessage 拼在正文尾部的
   // [片段] / [附件] 摘成胶囊，正文只留用户自己写的字；落库协议不变。
   const sentCtx = message.role === 'user' ? parseSentContext(message.content, message.attachments) : null;
@@ -1623,36 +1630,37 @@ const MessageRow = memo(function MessageRow({
             样式顺序，改一次打包可能就变一次。 */}
         {message.role === 'user' && (
           <div className="tc-bubble-user px-4 py-3 break-words">
-            {/* 上下文胶囊行（2026-12-31 统一胶囊化）：引用 + 从 [片段]/[附件] 解析出的
-                附件/长文同处气泡顶部一行；点引用定位并持续高亮来源消息，点附件预览。 */}
-            {(message.quote?.text || (sentCtx && sentCtx.attachments.length > 0)) && (
+            {/* 上下文胶囊行（2026-12-31 统一胶囊化 → 多次引用）：引用（可多条）+ 从
+                [片段]/[附件] 解析出的附件/长文同处气泡顶部一行；点引用定位并精确
+                高亮来源消息里的被引句，点附件预览。 */}
+            {(msgQuotes.length > 0 || (sentCtx && sentCtx.attachments.length > 0)) && (
               <div className="tc-msg-ctx" data-msg-context>
-                {message.quote?.text && (
+                {msgQuotes.map((q, qi) => (
                   <button
+                    key={`${q.messageId ?? q.source ?? ''}-${qi}`}
                     type="button"
                     data-msg-quote
-                    data-msg-quote-message-id={message.quote.messageId ?? ''}
+                    data-msg-quote-index={qi}
+                    data-msg-quote-message-id={q.messageId ?? ''}
                     className="tc-msg-chip tc-msg-quote"
                     onClick={() => {
-                      if (message.quote?.messageId) {
-                        locateQuoteMessage(message.quote.messageId, message.quote.text);
-                      }
+                      if (q.messageId) locateQuoteMessage(q.messageId, q.text);
                     }}
                   >
                     <span className="tc-msg-chip-ic" aria-hidden="true">
                       <Quote size={12} />
                     </span>
-                    <span className="tc-msg-chip-label">{message.quote.text}</span>
+                    <span className="tc-msg-chip-label">{q.text}</span>
                     <span className="tc-msg-chip-pop" role="tooltip">
                       <span className="tc-msg-chip-pop-cap">
                         {t('chat.input.quoteFrom', {
-                          source: message.quote?.source || t('chat.input.quoteUnknown'),
+                          source: q.source || t('chat.input.quoteUnknown'),
                         })}
                       </span>
-                      <span className="tc-msg-chip-pop-text">{message.quote.text}</span>
+                      <span className="tc-msg-chip-pop-text">{q.text}</span>
                     </span>
                   </button>
-                )}
+                ))}
                 {sentCtx && <SentAttachmentChips attachments={sentCtx.attachments} />}
               </div>
             )}

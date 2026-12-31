@@ -348,8 +348,14 @@ export interface Message {
   /**
    * 真引用（2026-12-31）：消息上的独立结构化引用，落库在 `messages.quote`。
    * 正文 `content` 保持干净；只有发给模型时才拼 `[引用]` 框架。
+   * 多次引用落地后这是旧单条字段，仅作兼容；渲染/发送一律用 `quotes`。
    */
   quote?: import('../shared/quote').QuoteRef;
+  /**
+   * 多次引用（2026-12-31）：`QuoteRef[]`，落库在 `messages.quotes`（权威列）。
+   * 服务端已把旧单条 `quote` 归一进数组；老消息只有 `quote` 时为单元素数组。
+   */
+  quotes?: import('../shared/quote').QuoteRef[];
   /**
    * 结构化附件清单（2026-12-31）：落库在 `messages.attachments`。
    * 图片项带 `file`（内容寻址图片库文件名）时，气泡显示 `/api/images/<file>` 缩略图；

@@ -44,7 +44,7 @@ import { buildImageBlocks, buildResourceBlocks, defaultAttachmentRoots, parseAtt
 import { resolveDispatchTargetChecked } from "../../agent-subagents.js";
 import { subagentPersona, type SubagentDispatchTarget } from "../../../shared/agent-subagents.js";
 import { parseMessageKind, wrapSteeringPrompt } from "../../../shared/message-kind.js";
-import { formatQuoteForModel, parseQuote, parseQuoteColumn } from "../../../shared/quote.js";
+import { formatQuotesForModel, parseQuote, parseQuoteColumn, parseQuotes, parseQuotesColumn, type QuoteRef } from "../../../shared/quote.js";
 import { distillSkill } from "../../skill-distill.js";
 
 export function registerDirectChatRoutes(app: Express): void {
@@ -108,7 +108,9 @@ app.post("/api/chat", async (req, res) => {
     replaceRunId,
     // M3：复用的已落库 user 消息 id（排队时写的那条）。
     steeringMessageId,
-    // 真引用：结构化 `{ text, messageId?, source? }`，与正文分离存储。
+    // 真引用（多次引用 2026-12-31）：`{ text, messageId?, source? }[]`，与正文分离存储。
+    quotes: rawQuotes,
+    // 旧单条字段：老客户端兼容，自动归一成一条
     quote: rawQuote,
   } = req.body;
   const attachments: AttachmentRef[] = parseAttachmentRefs(rawAttachments);
@@ -142,12 +144,22 @@ app.post("/api/chat", async (req, res) => {
       code: 'invalid_message_kind',
     });
   }
-  /* 真引用：非法值 400，不静默降级成普通提问 */
-  const parsedQuote = parseQuote(rawQuote);
-  if (!parsedQuote.ok) {
-    return res.status(400).json({ error: parsedQuote.error, code: 'invalid_quote' });
+  /* 真引用（多次引用 2026-12-31）：新字段 quotes 为权威；旧单条 quote 归一为一条。
+     非法值 400，不静默降级成普通提问 */
+  let quotes: QuoteRef[] = [];
+  if (rawQuotes !== undefined) {
+    const parsedQuotes = parseQuotes(rawQuotes);
+    if (!parsedQuotes.ok) {
+      return res.status(400).json({ error: parsedQuotes.error, code: 'invalid_quote' });
+    }
+    quotes = parsedQuotes.value;
+  } else if (rawQuote !== undefined) {
+    const parsedQuote = parseQuote(rawQuote);
+    if (!parsedQuote.ok) {
+      return res.status(400).json({ error: parsedQuote.error, code: 'invalid_quote' });
+    }
+    quotes = parsedQuote.value ? [parsedQuote.value] : [];
   }
-  let quote = parsedQuote.value;
 
   console.log(`\n[Chat] ========== 新请求 ==========`);
   console.log(`[Chat] Agent: ${agentId}`);
@@ -362,11 +374,18 @@ app.post("/api/chat", async (req, res) => {
     historyRows = [];
   }
 
-  // 重新生成时前端只重发干净正文；从已落库的那条用户消息恢复结构化引用，
+  // 重新生成时前端只重发干净正文；从已落库的那条用户消息恢复全部结构化引用，
   // 否则「重新生成」会让模型悄悄丢掉引用上下文。显式传 null 仍表示不带引用。
-  if (regenerate && rawQuote === undefined) {
+  if (regenerate && rawQuote === undefined && rawQuotes === undefined) {
     const lastUser = [...historyRows].reverse().find(r => r.role === 'user');
-    quote = parseQuoteColumn(lastUser?.quote);
+    const stored = parseQuotesColumn(lastUser?.quotes);
+    if (stored && stored.length > 0) {
+      quotes = stored;
+    } else {
+      // 旧数据只有单引用 quote 列
+      const legacy = parseQuoteColumn(lastUser?.quote);
+      quotes = legacy ? [legacy] : [];
+    }
   }
 
   let freshSummary = '';
@@ -578,7 +597,9 @@ app.post("/api/chat", async (req, res) => {
         author_agent_id: null,
         created_at: now,
         tool_calls: null,
-        quote: quote ? JSON.stringify(quote) : null,
+        // 权威列写 quotes 数组；旧 quote 列同步写首条（老读者不坏）
+        quote: quotes.length ? JSON.stringify(quotes[0]) : null,
+        quotes: quotes.length ? JSON.stringify(quotes) : null,
         attachments:
           structuredAttachments && structuredAttachments.length > 0
             ? JSON.stringify(structuredAttachments)
@@ -725,7 +746,7 @@ app.post("/api/chat", async (req, res) => {
   // A175：会话首轮把知识库 top-k 检索结果前置到这一轮的 prompt。
   // 只影响发给适配器的输入，**不改 message**（它已经在上面落库了）；
   // 失败/无库/无命中都不阻断对话，零命中只注入一行状态。
-  const messageForModel = formatQuoteForModel(quote, message);
+  const messageForModel = formatQuotesForModel(quotes, message);
   const kbInjection = isFirstTurn ? buildKbInjection(session.id, messageForModel, kbScope) : null;
   if (kbInjection) {
     writeEvent(projector.kbRefs(kbInjection.citations));

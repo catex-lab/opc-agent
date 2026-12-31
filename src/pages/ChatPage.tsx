@@ -18,7 +18,8 @@ import {
   CliConfiguredModel,
 } from '../types';
 import type { CapabilityBlock } from '../../shared/blocks';
-import { formatQuoteForModel } from '../../shared/quote';
+import { formatQuotesForModel } from '../../shared/quote';
+import { QUOTE_MAX_COUNT } from '../../shared/quote';
 import { clearQuoteHighlight, locateQuoteMessage } from '../lib/quoteLocate';
 import { NewChatView } from '../components/NewChatView';
 import { SCENARIOS, getScenario, enforcementGap, isModeGap, supportLimitation } from '../scenarios';
@@ -222,8 +223,8 @@ interface NewChatOptions {
   imageModel?: string;
   /** B3：结构化附件（服务端按端口能力决定是否内联成原生图片块） */
   attachments?: Array<{ name?: string; path: string; mime?: string }>;
-  /** 真引用：与正文分离的结构化引用，落库在 messages.quote */
-  quote?: ComposerQuote;
+  /** 真引用（多次引用 2026-12-31）：与正文分离的结构化引用列表，落库在 messages.quotes */
+  quotes?: ComposerQuote[];
 }
 
 /**
@@ -810,13 +811,16 @@ export function ChatPage({
   const handleSend = useCallback((
     message: string,
     attachmentRefs?: import('../components/composer/composerModel').ComposerAttachmentRef[],
-    quoteForSend?: ComposerQuote | null
+    quotesForSend?: ComposerQuote[]
   ) => {
     /* B3：结构化附件只对「声明了 image 能力的端口」有意义，服务端会自己判能力；
        这里只负责把清单带出去。老服务端忽略这个字段，附件路径仍在 message 正文里。 */
     const withAttachments = attachmentRefs?.length ? { attachments: attachmentRefs } : {};
-    /* 真引用：引用单独走结构化字段，正文干净；老服务端忽略这个字段。 */
-    const withQuote = quoteForSend ? { quote: quoteForSend } : {};
+    /* 真引用（多次引用 2026-12-31）：quotes 数组为权威字段；quote 保留首条，
+       老服务端 / 旧闸门还能读到单条引用。正文干净，引用只在模型输入时拼框架。 */
+    const withQuote = quotesForSend?.length
+      ? { quotes: quotesForSend, quote: quotesForSend[0] }
+      : {};
     /* 新建对话页 = 没有会话，或当前会话是空会话（本地空壳 / 清空后的会话）。
        后者是真实入口（A119：先建空壳会话才能进 NewChatView）—— 旧代码只判
        `!currentSession`，导致新对话页选的目录 / 场景 / 思考强度 / 隔离开关
@@ -867,8 +871,9 @@ export function ChatPage({
       onInputChange('');
       /* B8：附件清单跟着走。正文里那行 `[附件]\n- path` 不变，
          这份结构化清单让声明了图片能力的成员真收到图片块。 */
-      // 群聊端点暂无结构化 quote 列：带引用时拼进正文，避免静默丢掉用户的引用
-      void group.sendGroupMessage(formatQuoteForModel(quoteForSend ?? null, message), attachmentRefs);
+      // 群聊端点暂无结构化 quotes 列：带引用时拼进正文（多条各成一个 [引用] 块），
+      // 避免静默丢掉用户的引用
+      void group.sendGroupMessage(formatQuotesForModel(quotesForSend ?? [], message), attachmentRefs);
     } else if (imageMode) {
       // 既有生图会话：只需带尺寸/模型，其余由会话自身决定
       onSendMessage(message, { imageSize, imageModel, ...withQuote });
@@ -895,12 +900,23 @@ export function ChatPage({
   ]);
 
   /**
-   * 引用（A34 → Phase 2）：不再往正文塞一整段 `> ` 文本。
-   * 现在只留一张带出处的卡，正文区归用户；发送时才拼回消息上下文。
+   * 引用（A34 → Phase 2 → 多次引用 2026-12-31）：不再往正文塞一整段 `> ` 文本。
+   * 引用是一组有序胶囊：消息选区 / Diff 行级批注等来源都追加到末尾；同一条
+   * （messageId/source + 归一化原文）重复引用不重复添加，最多 QUOTE_MAX_COUNT 条。
+   * 发送时走结构化 quotes 字段，正文干净。
    */
-  const [quote, setQuote] = useState<ComposerQuote | null>(null);
+  const [quotes, setQuotes] = useState<ComposerQuote[]>([]);
+  /** 当前处于定位激活态的引用下标；null = 没有激活（高亮是单例） */
+  const [activeQuoteIndex, setActiveQuoteIndex] = useState<number | null>(null);
   /** 2026-12-31：高亮状态由 quoteLocate 单一出口维护 */
   const clearQuoteHit = clearQuoteHighlight;
+  /** 回调里读当前列表用；引用的增删改都以它为同步真值源（快速连续追加不丢） */
+  const quotesRef = useRef<ComposerQuote[]>([]);
+  /** state 与 ref 同步写入：事件驱动的连续引用（Diff 批注连点）不会互相踩 */
+  const applyQuotes = useCallback((next: ComposerQuote[]) => {
+    quotesRef.current = next;
+    setQuotes(next);
+  }, []);
   /** Phase 3：发送快捷键。设置页改动后发自定义事件，本会话立即生效 */
   const [sendShortcut, setSendShortcut] = useState<'enter' | 'mod-enter'>(
     () => bootPref('sendShortcut') ?? 'enter'
@@ -923,26 +939,69 @@ export function ChatPage({
   );
   const handleQuote = useCallback(
     (text: string, meta?: { messageId?: string; source?: string }) => {
-      const t = text.trim();
-      if (!t) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const norm = trimmed.replace(/\s+/g, ' ');
+      const keyOf = (q: ComposerQuote) =>
+        `${q.messageId ?? q.source ?? ''}\u0000${q.text.replace(/\s+/g, ' ')}`;
+      const key = `${meta?.messageId ?? meta?.source ?? ''}\u0000${norm}`;
+      const prev = quotesRef.current;
+      const existed = prev.findIndex(q => keyOf(q) === key);
+      if (existed >= 0) {
+        // 重复引用：不重复添加，定位到已有那颗让用户看见它在哪
+        MessagePlugin.info(t('chat.quote.duplicate'));
+        clearQuoteHit();
+        setActiveQuoteIndex(existed);
+        const q = prev[existed];
+        if (q.messageId) locateQuoteMessage(q.messageId, q.text);
+        return;
+      }
+      if (prev.length >= QUOTE_MAX_COUNT) {
+        // 上限明确提示并拒绝新增，不静默丢
+        MessagePlugin.warning(t('chat.quote.max', { n: QUOTE_MAX_COUNT }));
+        return;
+      }
       clearQuoteHit();
-      setQuote({ text: t, messageId: meta?.messageId, source: meta?.source });
+      setActiveQuoteIndex(null);
+      applyQuotes([...prev, { text: trimmed, messageId: meta?.messageId, source: meta?.source }]);
       requestAnimationFrame(() => {
         document.querySelector<HTMLTextAreaElement>('[data-composer-input]')?.focus();
       });
     },
-    [clearQuoteHit]
+    [applyQuotes, clearQuoteHit, t]
   );
-  /** 点击引用卡 → 滚到原文并精确高亮被引句（三级降级）；active=false 时取消高亮 */
-  const handleQuoteLocate = useCallback((messageId: string, text: string, active: boolean) => {
-    if (active) locateQuoteMessage(messageId, text);
-    else clearQuoteHighlight();
+  /** 逐条移除引用；高亮与激活态一并清掉 */
+  const handleQuoteRemove = useCallback(
+    (index: number) => {
+      applyQuotes(quotesRef.current.filter((_, i) => i !== index));
+      setActiveQuoteIndex(null);
+      clearQuoteHit();
+    },
+    [applyQuotes, clearQuoteHit]
+  );
+  /** 点击某颗引文 → 滚到原文并精确高亮被引句（三级降级）；active=false 时取消高亮 */
+  const handleQuoteLocate = useCallback((index: number, active: boolean) => {
+    if (active) {
+      const q = quotesRef.current[index];
+      if (q?.messageId) locateQuoteMessage(q.messageId, q.text);
+      setActiveQuoteIndex(index);
+    } else {
+      clearQuoteHighlight();
+      setActiveQuoteIndex(null);
+    }
   }, []);
+  /** 清掉全部引用（发送 / 取消引用） */
+  const handleQuoteClear = useCallback(() => {
+    applyQuotes([]);
+    setActiveQuoteIndex(null);
+    clearQuoteHit();
+  }, [applyQuotes, clearQuoteHit]);
   // 引用属于当前会话，切走不能把它带到下一条会话里
   useEffect(() => {
-    setQuote(null);
+    applyQuotes([]);
+    setActiveQuoteIndex(null);
     clearQuoteHit();
-  }, [currentSessionId, clearQuoteHit]);
+  }, [currentSessionId, applyQuotes, clearQuoteHit]);
   /**
    * 工作区 Diff 行级批注（2026-12-30）：WorkspacePanel 不在 ChatPage 组件树里，
    * 经 window 事件把「文件:行号 + 该行原文」交给这里，复用同一张引用卡。
@@ -1601,12 +1660,11 @@ export function ChatPage({
             onImageModelChange={setImageModel}
             // A73：模型浮层底部的「添加模型」—— 去设置页刷新模型清单
             onAddModel={() => navigate('/settings?section=models')}
-            // Phase 2：结构化引用卡（来源 + 一键取消）；2026-12-31 支持点击定位原文
-            quote={quote}
-            onQuoteClear={() => {
-              setQuote(null);
-              clearQuoteHit();
-            }}
+            // Phase 2：结构化引用卡（来源 + 一键取消）；多次引用 + 点击定位原文（2026-12-31）
+            quotes={quotes}
+            activeQuoteIndex={activeQuoteIndex}
+            onQuoteClear={handleQuoteClear}
+            onQuoteRemove={handleQuoteRemove}
             onQuoteLocate={handleQuoteLocate}
             // Phase 3：发送快捷键与 ↑ 历史指令
             sendShortcut={sendShortcut}
