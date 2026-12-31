@@ -262,7 +262,7 @@ export function WorkspaceChanges({ sessionId, cwd }: WorkspaceChangesProps) {
           )}
           <button
             type="button"
-            title="刷新改动"
+            data-tip="刷新改动"
             onClick={() => void loadStatus()}
             className="rounded p-1 hover:opacity-80"
             disabled={loading}
@@ -307,7 +307,7 @@ export function WorkspaceChanges({ sessionId, cwd }: WorkspaceChangesProps) {
               >
                 <button
                   type="button"
-                  title={file.staged ? '取消暂存' : '暂存'}
+                  data-tip={file.staged ? '取消暂存' : '暂存'}
                   onClick={e => {
                     e.stopPropagation();
                     void handleToggleStage(file);
@@ -329,7 +329,7 @@ export function WorkspaceChanges({ sessionId, cwd }: WorkspaceChangesProps) {
                 </span>
                 <button
                   type="button"
-                  title="丢弃改动"
+                  data-tip="丢弃改动"
                   onClick={e => {
                     e.stopPropagation();
                     void handleRevert(file);

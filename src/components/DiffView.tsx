@@ -70,7 +70,7 @@ export function DiffView({ hunks, onAnnotateLine }: DiffViewProps) {
                   className="tc-diffline-annotate"
                   data-diff-annotate
                   data-annotate-line={line.newLine ?? line.oldLine ?? ''}
-                  title="批注此行（带入输入框）"
+                  data-tip="批注此行（带入输入框）"
                   aria-label="批注此行"
                   onClick={() => onAnnotateLine(line, { hunkIndex: hi, lineIndex: li })}
                 >

@@ -222,7 +222,7 @@ export function ChatWorktreeActions({
             disabled={busy}
             onClick={() => setMenuOpen(o => !o)}
             data-worktree-badge
-            title={`隔离工作树：${wt.branch || ''}${wt.status === 'conflict' ? '（有冲突）' : ''}`}
+            data-tip={`隔离工作树：${wt.branch || ''}${wt.status === 'conflict' ? '（有冲突）' : ''}`}
             className="flex h-6 items-center gap-1 rounded px-1.5 text-caption transition-colors hover:bg-[var(--tc-hover-chrome)] disabled:opacity-50"
             style={{
               backgroundColor: 'var(--tc-hover-chrome)',

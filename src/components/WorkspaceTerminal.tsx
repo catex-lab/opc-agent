@@ -392,7 +392,7 @@ export function WorkspaceTerminal({ cwd, requestedTabId }: WorkspaceTerminalProp
                   backgroundColor: isActive ? 'var(--tc-hover-chrome)' : 'transparent',
                   color: isActive ? 'var(--td-text-color-primary)' : 'var(--td-text-color-secondary)',
                 }}
-                title={`${t.title || id} · ${oscTip}`}
+                data-tip={`${t.title || id} · ${oscTip}`}
               >
                 <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: dotColor }} />
                 <span className="max-w-[110px] truncate">{t.title || (t.kind === 'agent' ? 'Agent' : 'Shell')}</span>
@@ -413,7 +413,7 @@ export function WorkspaceTerminal({ cwd, requestedTabId }: WorkspaceTerminalProp
         {cwd && (
           <button
             type="button"
-            title="新建 Shell 标签"
+            data-tip="新建 Shell 标签"
             onClick={() => void handleNewShellTab()}
             className="ml-auto flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-[var(--tc-hover-chrome)]"
             style={{ color: 'var(--td-text-color-secondary)' }}

@@ -2572,7 +2572,7 @@ export function ChatMessages({
               type="button"
               className="tc-kb-src-chip"
               data-kb-citation={ref.citationId}
-              title={`${title} · ${kindLabel}`}
+              data-tip={`${title} · ${kindLabel}`}
               onClick={() =>
                 navigate(firstMsgId ? `/chat/${ref.sessionId}#msg-${firstMsgId}` : `/chat/${ref.sessionId}`)
               }
