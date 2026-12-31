@@ -320,8 +320,11 @@ console.log('\n[3] 选区工具条：复制 / 引用');
     await page.locator('[data-composer-input]').fill('请说明这段代码');
     await page.locator('[data-composer-send]').click();
     await page.waitForTimeout(450);
-    ok(!!lastChatBody && lastChatBody.includes('[引用'), '发送时把引用拼进上下文', String(lastChatBody).slice(0, 60));
-    ok(!!lastChatBody && lastChatBody.includes(second.text.slice(0, 4)), '发送体里带着选中的原文');
+    let sent = null;
+    try { sent = JSON.parse(String(lastChatBody ?? '{}')); } catch { sent = null; }
+    ok(!!sent?.quote?.source?.includes('WorkBuddy'), '发送时引用走结构化 quote 字段（带来源）', String(lastChatBody).slice(0, 120));
+    ok(!!sent?.quote?.text?.includes(second.text.slice(0, 4)), '结构化 quote 带着选中的原文');
+    ok(!!sent?.message && !sent.message.includes('[引用'), '正文保持干净，不再把引用拼进消息体');
   }
 
   await page.screenshot({ path: join(OUT, 'a34-selection.png') });

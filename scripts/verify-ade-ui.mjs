@@ -251,13 +251,12 @@ console.log('\n[1] Diff 行级批注 → 引用卡 → 发送上下文');
   await page.locator('[data-composer-send]').click();
   await page.waitForTimeout(500);
   const body = String(lastChatBody ?? '');
-  ok(body.includes('[引用 · src/demo.ts:2]'), '发送体带引用出处', body.slice(0, 100));
-  ok(body.includes('> const b = 20;'), '发送体带被批注的原文');
-  ok(body.includes('这一行改成 30'), '发送体带用户批注正文');
-  ok(
-    body.indexOf('[引用 · src/demo.ts:2]') < body.indexOf('这一行改成 30'),
-    '引用拼在正文之前'
-  );
+  let sent = null;
+  try { sent = JSON.parse(body); } catch { sent = null; }
+  ok(sent?.quote?.source === 'src/demo.ts:2', '发送体带结构化引用出处', body.slice(0, 120));
+  ok(sent?.quote?.text?.includes('const b = 20;'), '结构化引用带被批注的原文');
+  ok(sent?.message?.includes('这一行改成 30'), '发送体带用户批注正文');
+  ok(!sent?.message?.includes('[引用'), '正文不再被引用文本污染');
   ok((await quoteBar.count()) === 0, '发送后引用卡清场');
   await page.screenshot({ path: join(OUT, 'ade-annotate.png') });
   await ctx.close();

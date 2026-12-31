@@ -391,6 +391,8 @@ export function registerSessionRoutes(app: Express): void {
         images: parseJsonColumn(msg.images),
         // 有序块序列（E2）。老消息为 NULL，前端会退回旧字段还原
         blocks: parseJsonColumn(msg.blocks),
+        // 真引用（2026-12-31）：结构化 QuoteRef；老消息为 NULL
+        quote: parseJsonColumn(msg.quote),
       }));
 
       // A98：顺带返回所属项目。前端据此在会话头部显示「当前项目」，

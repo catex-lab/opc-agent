@@ -345,6 +345,11 @@ export interface Message {
    * - 刷新后丢失是预期行为：它描述的是「这一轮看过什么」，不是消息内容。
    */
   kbRefs?: import('../shared/blocks').KbCitationRef[];
+  /**
+   * 真引用（2026-12-31）：消息上的独立结构化引用，落库在 `messages.quote`。
+   * 正文 `content` 保持干净；只有发给模型时才拼 `[引用]` 框架。
+   */
+  quote?: import('../shared/quote').QuoteRef;
 }
 
 export interface Session {

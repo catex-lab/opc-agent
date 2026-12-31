@@ -43,6 +43,7 @@ import { buildImageBlocks, buildResourceBlocks, defaultAttachmentRoots, parseAtt
 import { resolveDispatchTargetChecked } from "../../agent-subagents.js";
 import { subagentPersona, type SubagentDispatchTarget } from "../../../shared/agent-subagents.js";
 import { parseMessageKind, wrapSteeringPrompt } from "../../../shared/message-kind.js";
+import { formatQuoteForModel, parseQuote, parseQuoteColumn } from "../../../shared/quote.js";
 import { distillSkill } from "../../skill-distill.js";
 
 export function registerDirectChatRoutes(app: Express): void {
@@ -106,6 +107,8 @@ app.post("/api/chat", async (req, res) => {
     replaceRunId,
     // M3：复用的已落库 user 消息 id（排队时写的那条）。
     steeringMessageId,
+    // 真引用：结构化 `{ text, messageId?, source? }`，与正文分离存储。
+    quote: rawQuote,
   } = req.body;
   const attachments: AttachmentRef[] = parseAttachmentRefs(rawAttachments);
   /**
@@ -134,6 +137,12 @@ app.post("/api/chat", async (req, res) => {
       code: 'invalid_message_kind',
     });
   }
+  /* 真引用：非法值 400，不静默降级成普通提问 */
+  const parsedQuote = parseQuote(rawQuote);
+  if (!parsedQuote.ok) {
+    return res.status(400).json({ error: parsedQuote.error, code: 'invalid_quote' });
+  }
+  let quote = parsedQuote.value;
 
   console.log(`\n[Chat] ========== 新请求 ==========`);
   console.log(`[Chat] Agent: ${agentId}`);
@@ -348,6 +357,13 @@ app.post("/api/chat", async (req, res) => {
     historyRows = [];
   }
 
+  // 重新生成时前端只重发干净正文；从已落库的那条用户消息恢复结构化引用，
+  // 否则「重新生成」会让模型悄悄丢掉引用上下文。显式传 null 仍表示不带引用。
+  if (regenerate && rawQuote === undefined) {
+    const lastUser = [...historyRows].reverse().find(r => r.role === 'user');
+    quote = parseQuoteColumn(lastUser?.quote);
+  }
+
   let freshSummary = '';
   if (resumeToken && !resumeChoice && runHub.activeRuns().every(r => r.sessionId !== session.id)) {
     const dangling = findDanglingTurn(agentId, resumeToken, historyRows);
@@ -557,6 +573,7 @@ app.post("/api/chat", async (req, res) => {
         author_agent_id: null,
         created_at: now,
         tool_calls: null,
+        quote: quote ? JSON.stringify(quote) : null,
       });
     } else if (replaceMessageId) {
       // 被顶掉的旧回复要真的删掉：只把新回复加在它后面，库里就会留下
@@ -699,7 +716,8 @@ app.post("/api/chat", async (req, res) => {
   // A175：会话首轮把知识库 top-k 检索结果前置到这一轮的 prompt。
   // 只影响发给适配器的输入，**不改 message**（它已经在上面落库了）；
   // 失败/无库/无命中都不阻断对话，零命中只注入一行状态。
-  const kbInjection = isFirstTurn ? buildKbInjection(session.id, message, kbScope) : null;
+  const messageForModel = formatQuoteForModel(quote, message);
+  const kbInjection = isFirstTurn ? buildKbInjection(session.id, messageForModel, kbScope) : null;
   if (kbInjection) {
     writeEvent(projector.kbRefs(kbInjection.citations));
   }
@@ -708,7 +726,7 @@ app.post("/api/chat", async (req, res) => {
   const backgroundParts = [handoffPrefix, freshSummary].filter(Boolean);
   /* M3：追加 / 纠偏要带语义标签发给模型，但**落库存原话**（上面已写）。
      不带标签的话，模型会把它当成一次新的独立提问，从头再做一遍。 */
-  const promptMessage = wrapSteeringPrompt(kind, message);
+  const promptMessage = wrapSteeringPrompt(kind, messageForModel);
   const promptWithHistory = backgroundParts.length > 0 ? `${backgroundParts.join('\n\n')}\n\n${promptMessage}` : promptMessage;
   const promptForAgent = kbInjection ? `${kbInjection.promptPrefix}\n\n${promptWithHistory}` : promptWithHistory;
 
@@ -963,7 +981,7 @@ app.post("/api/chat", async (req, res) => {
     // 整段包 try：它只是聊天流程的副产品，任何一个异常都不该让这轮回复失败。
     try {
       const r = distillSkill({
-        prompt: message,
+        prompt: messageForModel,
         blocks,
         durationMs: donePayload?.durationMs ?? null,
         agentId,

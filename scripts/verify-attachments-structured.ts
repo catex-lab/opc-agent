@@ -204,7 +204,11 @@ console.log('\n[4] 静态契约：三个入口都认这个字段');
     '4-10 群聊与工作流两条请求都带 attachments'
   );
   const page = stripComments('src/pages/ChatPage.tsx');
-  ok(page.includes('sendGroupMessage(message, attachmentRefs)'), '4-11 群聊发送真把清单传下去');
+  // 不钉实现字面量：群聊带引用时正文会被 formatQuoteForModel 包一层，
+  // 只要调用同时把正文与结构化附件清单传下去即满足不变量。
+  const groupArgs = page.match(/sendGroupMessage\(([^\n]*)/)?.[1] ?? '';
+  ok(/\bmessage\b/.test(groupArgs) && /attachmentRefs/.test(groupArgs),
+    '4-11 群聊发送真把清单传下去', groupArgs);
   const dlg = stripComments('src/components/WorkflowDialog.tsx');
   ok(dlg.includes('data-wf-attach-input'), '4-12 工作流弹窗有附件入口');
   ok(dlg.includes('onRun(source, files.length ? files : undefined)'), '4-13 弹窗把附件交给运行入口');

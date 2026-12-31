@@ -3508,6 +3508,40 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   color: var(--td-text-color-primary);
 }
 
+/* 发送后气泡里的真引用头（从 messages.quote 还原，点它跳回原文） */
+.tc-msg-quote {
+  display: block;
+  width: 100%;
+  text-align: left;
+  margin-bottom: var(--space-2);
+  padding: 2px 0 2px var(--space-2);
+  border: 0;
+  border-left: 2px solid color-mix(in srgb, var(--tc-on-brand) 20%, transparent);
+  background: transparent;
+  color: var(--tc-on-brand);
+  font-family: inherit;
+  cursor: pointer;
+}
+.tc-msg-quote:hover {
+  border-left-color: color-mix(in srgb, var(--tc-on-brand) 20%, transparent);
+  background: color-mix(in srgb, var(--tc-on-brand) 6%, transparent);
+}
+.tc-msg-quote-cap {
+  display: block;
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  opacity: .74;
+}
+.tc-msg-quote-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--text-body);
+  line-height: 1.6;
+  opacity: .88;
+}
+
 /* 点击引用卡后，原文持续高亮（再点 / 发送 / 切会话清除） */
 .tc-quote-hit {
   background-color: color-mix(in srgb, var(--td-brand-color) 9%, transparent);

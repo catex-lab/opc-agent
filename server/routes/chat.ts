@@ -135,6 +135,7 @@ app.post("/api/sessions/:sessionId/branch", (req, res) => {
         duration_ms: m.duration_ms,
         cost: m.cost,
         tokens: m.tokens,
+        quote: m.quote,
       }))
     );
 

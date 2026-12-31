@@ -3,7 +3,7 @@
  *
  * 覆盖：
  *   [1] 引用卡在 [data-composer-card] 内的上下文区；长引用折两行 + 展开/收起
- *       + 悬停全文浮层 + 点击定位原文持续高亮 + 再点取消 + 发送仍拼 [引用]
+ *       + 悬停全文浮层 + 点击定位原文持续高亮 + 再点取消 + 发送走结构化 quote 字段
  *   [2] 超长粘贴变「长文卡」，同处上下文区（不再混进附件 chip 行），
  *       带字数/行数、预览全文、展开进正文
  *   [3] 引用 + 长文卡 + 附件 + 正文共存时 DOM 层级与发送拼装顺序不变
@@ -238,10 +238,11 @@ console.log('\n[1] 引用卡：上下文区、折叠/展开、悬停浮层、点
   await page.locator('[data-composer-input]').fill('请说明这段');
   await page.locator('[data-composer-send]').click();
   await page.waitForTimeout(400);
-  const body = String(lastChatBody ?? '');
-  ok(body.includes('[引用 · WorkBuddy · 助手回复]'), '发送体仍带 [引用] 出处');
-  ok(body.includes('> 引用原文用于发送'), '发送体仍带 > 引用原文');
-  ok(body.indexOf('[引用 · ') < body.indexOf('请说明这段'), '引用仍拼在正文之前');
+  let sent = null;
+  try { sent = JSON.parse(String(lastChatBody ?? '{}')); } catch { sent = null; }
+  ok(sent?.quote?.source === 'WorkBuddy · 助手回复', '发送体带结构化 quote 出处');
+  ok(sent?.quote?.text === '引用原文用于发送', '结构化 quote 带完整原文');
+  ok(sent?.message === '请说明这段', '落库正文保持干净，不含 [引用] 拼装文本');
   await page.screenshot({ path: join(OUT, 'quote-context-1.png') });
   await ctx.close();
 }
@@ -308,12 +309,14 @@ console.log('\n[3] 引用 + 长文卡 + 附件 + 正文共存');
   await page.screenshot({ path: join(OUT, 'quote-context-coexist.png') });
   await page.locator('[data-composer-send]').click();
   await page.waitForTimeout(400);
-  const body = String(lastChatBody ?? '');
-  const iq = body.indexOf('[引用 · ');
-  const it = body.indexOf('这段日志怎么解释');
-  const is = body.indexOf('[片段]');
-  const ia = body.indexOf('[附件]');
-  ok(iq >= 0 && it > iq && is > it && ia > is, '发送仍按 引用 → 正文 → 片段 → 附件 拼装', [iq, it, is, ia].join(','));
+  let sent = null;
+  try { sent = JSON.parse(String(lastChatBody ?? '{}')); } catch { sent = null; }
+  const content = String(sent?.message ?? '');
+  const it = content.indexOf('这段日志怎么解释');
+  const is = content.indexOf('[片段]');
+  const ia = content.indexOf('[附件]');
+  ok(!!sent?.quote?.text && it >= 0 && is > it && ia > is && !content.includes('[引用'),
+    '正文按 正文 → 片段 → 附件 拼装，引用走独立结构化字段', [it, is, ia].join(','));
   await ctx.close();
 }
 

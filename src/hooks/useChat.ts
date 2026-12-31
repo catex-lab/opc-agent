@@ -139,6 +139,8 @@ interface NewChatOptions {
    * 只对声明了子代理能力的 Agent 生效；其余 Agent 会被服务端 400。
    */
   subagent?: { name: string; description?: string };
+  /** 真引用：结构化 QuoteRef，与正文分离落库 */
+  quote?: import('../../shared/quote').QuoteRef;
 }
 
   /** 生图场景的 id。命中它就把发送改道到 `/api/image` */
@@ -574,7 +576,9 @@ export function useChat(options: UseChatOptions) {
       id: tempUserMessageId,
       role: 'user',
       content: messageContent,
-      timestamp: new Date()
+      timestamp: new Date(),
+      // 真引用：乐观气泡也带结构化引用，刷新后由 messages.quote 还原同一形态
+      ...(newChatOptions?.quote ? { quote: newChatOptions.quote } : {}),
     };
 
     const assistantMessage: Message = {
@@ -730,6 +734,8 @@ export function useChat(options: UseChatOptions) {
         } : {
           sessionId,
           message: messageContent,
+          // 真引用：与正文分离的结构化字段；老服务端忽略，新服务端落库到 messages.quote
+          ...(newChatOptions?.quote ? { quote: newChatOptions.quote } : {}),
           model: selectedModel,
           systemPrompt,
           // A210：t0。渲染进程与内嵌 Express 同机同钟，Date.now() 可直接相减；

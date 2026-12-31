@@ -55,7 +55,11 @@ export interface ChatComposerProps {
    * B3：第二个参数是结构化附件。路径仍然写在 message 正文里（老链路照旧），
    * 这份清单只给「声明了 image 能力」的端口用来内联原生图片块。
    */
-  onSend: (message: string, attachments?: Array<{ name?: string; path: string; mime?: string }>) => void;
+  onSend: (
+    message: string,
+    attachments?: Array<{ name?: string; path: string; mime?: string }>,
+    quote?: ComposerQuote | null
+  ) => void;
   onStop: () => void;
   onChange: (value: string) => void;
   onModelChange: (modelId: string) => void;
@@ -399,7 +403,9 @@ export function ChatComposer({
   const handleSend = useCallback(() => {
     const text = inputValue.trim();
     if ((!text && attachments.length === 0) || disabled) return;
-    const message = buildMessage(text, attachments, quote);
+    // 真引用：正文保持干净，quote 单独作为结构化字段随请求发送，
+    // 由服务端落库到 messages.quote，只在构造模型输入时拼 [引用] 框架。
+    const message = buildMessage(text, attachments, null);
     // 发出去就清场：附件与引用卡都是「这一条消息的」，留到下一轮会重复拼进正文
     const clear = () => {
       setAttachments(prev => {
@@ -414,11 +420,13 @@ export function ChatComposer({
       // 正文得自己清：正常发送那条链由 useChat 收尾，排队不经过它，
       // 不清就会「已排队但字还在框里」，用户再按一次回车就排了两条。
       onChange('');
-      onQueue(message);
+      // 队列只存文本，没有结构化 quote 通道：带引用时沿用旧的 `[引用]` 文本拼装，
+      // 避免静默丢掉用户的引用（正常发送走结构化字段）。
+      onQueue(quote ? buildMessage(text, attachments, quote) : message);
       clear();
       return;
     }
-    onSend(message, attachmentRefsOf(attachments));
+    onSend(message, attachmentRefsOf(attachments), quote);
     clear();
   }, [attachments, disabled, inputValue, isLoading, onChange, onQueue, onQuoteClear, onSend, quote, revokePreview]);
 

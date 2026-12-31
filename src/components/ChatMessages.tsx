@@ -23,6 +23,7 @@ import { TypingText } from './TypingText';
 import { formatUsage, lastContextUsage } from '../utils/formatUsage';
 import { messageBlocks } from '../utils/messageBlocks';
 import { stripEmoji } from '../utils/plainText';
+import { locateQuoteMessage } from '../lib/quoteLocate';
 import { useTranslation } from '../i18n';
 import { useAgentLogin } from '../agentLogin';
 import { api } from '../api';
@@ -1617,6 +1618,26 @@ const MessageRow = memo(function MessageRow({
             样式顺序，改一次打包可能就变一次。 */}
         {message.role === 'user' && (
           <div className="tc-bubble-user px-4 py-3 break-words">
+            {/* 真引用（2026-12-31）：从 messages.quote 还原，不是正文里的 `> ` 文本。
+                点引用头定位并持续高亮来源消息；无 messageId（如 Diff 行批注）只读。 */}
+            {message.quote?.text && (
+              <button
+                type="button"
+                data-msg-quote
+                data-msg-quote-message-id={message.quote.messageId ?? ''}
+                className="tc-msg-quote"
+                onClick={() => {
+                  if (message.quote?.messageId) locateQuoteMessage(message.quote.messageId);
+                }}
+              >
+                <span className="tc-msg-quote-cap">
+                  {t('chat.input.quoteFrom', {
+                    source: message.quote.source || t('chat.input.quoteUnknown'),
+                  })}
+                </span>
+                <span className="tc-msg-quote-text">{message.quote.text}</span>
+              </button>
+            )}
             {/* 长消息三档呈现：≤6 行原样 / 7–20 行渐隐可展开 / >20 行转文本卡。
                 折叠只发生在显示层，message.content 原文一字不改地留在库和状态里。 */}
             <UserMessageBody content={message.content} />

@@ -18,6 +18,8 @@ import {
   CliConfiguredModel,
 } from '../types';
 import type { CapabilityBlock } from '../../shared/blocks';
+import { formatQuoteForModel } from '../../shared/quote';
+import { clearQuoteHighlight, locateQuoteMessage } from '../lib/quoteLocate';
 import { NewChatView } from '../components/NewChatView';
 import { SCENARIOS, getScenario, enforcementGap, isModeGap, supportLimitation } from '../scenarios';
 import { DEFAULT_IMAGE_MODEL, DEFAULT_IMAGE_SIZE } from '../imageOptions';
@@ -220,6 +222,8 @@ interface NewChatOptions {
   imageModel?: string;
   /** B3：结构化附件（服务端按端口能力决定是否内联成原生图片块） */
   attachments?: Array<{ name?: string; path: string; mime?: string }>;
+  /** 真引用：与正文分离的结构化引用，落库在 messages.quote */
+  quote?: ComposerQuote;
 }
 
 /**
@@ -803,10 +807,16 @@ export function ChatPage({
   }, [jumpToHashTarget]);
 
   // 处理发送消息
-  const handleSend = useCallback((message: string, attachmentRefs?: Array<{ name?: string; path: string; mime?: string }>) => {
+  const handleSend = useCallback((
+    message: string,
+    attachmentRefs?: Array<{ name?: string; path: string; mime?: string }>,
+    quoteForSend?: ComposerQuote | null
+  ) => {
     /* B3：结构化附件只对「声明了 image 能力的端口」有意义，服务端会自己判能力；
        这里只负责把清单带出去。老服务端忽略这个字段，附件路径仍在 message 正文里。 */
     const withAttachments = attachmentRefs?.length ? { attachments: attachmentRefs } : {};
+    /* 真引用：引用单独走结构化字段，正文干净；老服务端忽略这个字段。 */
+    const withQuote = quoteForSend ? { quote: quoteForSend } : {};
     /* 新建对话页 = 没有会话，或当前会话是空会话（本地空壳 / 清空后的会话）。
        后者是真实入口（A119：先建空壳会话才能进 NewChatView）—— 旧代码只判
        `!currentSession`，导致新对话页选的目录 / 场景 / 思考强度 / 隔离开关
@@ -836,6 +846,7 @@ export function ChatPage({
         imageSize,
         imageModel,
         ...withAttachments,
+        ...withQuote,
       }, (path) => {
         // 重置新对话选项
         setNewChatAgentId('default');
@@ -856,12 +867,13 @@ export function ChatPage({
       onInputChange('');
       /* B8：附件清单跟着走。正文里那行 `[附件]\n- path` 不变，
          这份结构化清单让声明了图片能力的成员真收到图片块。 */
-      void group.sendGroupMessage(message, attachmentRefs);
+      // 群聊端点暂无结构化 quote 列：带引用时拼进正文，避免静默丢掉用户的引用
+      void group.sendGroupMessage(formatQuoteForModel(quoteForSend ?? null, message), attachmentRefs);
     } else if (imageMode) {
       // 既有生图会话：只需带尺寸/模型，其余由会话自身决定
-      onSendMessage(message, { imageSize, imageModel });
+      onSendMessage(message, { imageSize, imageModel, ...withQuote });
     } else {
-      onSendMessage(message, withAttachments);
+      onSendMessage(message, { ...withAttachments, ...withQuote });
     }
   }, [
     currentSession,
@@ -887,12 +899,8 @@ export function ChatPage({
    * 现在只留一张带出处的卡，正文区归用户；发送时才拼回消息上下文。
    */
   const [quote, setQuote] = useState<ComposerQuote | null>(null);
-  /** 2026-12-31：当前被定位高亮的原文节点，引用清除 / 发送 / 切会话时清掉 */
-  const quoteHitRef = useRef<HTMLElement | null>(null);
-  const clearQuoteHit = useCallback(() => {
-    quoteHitRef.current?.classList.remove('tc-quote-hit');
-    quoteHitRef.current = null;
-  }, []);
+  /** 2026-12-31：高亮状态由 quoteLocate 单一出口维护 */
+  const clearQuoteHit = clearQuoteHighlight;
   /** Phase 3：发送快捷键。设置页改动后发自定义事件，本会话立即生效 */
   const [sendShortcut, setSendShortcut] = useState<'enter' | 'mod-enter'>(
     () => bootPref('sendShortcut') ?? 'enter'
@@ -926,20 +934,10 @@ export function ChatPage({
     [clearQuoteHit]
   );
   /** 点击引用卡 → 滚到原文并持续高亮；active=false 时取消高亮（Antigravity 三态） */
-  const handleQuoteLocate = useCallback(
-    (messageId: string, active: boolean) => {
-      clearQuoteHit();
-      if (!active) return;
-      const el = document.querySelector<HTMLElement>(
-        `[data-message-id="${CSS.escape(messageId)}"]`
-      );
-      if (!el) return;
-      el.classList.add('tc-quote-hit');
-      quoteHitRef.current = el;
-      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    },
-    [clearQuoteHit]
-  );
+  const handleQuoteLocate = useCallback((messageId: string, active: boolean) => {
+    if (active) locateQuoteMessage(messageId);
+    else clearQuoteHighlight();
+  }, []);
   // 引用属于当前会话，切走不能把它带到下一条会话里
   useEffect(() => {
     setQuote(null);
