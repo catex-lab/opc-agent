@@ -3309,7 +3309,12 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   gap: var(--space-1);
   margin-bottom: var(--space-2);
 }
-.opc-chip {
+/* 作用域限定在输入区上下文胶囊（.opc-ctx 引用/长文 + .opc-chip-row 附件行）内：
+   底栏模型 chip（ComposerFooter 的 data-model-trigger）同名复用 .opc-chip，
+   走上面 A75 那套「空闲透明 / 悬停 --tc-fill-hover」三态；不限定作用域会把
+   底栏 chip 染成胶囊底色，verify:a75 判红（2026-12-31 整链实测）。 */
+.opc-ctx .opc-chip,
+.opc-chip-row .opc-chip {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -3327,10 +3332,12 @@ html[data-opc-glass='1'] .t-button--variant-base.t-button--theme-primary:hover:n
   transition: background-color var(--duration-base) var(--ease-standard),
     border-color var(--duration-base) var(--ease-standard);
 }
-.opc-chip:hover {
+.opc-ctx .opc-chip:hover,
+.opc-chip-row .opc-chip:hover {
   background: color-mix(in srgb, var(--td-text-color-primary) 7%, var(--td-bg-color-secondarycontainer));
 }
-.opc-chip.is-active {
+.opc-ctx .opc-chip.is-active,
+.opc-chip-row .opc-chip.is-active {
   border-color: color-mix(in srgb, var(--td-brand-color) 35%, transparent);
   background: color-mix(in srgb, var(--td-brand-color) 10%, var(--td-bg-color-secondarycontainer));
 }
